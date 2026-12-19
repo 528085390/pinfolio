@@ -74,4 +74,13 @@ export const notes: Dict = {
   '空文件传不了': 'Empty files cannot be uploaded',
   '「{name}」超过 1 GB，传不了': '“{name}” is over the 1 GB limit and cannot be uploaded',
   '图片上传失败': 'Image upload failed',
+
+  // 上传队列（UploadTray）：每条附件的状态、进度与操作
+  '上传列表': 'Uploads',
+  '排队中': 'Queued',
+  '已上传': 'Uploaded',
+  '取消上传': 'Cancel upload',
+  '移除': 'Remove',
+  '未命名': 'Unnamed',
+  '网络错误': 'Network error',
 }

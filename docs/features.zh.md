@@ -9,6 +9,7 @@
 ## 便签
 - **任何文件都能存进便签**：在输入框里 **Ctrl+V 粘贴**、把文件**拖进输入框**、或点输入框下面的「附件」按钮选文件，三条路都行；双击便签进入行内编辑后同样支持这三条。图片、视频、音频、PDF、压缩包，什么都可以。
 - **单文件 1 GB、单实例总量 15 GB**（总量上限见 `ATTACHMENTS_QUOTA_BYTES`）。两条都在服务端卡：超大的回 413，写满的回 507，报错是中文的，不用去翻日志。
+- **上传队列（带进度条）**：选 / 拖 / 粘进来的文件先列在输入框下面，每条一行——类型图标（图/视频/音频/文件）、文件名、体积、**进度条 + 百分比**（走 `XMLHttpRequest` 的 upload 进度，1 GB 的附件也看得见）；传完变「✓ 已上传」并立刻把 Markdown 插进正文，失败那行红字写原因、其余继续。✕ 在上传中 = 取消（abort，不插正文），传完 / 失败 = 从列表里移除（正文里已插入的引用不动）；便签保存后列表清空。实现：`web/pages/notes/UploadTray.tsx` + `useAttachmentUpload.ts`，composer 与行内编辑共用，样式在 `notes.css` 的 `.upload-tray`。
 - **类型按文件开头几个字节判**，不看后缀、也不信浏览器报的 `Content-Type`；由它决定 `kind`（image / video / audio / file）和落盘后缀。认不出来的一律按 `application/octet-stream` 存。
 - **只有白名单里的媒体类型才 inline 返回**（PNG / JPEG / GIF / WebP / AVIF、MP4 / WebM / QuickTime、MP3 / OGG / WAV / FLAC、PDF）；其余——**包括 SVG 和 HTML**——一律 `Content-Disposition: attachment` + `X-Content-Type-Options: nosniff`，同源脚本永远没机会从上传文件里跑起来。
 - **上传前先在浏览器里压一遍**：超过 300 KB 的图按长边 2000px 缩放、转 WebP（质量 0.85），5 MB 手机原图一般变 200–400 KB；压完反而更大就用原图；**GIF 不压**（压了丢动画）。单张上限 10 MB，超了服务端回 413。

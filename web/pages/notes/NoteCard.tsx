@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import type { MouseEvent } from 'react'
 import { Pin, PinOff, Pencil, Trash2, Check, X, Link2, Circle, CheckCircle2, Archive, RotateCcw, Paperclip } from 'lucide-react'
 import { cx, type Note } from '../../lib/api'
@@ -7,6 +7,7 @@ import { Button, TagChip } from '../../components/ui'
 import { Markdown } from '../../components/Markdown'
 import { KindIcon } from '../../components/KindIcon'
 import { useAttachmentUpload } from './useAttachmentUpload'
+import { UploadTray } from './UploadTray'
 import { t } from '../../lib/i18n'
 
 export type NoteCardProps = {
@@ -37,6 +38,8 @@ export function NoteCard(p: NoteCardProps) {
   const editRef = useRef<HTMLTextAreaElement | null>(null)
   // 行内编辑也能贴图 / 拖图：改的是 p.editText，保存时随正文一起提交
   const att = useAttachmentUpload({ value: p.editText, onChange: p.onEditText, taRef: editRef, onError: p.onError })
+  // 退出行内编辑（保存 / 取消）就把上传列表清掉
+  useEffect(() => { if (!p.editing) att.clear() }, [p.editing])
   return (
     <article
       className={cx('note', n.pinned && 'pinned', n.done && 'done')}
@@ -99,6 +102,7 @@ export function NoteCard(p: NoteCardProps) {
             }}
             style={{ minHeight: 90 }}
           />
+          <UploadTray items={att.items} onRemove={att.remove} />
           <div className="row" style={{ marginTop: 8 }}>
             <Button size="sm" variant="primary" onClick={p.onSaveEdit}><Check size={13} /> {t('保存')}</Button>
             <Button size="sm" variant="ghost" onClick={p.onCancelEdit}><X size={13} /> {t('取消')}</Button>
@@ -106,10 +110,10 @@ export function NoteCard(p: NoteCardProps) {
               size="sm"
               variant="ghost"
               onClick={att.pickFiles}
-              disabled={att.pending > 0}
+              disabled={att.busy > 0}
               title={t('插入文件（也可以直接粘贴或拖进来）')}
             >
-              <Paperclip size={13} /> {att.pending > 0 ? t('上传中…') : t('附件')}
+              <Paperclip size={13} /> {att.busy > 0 ? t('上传中…') : t('附件')}
             </Button>
             <input
               ref={att.fileRef}

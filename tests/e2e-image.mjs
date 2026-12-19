@@ -109,6 +109,36 @@ await page.waitForFunction(() => {
 const draft = await page.inputValue('.composer textarea')
 ok('选文件后正文插入了 Markdown', /!\[\]\(\/api\/attachments\/\d+\)/.test(draft))
 
+// 上传队列（UploadTray）：传完的条目留在输入框下面，标「已上传」；✕ 只移除条目，不动正文
+const doneItem = page.locator('.upload-tray .upload-item.is-done').first()
+ok('上传完成后列表里有这条附件', (await doneItem.count()) === 1)
+ok('条目显示文件名', (await doneItem.innerText()).includes('截图.png'))
+ok('条目显示「已上传」', (await doneItem.innerText()).includes('已上传'))
+await doneItem.locator('.upload-x').click()
+await page.waitForFunction(() => !document.querySelector('.upload-tray .upload-item'), null, { timeout: 5000 })
+ok('点 ✕ 只移除列表条目，正文引用还在', /\/api\/attachments\/\d+/.test(await page.inputValue('.composer textarea')))
+
+// 传得慢的时候能看见进度条：用 route 卡住这次 POST，断言中间态后再放行
+let releaseUpload
+const gate = new Promise((r) => { releaseUpload = r })
+await page.route('**/api/attachments*', async (route) => {
+  if (route.request().method() !== 'POST') return route.continue()
+  await gate
+  await route.continue()
+})
+await page.setInputFiles('.composer input[type=file]', { name: '慢图.png', mimeType: 'image/png', buffer: PNG })
+await page.waitForSelector('.upload-tray .upload-item.is-uploading', { timeout: 5000 })
+const slowItem = page.locator('.upload-tray .upload-item.is-uploading').first()
+ok('上传中条目显示进度条', (await slowItem.locator('.upload-bar i').count()) === 1)
+ok('上传中条目显示百分比', /\d+%/.test(await slowItem.locator('.upload-state').innerText()))
+releaseUpload()
+await page.waitForFunction(() => {
+  const ta = document.querySelector('.composer textarea')
+  return !!ta && (ta.value.match(/\/api\/attachments\//g) || []).length >= 2
+}, null, { timeout: 15000 })
+ok('放行后传完并插入 Markdown', (await page.inputValue('.composer textarea')).match(/\/api\/attachments\//g).length === 2)
+await page.unroute('**/api/attachments*')
+
 // 粘贴上传（模拟剪贴板里的图）
 const pasteMarker = marker + ' 粘贴'
 await page.fill('.composer textarea', pasteMarker + ' ')
@@ -130,6 +160,7 @@ ok('粘贴图片后正文插入了 Markdown', /\/api\/attachments\/\d+/.test(awa
 
 await page.click('.composer button.btn-primary')
 await page.waitForTimeout(900)
+ok('保存便签后上传列表清空', (await page.locator('.upload-tray .upload-item').count()) === 0)
 
 const card = page.locator('.note', { hasText: pasteMarker }).first()
 ok('带图便签出现在列表', await card.count() === 1)

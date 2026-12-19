@@ -3,11 +3,13 @@ import assert from 'node:assert/strict'
 import {
   IMAGE_TYPES,
   addImageAttrs,
+  attachmentKindFromMime,
   imageMarkdown,
   insertSnippet,
   normalizeImageType,
   pickImageFiles,
   rewriteAttachmentUrls,
+  uploadPercent,
 } from '../../web/lib/images.js'
 
 const file = (type: string, size = 100, name = 'a.png') =>
@@ -118,4 +120,28 @@ test('addImageAttrs：已有属性不重复加', () => {
 test('addImageAttrs：非 img 标签不动', () => {
   const html = '<p>x</p><video src="a.mp4"></video>'
   assert.equal(addImageAttrs(html), html)
+})
+
+test('uploadPercent：向下取整并夹在 0–100', () => {
+  assert.equal(uploadPercent(0, 100), 0)
+  assert.equal(uploadPercent(50, 100), 50)
+  assert.equal(uploadPercent(999, 1000), 99)
+  assert.equal(uploadPercent(1000, 1000), 100)
+  assert.equal(uploadPercent(2000, 1000), 100)
+})
+
+test('uploadPercent：total 未知 / 非法时返回 0', () => {
+  assert.equal(uploadPercent(10, 0), 0)
+  assert.equal(uploadPercent(10, -5), 0)
+  assert.equal(uploadPercent(10, Number.NaN), 0)
+  assert.equal(uploadPercent(Number.NaN, 100), 0)
+})
+
+test('attachmentKindFromMime：按 MIME 前缀粗分类', () => {
+  assert.equal(attachmentKindFromMime('image/png'), 'image')
+  assert.equal(attachmentKindFromMime('video/mp4'), 'video')
+  assert.equal(attachmentKindFromMime('audio/mpeg'), 'audio')
+  assert.equal(attachmentKindFromMime('application/zip'), 'file')
+  assert.equal(attachmentKindFromMime(''), 'file')
+  assert.equal(attachmentKindFromMime('IMAGE/WEBP'), 'image')
 })

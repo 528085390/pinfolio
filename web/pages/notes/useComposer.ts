@@ -34,9 +34,10 @@ export function useComposer({ reload, refreshMeta, onError }: Options) {
     el.style.height = Math.max(54, el.scrollHeight) + 'px'
   }, [draft])
 
-  async function submit() {
+  /** 返回是否真的保存成功（Composer 用它决定要不要清空上传列表） */
+  async function submit(): Promise<boolean> {
     const content = draft.trim()
-    if (!content || saving) return
+    if (!content || saving) return false
     setSaving(true)
     try {
       await api.notes.create({ content, pinned: draftPinned })
@@ -44,8 +45,10 @@ export function useComposer({ reload, refreshMeta, onError }: Options) {
       setDraftPinned(false)
       await reload()
       refreshMeta()
+      return true
     } catch (e: any) {
       onError(e.message)
+      return false
     } finally {
       setSaving(false)
       taRef.current?.focus()

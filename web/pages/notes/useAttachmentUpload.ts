@@ -1,7 +1,15 @@
 import { useRef, useState } from 'react'
 import type { ChangeEvent, ClipboardEvent, DragEvent, RefObject } from 'react'
 import { api } from '../../lib/api'
-import { fileMarkdown, imageMarkdown, insertSnippet, MAX_UPLOAD_BYTES, normalizeImageType, pickFiles } from '../../lib/images'
+import {
+  attachmentKindFromMime,
+  fileMarkdown,
+  imageMarkdown,
+  insertSnippet,
+  MAX_UPLOAD_BYTES,
+  normalizeImageType,
+  pickFiles,
+} from '../../lib/images'
 import { t } from '../../lib/i18n'
 
 /** 超过这个体积才压：小图再压只会掉画质 */
@@ -37,6 +45,19 @@ async function compress(file: File): Promise<Blob> {
   }
 }
 
+export type UploadStatus = 'queued' | 'uploading' | 'done' | 'error'
+export type UploadItem = {
+  /** 本地自增 key（不是服务端附件 id） */
+  key: number
+  name: string
+  /** 实际要传的字节数（图片压缩后是压完的体积） */
+  size: number
+  kind: 'image' | 'video' | 'audio' | 'file'
+  status: UploadStatus
+  loaded: number
+  error?: string
+}
+
 type Options = {
   /** 当前正文 */
   value: string
@@ -47,17 +68,29 @@ type Options = {
 }
 
 /**
- * 附件入口：粘贴 / 拖拽 / 选文件 → 上传 → 在光标处插 Markdown。
+ * 附件入口：粘贴 / 拖拽 / 选文件 → 进上传队列（逐条进度）→ 每条传完就在光标处插 Markdown。
  * 图片走浏览器压缩 + `![](…)`；其它文件原样上传 + `[文件名](…)`（视频/音频/下载卡片由渲染侧决定）。
- * composer 与行内编辑框共用这一个 hook（各自持有一份 pending / dragging 状态）。
+ * composer 与行内编辑框共用这一个 hook（各自持有一份 items / dragging 状态）。
  */
 export function useAttachmentUpload({ value, onChange, taRef, onError }: Options) {
-  const [pending, setPending] = useState(0)
+  const [items, setItems] = useState<UploadItem[]>([])
   const [dragging, setDragging] = useState(false)
   const fileRef = useRef<HTMLInputElement | null>(null)
+  const keyRef = useRef(0)
+  /** 每条的上传控制器：上传中/排队中 → abort() 即取消；已完成/失败 → 已删掉，直接移出列表 */
+  const abortRefs = useRef(new Map<number, AbortController>())
   // 上传要几百毫秒，期间用户可能还在打字：始终拿最新的正文来插，别把新打的字冲掉
   const valueRef = useRef(value)
   valueRef.current = value
+
+  const busy = items.filter((it) => it.status === 'queued' || it.status === 'uploading').length
+
+  function patch(key: number, p: Partial<UploadItem>) {
+    setItems((prev) => prev.map((it) => (it.key === key ? { ...it, ...p } : it)))
+  }
+  function drop(key: number) {
+    setItems((prev) => prev.filter((it) => it.key !== key))
+  }
 
   async function addFiles(files: File[]) {
     const list = pickFiles(files)
@@ -73,34 +106,82 @@ export function useAttachmentUpload({ value, onChange, taRef, onError }: Options
     const ta = taRef.current
     const start = ta?.selectionStart ?? valueRef.current.length
     const end = ta?.selectionEnd ?? start
-    setPending((n) => n + list.length)
-    const snippets: string[] = []
-    for (const file of list) {
+    // 串行上传：每传完一条就把光标挪到它那段 Markdown 的末尾，下一条接在后面
+    let cursor = { start, end }
+
+    const batch = list.map((file) => ({ key: ++keyRef.current, file, ac: new AbortController() }))
+    for (const b of batch) abortRefs.current.set(b.key, b.ac)
+    setItems((prev) => [
+      ...prev,
+      ...batch.map(({ key, file }) => ({
+        key,
+        name: file.name || t('未命名'),
+        size: file.size,
+        kind: attachmentKindFromMime(file.type),
+        status: 'queued' as const,
+        loaded: 0,
+      })),
+    ])
+
+    for (const { key, file, ac } of batch) {
+      if (ac.signal.aborted) {
+        abortRefs.current.delete(key)
+        drop(key)
+        continue
+      }
+      patch(key, { status: 'uploading' })
       try {
-        if (normalizeImageType(file.type)) {
-          const blob = await compress(file)
-          const up = await api.attachments.upload(blob, file.name)
-          snippets.push(imageMarkdown(up.id))
-        } else {
-          const up = await api.attachments.upload(file, file.name)
-          snippets.push(fileMarkdown(up.id, up.name || file.name))
+        const isImage = !!normalizeImageType(file.type)
+        let blob: Blob = file
+        if (isImage) {
+          blob = await compress(file)
+          if (blob.size !== file.size) patch(key, { size: blob.size })
         }
+        const up = await api.attachments.upload(blob, file.name, {
+          signal: ac.signal,
+          onProgress: (loaded) => patch(key, { loaded }),
+        })
+        const snippet = isImage ? imageMarkdown(up.id) : fileMarkdown(up.id, up.name || file.name)
+        patch(key, { status: 'done', loaded: up.bytes, size: up.bytes })
+        const r = insertSnippet(valueRef.current, snippet, cursor.start, cursor.end)
+        valueRef.current = r.text
+        onChange(r.text)
+        cursor = { start: r.caret, end: r.caret }
+        // 受控组件：等 React 把新值画进 textarea，再放光标
+        requestAnimationFrame(() => {
+          const el = taRef.current
+          if (!el) return
+          el.focus()
+          el.setSelectionRange(r.caret, r.caret)
+        })
       } catch (e: any) {
-        onError(e && e.message ? t('附件上传失败：{msg}', { msg: e.message }) : t('附件上传失败'))
+        if (e && e.name === 'AbortError') {
+          drop(key) // 用户取消：列表里拿掉，也不插正文
+        } else {
+          const msg = e && e.message ? t('附件上传失败：{msg}', { msg: e.message }) : t('附件上传失败')
+          patch(key, { status: 'error', error: msg })
+          onError(msg)
+        }
       } finally {
-        setPending((n) => Math.max(0, n - 1))
+        abortRefs.current.delete(key)
       }
     }
-    if (!snippets.length) return
-    const { text, caret } = insertSnippet(valueRef.current, snippets.join('\n\n'), start, end)
-    onChange(text)
-    // 受控组件：等 React 把新值画进 textarea，再放光标
-    requestAnimationFrame(() => {
-      const el = taRef.current
-      if (!el) return
-      el.focus()
-      el.setSelectionRange(caret, caret)
-    })
+  }
+
+  /** ✕：上传中（或排队中）= 取消上传；已完成 / 失败 = 从列表里移除（正文里已插入的引用不动） */
+  function remove(key: number) {
+    const ac = abortRefs.current.get(key)
+    if (ac) {
+      ac.abort()
+      return
+    }
+    drop(key)
+  }
+
+  /** 便签保存后清掉整个列表（还在传的也一并取消） */
+  function clear() {
+    for (const ac of abortRefs.current.values()) ac.abort()
+    setItems((prev) => (prev.length ? [] : prev))
   }
 
   function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
@@ -142,7 +223,8 @@ export function useAttachmentUpload({ value, onChange, taRef, onError }: Options
   }
 
   return {
-    pending,
+    items,
+    busy,
     dragging,
     fileRef,
     pickFiles: pickFilesDialog,
@@ -152,5 +234,7 @@ export function useAttachmentUpload({ value, onChange, taRef, onError }: Options
     onDragOver,
     onDragLeave,
     addFiles,
+    remove,
+    clear,
   }
 }

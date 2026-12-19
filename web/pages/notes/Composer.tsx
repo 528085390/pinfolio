@@ -3,6 +3,7 @@ import { cx, type Tag } from '../../lib/api'
 import { Button, Spinner } from '../../components/ui'
 import { useComposer } from './useComposer'
 import { useAttachmentUpload } from './useAttachmentUpload'
+import { UploadTray } from './UploadTray'
 import { t } from '../../lib/i18n'
 
 /**
@@ -15,6 +16,10 @@ export function Composer({ c, tags, onError }: {
   onError: (msg: string) => void
 }) {
   const att = useAttachmentUpload({ value: c.draft, onChange: c.setDraft, taRef: c.taRef, onError })
+  async function save() {
+    const ok = await c.submit()
+    if (ok) att.clear() // 便签保存成功，上传列表跟着清掉
+  }
   return (
     <div className="composer" onDrop={att.onDrop} onDragOver={att.onDragOver} onDragLeave={att.onDragLeave}>
       <textarea
@@ -24,10 +29,11 @@ export function Composer({ c, tags, onError }: {
         onChange={(e) => c.setDraft(e.target.value)}
         onPaste={att.onPaste}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) c.submit()
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void save()
         }}
       />
       {att.dragging ? <div className="composer-drop">{t('松手就上传附件')}</div> : null}
+      <UploadTray items={att.items} onRemove={att.remove} />
       <div className="composer-foot">
         <button
           className={cx('chip', c.draftPinned && 'active')}
@@ -72,13 +78,13 @@ export function Composer({ c, tags, onError }: {
           ) : null}
         </div>
         <button
-          className={cx('chip', att.pending > 0 && 'active')}
+          className={cx('chip', att.busy > 0 && 'active')}
           onClick={att.pickFiles}
           type="button"
-          disabled={att.pending > 0}
+          disabled={att.busy > 0}
           title={t('插入文件（也可以直接粘贴或拖进来）')}
         >
-          <Paperclip size={12} /> {att.pending > 0 ? t('上传中…') : t('附件')}
+          <Paperclip size={12} /> {att.busy > 0 ? t('上传中…') : t('附件')}
         </button>
         <input
           ref={att.fileRef}
@@ -91,7 +97,7 @@ export function Composer({ c, tags, onError }: {
           {t('也可以直接手打')} <code>#{t('标签')}</code>
         </span>
         <div className="grow" />
-        <Button variant="primary" size="sm" onClick={c.submit} disabled={!c.draft.trim() || c.saving}>
+        <Button variant="primary" size="sm" onClick={() => void save()} disabled={!c.draft.trim() || c.saving}>
           {c.saving ? <Spinner /> : <Check size={14} />} {t('记下')}
         </Button>
       </div>

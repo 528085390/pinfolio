@@ -89,6 +89,23 @@ export function fileMarkdown(id: number, name = ''): string {
   return '[' + label + '](/api/attachments/' + id + ')'
 }
 
+/** 上传进度百分比（0–100 的整数）；total 未知或非法时返回 0 */
+export function uploadPercent(loaded: number, total: number): number {
+  const l = Number(loaded)
+  const t = Number(total)
+  if (!Number.isFinite(l) || !Number.isFinite(t) || t <= 0) return 0
+  return Math.max(0, Math.min(100, Math.floor((l / t) * 100)))
+}
+
+/** 上传队列里给条目挑图标用的粗分类（最终 kind 以服务端按魔数判的为准，这里只管界面） */
+export function attachmentKindFromMime(mime: string): 'image' | 'video' | 'audio' | 'file' {
+  const m = String(mime || '').toLowerCase()
+  if (m.startsWith('image/')) return 'image'
+  if (m.startsWith('video/')) return 'video'
+  if (m.startsWith('audio/')) return 'audio'
+  return 'file'
+}
+
 /** 人类可读的体积：1.2 MB / 350 KB / 12 B */
 export function humanBytes(bytes: number): string {
   const n = Number(bytes)

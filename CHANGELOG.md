@@ -5,6 +5,12 @@
 
 ## [未发布]
 
+### 便签附件上传队列 + 进度条（新）
+
+- **上传中能看见进度**：`web/lib/api/attachments.ts` 的 `upload()` 从 `fetch` 换成 `XMLHttpRequest`，加 `onProgress(loaded, total)` 与 `AbortSignal` 取消（abort 后以 `name === 'AbortError'` 拒绝）；`web/pages/notes/useAttachmentUpload.ts` 把原来的 `pending` 计数换成 `items` 队列（queued / uploading / done / error，带 `loaded` / `size`），每条传完就立刻把它的 Markdown 插进正文，失败的那条标红、其余继续。
+- **输入框下面有上传列表**：新增 `web/pages/notes/UploadTray.tsx`（composer 与行内编辑共用，样式在 `notes.css` 的 `.upload-tray`）—— 类型图标 + 文件名 + 体积 + 进度条 + 百分比 / 「✓ 已上传」/ 失败原因；✕ 在上传中是取消（abort，不插正文），已完成 / 失败是从列表移除（正文引用不动）；`useComposer.submit()` 现在返回 `boolean`，`Composer` 保存成功后清空列表。
+- **测试**：`web/lib/images.ts` 新增 `uploadPercent` / `attachmentKindFromMime`（`tests/unit/images.test.mts` 补断言）；`tests/e2e-image.mjs` 加「上传完成后列表里有这条附件 / 条目显示文件名 / 显示已上传 / ✕ 只移除条目 / 上传中显示进度条和百分比（route 卡住 POST 断言中间态）/ 保存便签后列表清空」。
+
 ### 便签附件单文件上限 100 MB → 1 GB（新）
 
 - **1 GB 以内直接传**：`MAX_UPLOAD_BYTES` 100 MB → 1024 MB（服务端 `server/attachments/core.ts` 与前端 `web/lib/images.ts` 同一份数字），超限照旧 413「文件太大，单个上限 1 GB」；单实例总量 15 GB 不变。
