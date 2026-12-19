@@ -43,8 +43,8 @@ export function insertSnippet(
   return { text: before + inserted + after, caret: before.length + lead.length + snippet.length }
 }
 
-/** 单个附件上限，和 server/attachments/core.ts 保持一致：前端先拦，省得白传 100 MB 才被退回来 */
-export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+/** 单个附件上限，和 server/attachments/core.ts 保持一致：前端先拦，省得白传 1 GB 才被退回来 */
+export const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 
 /** 从粘贴 / 拖拽 / 选择里挑出所有能传的文件（空文件跳过；类型交给服务端按魔数判） */
 export function pickFiles(files: ArrayLike<File> | null | undefined): File[] {

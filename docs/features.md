@@ -4,7 +4,7 @@ The full behaviour of the busiest pages. For a quick overview see the [README](.
 
 ## Notes
 - **Notes can hold any kind of file**: paste with **Ctrl+V** in the composer, drop files onto it, or use the **file** button under it — all three also work while editing a note inline (double-click the card). Images, video, audio, PDFs, archives, whatever.
-- **100 MB per file, 15 GB in total** per instance (`ATTACHMENTS_QUOTA_BYTES`). Both limits are enforced on the server: a bigger file gets 413, a full quota gets 507 with a plain-language message.
+- **1 GB per file, 15 GB in total** per instance (`ATTACHMENTS_QUOTA_BYTES`). Both limits are enforced on the server: a bigger file gets 413, a full quota gets 507 with a plain-language message.
 - **The type is sniffed from the leading bytes**, never from the file extension or the browser's `Content-Type`; that sniff decides the kind (`image` / `video` / `audio` / `file`) and the stored extension. Anything unrecognised is kept as `application/octet-stream`.
 - **Only a whitelist of media types is served inline** (PNG / JPEG / GIF / WebP / AVIF, MP4 / WebM / QuickTime, MP3 / OGG / WAV / FLAC, PDF); everything else — **including SVG and HTML** — goes out as `Content-Disposition: attachment` with `X-Content-Type-Options: nosniff`, so a same-origin script can never run from an upload.
 - **Compressed in the browser first**: anything above 300 KB is scaled to 2000px on the long edge and re-encoded as WebP at quality 0.85, so a 5 MB phone photo usually lands at 200–400 KB; if the re-encode comes out bigger the original is used; **GIFs are left alone** (re-encoding would drop the animation). Hard limit: 10 MB per image.

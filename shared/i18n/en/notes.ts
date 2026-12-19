@@ -72,6 +72,6 @@ export const notes: Dict = {
   '附件上传失败：{msg}': 'Upload failed: {msg}',
   '附件上传失败': 'Upload failed',
   '空文件传不了': 'Empty files cannot be uploaded',
-  '「{name}」超过 100 MB，传不了': '“{name}” is over the 100 MB limit and cannot be uploaded',
+  '「{name}」超过 1 GB，传不了': '“{name}” is over the 1 GB limit and cannot be uploaded',
   '图片上传失败': 'Image upload failed',
 }

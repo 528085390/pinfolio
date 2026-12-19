@@ -114,8 +114,8 @@ test('canInline：只有白名单能就地渲染，svg / html 永远不行', () 
   assert.equal(canInline(''), false)
 })
 
-test('MAX_UPLOAD_BYTES：单个 100 MB', () => {
-  assert.equal(MAX_UPLOAD_BYTES, 100 * 1024 * 1024)
+test('MAX_UPLOAD_BYTES：单个 1 GB', () => {
+  assert.equal(MAX_UPLOAD_BYTES, 1024 * 1024 * 1024)
 })
 
 test('attachmentIdsIn：抽出正文引用的附件 id，去重升序', () => {

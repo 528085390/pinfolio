@@ -4,6 +4,7 @@ import { BASE } from './env.mjs'
 import { CHROME as exe } from '../tools/chrome-path.mjs'
 import { login } from './login.mjs'
 import { chromium } from 'playwright-core'
+import { request as httpRequest } from 'node:http'
 
 const fails = []
 const ok = (name, cond) => {
@@ -49,10 +50,32 @@ ok('SVG 取回时强制下载 + nosniff',
 const rText = await up(Buffer.from('hello world, definitely not an image at all'), 'text/plain')
 ok('纯文本当普通文件收下', rText.status === 201)
 ok('空文件 400', (await up(Buffer.alloc(0), 'image/png')).status === 400)
-// 声明体积超限就地 413（100 MB 上限；body 不读完就给答复）
-const big = Buffer.alloc(100 * 1024 * 1024 + 1)
+// 单文件上限 1 GB（2026-12-19 起）：101 MB 真的收下（以前 100 MB 就会被 413 挡）
+const big = Buffer.alloc(101 * 1024 * 1024)
 PNG.copy(big)
-ok('超过 100 MB 给 413', (await up(big, 'image/png')).status === 413)
+ok('101 MB 能传（上限已抬到 1 GB）', (await up(big, 'image/png')).status === 201)
+// 声明体积超限就地 413（1 GB 上限；body 不读完就给答复）——只声明 Content-Length，没必要真发 1 GB
+const rTooBig = await new Promise((resolve, reject) => {
+  const u = new URL(BASE + '/api/attachments')
+  const req = httpRequest(
+    {
+      hostname: u.hostname,
+      port: u.port,
+      path: u.pathname + u.search,
+      method: 'POST',
+      headers: {
+        ...UP_HEADERS,
+        'Content-Type': 'image/png',
+        'Content-Length': String(1024 * 1024 * 1024 + 1),
+        ...(process.env.PINBOARD_TOKEN ? { Authorization: 'Bearer ' + process.env.PINBOARD_TOKEN } : {}),
+      },
+    },
+    (res) => { res.resume(); resolve(res.statusCode) },
+  )
+  req.on('error', reject)
+  req.end()
+})
+ok('超过 1 GB 给 413', rTooBig === 413)
 ok('不存在的 id 给 404', (await fetch(BASE + '/api/attachments/99999999')).status === 404)
 ok('缺标记头的上传给 400',
   (await fetch(BASE + '/api/attachments', { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: PNG })).status === 400)

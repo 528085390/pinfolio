@@ -68,7 +68,7 @@ export function totalAttachmentBytes(): number {
 
 /**
  * 存一个附件：先插行拿 id（文件名要用 id），再写字节。
- * 写失败就把行删掉，不留半条记录；配额先算，别等传完 100 MB 才说满了。
+ * 写失败就把行删掉，不留半条记录；配额先算，别等传完 1 GB 才说满了。
  */
 export async function saveAttachment(input: {
   data: Buffer
@@ -138,7 +138,7 @@ export type AttachmentBlob = {
 
 /**
  * 打开一个附件给路由流式转发。
- * 本地走 createReadStream（100 MB 视频不会一次读进内存），对象存储直接把 undici 的流转手过去。
+ * 本地走 createReadStream（1 GB 视频不会一次读进内存），对象存储直接把 undici 的流转手过去。
  */
 export async function openAttachment(row: AttachmentRow, rangeHeader?: string | null): Promise<AttachmentBlob | null> {
   if (row.storage === 's3') {

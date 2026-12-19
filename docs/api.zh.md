@@ -15,7 +15,7 @@
 | GET | `/notes` | 列表，支持 `q` `tag` `pinned` `done` `archived` `assetId` |
 | GET/POST | `/notes/:id`、`/notes` | 单条 / 新建 |
 | PATCH/DELETE | `/notes/:id` | 修改（`content` `pinned` `done` `archived` `assetId`）/ 删除 |
-| POST | `/attachments` | 上传任意文件：**请求体就是文件二进制**，`Content-Type` 用文件自己的类型，**必须带 `x-pinfolio-upload: 1`**（唯一不走 JSON 的写接口，这个头就是它的 CSRF 凭据）。`?name=` 记原始文件名、`?noteId=` 可先绑到某条便签。按魔数判 `kind`（image / video / audio / file）与后缀，认不出的当 `application/octet-stream`；空文件 400、缺标记头 400、超 100 MB 413、附件总量超 `ATTACHMENTS_QUOTA_BYTES`（默认 15 GB）507。回 201 `{ id, url, kind, mime, bytes, name }`，`url` 就是 `/api/attachments/<id>` |
+| POST | `/attachments` | 上传任意文件：**请求体就是文件二进制**，`Content-Type` 用文件自己的类型，**必须带 `x-pinfolio-upload: 1`**（唯一不走 JSON 的写接口，这个头就是它的 CSRF 凭据）。`?name=` 记原始文件名、`?noteId=` 可先绑到某条便签。按魔数判 `kind`（image / video / audio / file）与后缀，认不出的当 `application/octet-stream`；空文件 400、缺标记头 400、超 1 GB 413、附件总量超 `ATTACHMENTS_QUOTA_BYTES`（默认 15 GB）507。回 201 `{ id, url, kind, mime, bytes, name }`，`url` 就是 `/api/attachments/<id>` |
 | GET | `/attachments/:id` | 取附件，鉴权后从本地磁盘或对象存储**流式转发**，透传 `Range` → 206（越界 416）。`Cache-Control: private, max-age=31536000, immutable`（同一个 id 的内容永不改写，换文件 = 新 id）；只有白名单媒体类型（图片 / 视频 / 音频 / PDF）`Content-Disposition: inline`，其余一律 `attachment` + `X-Content-Type-Options: nosniff`（**SVG / HTML 永不 inline**）。记录不存在、或文件丢了 → 404，存储读失败 → 502 |
 | GET | `/assets` | 列表，支持 `q` `kind` `status` `tag` |
 | GET | `/assets/:id` | 详情，附 `linkedNotes`（已带标签） |

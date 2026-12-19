@@ -149,7 +149,7 @@ export const serverCore: Dict = {
   // server/routes/{attachments,backup,assets,notes,fields,tags}.ts
   '空文件': 'Empty file',
   '上传请求缺少标记头': 'The upload request is missing its marker header',
-  '文件太大，单个上限 100 MB': 'File too large; the limit is 100 MB per file',
+  '文件太大，单个上限 1 GB': 'File too large; the limit is 1 GB per file',
   '附件空间已满（上限 15 GB），先清理旧文件': 'Attachment storage is full (15 GB limit); clean up old files first',
   '附件读取失败': 'Failed to read the attachment',
   '附件文件已丢失': 'The attachment file is missing',

@@ -67,7 +67,7 @@ export function useAttachmentUpload({ value, onChange, taRef, onError }: Options
     }
     const tooBig = list.find((f) => f.size > MAX_UPLOAD_BYTES)
     if (tooBig) {
-      onError(t('「{name}」超过 100 MB，传不了', { name: tooBig.name }))
+      onError(t('「{name}」超过 1 GB，传不了', { name: tooBig.name }))
       return
     }
     const ta = taRef.current

@@ -259,6 +259,10 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     )
   })
 
+  // 1 GB 附件经公网慢慢传可能要几十分钟：Node 默认 requestTimeout=300s 会中途把还在传的上传掐成 408。
+  // 反代侧 proxy_read_timeout 已是 3600s，这里把总时长也放开（0 = 不限）；连接断了由 nginx / socket 自己收尾。
+  if ('requestTimeout' in server) server.requestTimeout = 0
+
   // port 传 0 时端口是系统分配的，只能等 listening 之后从地址里读（serve() 的返回值上没有 port）
   const actualPort = await new Promise<number>((resolve, reject) => {
     const onError = (err: Error) => {

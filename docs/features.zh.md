@@ -8,7 +8,7 @@
 
 ## 便签
 - **任何文件都能存进便签**：在输入框里 **Ctrl+V 粘贴**、把文件**拖进输入框**、或点输入框下面的「附件」按钮选文件，三条路都行；双击便签进入行内编辑后同样支持这三条。图片、视频、音频、PDF、压缩包，什么都可以。
-- **单文件 100 MB、单实例总量 15 GB**（总量上限见 `ATTACHMENTS_QUOTA_BYTES`）。两条都在服务端卡：超大的回 413，写满的回 507，报错是中文的，不用去翻日志。
+- **单文件 1 GB、单实例总量 15 GB**（总量上限见 `ATTACHMENTS_QUOTA_BYTES`）。两条都在服务端卡：超大的回 413，写满的回 507，报错是中文的，不用去翻日志。
 - **类型按文件开头几个字节判**，不看后缀、也不信浏览器报的 `Content-Type`；由它决定 `kind`（image / video / audio / file）和落盘后缀。认不出来的一律按 `application/octet-stream` 存。
 - **只有白名单里的媒体类型才 inline 返回**（PNG / JPEG / GIF / WebP / AVIF、MP4 / WebM / QuickTime、MP3 / OGG / WAV / FLAC、PDF）；其余——**包括 SVG 和 HTML**——一律 `Content-Disposition: attachment` + `X-Content-Type-Options: nosniff`，同源脚本永远没机会从上传文件里跑起来。
 - **上传前先在浏览器里压一遍**：超过 300 KB 的图按长边 2000px 缩放、转 WebP（质量 0.85），5 MB 手机原图一般变 200–400 KB；压完反而更大就用原图；**GIF 不压**（压了丢动画）。单张上限 10 MB，超了服务端回 413。

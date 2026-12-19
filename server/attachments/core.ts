@@ -3,8 +3,8 @@
 
 import { t } from '../i18n.js'
 
-/** 单个附件上限。视频随手一拍就几十 MB，100 MB 是「别再大了」的红线 */
-export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+/** 单个附件上限。1 GB 以内直接传（手机拍的视频整段传上去），再大就超过「别再大了」的红线 */
+export const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 
 /** kind 决定前端怎么渲染：image 直接显示，video / audio 用播放器，file 给下载卡片 */
 export type AttachmentKind = 'image' | 'video' | 'audio' | 'file'
@@ -173,7 +173,7 @@ export function attachmentsAsText(content: string): string {
 /** 旧名字留着：别的地方还在 import 它 */
 export const imagesAsText = attachmentsAsText
 
-/** 解析 Range 头（下载 100 MB 视频要能拖动进度条）。null = 不用管；'invalid' = 给 416 */
+/** 解析 Range 头（下载 1 GB 视频要能拖动进度条）。null = 不用管；'invalid' = 给 416 */
 export type ByteRange = { start: number; end: number }
 
 export function parseByteRange(header: string | null | undefined, size: number): ByteRange | null | 'invalid' {

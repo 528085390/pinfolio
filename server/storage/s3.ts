@@ -3,7 +3,7 @@
 // 只实现附件要用的四个动作：put / get（可带 Range）/ head / delete。
 // 路径风格 URL：<endpoint>/<bucket>/<key> —— OCI 的兼容端点就是按这个形态给的。
 //
-// 注意：这里**不重试**。附件上传失败要让用户立刻看到，静默重试只会在 100 MB 上耗时更久。
+// 注意：这里**不重试**。附件上传失败要让用户立刻看到，静默重试只会在 1 GB 上耗时更久。
 
 import { fetch } from 'undici'
 import type { StorageConfig } from './config.js'
@@ -56,6 +56,8 @@ function errorMessageFromXml(text: string): string {
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000
+/** 单对象 PUT 的总超时：最大 1 GB 要读完整个 body 才回包，别两分钟就掐断（30 分钟够慢网慢慢传） */
+const PUT_TIMEOUT_MS = 30 * 60_000
 
 export function createS3Client(cfg: StorageConfig, timeoutMs: number = DEFAULT_TIMEOUT_MS): S3Client {
   if (cfg.driver !== 's3') throw new Error('createS3Client 只接受 driver=s3 的配置')
@@ -96,7 +98,7 @@ export function createS3Client(cfg: StorageConfig, timeoutMs: number = DEFAULT_T
         method: 'PUT',
         headers,
         body,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(Math.max(timeoutMs, PUT_TIMEOUT_MS)),
       })
       if (!res.ok) await failed(res, '上传对象')
       return { etag: String(res.headers.get('etag') ?? '') }
@@ -111,7 +113,11 @@ export function createS3Client(cfg: StorageConfig, timeoutMs: number = DEFAULT_T
       for (const [k, v] of Object.entries(extra)) if (k !== 'range') out[k] = v
       const headers = signedHeaders('GET', url, out, EMPTY_SHA256, now)
       if (range) headers['range'] = range
-      const res = await fetch(url, { method: 'GET', headers, signal: AbortSignal.timeout(timeoutMs) })
+      // 超时只管「等响应头」这一段：1 GB 视频边下边看要几分钟到几十分钟，AbortSignal.timeout 挂在
+      // fetch 上会在到点时把响应体也一并掐断。拿到响应头就清计时器，后面的流不设总时长上限。
+      const ac = new AbortController()
+      const timer = setTimeout(() => ac.abort(), timeoutMs)
+      const res = await fetch(url, { method: 'GET', headers, signal: ac.signal }).finally(() => clearTimeout(timer))
       if (!res.ok && res.status !== 206) await failed(res, '读取对象')
       const h: Record<string, string> = {}
       res.headers.forEach((v, k) => { h[k.toLowerCase()] = v })

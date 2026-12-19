@@ -26,11 +26,11 @@ attachmentsRoute.post('/', async (c) => {
   }
   const declared = Number(c.req.header('content-length') ?? 0)
   if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES) {
-    return c.json({ error: t('文件太大，单个上限 100 MB') }, 413)
+    return c.json({ error: t('文件太大，单个上限 1 GB') }, 413)
   }
   const buf = Buffer.from(await c.req.arrayBuffer())
   if (!buf.length) return c.json({ error: t('空文件') }, 400)
-  if (buf.length > MAX_UPLOAD_BYTES) return c.json({ error: t('文件太大，单个上限 100 MB') }, 413)
+  if (buf.length > MAX_UPLOAD_BYTES) return c.json({ error: t('文件太大，单个上限 1 GB') }, 413)
   const sniffed = sniffFile(buf) ?? FALLBACK_FILE
   const noteId = Number(c.req.query('noteId') || '') || null
   const name = cleanFileName(c.req.query('name') || c.req.header('x-file-name') || '')
