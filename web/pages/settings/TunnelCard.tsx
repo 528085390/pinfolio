@@ -83,9 +83,14 @@ export function TunnelCard() {
   const state = online === true ? t('在线') : online === false ? t('连不上') : st?.publicUrl ? t('未检测') : t('未配置')
 
   return (
-    <div className="card sec-card">
-      <div className="section-title" style={{ marginTop: 0 }}>
-        <Globe size={14} /> {t('公网访问')}
+    <div className="card sec-card set-card">
+      <div className="set-card-head">
+        <div className="section-title" style={{ margin: 0 }}>
+          <Globe size={14} /> {t('公网访问')}
+        </div>
+        <span className={'set-count-pill' + (online === true ? ' is-ok' : online === false ? ' is-bad' : '')}>
+          {state}
+        </span>
       </div>
       <p className="sec-hint">
         {t('手机 / 平板要看这台机器的数据，就得有一条从公网到这里的路（frp 隧道或任意反代）。 填好公网地址后，本机会每 60 秒请求一次这个地址自检，状态显示「在线」就说明外面能打开。')}

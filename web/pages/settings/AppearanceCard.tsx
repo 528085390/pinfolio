@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { Monitor, Moon, Sun } from 'lucide-react'
+import { Monitor, Moon, Palette, Sun } from 'lucide-react'
 import { getLocale, setLocale, t, type Locale } from '../../lib/i18n'
 import { DEFAULT_WALLPAPER } from '../../lib/theme-prefs'
 import type { RefractPref, StylePref, ThemePref } from '../../lib/theme-prefs'
@@ -46,85 +46,105 @@ export function AppearanceCard({ theme, setTheme, style, setStyle, refract, setR
 }) {
   const locale = getLocale()
   return (
-    <div className="card">
-      <div className="section-title" style={{ marginTop: 0 }}>{t('外观')}</div>
-
-      <div className="row" style={{ gap: 6, marginBottom: 10 }}>
-        <span style={{ fontSize: 12, color: 'var(--muted)', minWidth: 34 }}>{t('风格')}</span>
-        {STYLES.map((o) => (
-          <button key={o.v} className={'chip' + (style === o.v ? ' active' : '')} onClick={() => setStyle(o.v)}>
-            {o.label}
-          </button>
-        ))}
+    <div className="card sec-card set-card">
+      <div className="section-title" style={{ marginTop: 0 }}>
+        <Palette size={14} /> {t('外观')}
       </div>
+      <p className="sec-hint">
+        {t('实时切换暖纸 / 玻璃材质、浅深色调与界面语言，偏好自动保存在当前浏览器。')}
+      </p>
 
-      {/* 壁纸：玻璃必须「背后有东西」才看得出来 —— 纯色底 + 24–32px 模糊只会糊成一块白。
-          只铺在外壳后面（侧栏 / 顶栏 / 浮层），正文压在纸上，照片不从卡片缝隙里透出来。 */}
-      {style === 'glass' ? (
-        <>
-          <div className="row" style={{ gap: 6, marginBottom: 8 }}>
-            <span style={{ fontSize: 12, color: 'var(--muted)', minWidth: 34 }}>{t('背景')}</span>
-            <button className={'chip' + (!wallpaper ? ' active' : '')} onClick={() => setWallpaper('')}>
-              {t('无')}
-            </button>
-            <button
-              className={'chip' + (wallpaper ? ' active' : '')}
-              onClick={() => { if (!wallpaper) setWallpaper(DEFAULT_WALLPAPER) }}
-            >
-              {t('图片')}
-            </button>
-            <input
-              className="input"
-              style={{ flex: 1, minWidth: 0, height: 28, fontSize: 12.5 }}
-              value={wallpaper}
-              spellCheck={false}
-              aria-label={t('壁纸地址')}
-              placeholder={DEFAULT_WALLPAPER}
-              onChange={(e) => setWallpaper(e.target.value)}
-            />
-          </div>
-          <div className="field-hint" style={{ marginBottom: 10, paddingLeft: 40 }}>
-            {t('壁纸只在玻璃风格下生效：图片放在 web/public/wallpapers/，或填完整链接；相对路径按当前地址解析')}
-          </div>
-        </>
-      ) : null}
-
-      {/* 折射只是玻璃的次级开关：暖纸下没有玻璃层可折射，非 Chromium 上也画不出来 */}
-      {style === 'glass' && canRefract() ? (
-        <>
-          <div className="row" style={{ gap: 6, marginBottom: refract === 'on' ? 4 : 10 }}>
-            <span style={{ fontSize: 12, color: 'var(--muted)', minWidth: 34 }}>{t('折射')}</span>
-            {REFRACTS.map((o) => (
-              <button key={o.v} className={'chip' + (refract === o.v ? ' active' : '')} onClick={() => setRefract(o.v)}>
+      <div className="set-pref-list">
+        <div className="row set-pref-row">
+          <span className="set-pref-label">{t('风格')}</span>
+          <div className="set-pref-opts">
+            {STYLES.map((o) => (
+              <button
+                key={o.v}
+                type="button"
+                className={'chip set-style-chip' + (style === o.v ? ' active' : '')}
+                onClick={() => setStyle(o.v)}
+              >
+                <span className={'set-swatch is-' + o.v} aria-hidden="true" />
                 {o.label}
               </button>
             ))}
           </div>
-          {/* 折射要靠 backdrop-filter: url(#…) 画位移贴图，只有 Chromium / 桌面端（Electron）认；
-              而且当前 Chrome 156 的 backdrop-filter 链路上位移贴图读不到（背景会整体错位约 12px），
-              所以默认关闭。开启就如实说清现状，别让人以为是调错了。 */}
-          {refract === 'on' ? (
-            <div className="field-hint" style={{ marginBottom: 10, paddingLeft: 40 }}>{t('实验特性：Chromium 尚未修好 backdrop-filter 的位移贴图，翻开会有约 12px 整体错位')}</div>
-          ) : null}
-        </>
-      ) : null}
+        </div>
 
-      <div className="row" style={{ gap: 6, marginBottom: 10 }}>
-        <span style={{ fontSize: 12, color: 'var(--muted)', minWidth: 34 }}>{t('主题')}</span>
-        {THEMES.map((o) => (
-          <button key={o.v} className={'chip' + (theme === o.v ? ' active' : '')} onClick={() => setTheme(o.v)}>
-            {o.icon} {o.label}
-          </button>
-        ))}
-      </div>
+        {/* 壁纸：玻璃必须「背后有东西」才看得出来 */}
+        {style === 'glass' ? (
+          <div className="set-pref-sub">
+            <div className="row set-pref-row">
+              <span className="set-pref-label">{t('背景')}</span>
+              <div className="set-pref-opts set-pref-grow">
+                <button type="button" className={'chip' + (!wallpaper ? ' active' : '')} onClick={() => setWallpaper('')}>
+                  {t('无')}
+                </button>
+                <button
+                  type="button"
+                  className={'chip' + (wallpaper ? ' active' : '')}
+                  onClick={() => { if (!wallpaper) setWallpaper(DEFAULT_WALLPAPER) }}
+                >
+                  {t('图片')}
+                </button>
+                <input
+                  className="input input-sm set-wallpaper-input"
+                  value={wallpaper}
+                  spellCheck={false}
+                  aria-label={t('壁纸地址')}
+                  placeholder={DEFAULT_WALLPAPER}
+                  onChange={(e) => setWallpaper(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="field-hint set-pref-hint">
+              {t('壁纸只在玻璃风格下生效：图片放在 web/public/wallpapers/，或填完整链接；相对路径按当前地址解析')}
+            </div>
+          </div>
+        ) : null}
 
-      <div className="row" style={{ gap: 6 }}>
-        <span style={{ fontSize: 12, color: 'var(--muted)', minWidth: 34 }}>{t('语言')}</span>
-        {LOCALES.map((o) => (
-          <button key={o.v} className={'chip' + (locale === o.v ? ' active' : '')} onClick={() => setLocale(o.v)}>
-            {o.label}
-          </button>
-        ))}
+        {/* 折射只是玻璃的次级开关：暖纸下没有玻璃层可折射，非 Chromium 上也画不出来 */}
+        {style === 'glass' && canRefract() ? (
+          <div className="set-pref-sub">
+            <div className="row set-pref-row">
+              <span className="set-pref-label">{t('折射')}</span>
+              <div className="set-pref-opts">
+                {REFRACTS.map((o) => (
+                  <button type="button" key={o.v} className={'chip' + (refract === o.v ? ' active' : '')} onClick={() => setRefract(o.v)}>
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {refract === 'on' ? (
+              <div className="field-hint set-pref-hint">
+                {t('实验特性：Chromium 尚未修好 backdrop-filter 的位移贴图，翻开会有约 12px 整体错位')}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="row set-pref-row">
+          <span className="set-pref-label">{t('主题')}</span>
+          <div className="set-pref-opts">
+            {THEMES.map((o) => (
+              <button type="button" key={o.v} className={'chip' + (theme === o.v ? ' active' : '')} onClick={() => setTheme(o.v)}>
+                {o.icon} {o.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 语言行保持为卡片内最后一个 .row（e2e-i18n.mjs 依赖 .card .row:last） */}
+        <div className="row set-pref-row">
+          <span className="set-pref-label">{t('语言')}</span>
+          {LOCALES.map((o) => (
+            <button type="button" key={o.v} className={'chip' + (locale === o.v ? ' active' : '')} onClick={() => setLocale(o.v)}>
+              {o.label}
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   )

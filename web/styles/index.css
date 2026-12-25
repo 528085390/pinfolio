@@ -17,6 +17,7 @@
 @import './alerts.css';
 @import './auth.css';
 @import './tunnel.css';
+@import './settings.css';
 @import './backup.css';
 @import './lightbox.css';
 /* 玻璃风格必须最后：它要压过上面所有分片的既有取值 */

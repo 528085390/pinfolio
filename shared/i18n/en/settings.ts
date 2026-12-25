@@ -140,4 +140,22 @@ export const settings: Dict = {
   '上次切换：刚刚': 'Last switched: just now',
   '上次切换：{n} 分钟前': 'Last switched: {n} min ago',
   '上次切换：{time}': 'Last switched: {time}',
+
+  // 设置页导航与分组辅助文案
+  '设置分组导航': 'Settings section navigation',
+  '外观主题': 'Appearance',
+  '字段与标签': 'Fields & tags',
+  '数据导出': 'Data export',
+  '安全与令牌': 'Security & tokens',
+  '出站代理': 'Outbound proxy',
+  '实时切换暖纸 / 玻璃材质、浅深色调与界面语言，偏好自动保存在当前浏览器。':
+    'Switch between warm paper and glass, light/dark themes, and language in real time; preferences are saved in this browser.',
+  '{n} 个字段': (v) => `${v.n} ${Number(v.n) === 1 ? 'field' : 'fields'}`,
+  '{n} 个标签': (v) => `${v.n} ${Number(v.n) === 1 ? 'tag' : 'tags'}`,
+  '新增字段': 'Add field',
+  '新建标签': 'New tag',
+  '敏感配置': 'Sensitive',
+  '全局网络': 'Global network',
+  '管理已登录会话、修改登录密码以及签发自动化脚本使用的 API token。':
+    'Manage signed-in sessions, change your password, and issue API tokens for automation scripts.',
 }
