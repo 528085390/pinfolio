@@ -1,5 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isHttpUrl } from '../shared/domain/url.js'
+
+export { isHttpUrl }
 
 const QUICK_FILE = process.env.MONITOR_QUICK || join(process.cwd(), 'quick-links.json')
 
@@ -16,10 +19,6 @@ export const QUICK_NOTE_MAX = 60
 
 function text(v: unknown, max: number): string {
   return typeof v === 'string' ? v.trim().slice(0, max) : ''
-}
-
-export function isHttpUrl(url: string): boolean {
-  return /^https?:\/\/[^\s]+$/i.test(url)
 }
 
 export function hostOf(url: string): string {

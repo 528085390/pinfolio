@@ -35,7 +35,8 @@ import { startMetricsPoller } from './metrics/poll.js'
 import { cancelSnapshot, scheduleSnapshot, writeSnapshot } from './snapshot.js'
 import { shouldScheduleSnapshot } from './snapshot/target.js'
 import { loadKey } from './secrets/key.js'
-import { isEncrypted, readSecret, redactSecrets } from './secrets/crypto.js'
+import { isEncrypted, readSecret } from './secrets/crypto.js'
+import { handleAppError } from './shared/interfaces/http-error.js'
 import { migrateSecrets } from './secrets/migrate.js'
 import { mountStatic } from './static.js'
 import { pickLocale, withLocale } from './i18n.js'
@@ -202,11 +203,7 @@ export function createApp(): Hono {
     return c.text('not found', 404)
   })
 
-  app.onError((err, c) => {
-    const safeMsg = redactSecrets(err && err.message ? err.message : err)
-    console.error('[api error]', safeMsg)
-    return c.json({ error: safeMsg }, 500)
-  })
+  app.onError((err, c) => handleAppError(err, c))
 
   return app
 }
