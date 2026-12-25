@@ -19,7 +19,7 @@ const detail = (over: Record<string, any> = {}) => ({
 
 test('emptyForm：新建时的默认值（出站模式默认跟随全局）', () => {
   assert.deepEqual(emptyForm(), {
-    name: '', description: '', interval: 60, timeout: 20, maxretries: 0, retryInterval: 60, showMsg: false,
+    name: '', description: '', interval: 60, timeout: 20, maxretries: 0, retryInterval: 5, showMsg: false,
     outboundMode: 'follow',
   })
 })
@@ -68,8 +68,8 @@ test('buildPatch：布尔字段改成 true 会带上', () => {
 })
 
 test('validateForm：默认值只有名字不合法（名字必填，实测行为）', () => {
-  assert.deepEqual(validateForm(emptyForm()), { nameOk: false, intervalOk: true, timeoutOk: true })
-  assert.deepEqual(validateForm({ ...emptyForm(), name: 'app-api' }), { nameOk: true, intervalOk: true, timeoutOk: true })
+  assert.deepEqual(validateForm(emptyForm()), { nameOk: false, intervalOk: true, timeoutOk: true, retryIntervalOk: true })
+  assert.deepEqual(validateForm({ ...emptyForm(), name: 'app-api' }), { nameOk: true, intervalOk: true, timeoutOk: true, retryIntervalOk: true })
 })
 
 test('validateForm：名字 1–120 字', () => {
@@ -92,6 +92,16 @@ test('validateForm：超时 1–120 且必须小于频率', () => {
   assert.equal(validateForm({ ...emptyForm(), timeout: 120, interval: 300 }).timeoutOk, true)
   assert.equal(validateForm({ ...emptyForm(), timeout: 121 }).timeoutOk, false)
   assert.equal(validateForm({ ...emptyForm(), timeout: 60, interval: 60 }).timeoutOk, false)
+})
+
+test('validateForm：重试间隔 1–3600 整数', () => {
+  assert.equal(validateForm({ ...emptyForm(), retryInterval: 0 }).retryIntervalOk, false)
+  assert.equal(validateForm({ ...emptyForm(), retryInterval: 1 }).retryIntervalOk, true)
+  assert.equal(validateForm({ ...emptyForm(), retryInterval: 5 }).retryIntervalOk, true)
+  assert.equal(validateForm({ ...emptyForm(), retryInterval: 3600 }).retryIntervalOk, true)
+  assert.equal(validateForm({ ...emptyForm(), retryInterval: 3601 }).retryIntervalOk, false)
+  assert.equal(validateForm({ ...emptyForm(), retryInterval: 1.5 }).retryIntervalOk, false)
+  assert.equal(validateForm({ ...emptyForm(), retryInterval: Number.NaN }).retryIntervalOk, false)
 })
 
 test('toneOf：没有心跳 = 无数据', () => {
@@ -122,6 +132,10 @@ test('canSaveForm：没改动 / 校验不过 / 保存中 都不能点', () => {
   assert.equal(canSaveForm({ ...base, name: '' }, base, false), false)
   assert.equal(canSaveForm({ ...base, name: '改名', interval: 10 }, base, false), false)
   assert.equal(canSaveForm({ ...base, name: '改名', timeout: 999 }, base, false), false)
+  assert.equal(canSaveForm({ ...base, retryInterval: 0 }, base, false), false)
+  assert.equal(canSaveForm({ ...base, retryInterval: 1.5 }, base, false), false)
+  assert.equal(canSaveForm({ ...base, retryInterval: 3601 }, base, false), false)
+  assert.equal(canSaveForm({ ...base, retryInterval: 10 }, base, false), true)
 })
 
 test('canSaveForm：没有基准（详情没读到）时一律不能点', () => {

@@ -21,4 +21,5 @@ export const common: Dict = {
   '已复制': 'Copied',
   '全部': 'All',
   '暂无': 'None',
+  '加载更多（已显示 {shown} / 共 {total}）': 'Load more (showing {shown} of {total})',
 }

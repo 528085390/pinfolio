@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, type Asset, type Tag } from '../../lib/api'
-import { mergeUniqueById, PAGE_SIZE } from '../../lib/pagination'
+import { fetchUpToDepth, mergeUniqueById, PAGE_SIZE } from '../../lib/pagination'
 import { usedTagsOf } from './meta'
 
 /** 资产页的数据与视图状态：拉取（筛选变了就重拉）、分页续载、搜索防抖、标签栏统计 */
@@ -19,6 +19,11 @@ export function useAssets({ tags, refreshMeta }: { tags: Tag[]; refreshMeta: () 
   const [view, setView] = useState<'grid' | 'table'>('grid')
   const reqSeqRef = useRef(0)
   const mountedRef = useRef(true)
+  const loadedCountRef = useRef(0)
+
+  useEffect(() => {
+    loadedCountRef.current = assets.length
+  }, [assets.length])
 
   useEffect(() => {
     mountedRef.current = true
@@ -72,11 +77,33 @@ export function useAssets({ tags, refreshMeta }: { tags: Tag[]; refreshMeta: () 
 
   const usedTags = useMemo(() => usedTagsOf(tags), [tags])
 
-  // 抽屉保存后：重拉列表 + 刷新全局 meta（标签计数/统计数字）
+  const reloadKeepingDepth = useCallback(async () => {
+    const seq = ++reqSeqRef.current
+    setLoading(true)
+    setLoadingMore(false)
+    try {
+      const page = await fetchUpToDepth(
+        (limit, offset) => api.assets.listPage({ q, kind, status, tag, limit, offset }),
+        Math.max(PAGE_SIZE, loadedCountRef.current),
+      )
+      if (seq !== reqSeqRef.current || !mountedRef.current) return
+      setAssets(page.items)
+      setTotal(page.total)
+      setHasMore(page.hasMore)
+      setError('')
+    } catch (e: any) {
+      if (seq !== reqSeqRef.current || !mountedRef.current) return
+      setError(e.message)
+    } finally {
+      if (seq === reqSeqRef.current && mountedRef.current) setLoading(false)
+    }
+  }, [q, kind, status, tag])
+
+  // 抽屉保存后：按当前已加载深度重拉列表 + 刷新全局 meta（标签计数/统计数字）
   const onSaved = useCallback(() => {
-    load()
+    reloadKeepingDepth()
     refreshMeta()
-  }, [load, refreshMeta])
+  }, [reloadKeepingDepth, refreshMeta])
 
   const filtered = !!(q || kind || status || tag)
 

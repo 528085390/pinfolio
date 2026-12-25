@@ -147,7 +147,7 @@ export function toView(bean: any, names?: Record<string, string>): MonitorView {
     interval: Number(bean?.interval || 60),
     timeout: Number(bean?.timeout || 0),
     maxretries: Number(bean?.maxretries || 0),
-    retryInterval: Number((bean?.retryInterval ?? bean?.retry_interval) || 60),
+    retryInterval: Number((bean?.retryInterval ?? bean?.retry_interval) || 5),
     active: bean?.active === true || bean?.active === 1,
     outboundMode: pinOf(bean?.outboundMode),
     target: describeTarget(bean),

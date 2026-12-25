@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type Note } from '../../lib/api'
-import { mergeUniqueById, PAGE_SIZE } from '../../lib/pagination'
+import { fetchUpToDepth, mergeUniqueById, PAGE_SIZE } from '../../lib/pagination'
 import { t } from '../../lib/i18n'
 
 export type DoneFilter = '' | '0' | '1'
@@ -23,6 +23,11 @@ export function useNotes(refreshMeta: () => void) {
   const [editText, setEditText] = useState('')
   const reqSeqRef = useRef(0)
   const mountedRef = useRef(true)
+  const loadedCountRef = useRef(0)
+
+  useEffect(() => {
+    loadedCountRef.current = notes.length
+  }, [notes.length])
 
   useEffect(() => {
     mountedRef.current = true
@@ -48,6 +53,36 @@ export function useNotes(refreshMeta: () => void) {
         limit: PAGE_SIZE,
         offset: 0,
       })
+      if (seq !== reqSeqRef.current || !mountedRef.current) return
+      setNotes(page.items)
+      setTotal(page.total)
+      setHasMore(page.hasMore)
+      setError('')
+    } catch (e: any) {
+      if (seq !== reqSeqRef.current || !mountedRef.current) return
+      setError(e.message)
+    } finally {
+      if (seq === reqSeqRef.current && mountedRef.current) setLoading(false)
+    }
+  }, [q, tag, pinnedOnly, doneFilter, archivedMode])
+
+  const reload = useCallback(async () => {
+    const seq = ++reqSeqRef.current
+    setLoading(true)
+    setLoadingMore(false)
+    try {
+      const page = await fetchUpToDepth(
+        (limit, offset) => api.notes.listPage({
+          q,
+          tag: tag || undefined,
+          pinned: pinnedOnly ? '1' : undefined,
+          done: doneFilter || undefined,
+          archived: archivedMode ? '1' : undefined,
+          limit,
+          offset,
+        }),
+        Math.max(PAGE_SIZE, loadedCountRef.current),
+      )
       if (seq !== reqSeqRef.current || !mountedRef.current) return
       setNotes(page.items)
       setTotal(page.total)
@@ -92,18 +127,18 @@ export function useNotes(refreshMeta: () => void) {
 
   async function togglePin(n: Note) {
     await api.notes.update(n.id, { pinned: !n.pinned })
-    await load()
+    await reload()
   }
 
   async function archive(n: Note) {
     await api.notes.update(n.id, { archived: true })
-    await load()
+    await reload()
     refreshMeta()
   }
 
   async function restore(n: Note) {
     await api.notes.update(n.id, { archived: false })
-    await load()
+    await reload()
     refreshMeta()
   }
 
@@ -123,7 +158,7 @@ export function useNotes(refreshMeta: () => void) {
     try {
       await api.notes.update(n.id, { done: next })
       // 只有正在按完成状态筛选时，才需要重新拉取让卡片离开/进入列表
-      if (doneFilter !== '') await load()
+      if (doneFilter !== '') await reload()
     } catch (e: any) {
       setNotes((prev) => prev.map((x) => (x.id === n.id ? { ...x, done: !next } : x)))
       setError(e.message)
@@ -133,7 +168,7 @@ export function useNotes(refreshMeta: () => void) {
   async function remove(n: Note) {
     if (!confirm(t('永久删除这条便签？不可恢复。'))) return
     await api.notes.remove(n.id)
-    await load()
+    await reload()
     refreshMeta()
   }
 
@@ -152,7 +187,7 @@ export function useNotes(refreshMeta: () => void) {
     if (!content) return
     await api.notes.update(editingId, { content })
     setEditingId(null)
-    await load()
+    await reload()
     refreshMeta()
   }
 
@@ -165,7 +200,7 @@ export function useNotes(refreshMeta: () => void) {
     tag, setTag, pinnedOnly, setPinnedOnly, doneFilter, setDoneFilter,
     archivedMode, toggleArchivedMode,
     editingId, editText, setEditText,
-    reload: load, loadMore,
+    reload, loadMore,
     togglePin, archive, restore, toggleDone, remove,
     startEdit, cancelEdit, saveEdit,
     pinned, rest,

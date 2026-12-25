@@ -35,6 +35,7 @@ export const serverMonitor: Dict = {
   '超时要在 1–120 秒之间': 'The timeout must be between 1 and 120 seconds',
   '重试间隔要在 1–3600 秒之间': 'The retry interval must be between 1 and 3600 seconds',
   '重试次数要在 0–10 之间': 'Retries must be between 0 and 10',
+  '显示最近一次消息选项无效': 'Invalid option for showing the latest message',
   '超时（{timeout}s）必须小于检查频率（{interval}s）': 'The timeout ({timeout}s) must be less than the check interval ({interval}s)',
 
   // 立即观测：配方（server/kuma/recipe.ts）

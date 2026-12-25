@@ -98,8 +98,17 @@ test('超时：1–120 边界', () => {
 test('重试间隔 1–3600、次数 0–10', () => {
   assert.equal((run({ retryInterval: 1 }) as any).next.retryInterval, 1)
   assert.equal((run({ retryInterval: 3600 }) as any).next.retryInterval, 3600)
+  assert.equal((run({ retryInterval: '30' }) as any).next.retryInterval, 30)
+  assert.equal((run({ retryInterval: ' 12 ' }) as any).next.retryInterval, 12)
   assert.deepEqual(run({ retryInterval: 0 }), { error: '重试间隔要在 1–3600 秒之间', status: 400 })
   assert.deepEqual(run({ retryInterval: 3601 }), { error: '重试间隔要在 1–3600 秒之间', status: 400 })
+  assert.deepEqual(run({ retryInterval: true }), { error: '重试间隔要在 1–3600 秒之间', status: 400 })
+  assert.deepEqual(run({ retryInterval: false }), { error: '重试间隔要在 1–3600 秒之间', status: 400 })
+  assert.deepEqual(run({ retryInterval: 1.4 }), { error: '重试间隔要在 1–3600 秒之间', status: 400 })
+  assert.deepEqual(run({ retryInterval: '1.4' }), { error: '重试间隔要在 1–3600 秒之间', status: 400 })
+  assert.deepEqual(run({ retryInterval: '1e2' }), { error: '重试间隔要在 1–3600 秒之间', status: 400 })
+  assert.deepEqual(run({ retryInterval: null }), { error: '重试间隔要在 1–3600 秒之间', status: 400 })
+  assert.deepEqual(run({ retryInterval: '' }), { error: '重试间隔要在 1–3600 秒之间', status: 400 })
   assert.equal((run({ maxretries: 0 }) as any).next.maxretries, 0)
   assert.equal((run({ maxretries: 10 }) as any).next.maxretries, 10)
   assert.deepEqual(run({ maxretries: -1 }), { error: '重试次数要在 0–10 之间', status: 400 })
@@ -116,11 +125,14 @@ test('超时必须小于频率：只改名也会用合并后的值校验', () =>
 
 /* ---------------- showMsg ---------------- */
 
-test('showMsg：只认 true 与 1，其余落成 false；不传就不碰', () => {
+test('showMsg：只认 boolean 或 0 / 1，其余返回 400；不传就不碰', () => {
   assert.equal((run({ showMsg: true }) as any).next.showMsg, true)
+  assert.equal((run({ showMsg: false }) as any).next.showMsg, false)
   assert.equal((run({ showMsg: 1 }) as any).next.showMsg, true)
-  assert.equal((run({ showMsg: 'true' }) as any).next.showMsg, false)
   assert.equal((run({ showMsg: 0 }) as any).next.showMsg, false)
+  for (const bad of ['yes', 'true', '1', '0', 2, -1, null]) {
+    assert.deepEqual(run({ showMsg: bad }), { error: '显示最近一次消息选项无效', status: 400 }, String(bad))
+  }
   // bean 里本来没有 showMsg（Kuma 的 toJSON 不返回它）→ 不传 showMsg 时 next 里也没有，
   // 由路由从状态页补（buildMonitorPatch 不负责这件事）
   const noShow = run({ name: 'app-api' }, bean({ showMsg: undefined })) as any

@@ -30,7 +30,7 @@ export type MonitorForm = {
 }
 
 export const emptyForm = (): MonitorForm => ({
-  name: '', description: '', interval: 60, timeout: 20, maxretries: 0, retryInterval: 60, showMsg: false,
+  name: '', description: '', interval: 60, timeout: 20, maxretries: 0, retryInterval: 5, showMsg: false,
   outboundMode: 'follow',
 })
 
@@ -79,19 +79,20 @@ export function pinHintText(cfg: { mode: 'direct' | 'proxy'; proxy: { protocol: 
   return t('跟随全局（当前：经代理 {proxy}）', { proxy: proxyLine(cfg.proxy) })
 }
 
-/** 和后端 PATCH 的校验保持一致：名字 1–120 字、频率 20–86400 秒、超时 1–120 且必须小于频率。 */
+/** 和后端 PATCH 的校验保持一致：名字 1–120 字、频率 20–86400 秒、超时 1–120 且必须小于频率、重试间隔 1–3600 整数。 */
 export function validateForm(form: MonitorForm) {
   const nameOk = form.name.trim().length > 0 && form.name.trim().length <= 120
   const intervalOk = Number.isFinite(form.interval) && form.interval >= 20 && form.interval <= 86400
   const timeoutOk = Number.isFinite(form.timeout) && form.timeout >= 1 && form.timeout <= 120 && form.timeout < form.interval
-  return { nameOk, intervalOk, timeoutOk }
+  const retryIntervalOk = Number.isInteger(form.retryInterval) && form.retryInterval >= 1 && form.retryInterval <= 3600
+  return { nameOk, intervalOk, timeoutOk, retryIntervalOk }
 }
 
-/** 「保存」按钮能不能点：有改动 + 三项校验都过 + 不在保存中。没有基准（详情还没读到）时一律不能点。 */
+/** 「保存」按钮能不能点：有改动 + 四项校验都过 + 不在保存中。没有基准（详情还没读到）时一律不能点。 */
 export function canSaveForm(form: MonitorForm, base: MonitorForm | null, saving: boolean): boolean {
   const dirty = base ? !sameForm(form, base) : false
-  const { nameOk, intervalOk, timeoutOk } = validateForm(form)
-  return dirty && nameOk && intervalOk && timeoutOk && !saving
+  const { nameOk, intervalOk, timeoutOk, retryIntervalOk } = validateForm(form)
+  return dirty && nameOk && intervalOk && timeoutOk && retryIntervalOk && !saving
 }
 
 /** 「立即观测」按钮能不能点：有配方、配方没被置灰、没在跑、观测项存在且没暂停。 */

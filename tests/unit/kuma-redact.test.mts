@@ -136,7 +136,7 @@ test('toView：空 bean 的默认值', () => {
   assert.equal(view.id, 0)
   assert.equal(view.type, 'http')
   assert.equal(view.interval, 60)
-  assert.equal(view.retryInterval, 60)
+  assert.equal(view.retryInterval, 5)
   assert.equal(view.target, '—')
   assert.equal(view.policy, null)
 })

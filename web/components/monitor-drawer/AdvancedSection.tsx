@@ -34,7 +34,7 @@ export function AdvancedSection({ form, setForm }: {
             onChange={(e) => setForm({ ...form, maxretries: Number(e.target.value) })}
           />
         </Field>
-        <Field label={t('重试间隔（秒）')} hint="1–3600">
+        <Field label={t('重试间隔（秒）')} hint={t('1–3600')}>
           <input
             className="input"
             name="retryInterval"

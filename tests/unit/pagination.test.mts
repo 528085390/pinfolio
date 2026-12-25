@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Hono } from 'hono'
 import { parsePageParams, paginationHeaders, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '../../server/pagination.js'
-import { mergeUniqueById } from '../../web/lib/pagination.js'
+import { fetchUpToDepth, mergeUniqueById } from '../../web/lib/pagination.js'
 
 const DIR = mkdtempSync(join(tmpdir(), 'pinfolio-pagination-'))
 process.env.PINBOARD_DATA = DIR
@@ -49,6 +49,34 @@ test('mergeUniqueById：跨页重叠记录按 id 去重并保持原顺序', () =
     { id: 1, v: 'c' },
   ])
   assert.equal(mergeUniqueById(prev, []), prev)
+})
+
+test('fetchUpToDepth：写操作后按原深度分页重拉，避免跳回第一页', async () => {
+  const calls: Array<{ limit: number; offset: number }> = []
+  const dataset = Array.from({ length: 12 }, (_, idx) => ({ id: idx + 1 }))
+  const fetchPage = async (limit: number, offset: number) => {
+    calls.push({ limit, offset })
+    const items = dataset.slice(offset, offset + limit)
+    return { items, total: dataset.length, hasMore: offset + items.length < dataset.length }
+  }
+  const res = await fetchUpToDepth(fetchPage, 9, 5)
+  assert.deepEqual(calls, [
+    { limit: 5, offset: 0 },
+    { limit: 5, offset: 5 },
+  ])
+  assert.equal(res.items.length, 10)
+  assert.equal(res.total, 12)
+  assert.equal(res.hasMore, true)
+
+  const calls2: Array<{ limit: number; offset: number }> = []
+  const res2 = await fetchUpToDepth(async (limit, offset) => {
+    calls2.push({ limit, offset })
+    const items = dataset.slice(offset, offset + limit)
+    return { items, total: dataset.length, hasMore: offset + items.length < dataset.length }
+  }, 2, 5)
+  assert.deepEqual(calls2, [{ limit: 5, offset: 0 }])
+  assert.equal(res2.items.length, 5)
+  assert.equal(res2.hasMore, true)
 })
 
 test('GET /api/notes：超过 500 条同时间戳记录可完整翻页，无重复无遗漏，响应保持数组结构', async () => {

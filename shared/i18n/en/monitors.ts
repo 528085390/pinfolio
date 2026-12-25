@@ -111,6 +111,7 @@ export const monitors: Dict = {
   '重试次数': 'Retries',
   '0–10 次': '0–10',
   '重试间隔（秒）': 'Retry interval (seconds)',
+  '1–3600': '1–3600',
   '显示最近一次消息': 'Show the latest message',
   '在卡片上常显': 'Always show it on the card',
 

@@ -14,6 +14,17 @@ export function asInt(v: unknown): number | null {
   return Number.isFinite(n) ? Math.round(n) : null
 }
 
+export function asStrictInt(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isInteger(v) ? v : null
+  if (typeof v === 'string') {
+    const s = v.trim()
+    if (!/^\d+$/.test(s)) return null
+    const n = Number(s)
+    return Number.isSafeInteger(n) ? n : null
+  }
+  return null
+}
+
 export function policyNameRefs(beans: Record<string, any>): Map<string, number[]> {
   const out = new Map<string, number[]>()
   const walk = (v: any, hit: (name: string) => void) => {
@@ -107,7 +118,7 @@ export function buildMonitorPatch(
     next.timeout = v
   }
   if (body.retryInterval !== undefined) {
-    const v = asInt(body.retryInterval)
+    const v = asStrictInt(body.retryInterval)
     if (v === null || v < 1 || v > 3600) return { error: t('重试间隔要在 1–3600 秒之间'), status: 400 }
     next.retryInterval = v
   }
@@ -122,7 +133,13 @@ export function buildMonitorPatch(
       status: 400,
     }
   }
-  if (body.showMsg !== undefined) next.showMsg = body.showMsg === true || body.showMsg === 1
+  if (body.showMsg !== undefined) {
+    const raw = body.showMsg
+    if (typeof raw !== 'boolean' && raw !== 0 && raw !== 1) {
+      return { error: t('显示最近一次消息选项无效'), status: 400 }
+    }
+    next.showMsg = raw === true || raw === 1
+  }
 
   // ---- 出站模式（单项钉死）----
   if ('outboundMode' in body) {
