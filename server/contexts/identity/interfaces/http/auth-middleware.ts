@@ -1,5 +1,5 @@
 import type { Context, Next } from 'hono'
-import { db } from '../../../db.js'
+import { db } from '../../../../db.js'
 import { IdentityUseCases } from '../../application/identity-use-cases.js'
 import { COOKIE_NAME, isNoBodyExempt, isPublic, parseCookies, pickClientIp } from '../../domain/session.js'
 import { SqliteIdentityRepository } from '../../infrastructure/sqlite-identity-repository.js'

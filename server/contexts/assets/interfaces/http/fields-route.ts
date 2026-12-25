@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono'
-import { isDomainError } from '../../../shared/domain/errors.js'
-import { mapDomainError } from '../../../shared/interfaces/http-error.js'
+import { isDomainError } from '../../../../shared/domain/errors.js'
+import { mapDomainError } from '../../../../shared/interfaces/http-error.js'
 import { FieldsUseCases } from '../../application/assets-use-cases.js'
 import { SqliteFieldsRepository } from '../../infrastructure/sqlite-assets-repository.js'
 

@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono'
-import { isDomainError } from '../../../shared/domain/errors.js'
-import { paginationHeaders } from '../../../shared/domain/pagination.js'
-import { mapDomainError } from '../../../shared/interfaces/http-error.js'
+import { isDomainError } from '../../../../shared/domain/errors.js'
+import { paginationHeaders } from '../../../../shared/domain/pagination.js'
+import { mapDomainError } from '../../../../shared/interfaces/http-error.js'
 import { AssetsUseCases } from '../../application/assets-use-cases.js'
 import { SqliteAssetsRepository } from '../../infrastructure/sqlite-assets-repository.js'
 

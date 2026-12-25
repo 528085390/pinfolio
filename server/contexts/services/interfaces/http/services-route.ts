@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono'
-import { t } from '../../../i18n.js'
-import { isDomainError } from '../../../shared/domain/errors.js'
-import { mapDomainError } from '../../../shared/interfaces/http-error.js'
+import { t } from '../../../../i18n.js'
+import { isDomainError } from '../../../../shared/domain/errors.js'
+import { mapDomainError } from '../../../../shared/interfaces/http-error.js'
 import { ServicesUseCases } from '../../application/services-use-cases.js'
 import { JsonServicesRepository } from '../../infrastructure/json-services-repository.js'
 
