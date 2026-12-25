@@ -344,6 +344,7 @@
 [data-style='glass'][data-wallpaper='on'] .monitor-posture,
 [data-style='glass'][data-wallpaper='on'] .mail-list-pane,
 [data-style='glass'][data-wallpaper='on'] .mail-reader-pane,
+[data-style='glass'][data-wallpaper='on'] .bk-hero,
 [data-style='glass'][data-wallpaper='on'] .note {
   background-color: var(--card-glass);
   -webkit-backdrop-filter: blur(14px) saturate(160%);

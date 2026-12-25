@@ -1,11 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Archive, Check, CloudUpload, Copy, Database, Download, RefreshCw, Trash2 } from 'lucide-react'
-import { api, type BackupStatus, type Manifest, type RemoteRow } from '../lib/api'
+import {
+  AlertTriangle,
+  Archive,
+  Check,
+  CheckCircle2,
+  CloudUpload,
+  Copy,
+  Database,
+  Download,
+  FileArchive,
+  HardDrive,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+  X,
+} from 'lucide-react'
+import { api, cx, type BackupStatus, type Manifest, type RemoteRow } from '../lib/api'
 import { API_BASE } from '../lib/api/http'
 import { copyText } from '../lib/clipboard'
 import { localeTag, t } from '../lib/i18n'
 
-// 备份页（spec 05）：本机 tar.gz + 远程数据库两个目的地，各自显示份数 / 上次时间 / 结果。
+// 备份页（spec 05）：健康态势概览 → 立即备份主操作 → 本机备份清单与安全恢复命令 → 远程数据库副本。
 // 包里除库快照外还带当天观测心跳（审计用），所以这里是「数据 + 观测历史」一起备份。
 
 function fmt(iso?: string | null): string {
@@ -30,7 +45,9 @@ export function BackupScope({
   external?: Manifest['external']
 }) {
   const names = new Set(members?.map((m) => m.name))
+  const hasDb = names.has('pinboard.db')
   const hasLedgerMember = names.has('services.json') || names.has('data/services.json')
+  const ledgerOk = ledger ? ledger.status === 'ok' : hasLedgerMember
   const ledgerLine = ledger
     ? ledger.status === 'ok'
       ? t('清单已包含有效服务台账（{member}）。', { member: ledger.member })
@@ -44,10 +61,19 @@ export function BackupScope({
       : t('外部对象存储桶的附件需单独备份。')
     : t('外部对象存储桶的附件需单独备份。')
   return (
-    <ul className="sec-hint">
-      <li>{names.has('pinboard.db') ? t('清单列有数据库快照。') : t('未确认数据库快照，请核对原包。')}</li>
-      <li>{ledgerLine}</li>
-      <li>{externalLine}</li>
+    <ul className="bk-scope-list">
+      <li className={cx('bk-scope-item', hasDb ? 'is-ok' : 'is-warn')}>
+        <span className="bk-scope-badge">{t('主库')}</span>
+        <span>{hasDb ? t('清单列有数据库快照。') : t('未确认数据库快照，请核对原包。')}</span>
+      </li>
+      <li className={cx('bk-scope-item', ledgerOk ? 'is-ok' : 'is-warn')}>
+        <span className="bk-scope-badge">{t('服务台账')}</span>
+        <span>{ledgerLine}</span>
+      </li>
+      <li className="bk-scope-item is-info">
+        <span className="bk-scope-badge">{t('外部对象')}</span>
+        <span>{externalLine}</span>
+      </li>
     </ul>
   )
 }
@@ -64,8 +90,10 @@ export function BackupPage() {
   const [st, setSt] = useState<BackupStatus | null>(null)
   const [rows, setRows] = useState<RemoteRow[]>([])
   const [msg, setMsg] = useState('')
+  const [msgTone, setMsgTone] = useState<'info' | 'ok' | 'err'>('info')
   const [busy, setBusy] = useState('')
   const [manifest, setManifest] = useState<Manifest | null>(null)
+  const [manifestFile, setManifestFile] = useState('')
   const [manifestLoading, setManifestLoading] = useState(false)
   const [copiedFile, setCopiedFile] = useState('')
   const copyTimer = useRef<number | null>(null)
@@ -80,6 +108,11 @@ export function BackupPage() {
     }
   }, [])
 
+  const notify = useCallback((text: string, tone: 'info' | 'ok' | 'err' = 'info') => {
+    setMsg(text)
+    setMsgTone(tone)
+  }, [])
+
   async function copyRestoreCmd(name: string) {
     const seq = ++copySeq.current
     const cmd = buildRestoreCommand(name)
@@ -87,13 +120,13 @@ export function BackupPage() {
     if (!mountedRef.current || seq !== copySeq.current) return
     if (ok) {
       setCopiedFile(name)
-      setMsg(t('已复制恢复命令：{cmd}', { cmd }))
+      notify(t('已复制恢复命令：{cmd}', { cmd }), 'ok')
       if (copyTimer.current !== null) window.clearTimeout(copyTimer.current)
       copyTimer.current = window.setTimeout(() => {
         if (mountedRef.current && seq === copySeq.current) setCopiedFile('')
       }, 2000)
     } else {
-      setMsg(cmd)
+      notify(cmd, 'info')
     }
   }
 
@@ -104,14 +137,14 @@ export function BackupPage() {
       if (s.remote.enabled) {
         const r = await api.backup.remoteRows()
         setRows(r.rows)
-        if (r.error) setMsg(r.error)
+        if (r.error) notify(r.error, 'err')
       } else {
         setRows([])
       }
     } catch (e: any) {
-      setMsg(e.message)
+      notify(e.message, 'err')
     }
-  }, [])
+  }, [notify])
 
   useEffect(() => { void load() }, [load])
 
@@ -119,31 +152,46 @@ export function BackupPage() {
     setBusy(only); setMsg('')
     try {
       const r = await api.backup.run(only)
-      const st = r.report[only]
-      setMsg(st ? (st.ok ? t('已完成：{detail}', { detail: st.detail || '' }) : t('失败：{detail}', { detail: st.error || '' })) : t('没有可用的目的地'))
+      const res = r.report[only]
+      if (res) {
+        notify(
+          res.ok ? t('已完成：{detail}', { detail: res.detail || '' }) : t('失败：{detail}', { detail: res.error || '' }),
+          res.ok ? 'ok' : 'err',
+        )
+      } else {
+        notify(t('没有可用的目的地'), 'err')
+      }
       await load()
     } catch (e: any) {
-      setMsg(e.message)
+      notify(e.message, 'err')
     } finally { setBusy('') }
   }
 
   async function removeLocal(name: string) {
     if (!confirm(t('删掉这份备份？不可恢复。'))) return
     setBusy(name); setMsg('')
-    try { await api.backup.removeLocal(name); await load() } catch (e: any) { setMsg(e.message) } finally { setBusy('') }
+    try {
+      await api.backup.removeLocal(name)
+      if (manifestFile === name) {
+        setManifest(null)
+        setManifestFile('')
+      }
+      await load()
+    } catch (e: any) { notify(e.message, 'err') } finally { setBusy('') }
   }
 
   const requestId = useRef(0)
   async function showManifest(name: string) {
     const id = ++requestId.current
     setManifest(null)
+    setManifestFile(name)
     setManifestLoading(true)
     setMsg('')
     try {
       const result = await api.backup.manifest(name)
       if (id === requestId.current) setManifest(result)
     } catch (e: any) {
-      if (id === requestId.current) setMsg(e.message)
+      if (id === requestId.current) notify(e.message, 'err')
     } finally {
       if (id === requestId.current) setManifestLoading(false)
     }
@@ -151,50 +199,155 @@ export function BackupPage() {
 
   const local = st?.local
   const remote = st?.remote
+  const localHealthy = local?.state?.ok === true
+  const localFailed = local?.state?.ok === false
+  const remoteConfigured = Boolean(remote?.config)
+  const remoteFailed = remote?.state?.ok === false
+  const hasAnyFailure = localFailed || remoteFailed
 
   return (
-    <div className="page page-wide">
-      <div className="card sec-card">
-        <div className="section-title" style={{ marginTop: 0 }}><Archive size={14} /> {t('本机文件')}</div>
-        <p className="sec-hint">
+    <div className="page page-wide page-backup">
+      {/* 1. 顶部健康态势与主操作区 */}
+      <div className={cx('bk-hero', hasAnyFailure ? 'is-incident' : localHealthy ? 'is-healthy' : '')}>
+        <div className="bk-hero-lead">
+          {hasAnyFailure ? (
+            <AlertTriangle size={16} className="bk-hero-ico is-bad" />
+          ) : localHealthy ? (
+            <CheckCircle2 size={16} className="bk-hero-ico is-ok" />
+          ) : (
+            <ShieldCheck size={16} className="bk-hero-ico" />
+          )}
+          <div className="bk-hero-text">
+            <div className="bk-hero-title">
+              {hasAnyFailure
+                ? t('最近一次备份存在异常')
+                : localHealthy
+                  ? t('本机备份状态正常')
+                  : t('备份与恢复')}
+            </div>
+            <div className="bk-hero-sub">
+              <span>{t('本机 {n} 份', { n: local?.count ?? 0 })}</span>
+              <span>·</span>
+              <span>{t('上次 {time}', { time: fmt(local?.state?.at) })}</span>
+              <span>·</span>
+              <span>
+                {remoteConfigured
+                  ? t('远程副本 {n} 份', { n: rows.length })
+                  : t('未配置远程副本')}
+              </span>
+            </div>
+          </div>
+        </div>
+        <div className="bk-hero-actions">
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => run('local')}
+            disabled={busy === 'local'}
+          >
+            <RefreshCw size={13} className={cx(busy === 'local' && 'spin')} />
+            {busy === 'local' ? t('备份中…') : t('立即备份')}
+          </button>
+          {remoteConfigured ? (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => run('remote')}
+              disabled={!!busy}
+            >
+              <CloudUpload size={13} /> {t('立即上传')}
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {msg ? (
+        <div className={cx('bk-feedback', 'is-' + msgTone)} role="status">
+          <span className="bk-feedback-text">{msg}</span>
+          <button type="button" className="bk-feedback-close" aria-label={t('关闭')} onClick={() => setMsg('')}>
+            <X size={13} />
+          </button>
+        </div>
+      ) : null}
+
+      {/* 2. 本机文件分区 */}
+      <div className="card sec-card bk-card">
+        <div className="bk-card-head">
+          <div className="section-title" style={{ margin: 0 }}>
+            <Archive size={14} /> {t('本机文件')}
+          </div>
+          <span className={cx('bk-pill', localFailed ? 'is-bad' : localHealthy ? 'is-ok' : '')}>
+            {local?.state
+              ? (local.state.ok ? t('成功 · {detail}', { detail: local.state.detail || '' }) : t('失败 · {detail}', { detail: local.state.error || '' }))
+              : t('还没跑过')}
+          </span>
+        </div>
+
+        <p className="sec-hint bk-scope-callout">
           {t('每天 03:00 自动打一个包，落在')} <code>data/backups/</code>{t('，保留最近 14 份。')}{' '}
           {t('包里是库快照 + 当天观测心跳（CSV）+ 配置 + 密钥文件 + 有效服务部署台账（data/services.json），恢复时整包解开即可。')}{' '}
           {t('对象存储附件不在包里，需另行复制对象桶；旧包请核对清单。')}
         </p>
 
-        <div className="bk-stat">
-          <span><b>{local?.count ?? 0}</b> {t('份', { n: local?.count ?? 0 })}</span>
-          <span>{t('上次 {time}', { time: fmt(local?.state?.at) })}</span>
-          <span className={local?.state?.ok === false ? 'bk-bad' : local?.state?.ok ? 'bk-ok' : ''}>
-            {local?.state ? (local.state.ok ? t('成功 · {detail}', { detail: local.state.detail || '' }) : t('失败 · {detail}', { detail: local.state.error || '' })) : t('还没跑过')}
-          </span>
-        </div>
-
-        <div className="bk-actions">
-          <button className="btn btn-sm" onClick={() => run('local')} disabled={busy === 'local'}>
-            <RefreshCw size={13} /> {busy === 'local' ? t('备份中…') : t('立即备份')}
-          </button>
+        <div className="bk-kpi-strip">
+          <div className="bk-kpi">
+            <span className="bk-kpi-k"><HardDrive size={12} /> {t('本地留存')}</span>
+            <span className="bk-kpi-v"><b>{local?.count ?? 0}</b> {t('份', { n: local?.count ?? 0 })}</span>
+          </div>
+          <div className="bk-kpi">
+            <span className="bk-kpi-k">{t('最近备份')}</span>
+            <span className="bk-kpi-v">{fmt(local?.state?.at)}</span>
+          </div>
+          <div className="bk-kpi">
+            <span className="bk-kpi-k">{t('计划策略')}</span>
+            <span className="bk-kpi-v">{t('每日 03:00 · 保留 14 份')}</span>
+          </div>
         </div>
 
         {local?.files?.length ? (
-          <div className="table-wrap">
+          <div className="table-wrap bk-table-wrap">
             <table className="data bk-table">
-              <thead><tr><th>{t('文件')}</th><th>{t('大小')}</th><th>{t('时间')}</th><th /></tr></thead>
+              <thead>
+                <tr>
+                  <th>{t('文件')}</th>
+                  <th className="num-col">{t('大小')}</th>
+                  <th>{t('时间')}</th>
+                  <th />
+                </tr>
+              </thead>
               <tbody>
                 {local.files.map((f) => (
-                  <tr key={f.name}>
+                  <tr key={f.name} className={cx(manifestFile === f.name && manifest && 'is-inspecting')}>
                     <td className="bk-name">{f.name}</td>
-                    <td>{size(f.size)}</td>
+                    <td className="num-col bk-size">{size(f.size)}</td>
                     <td className="bk-dim">{fmt(f.mtime)}</td>
                     <td className="bk-ops">
                       <a className="btn btn-sm" href={API_BASE + '/backup/local/' + encodeURIComponent(f.name) + '/download'}>
                         <Download size={12} /> {t('下载')}
                       </a>
-                      <button className="btn btn-sm" onClick={() => copyRestoreCmd(f.name)} title={buildRestoreCommand(f.name)}>
+                      <button
+                        type="button"
+                        className={cx('btn btn-sm', copiedFile === f.name && 'bk-btn-ok')}
+                        onClick={() => copyRestoreCmd(f.name)}
+                        title={buildRestoreCommand(f.name)}
+                      >
                         {copiedFile === f.name ? <Check size={12} /> : <Copy size={12} />} {copiedFile === f.name ? t('已复制') : t('恢复命令')}
                       </button>
-                      <button className="btn btn-sm" onClick={() => showManifest(f.name)}>{t('清单')}</button>
-                      <button className="btn btn-sm" onClick={() => removeLocal(f.name)} disabled={busy === f.name}>
+                      <button
+                        type="button"
+                        className={cx('btn btn-sm', manifestFile === f.name && manifest && 'bk-btn-active')}
+                        onClick={() => showManifest(f.name)}
+                      >
+                        <FileArchive size={12} /> {t('清单')}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm bk-btn-del"
+                        title={t('删除')}
+                        aria-label={t('删除')}
+                        onClick={() => removeLocal(f.name)}
+                        disabled={busy === f.name}
+                      >
                         <Trash2 size={12} />
                       </button>
                     </td>
@@ -208,62 +361,91 @@ export function BackupPage() {
         {manifestLoading ? (
           <div className="bk-manifest">
             <div className="bk-manifest-head">
-              <span>{t('清单加载中…')}</span>
+              <span className="bk-manifest-title">{t('清单加载中…')}</span>
             </div>
           </div>
         ) : manifest ? (
           <div className="bk-manifest">
             <div className="bk-manifest-head">
-              <span>{t('包内容 · {time}', { time: fmt(manifest.createdAt) })}</span>
-              <button className="btn btn-sm" onClick={() => setManifest(null)}>{t('收起')}</button>
+              <div className="bk-manifest-title-wrap">
+                <span className="bk-manifest-title">{t('包内容 · {time}', { time: fmt(manifest.createdAt) })}</span>
+                {manifestFile ? <code className="bk-manifest-file">{manifestFile}</code> : null}
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => { setManifest(null); setManifestFile('') }}
+              >
+                {t('收起')}
+              </button>
             </div>
+
             <BackupScope members={manifest.members} ledger={manifest.ledger} external={manifest.external} />
-            {manifest.members?.map((m) => (
-              <div className="bk-member" key={m.name}>
-                <span className="bk-name">{m.name}</span>
-                <span className="bk-dim">{size(m.size)}</span>
-              </div>
-            ))}
-            {manifest.ledger && manifest.ledger.status !== 'ok' ? (
-              <div className="bk-member">
-                <span className="bk-name">{t('服务部署台账：{status}（未入包）', { status: manifest.ledger.status })}</span>
-                <span className="bk-dim">{manifest.ledger.reason || ''}</span>
-              </div>
-            ) : null}
-            {manifest.external?.objects.length ? (
-              <div className="bk-member">
-                <span className="bk-name">
-                  {t('外部对象存储附件：{n} 个不在包内，需单独复制对象桶', { n: manifest.external.objects.length })}
-                </span>
-                <span className="bk-dim">{manifest.external.bucket || ''}</span>
+
+            {manifestFile ? (
+              <div className="bk-restore-box">
+                <span className="bk-restore-label">{t('安全恢复命令（解包到独立目录，不覆盖线上库）')}</span>
+                <div className="bk-restore-row">
+                  <code>{buildRestoreCommand(manifestFile)}</code>
+                  <button type="button" className="btn btn-sm" onClick={() => copyRestoreCmd(manifestFile)}>
+                    {copiedFile === manifestFile ? <Check size={12} /> : <Copy size={12} />}
+                    {copiedFile === manifestFile ? t('已复制') : t('复制')}
+                  </button>
+                </div>
               </div>
             ) : null}
+
+            <div className="bk-members">
+              <div className="bk-members-head">
+                <span>{t('压缩包成员（{n}）', { n: manifest.members?.length ?? 0 })}</span>
+                <span>{t('大小')}</span>
+              </div>
+              {manifest.members?.map((m) => (
+                <div className="bk-member" key={m.name}>
+                  <span className="bk-name">{m.name}</span>
+                  <span className="bk-dim">{size(m.size)}</span>
+                </div>
+              ))}
+              {manifest.ledger && manifest.ledger.status !== 'ok' ? (
+                <div className="bk-member is-warn">
+                  <span className="bk-name">{t('服务部署台账：{status}（未入包）', { status: manifest.ledger.status })}</span>
+                  <span className="bk-dim">{manifest.ledger.reason || ''}</span>
+                </div>
+              ) : null}
+              {manifest.external?.objects.length ? (
+                <div className="bk-member is-warn">
+                  <span className="bk-name">
+                    {t('外部对象存储附件：{n} 个不在包内，需单独复制对象桶', { n: manifest.external.objects.length })}
+                  </span>
+                  <span className="bk-dim">{manifest.external.bucket || ''}</span>
+                </div>
+              ) : null}
+            </div>
           </div>
         ) : null}
       </div>
 
+      {/* 3. 远程数据库副本分区 */}
       <RemoteCard
         status={remote ?? null}
         rows={rows}
-        msg={msg}
         busy={busy}
         onRun={() => run('remote')}
         onReload={load}
-        setMsg={setMsg}
+        notify={notify}
         setBusy={setBusy}
       />
     </div>
   )
 }
 
-function RemoteCard({ status, rows, msg, busy, onRun, onReload, setMsg, setBusy }: {
+function RemoteCard({ status, rows, busy, onRun, onReload, notify, setBusy }: {
   status: BackupStatus['remote'] | null
   rows: RemoteRow[]
-  msg: string
   busy: string
   onRun: () => void
   onReload: () => Promise<void>
-  setMsg: (s: string) => void
+  notify: (s: string, tone?: 'info' | 'ok' | 'err') => void
   setBusy: (s: string) => void
 }) {
   const cfg = status?.config ?? null
@@ -288,86 +470,126 @@ function RemoteCard({ status, rows, msg, busy, onRun, onReload, setMsg, setBusy 
   }
 
   async function test() {
-    setBusy('test'); setMsg('')
+    setBusy('test'); notify('')
     try {
       const r = await api.backup.testRemote(payload())
-      setMsg(r.ok ? t('连接成功：{version}', { version: r.version || '' }) : t('连接失败'))
-    } catch (e: any) { setMsg(e.message) } finally { setBusy('') }
+      notify(r.ok ? t('连接成功：{version}', { version: r.version || '' }) : t('连接失败'), r.ok ? 'ok' : 'err')
+    } catch (e: any) { notify(e.message, 'err') } finally { setBusy('') }
   }
 
   async function save() {
-    setBusy('save'); setMsg('')
+    setBusy('save'); notify('')
     try {
       await api.backup.saveRemote(payload())
       setPassword('')
-      setMsg(t('已保存'))
+      notify(t('已保存'), 'ok')
       await onReload()
-    } catch (e: any) { setMsg(e.message) } finally { setBusy('') }
+    } catch (e: any) { notify(e.message, 'err') } finally { setBusy('') }
   }
 
   async function clear() {
     if (!confirm(t('断开远程库？已上传的备份不会删。'))) return
-    setBusy('clear'); setMsg('')
-    try { await api.backup.clearRemote(); await onReload() } catch (e: any) { setMsg(e.message) } finally { setBusy('') }
+    setBusy('clear'); notify('')
+    try { await api.backup.clearRemote(); await onReload() } catch (e: any) { notify(e.message, 'err') } finally { setBusy('') }
   }
 
   async function removeRow(id: string) {
     if (!confirm(t('删掉远端这份备份？'))) return
-    setBusy(id); setMsg('')
-    try { await api.backup.removeRemote(id); await onReload() } catch (e: any) { setMsg(e.message) } finally { setBusy('') }
+    setBusy(id); notify('')
+    try { await api.backup.removeRemote(id); await onReload() } catch (e: any) { notify(e.message, 'err') } finally { setBusy('') }
   }
 
   async function fetchRow(id: string) {
-    setBusy(id); setMsg('')
+    setBusy(id); notify('')
     try {
       const r = await api.backup.fetchRemote(id)
-      setMsg(t('已下载到本机：{file}（{size}），在上面的列表里能看到', { file: r.file, size: size(r.size) }))
+      notify(t('已下载到本机：{file}（{size}），在上面的列表里能看到', { file: r.file, size: size(r.size) }), 'ok')
       await onReload()
-    } catch (e: any) { setMsg(e.message) } finally { setBusy('') }
+    } catch (e: any) { notify(e.message, 'err') } finally { setBusy('') }
   }
 
+  const remoteOk = status?.state?.ok === true
+  const remoteBad = status?.state?.ok === false
+
   return (
-    <div className="card sec-card">
-      <div className="section-title" style={{ marginTop: 0 }}><Database size={14} /> {t('远程数据库')}</div>
+    <div className="card sec-card bk-card">
+      <div className="bk-card-head">
+        <div className="section-title" style={{ margin: 0 }}>
+          <Database size={14} /> {t('远程数据库')}
+        </div>
+        <span className={cx('bk-pill', cfg ? (remoteBad ? 'is-bad' : remoteOk ? 'is-ok' : '') : '')}>
+          {cfg
+            ? status?.state
+              ? (status.state.ok ? t('成功 · {detail}', { detail: status.state.detail || '' }) : t('失败 · {detail}', { detail: status.state.error || '' }))
+              : t('已配置')
+            : t('未配置')}
+        </span>
+      </div>
       <p className="sec-hint">
         {t('把同一份备份再写一行到 MySQL / PostgreSQL，换机、换盘都不怕。密码加密后存在本机库里，页面上只显示「已设置」。')}
       </p>
 
       {cfg && !editing ? (
         <>
-          <div className="bk-stat">
-            <span><b>{rows.length}</b> {t('份', { n: rows.length })}</span>
-            <span>{cfg.type === 'postgres' ? 'PostgreSQL' : 'MySQL'} · {cfg.host}:{cfg.port}/{cfg.database}</span>
-            <span>{t('表 {table} · 密码已设置', { table: cfg.table })}</span>
+          <div className="bk-kpi-strip">
+            <div className="bk-kpi">
+              <span className="bk-kpi-k">{t('远端留存')}</span>
+              <span className="bk-kpi-v"><b>{rows.length}</b> {t('份', { n: rows.length })}</span>
+            </div>
+            <div className="bk-kpi">
+              <span className="bk-kpi-k">{t('目标库')}</span>
+              <span className="bk-kpi-v mono">{cfg.type === 'postgres' ? 'PostgreSQL' : 'MySQL'} · {cfg.host}:{cfg.port}/{cfg.database}</span>
+            </div>
+            <div className="bk-kpi">
+              <span className="bk-kpi-k">{t('表与凭据')}</span>
+              <span className="bk-kpi-v">{t('表 {table} · 密码已设置', { table: cfg.table })}</span>
+            </div>
+            <div className="bk-kpi">
+              <span className="bk-kpi-k">{t('上次上传')}</span>
+              <span className="bk-kpi-v">{fmt(status?.state?.at)}</span>
+            </div>
           </div>
-          <div className="bk-stat">
-            <span>{t('上次 {time}', { time: fmt(status?.state?.at) })}</span>
-            <span className={status?.state?.ok === false ? 'bk-bad' : status?.state?.ok ? 'bk-ok' : ''}>
-              {status?.state ? (status.state.ok ? t('成功 · {detail}', { detail: status.state.detail || '' }) : t('失败 · {detail}', { detail: status.state.error || '' })) : t('还没跑过')}
-            </span>
-          </div>
+
           <div className="bk-actions">
-            <button className="btn btn-sm" onClick={onRun} disabled={!!busy}><CloudUpload size={13} /> {t('立即上传')}</button>
-            <button className="btn btn-sm" onClick={() => onReload()} disabled={!!busy}><RefreshCw size={13} /> {t('刷新')}</button>
-            <button className="btn btn-sm" onClick={() => setEditing(true)} disabled={!!busy}>{t('改配置')}</button>
-            <button className="btn btn-sm" onClick={clear} disabled={!!busy}>{t('断开')}</button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={onRun} disabled={!!busy}>
+              <CloudUpload size={13} /> {t('立即上传')}
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => onReload()} disabled={!!busy}>
+              <RefreshCw size={13} /> {t('刷新')}
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => setEditing(true)} disabled={!!busy}>{t('改配置')}</button>
+            <button type="button" className="btn btn-danger btn-sm" onClick={clear} disabled={!!busy}>{t('断开')}</button>
           </div>
 
           {rows.length ? (
-            <div className="table-wrap">
+            <div className="table-wrap bk-table-wrap">
               <table className="data bk-table">
-                <thead><tr><th>{t('文件')}</th><th>{t('大小')}</th><th>{t('上传时间')}</th><th /></tr></thead>
+                <thead>
+                  <tr>
+                    <th>{t('文件')}</th>
+                    <th className="num-col">{t('大小')}</th>
+                    <th>{t('上传时间')}</th>
+                    <th />
+                  </tr>
+                </thead>
                 <tbody>
                   {rows.map((r) => (
                     <tr key={r.id}>
                       <td className="bk-name">{r.filename}</td>
-                      <td>{size(r.size)}</td>
+                      <td className="num-col bk-size">{size(r.size)}</td>
                       <td className="bk-dim">{fmt(r.created_at)}</td>
                       <td className="bk-ops">
-                        <button className="btn btn-sm" onClick={() => fetchRow(r.id)} disabled={busy === r.id}>
+                        <button type="button" className="btn btn-sm" onClick={() => fetchRow(r.id)} disabled={busy === r.id}>
                           <Download size={12} /> {t('取回')}
                         </button>
-                        <button className="btn btn-sm" onClick={() => removeRow(r.id)} disabled={busy === r.id}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm bk-btn-del"
+                          title={t('删除')}
+                          aria-label={t('删除')}
+                          onClick={() => removeRow(r.id)}
+                          disabled={busy === r.id}
+                        >
                           <Trash2 size={12} />
                         </button>
                       </td>
@@ -415,14 +637,12 @@ function RemoteCard({ status, rows, msg, busy, onRun, onReload, setMsg, setBusy 
             </label>
           </div>
           <div className="bk-actions">
-            <button className="btn btn-sm" onClick={test} disabled={!!busy}>{t('测试连接')}</button>
-            <button className="btn btn-sm" onClick={save} disabled={!!busy}>{t('保存')}</button>
-            {cfg ? <button className="btn btn-sm" onClick={() => setEditing(false)} disabled={!!busy}>{t('取消')}</button> : null}
+            <button type="button" className="btn btn-primary btn-sm" onClick={save} disabled={!!busy}>{t('保存')}</button>
+            <button type="button" className="btn btn-sm" onClick={test} disabled={!!busy}>{t('测试连接')}</button>
+            {cfg ? <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditing(false)} disabled={!!busy}>{t('取消')}</button> : null}
           </div>
         </>
       )}
-
-      {msg ? <div className="bk-msg">{msg}</div> : null}
     </div>
   )
 }
