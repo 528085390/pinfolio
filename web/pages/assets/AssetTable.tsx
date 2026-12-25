@@ -11,14 +11,14 @@ export function AssetTable({ assets, onOpen }: { assets: Asset[]; onOpen: (id: n
       <table className="data">
         <thead>
           <tr>
-            <th>{t('名称')}</th><th>{t('类型')}</th><th>{t('状态')}</th><th>{t('位置')}</th><th>{t('供应商')}</th><th>{t('到期')}</th><th>{t('价格')}</th>
+            <th>{t('名称')}</th><th>{t('类型')}</th><th>{t('状态')}</th><th>{t('位置')}</th><th>{t('供应商')}</th><th>{t('到期')}</th><th className="num-col">{t('价格')}</th>
           </tr>
         </thead>
         <tbody>
           {assets.map((a) => {
             const ex = a.status === 'retired' ? null : expiry(a.expiresAt)
             return (
-              <tr key={a.id} onClick={() => onOpen(a.id)}>
+              <tr key={a.id} className={cx(a.status === 'retired' && 'is-retired')} onClick={() => onOpen(a.id)}>
                 <td style={{ fontWeight: 550 }}>
                   {a.name}
                   {a.url ? (
@@ -30,17 +30,24 @@ export function AssetTable({ assets, onOpen }: { assets: Asset[]; onOpen: (id: n
                 </td>
                 <td className="muted">{KIND_META[a.kind]?.label || a.kind}</td>
                 <td>
-                  <span className="status-pill">
+                  <span className={cx('status-pill', a.status === 'active' && 'is-up', a.status === 'lost' && 'is-down', a.status === 'idle' && 'is-warn')}>
                     <span className="status-dot" style={{ background: STATUS_META[a.status]?.color }} />
                     {STATUS_META[a.status]?.label || a.status}
                   </span>
                 </td>
                 <td className="muted">{a.location || '—'}</td>
                 <td className="muted">{a.vendor || '—'}</td>
-                <td className={cx(ex && ex.tone === 'bad' && 'text-danger')} style={ex ? { color: ex.tone === 'bad' ? 'var(--danger)' : ex.tone === 'warn' ? 'var(--warn)' : undefined } : undefined}>
-                  {a.expiresAt || '—'}{ex && ex.days <= 30 ? <div>{ex.text}</div> : null}
+                <td>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <span className="mono">{a.expiresAt || '—'}</span>
+                    {ex && ex.days <= 30 ? (
+                      <span className={cx('expiry-pill', ex.tone === 'bad' ? 'is-bad' : 'is-warn')}>
+                        {ex.text}
+                      </span>
+                    ) : null}
+                  </div>
                 </td>
-                <td className="mono">{a.price !== null ? money(a.price, a.currency) : '—'}</td>
+                <td className="mono num-col">{a.price !== null ? money(a.price, a.currency) : '—'}</td>
               </tr>
             )
           })}

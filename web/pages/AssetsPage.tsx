@@ -22,7 +22,13 @@ export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setO
 
   return (
     <div className="page page-wide">
-      <AssetStats stats={stats} />
+      <AssetStats
+        stats={stats}
+        status={A.status}
+        expiryFilter={A.expiryFilter}
+        onSelectStatus={A.setStatus}
+        onSelectExpiry={A.setExpiryFilter}
+      />
 
       <AssetFilters
         kind={A.kind}
@@ -47,7 +53,11 @@ export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setO
           icon={<Package size={22} />}
           title={A.filtered ? t('没有匹配的资产') : t('还没有登记资产')}
           text={A.filtered ? t('换个筛选条件试试。') : t('设备、服务器、域名、订阅账号——都记在这里。字段可以自己加。')}
-          action={<Button variant="primary" size="sm" onClick={() => setOpenAssetId('new')}><Plus size={14} /> {t('登记第一件')}</Button>}
+          action={A.filtered ? (
+            <Button variant="ghost" size="sm" onClick={A.clearFilters}>{t('清空筛选')}</Button>
+          ) : (
+            <Button variant="primary" size="sm" onClick={() => setOpenAssetId('new')}><Plus size={14} /> {t('登记第一件')}</Button>
+          )}
         />
       ) : A.view === 'grid' ? (
         <div className="asset-grid is-compact" style={{ marginTop: 14 }}>

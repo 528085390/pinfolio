@@ -5,12 +5,23 @@ import type { Dict } from '../core'
 const plural = (n: unknown, one: string, many: string) => (Number(n) === 1 ? one : many)
 
 export const assets: Dict = {
-  // 顶部四格
+  // 顶部四格与到期引导
   '资产总数': 'Total assets',
   '件': 'items',
   '30 天内到期': 'Expiring in 30 days',
   '项': 'items',
   '已过期': 'Expired',
+  '到期提醒': 'Expiry alerts',
+  '有 {expired} 项已过期、{soon} 项即将到期，建议优先处理':
+    '{expired} expired and {soon} expiring soon — review them first',
+  '有 {expired} 项资产已过期，点右侧一键定位':
+    '{expired} expired assets — click to filter',
+  '有 {soon} 项资产将在 30 天内到期':
+    '{soon} assets expiring within 30 days',
+  '仅看已过期 ({n})': 'Expired only ({n})',
+  '仅看临期 ({n})': 'Expiring soon ({n})',
+  '显示全部': 'Show all',
+  '切换视图': 'Switch view',
 
   // 筛选行 / 标签栏
   '节点': 'Node',

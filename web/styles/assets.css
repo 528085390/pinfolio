@@ -2,23 +2,57 @@
 /* ---------- assets ---------- */
 .asset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(292px, 100%), 1fr)); gap: 12px; }
 .asset-card {
+  position: relative;
   display: flex; flex-direction: column; gap: 10px; padding: 15px 16px; min-height: 152px;
   border-radius: 14px; border: 1px solid var(--line); background: var(--surface);
-  box-shadow: var(--shadow-sm); cursor: pointer; transition: transform 0.14s, box-shadow 0.14s, border-color 0.14s;
+  box-shadow: var(--inner-highlight), var(--shadow-sm); cursor: pointer;
+  transition:
+    transform var(--dur-base) var(--ease-out-expo),
+    box-shadow var(--dur-base) var(--ease-out-expo),
+    border-color var(--dur-base) var(--ease-out-expo),
+    opacity var(--dur-base) var(--ease-out-expo);
 }
-.asset-card:hover { transform: translateY(-1px); box-shadow: var(--shadow); border-color: var(--line-strong); }
+.asset-card:hover { transform: translateY(-2px); box-shadow: var(--inner-highlight), var(--shadow); border-color: var(--line-strong); }
+.asset-card:active { transform: translateY(0); }
+
+/* 资产紧急度与生命周期层次：已过期 / 临期 强视觉锚点，退役静默退后 */
+.asset-card.is-expired {
+  border-color: color-mix(in srgb, var(--danger) 36%, var(--line));
+}
+.asset-card.is-expired::before {
+  content: ''; position: absolute; left: -1px; top: 12px; bottom: 12px; width: 3px;
+  border-radius: 0 3px 3px 0; background: var(--danger);
+}
+.asset-card.is-expiring {
+  border-color: color-mix(in srgb, var(--warn) 38%, var(--line));
+}
+.asset-card.is-expiring::before {
+  content: ''; position: absolute; left: -1px; top: 12px; bottom: 12px; width: 3px;
+  border-radius: 0 3px 3px 0; background: var(--warn);
+}
+.asset-card.is-retired {
+  opacity: 0.66;
+  background: color-mix(in srgb, var(--surface-2) 45%, var(--surface));
+}
+.asset-card.is-retired:hover { opacity: 0.88; }
+
 .asset-card-head { display: flex; align-items: flex-start; gap: 8px; }
 .asset-icon {
   width: 30px; height: 30px; border-radius: 9px; flex: none; display: grid; place-items: center;
-  background: var(--surface-2); color: var(--ink-2);
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2);
+  box-shadow: var(--inner-highlight);
 }
-.asset-name { font-size: 14.5px; font-weight: 600; line-height: 1.35; word-break: break-word; }
-.asset-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
-.asset-meta { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--ink-2); }
-.asset-meta-row { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
-.asset-meta-key { color: var(--muted); font-size: 11.5px; flex: none; }
-.asset-meta-val { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.asset-foot { margin-top: auto; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-top: 2px; }
+.asset-name { font-size: 14.5px; font-weight: 600; line-height: 1.35; word-break: break-word; color: var(--ink); letter-spacing: -0.005em; }
+.asset-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.asset-meta {
+  display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--ink-2);
+  padding: 6px 8px; border-radius: 9px;
+  background: color-mix(in srgb, var(--surface-2) 52%, transparent);
+}
+.asset-meta-row { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; min-width: 0; }
+.asset-meta-key { color: var(--muted); font-size: 11px; flex: none; }
+.asset-meta-val { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+.asset-foot { margin-top: auto; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-top: 4px; }
 
 /* ── 紧凑刻度：观测台 / 服务台 / 资产台共用这一份 ──────────────────
    列数是按「容器封顶 1700px」定的：1500 屏 4 列≈405px、1900 屏 5 列≈322px。
@@ -40,44 +74,143 @@
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .asset-card.is-compact .asset-sub { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.asset-card.is-compact .asset-meta { gap: 2px; font-size: 12px; }
+.asset-card.is-compact .asset-meta { gap: 3px; font-size: 11.5px; padding: 6px 8px; }
 .asset-card.is-compact .asset-foot { gap: 5px; align-items: center; }
+
+.expiry-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; font-weight: 550; line-height: 1.45;
+  padding: 2px 8px; border-radius: 999px;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.expiry-pill.is-bad {
+  background: var(--danger-soft); color: var(--danger);
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
+}
+.expiry-pill.is-warn {
+  background: var(--warn-soft); color: var(--warn);
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
+}
+.expiry-pill.is-ok {
+  background: var(--surface-2); color: var(--muted);
+  border: 1px solid var(--line); font-weight: 450;
+}
+
 .asset-link {
   display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; padding: 2.5px 8px;
-  border-radius: 999px; line-height: 1.4; text-decoration: none; transition: filter 0.15s;
-  color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: 999px; line-height: 1.4; text-decoration: none;
+  transition: background var(--dur-fast) var(--ease-out-expo), border-color var(--dur-fast) var(--ease-out-expo);
+  color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
-.asset-link:hover { filter: brightness(0.96) saturate(1.2); }
+.asset-link:hover { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 50%, transparent); text-decoration: none; }
 .asset-foot .asset-link { margin-left: auto; }
 .asset-link-inline {
   display: inline-flex; align-items: center; margin-left: 6px; vertical-align: -1px;
-  color: var(--accent); text-decoration: none; opacity: 0.75;
+  color: var(--accent); text-decoration: none; opacity: 0.72;
+  transition: opacity var(--dur-fast) var(--ease-out-expo);
 }
 .asset-link-inline:hover { opacity: 1; }
 .btn.is-disabled { opacity: 0.5; pointer-events: none; }
 
 .kind-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; padding: 2px 7px; border-radius: 5px; background: var(--surface-2); color: var(--ink-2); flex: none; }
-.status-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--muted); }
+.status-pill {
+  display: inline-flex; align-items: center; gap: 5px; flex: none;
+  font-size: 10.5px; font-weight: 500; color: var(--ink-2);
+  padding: 2px 7px; border-radius: 999px;
+  background: var(--surface-2); border: 1px solid var(--line);
+  white-space: nowrap;
+}
+.status-pill.is-up { background: var(--ok-soft); border-color: color-mix(in srgb, var(--ok) 26%, transparent); color: var(--ok); }
+.status-pill.is-down { background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 28%, transparent); color: var(--danger); }
+.status-pill.is-warn { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 30%, transparent); color: var(--warn); }
 .status-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex: none; }
 
 .stat-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
 @media (max-width: 760px) { .stat-strip { grid-template-columns: repeat(2, 1fr); } }
-.stat { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); }
-.stat-label { font-size: 11px; color: var(--muted); letter-spacing: 0.04em; }
-.stat-value { font-size: 20px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
-.stat-value small { font-size: 11px; font-weight: 500; color: var(--muted); margin-left: 4px; }
+.stat {
+  position: relative; text-align: left; width: 100%;
+  padding: 13px 15px; border-radius: 13px;
+  border: 1px solid var(--line); background: var(--surface);
+  box-shadow: var(--inner-highlight), var(--shadow-sm);
+  transition:
+    border-color var(--dur-fast) var(--ease-out-expo),
+    box-shadow var(--dur-fast) var(--ease-out-expo),
+    transform var(--dur-fast) var(--ease-out-expo),
+    background var(--dur-fast) var(--ease-out-expo);
+}
+.stat.is-clickable { cursor: pointer; }
+.stat.is-clickable:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--inner-highlight), var(--shadow);
+  transform: translateY(-1px);
+}
+.stat.is-clickable:active { transform: none; }
+.stat.is-active {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--line));
+  box-shadow: var(--inner-highlight), 0 0 0 2px var(--accent-ring);
+}
+.stat.is-warn-tone { border-color: color-mix(in srgb, var(--warn) 34%, var(--line)); }
+.stat.is-danger-tone { border-color: color-mix(in srgb, var(--danger) 36%, var(--line)); }
+.stat.is-ok-tone { border-color: color-mix(in srgb, var(--ok) 28%, var(--line)); }
+.stat-label { font-size: 11px; font-weight: 500; color: var(--muted); letter-spacing: 0.03em; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.stat-value { font-size: 22px; font-weight: 650; margin-top: 5px; color: var(--ink); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; line-height: 1.15; }
+.stat-value small { font-size: 11.5px; font-weight: 500; color: var(--muted); margin-left: 4px; }
+.stat-note { grid-column: 1 / -1; font-size: 11px; color: var(--muted); opacity: 0.85; padding-left: 2px; }
 
-.table-wrap { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); }
+/* 到期高优先级引导条：只在有临期或已过期资产时显示，正常态绝不打扰 */
+.expiry-triage {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-top: 12px; padding: 10px 14px; border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 32%, var(--line));
+  background: color-mix(in srgb, var(--warn-soft) 72%, var(--surface));
+  box-shadow: var(--inner-highlight), var(--shadow-xs);
+}
+.expiry-triage.has-expired {
+  border-color: color-mix(in srgb, var(--danger) 32%, var(--line));
+  background: color-mix(in srgb, var(--danger-soft) 68%, var(--surface));
+}
+.expiry-triage-lead {
+  display: inline-flex; align-items: center; gap: 7px;
+  font-size: 12.5px; font-weight: 600; color: var(--ink);
+}
+.expiry-triage-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+.triage-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 27px; padding: 0 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 550; cursor: pointer;
+  border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  transition:
+    background var(--dur-fast) var(--ease-out-expo),
+    border-color var(--dur-fast) var(--ease-out-expo),
+    color var(--dur-fast) var(--ease-out-expo),
+    transform var(--dur-press) var(--ease-out-expo);
+}
+.triage-pill:active { transform: scale(0.97); }
+.triage-pill.is-danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
+.triage-pill.is-danger:hover,
+.triage-pill.is-danger.active { background: var(--danger); border-color: var(--danger); color: #fff; }
+.triage-pill.is-warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 38%, transparent); }
+.triage-pill.is-warn:hover,
+.triage-pill.is-warn.active { background: var(--warn); border-color: var(--warn); color: #fff; }
+
+.table-wrap {
+  border: 1px solid var(--line); border-radius: 13px; overflow: hidden;
+  background: var(--surface); box-shadow: var(--inner-highlight), var(--shadow-sm);
+}
 table.data { width: 100%; border-collapse: collapse; font-size: 13px; }
 table.data th {
-  text-align: left; font-weight: 500; font-size: 11px; letter-spacing: 0.06em; color: var(--muted);
-  padding: 9px 12px; background: var(--surface-2); border-bottom: 1px solid var(--line); white-space: nowrap;
+  text-align: left; font-weight: 550; font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted);
+  padding: 10px 14px; background: color-mix(in srgb, var(--surface-2) 78%, var(--surface));
+  border-bottom: 1px solid var(--line); white-space: nowrap;
 }
-table.data td { padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+table.data td { padding: 10.5px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; font-variant-numeric: tabular-nums; }
 table.data tr:last-child td { border-bottom: 0; }
-table.data tbody tr { cursor: pointer; }
-table.data tbody tr:hover { background: var(--surface-2); }
+table.data tbody tr { cursor: pointer; transition: background var(--dur-fast) var(--ease-out-expo); }
+table.data tbody tr:hover { background: color-mix(in srgb, var(--surface-2) 72%, transparent); }
+table.data tbody tr.is-retired td { opacity: 0.6; }
+table.data th.num-col, table.data td.num-col { text-align: right; }
 
 /* 手机：表格不裁切、可横向滑；自定义字段表让掉 key 列（下面的表单里还有） */
 @media (max-width: 560px) {
@@ -85,5 +218,6 @@ table.data tbody tr:hover { background: var(--surface-2); }
   table.data { font-size: 12.5px; }
   table.data th, table.data td { padding: 8px 8px; }
   table.data.data-fields th:nth-child(2), table.data.data-fields td:nth-child(2) { display: none; }
+  .expiry-triage-actions { margin-left: 0; }
 }
 

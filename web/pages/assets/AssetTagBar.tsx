@@ -8,11 +8,13 @@ export function AssetTagBar({ usedTags, tag, onTag }: { usedTags: Tag[]; tag: st
   return (
     <div className="filters tag-bar">
       <span className="filter-label">{t('标签')}</span>
-      <button className={cx('chip', !tag && 'active')} onClick={() => onTag('')}>{t('全部标签')}</button>
+      <button type="button" className={cx('chip chip-tag', !tag && 'active')} aria-pressed={!tag} onClick={() => onTag('')}>{t('全部标签')}</button>
       {usedTags.map((tg) => (
         <button
           key={tg.id}
-          className={cx('chip', tag === tg.name && 'active')}
+          type="button"
+          className={cx('chip chip-tag', tag === tg.name && 'active')}
+          aria-pressed={tag === tg.name}
           onClick={() => onTag(tag === tg.name ? '' : tg.name)}
           title={t('{name}：{n} 条资产', { name: tg.name, n: tg.assets ?? 0 })}
         >

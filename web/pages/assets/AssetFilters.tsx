@@ -21,24 +21,23 @@ export type AssetFiltersProps = {
 /** 类型 chips + 状态下拉 + 搜索 + 视图切换 + 登记按钮 */
 export function AssetFilters({ kind, onKind, status, onStatus, searchInput, onSearchInput, view, onView, onNew }: AssetFiltersProps) {
   return (
-    <div className="filters" style={{ marginTop: 18 }}>
-      <button className={cx('chip', !kind && 'active')} onClick={() => onKind('')}>{t('全部')}</button>
+    <div className="filters" style={{ marginTop: 16 }}>
+      <button type="button" className={cx('chip', !kind && 'active')} aria-pressed={!kind} onClick={() => onKind('')}>{t('全部')}</button>
       {KINDS.map((k) => (
-        <button key={k} className={cx('chip', kind === k && 'active')} onClick={() => onKind(kind === k ? '' : k)}>
+        <button key={k} type="button" className={cx('chip', kind === k && 'active')} aria-pressed={kind === k} onClick={() => onKind(kind === k ? '' : k)}>
           {KIND_META[k].label}
         </button>
       ))}
       <div style={{ width: 1, height: 18, background: 'var(--line)', margin: '0 2px' }} />
-      <select className="select input-sm" style={{ width: 110 }} value={status} onChange={(e) => onStatus(e.target.value)}>
+      <select className="select input-sm" style={{ width: 112 }} aria-label={t('状态')} value={status} onChange={(e) => onStatus(e.target.value)}>
         <option value="">{t('所有状态')}</option>
         {STATUSES.map((s) => <option key={s} value={s}>{STATUS_META[s].label}</option>)}
       </select>
       <div className="grow" />
-      <div style={{ position: 'relative', width: 190 }}>
-        <Search size={13} style={{ position: 'absolute', left: 9, top: 9, color: 'var(--muted)' }} />
+      <div className="search-field">
+        <span className="search-field-icon"><Search size={13} /></span>
         <input
           className="input input-sm"
-          style={{ paddingLeft: 27, paddingRight: searchInput ? 26 : undefined }}
           placeholder={t('搜索名称/序列号/备注')}
           value={searchInput}
           onChange={(e) => onSearchInput(e.target.value)}
@@ -52,33 +51,36 @@ export function AssetFilters({ kind, onKind, status, onStatus, searchInput, onSe
         {searchInput ? (
           <button
             type="button"
+            className="search-field-clear"
             aria-label={t('清空搜索')}
             title={t('清空搜索')}
             onClick={() => onSearchInput('')}
-            style={{
-              position: 'absolute',
-              right: 6,
-              top: 6,
-              border: 0,
-              background: 'transparent',
-              color: 'var(--muted)',
-              padding: 2,
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-            }}
           >
             <X size={13} />
           </button>
         ) : null}
       </div>
-      <div className="row" style={{ gap: 2 }}>
-        <Button variant={view === 'grid' ? 'default' : 'ghost'} size="sm" icon onClick={() => onView('grid')} title={t('卡片视图')}>
+      <div className="seg-control" role="group" aria-label={t('切换视图')}>
+        <button
+          type="button"
+          className={cx('seg-btn', view === 'grid' && 'active')}
+          aria-pressed={view === 'grid'}
+          aria-label={t('卡片视图')}
+          title={t('卡片视图')}
+          onClick={() => onView('grid')}
+        >
           <LayoutGrid size={14} />
-        </Button>
-        <Button variant={view === 'table' ? 'default' : 'ghost'} size="sm" icon onClick={() => onView('table')} title={t('表格视图')}>
+        </button>
+        <button
+          type="button"
+          className={cx('seg-btn', view === 'table' && 'active')}
+          aria-pressed={view === 'table'}
+          aria-label={t('表格视图')}
+          title={t('表格视图')}
+          onClick={() => onView('table')}
+        >
           <List size={14} />
-        </Button>
+        </button>
       </div>
       <Button variant="primary" size="sm" onClick={onNew}>
         <Plus size={14} /> {t('登记资产')}
