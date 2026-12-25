@@ -1,11 +1,8 @@
 import { Hono, type Context } from 'hono'
 import { isDomainError } from '../../../../shared/domain/errors.js'
-import { paginationHeaders } from '../../../../shared/domain/pagination.js'
+import { paginationHeaders, parsePageParams } from '../../../../shared/domain/pagination.js'
 import { mapDomainError } from '../../../../shared/interfaces/http-error.js'
-import { NotesUseCases } from '../../application/notes-use-cases.js'
-import { SqliteNotesRepository } from '../../infrastructure/sqlite-notes-repository.js'
-
-const useCases = new NotesUseCases(new SqliteNotesRepository())
+import type { NotesUseCases } from '../../application/notes-use-cases.js'
 
 function handle(c: Context, fn: () => Response): Response {
   try {
@@ -16,42 +13,61 @@ function handle(c: Context, fn: () => Response): Response {
   }
 }
 
-export const notesRoute = new Hono()
+export function createNotesRoute(useCases: NotesUseCases): Hono {
+  const notesRoute = new Hono()
 
-notesRoute.get('/', (c) => {
-  const assetIdRaw = c.req.query('assetId')
-  const page = useCases.listNotes(
-    {
-      q: (c.req.query('q') || '').trim(),
-      tag: (c.req.query('tag') || '').trim(),
-      pinned: c.req.query('pinned'),
-      archived: c.req.query('archived') || '0',
-      done: c.req.query('done'),
-      assetId: assetIdRaw ? Number(assetIdRaw) : undefined,
-    },
-    c.req.query('limit'),
-    c.req.query('offset'),
-  )
-  const headers = paginationHeaders(page.total, page.offset, page.items.length)
-  for (const [k, v] of Object.entries(headers)) c.header(k, v)
-  return c.json(page.items)
-})
+  notesRoute.get('/', (c) => {
+    const assetIdRaw = c.req.query('assetId')
+    const limitRaw = c.req.query('limit')
+    const offsetRaw = c.req.query('offset')
+    // 阶段 11 nit 收口：非空非法 assetId（如 ?assetId=abc）保持与基线一致的严谨行为，直接返回空页而非静默放宽返回全部便签
+    let assetId: number | undefined
+    if (assetIdRaw !== undefined && assetIdRaw !== '') {
+      const parsed = Number(assetIdRaw)
+      if (!Number.isFinite(parsed)) {
+        const { offset } = parsePageParams(limitRaw, offsetRaw)
+        const headers = paginationHeaders(0, offset, 0)
+        for (const [k, v] of Object.entries(headers)) c.header(k, v)
+        return c.json([])
+      }
+      assetId = parsed
+    }
 
-notesRoute.get('/:id', (c) => {
-  return handle(c, () => c.json(useCases.getNote(Number(c.req.param('id')))))
-})
+    const page = useCases.listNotes(
+      {
+        q: (c.req.query('q') || '').trim(),
+        tag: (c.req.query('tag') || '').trim(),
+        pinned: c.req.query('pinned'),
+        archived: c.req.query('archived') || '0',
+        done: c.req.query('done'),
+        assetId,
+      },
+      limitRaw,
+      offsetRaw,
+    )
+    const headers = paginationHeaders(page.total, page.offset, page.items.length)
+    for (const [k, v] of Object.entries(headers)) c.header(k, v)
+    return c.json(page.items)
+  })
 
-notesRoute.post('/', async (c) => {
-  const b: Record<string, unknown> = await c.req.json().catch(() => ({}))
-  return handle(c, () => c.json(useCases.createNote(b), 201))
-})
+  notesRoute.get('/:id', (c) => {
+    return handle(c, () => c.json(useCases.getNote(Number(c.req.param('id')))))
+  })
 
-notesRoute.patch('/:id', async (c) => {
-  const b: Record<string, unknown> = await c.req.json().catch(() => ({}))
-  return handle(c, () => c.json(useCases.updateNote(Number(c.req.param('id')), b)))
-})
+  notesRoute.post('/', async (c) => {
+    const b: Record<string, unknown> = await c.req.json().catch(() => ({}))
+    return handle(c, () => c.json(useCases.createNote(b), 201))
+  })
 
-notesRoute.delete('/:id', async (c) => {
-  await useCases.deleteNote(Number(c.req.param('id')))
-  return c.json({ ok: true })
-})
+  notesRoute.patch('/:id', async (c) => {
+    const b: Record<string, unknown> = await c.req.json().catch(() => ({}))
+    return handle(c, () => c.json(useCases.updateNote(Number(c.req.param('id')), b)))
+  })
+
+  notesRoute.delete('/:id', async (c) => {
+    await useCases.deleteNote(Number(c.req.param('id')))
+    return c.json({ ok: true })
+  })
+
+  return notesRoute
+}
