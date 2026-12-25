@@ -1,0 +1,242 @@
+import { createReadStream } from 'node:fs'
+import { basename } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
+import { demoInfo } from '../demo.js'
+import { redactSecrets } from '../secrets/crypto.js'
+import { scheduleSnapshot } from '../snapshot.js'
+
+// 1. Identity
+import { IdentityUseCases } from '../contexts/identity/application/identity-use-cases.js'
+import { SqliteIdentityRepository } from '../contexts/identity/infrastructure/sqlite-identity-repository.js'
+import { createAuthMiddleware } from '../contexts/identity/interfaces/http/auth-middleware.js'
+import { createAuthRoute } from '../contexts/identity/interfaces/http/auth-route.js'
+
+// 2. Services
+import { ServicesUseCases } from '../contexts/services/application/services-use-cases.js'
+import { JsonServicesRepository } from '../contexts/services/infrastructure/json-services-repository.js'
+import { createServicesRoute } from '../contexts/services/interfaces/http/services-route.js'
+
+// 3. Notes
+import { NotesUseCases } from '../contexts/notes/application/notes-use-cases.js'
+import { SqliteNotesRepository } from '../contexts/notes/infrastructure/sqlite-notes-repository.js'
+import { createNotesRoute } from '../contexts/notes/interfaces/http/notes-route.js'
+
+// 4. Assets
+import {
+  AssetsUseCases,
+  FieldsUseCases,
+  TagsUseCases,
+} from '../contexts/assets/application/assets-use-cases.js'
+import {
+  SqliteAssetsRepository,
+  SqliteFieldsRepository,
+  SqliteTagsRepository,
+} from '../contexts/assets/infrastructure/sqlite-assets-repository.js'
+import { createAssetsRoute } from '../contexts/assets/interfaces/http/assets-route.js'
+import { createFieldsRoute } from '../contexts/assets/interfaces/http/fields-route.js'
+import { createTagsRoute } from '../contexts/assets/interfaces/http/tags-route.js'
+
+// 5. Monitoring
+import { MonitorEngine, getGlobalEngine } from '../contexts/monitoring/application/monitor-engine.js'
+import { MonitorsUseCases } from '../contexts/monitoring/application/monitoring-use-cases.js'
+import { OutboundUseCases } from '../contexts/monitoring/application/outbound-use-cases.js'
+import { FileMonitorMetadataAdapter } from '../contexts/monitoring/infrastructure/config-files.js'
+import { SqliteMonitorBackupAdapter } from '../contexts/monitoring/infrastructure/monitor-backup.js'
+import { DefaultMonitorProbeAdapter } from '../contexts/monitoring/infrastructure/probes/index.js'
+import {
+  MonitorStore,
+  initMonitorTables,
+} from '../contexts/monitoring/infrastructure/sqlite-monitor-repository.js'
+import {
+  DataDirSecretEncryptor,
+  SqliteOutboundSettingsRepository,
+} from '../contexts/monitoring/infrastructure/sqlite-outbound-repository.js'
+import { createMonitorsRouteFromUseCases } from '../contexts/monitoring/interfaces/http/monitors-route.js'
+import { createOutboundRouteFromUseCases } from '../contexts/monitoring/interfaces/http/outbound-route.js'
+import { createPushRouteFromUseCases } from '../contexts/monitoring/interfaces/http/push-route.js'
+
+// 6. Mail
+import { MailSyncService } from '../contexts/mail/application/mail-sync-service.js'
+import { MailUseCases } from '../contexts/mail/application/mail-use-cases.js'
+import { ReadOnlyImapClientAdapter } from '../contexts/mail/infrastructure/imap-client.js'
+import { SqliteMailAccountRepository } from '../contexts/mail/infrastructure/mail-account-repo.js'
+import { createMailSyncScheduler } from '../contexts/mail/infrastructure/mail-sync-scheduler.js'
+import { MemoryMailCacheAdapter } from '../contexts/mail/infrastructure/memory-mail-cache.js'
+import { SqliteMailMessageRepository } from '../contexts/mail/infrastructure/sqlite-mail-repo.js'
+import { createMailRouteFromUseCases } from '../contexts/mail/interfaces/http/mail-route.js'
+
+// 7. Hosts
+import { HostsUseCases } from '../contexts/hosts/application/hosts-use-cases.js'
+import { HostMetricsCollectorAdapter } from '../contexts/hosts/infrastructure/host-metrics-collector.js'
+import { HostMonitorBridgeAdapter } from '../contexts/hosts/infrastructure/host-monitor-bridge.js'
+import { JsonHostsConfigRepository } from '../contexts/hosts/infrastructure/json-hosts-config-repo.js'
+import { JsonServiceRulesRepository } from '../contexts/hosts/infrastructure/json-service-rules-repo.js'
+import { SqliteHostSamplesRepository } from '../contexts/hosts/infrastructure/sqlite-host-samples-repo.js'
+import { createHostsRouteFromUseCases } from '../contexts/hosts/interfaces/http/hosts-route.js'
+
+// 8. Backup
+import { BackupUseCases } from '../contexts/backup/application/backup-use-cases.js'
+import { LocalBackupStorageAdapter } from '../contexts/backup/infrastructure/local-storage.js'
+import { RemoteBackupStorageAdapter } from '../contexts/backup/infrastructure/remote-storage.js'
+import { SqliteBackupStateRepository } from '../contexts/backup/infrastructure/sqlite-backup-state-repo.js'
+import { createBackupRouteFromUseCases } from '../contexts/backup/interfaces/http/backup-route.js'
+
+export interface ContainerOptions {
+  db: DatabaseSync
+  dataDir: string
+}
+
+/**
+ * 统一组合根（Composition Root）：
+ * 集中组装全部 8 个限界上下文的 infrastructure 适配器与 application 用例，
+ * 并以纯依赖注入方式创建各自 interfaces/http/ 路由与中间件。
+ */
+export function createContainer({ db, dataDir }: ContainerOptions) {
+  // 1. Identity
+  const identityRepo = new SqliteIdentityRepository(db)
+  const identityUseCases = new IdentityUseCases({ repo: identityRepo, getDemoInfo: demoInfo })
+  const authMiddleware = createAuthMiddleware(identityUseCases)
+  const authRoute = createAuthRoute(identityUseCases)
+
+  // 2. Services
+  const servicesRepo = new JsonServicesRepository()
+  const servicesUseCases = new ServicesUseCases(servicesRepo)
+  const servicesRoute = createServicesRoute(servicesUseCases)
+
+  // 3. Notes
+  const notesRepo = new SqliteNotesRepository()
+  const notesUseCases = new NotesUseCases(notesRepo)
+  const notesRoute = createNotesRoute(notesUseCases)
+
+  // 4. Assets (assets + tags + fields)
+  const assetsUseCases = new AssetsUseCases(new SqliteAssetsRepository())
+  const tagsUseCases = new TagsUseCases(new SqliteTagsRepository())
+  const fieldsUseCases = new FieldsUseCases(new SqliteFieldsRepository())
+  const assetsRoute = createAssetsRoute(assetsUseCases)
+  const tagsRoute = createTagsRoute(tagsUseCases)
+  const fieldsRoute = createFieldsRoute(fieldsUseCases)
+
+  // 5. Monitoring (monitors + push + outbound)
+  initMonitorTables(db)
+  const monitorStore = new MonitorStore(db)
+  const outboundSettingsRepo = new SqliteOutboundSettingsRepository(db, dataDir)
+  const secretEncryptor = new DataDirSecretEncryptor(dataDir)
+  const monitorMetadata = new FileMonitorMetadataAdapter()
+  const monitorBackup = new SqliteMonitorBackupAdapter(db, dataDir)
+  const monitorProbe = new DefaultMonitorProbeAdapter()
+  const monitorEngine = new MonitorEngine({
+    store: monitorStore,
+    probe: monitorProbe,
+    getGlobalOutbound: () => outboundSettingsRepo.getGlobalOutbound(),
+  })
+  const monitorsUseCases = new MonitorsUseCases({
+    store: monitorStore,
+    engine: monitorEngine,
+    metadata: monitorMetadata,
+    backup: monitorBackup,
+  })
+  const outboundUseCases = new OutboundUseCases({
+    settingsRepo: outboundSettingsRepo,
+    monitorRepo: monitorStore,
+    encryptor: secretEncryptor,
+    getEngine: getGlobalEngine,
+    scheduleSnapshot,
+    onRefreshError: (e: any) => {
+      console.warn('[outbound] 切换后重探没启动：' + redactSecrets(e?.message || e))
+    },
+  })
+  const monitorsRoute = createMonitorsRouteFromUseCases(monitorsUseCases)
+  const pushRoute = createPushRouteFromUseCases(monitorsUseCases)
+  const outboundRoute = createOutboundRouteFromUseCases(outboundUseCases)
+
+  // 6. Mail (strict read-only IMAP)
+  const mailAccountRepo = new SqliteMailAccountRepository(db, dataDir)
+  const mailMessageRepo = new SqliteMailMessageRepository(db)
+  const mailCache = new MemoryMailCacheAdapter()
+  const mailImap = new ReadOnlyImapClientAdapter(mailMessageRepo)
+  const mailSyncService = new MailSyncService({
+    accounts: mailAccountRepo,
+    messages: mailMessageRepo,
+    localRead: mailAccountRepo,
+    cache: mailCache,
+    imap: mailImap,
+  })
+  const mailUseCases = new MailUseCases({
+    accounts: mailAccountRepo,
+    messages: mailMessageRepo,
+    localRead: mailAccountRepo,
+    cache: mailCache,
+    imap: mailImap,
+    sync: mailSyncService,
+  })
+  const mailRoute = createMailRouteFromUseCases(mailUseCases)
+  const startMailSync = createMailSyncScheduler(mailAccountRepo, mailSyncService)
+
+  // 7. Hosts
+  const hostsConfigRepo = new JsonHostsConfigRepository(dataDir)
+  const hostSamplesRepo = new SqliteHostSamplesRepository(db)
+  const hostServiceRulesRepo = new JsonServiceRulesRepository()
+  const hostMetricsCollector = new HostMetricsCollectorAdapter(hostsConfigRepo, hostSamplesRepo)
+  const hostMonitorBridge = new HostMonitorBridgeAdapter(monitorStore, getGlobalEngine, hostServiceRulesRepo)
+  const hostsUseCases = new HostsUseCases({
+    config: hostsConfigRepo,
+    samples: hostSamplesRepo,
+    serviceRules: hostServiceRulesRepo,
+    collector: hostMetricsCollector,
+    monitors: hostMonitorBridge,
+  })
+  const hostsRoute = createHostsRouteFromUseCases(hostsUseCases)
+
+  // 8. Backup
+  const backupUseCases = new BackupUseCases({
+    state: new SqliteBackupStateRepository(db),
+    local: new LocalBackupStorageAdapter(db),
+    remote: new RemoteBackupStorageAdapter(db),
+  })
+  const backupRoute = createBackupRouteFromUseCases(backupUseCases, {
+    createStream: (filePath) => createReadStream(filePath),
+    fileName: (filePath) => basename(filePath),
+  })
+
+  return {
+    identity: { useCases: identityUseCases, authMiddleware, route: authRoute },
+    services: { useCases: servicesUseCases, route: servicesRoute },
+    notes: { useCases: notesUseCases, route: notesRoute },
+    assets: {
+      assetsUseCases,
+      tagsUseCases,
+      fieldsUseCases,
+      assetsRoute,
+      tagsRoute,
+      fieldsRoute,
+    },
+    monitoring: {
+      store: monitorStore,
+      engine: monitorEngine,
+      monitorsUseCases,
+      outboundUseCases,
+      monitorsRoute,
+      pushRoute,
+      outboundRoute,
+    },
+    mail: {
+      useCases: mailUseCases,
+      sync: mailSyncService,
+      route: mailRoute,
+      startSync: startMailSync,
+      shutdown: () => mailUseCases.shutdown(),
+    },
+    hosts: {
+      useCases: hostsUseCases,
+      collector: hostMetricsCollector,
+      route: hostsRoute,
+      startPoller: () => hostMetricsCollector.startPoller(),
+    },
+    backup: {
+      useCases: backupUseCases,
+      route: backupRoute,
+    },
+  }
+}
+
+export type AppContainer = ReturnType<typeof createContainer>
