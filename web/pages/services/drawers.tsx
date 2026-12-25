@@ -202,32 +202,43 @@ export function ServerDrawer({ open, editing, monitors, onClose, onSaved }: {
       saveDisabled={!id.trim() || !name.trim()}
       size="md"
     >
-      <div className="form-grid">
-        <Field label="id" hint={t('小写字母 / 数字 / 点 / 下划线 / 短横线；改 id 会同步改部署里的引用')}>
-          <input className="input" value={id} autoFocus={!editing} placeholder={t('例如 app-server')} onChange={(e) => setId(e.target.value)} />
-        </Field>
-        <Field label={t('名字')} hint={t('卡片标题，与观测台组名、主机页一致')}>
-          <input className="input" value={name} placeholder={t('例如 app-server')} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <Field label={t('厂商 · 区域')} hint={t('副标题，例如 阿里云 · 北京')}>
-          <input className="input" value={vendor} placeholder={t('阿里云 · 北京')} onChange={(e) => setVendor(e.target.value)} />
-        </Field>
-        <Field label="IP" hint={t('卡头上显示的那个地址')}>
-          <input className="input" value={ip} placeholder="203.0.113.2" onChange={(e) => setIp(e.target.value)} />
-        </Field>
-        <Field label={t('登录用户')}>
-          <input className="input" value={user} placeholder="admin" onChange={(e) => setUser(e.target.value)} />
-        </Field>
-        <Field label={t('档案路径')} hint={t('本机文档或仓库地址，显示在卡片底部')}>
-          <input className="input" value={doc} placeholder="E:/services/app-server" onChange={(e) => setDoc(e.target.value)} />
-        </Field>
-        <Field label={t('备注')} span={2}>
-          <input className="input" value={note} placeholder={t('例如 1C1G · 东京')} onChange={(e) => setNote(e.target.value)} />
+      <div className="svc-drawer-section">
+        <div className="svc-drawer-heading">{t('基础标识')}</div>
+        <div className="form-grid">
+          <Field label="id" hint={t('小写字母 / 数字 / 点 / 下划线 / 短横线；改 id 会同步改部署里的引用')}>
+            <input className="input" value={id} autoFocus={!editing} placeholder={t('例如 app-server')} onChange={(e) => setId(e.target.value)} />
+          </Field>
+          <Field label={t('名字')} hint={t('卡片标题，与观测台组名、主机页一致')}>
+            <input className="input" value={name} placeholder={t('例如 app-server')} onChange={(e) => setName(e.target.value)} />
+          </Field>
+          <Field label={t('厂商 · 区域')} hint={t('副标题，例如 阿里云 · 北京')}>
+            <input className="input" value={vendor} placeholder={t('阿里云 · 北京')} onChange={(e) => setVendor(e.target.value)} />
+          </Field>
+          <Field label="IP" hint={t('卡头上显示的那个地址')}>
+            <input className="input" value={ip} placeholder="203.0.113.2" onChange={(e) => setIp(e.target.value)} />
+          </Field>
+        </div>
+      </div>
+      <div className="svc-drawer-section">
+        <div className="svc-drawer-heading">{t('访问与档案')}</div>
+        <div className="form-grid">
+          <Field label={t('登录用户')}>
+            <input className="input" value={user} placeholder="admin" onChange={(e) => setUser(e.target.value)} />
+          </Field>
+          <Field label={t('档案路径')} hint={t('本机文档或仓库地址，显示在卡片底部')}>
+            <input className="input" value={doc} placeholder="E:/services/app-server" onChange={(e) => setDoc(e.target.value)} />
+          </Field>
+          <Field label={t('备注')} span={2}>
+            <input className="input" value={note} placeholder={t('例如 1C1G · 东京')} onChange={(e) => setNote(e.target.value)} />
+          </Field>
+        </div>
+      </div>
+      <div className="svc-drawer-section">
+        <div className="svc-drawer-heading">{t('关联观测')}</div>
+        <Field label={t('服务器级观测项')} hint={t('入口 / 端口这类不挂在具体部署上的；只做跳转，不在这里建观测')}>
+          <MonitorPicker value={picked} onChange={setPicked} choices={choices} />
         </Field>
       </div>
-      <Field label={t('服务器级观测项')} hint={t('入口 / 端口这类不挂在具体部署上的；只做跳转，不在这里建观测')}>
-        <MonitorPicker value={picked} onChange={setPicked} choices={choices} />
-      </Field>
     </FormDrawer>
   )
 }
@@ -273,26 +284,34 @@ export function ServiceDrawer({ open, editing, onClose, onSaved }: {
       saveDisabled={!id.trim() || !name.trim()}
       size="md"
     >
-      <div className="form-grid">
-        <Field label="id" hint={t('部署里靠它指认这个服务')}>
-          <input className="input" value={id} autoFocus={!editing} placeholder={t('例如 wbapi')} onChange={(e) => setId(e.target.value)} />
-        </Field>
-        <Field label={t('名字')} hint={t('卡片 / 列表里显示的名字')}>
-          <input className="input" value={name} placeholder={t('例如 网关 API')} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <Field label={t('种类')}>
-          <select className="select" value={kind} onChange={(e) => setKind(e.target.value as DeployKind)}>
-            {KIND_ORDER.map((k) => (
-              <option key={k} value={k}>{KIND_LABEL[k]}</option>
-            ))}
-          </select>
-        </Field>
-        <Field label={t('项目目录')} hint={t('仓库或部署目录，显示在卡片底部')}>
-          <input className="input" value={doc} placeholder="/opt/wbapi" onChange={(e) => setDoc(e.target.value)} />
-        </Field>
-        <Field label={t('一句话说明')} span={2} hint={t('鼠标悬停与搜索都会用到')}>
-          <input className="input" value={summary} placeholder={t('例如 WorkBuddy 网关（OpenAI 兼容）')} onChange={(e) => setSummary(e.target.value)} />
-        </Field>
+      <div className="svc-drawer-section">
+        <div className="svc-drawer-heading">{t('基础标识')}</div>
+        <div className="form-grid">
+          <Field label="id" hint={t('部署里靠它指认这个服务')}>
+            <input className="input" value={id} autoFocus={!editing} placeholder={t('例如 wbapi')} onChange={(e) => setId(e.target.value)} />
+          </Field>
+          <Field label={t('名字')} hint={t('卡片 / 列表里显示的名字')}>
+            <input className="input" value={name} placeholder={t('例如 网关 API')} onChange={(e) => setName(e.target.value)} />
+          </Field>
+          <Field label={t('种类')}>
+            <select className="select" value={kind} onChange={(e) => setKind(e.target.value as DeployKind)}>
+              {KIND_ORDER.map((k) => (
+                <option key={k} value={k}>{KIND_LABEL[k]}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label={t('项目目录')} hint={t('仓库或部署目录，显示在卡片底部')}>
+            <input className="input" value={doc} placeholder="/opt/wbapi" onChange={(e) => setDoc(e.target.value)} />
+          </Field>
+        </div>
+      </div>
+      <div className="svc-drawer-section">
+        <div className="svc-drawer-heading">{t('卡面说明')}</div>
+        <div className="form-grid">
+          <Field label={t('一句话说明')} span={2} hint={t('鼠标悬停与搜索都会用到')}>
+            <input className="input" value={summary} placeholder={t('例如 WorkBuddy 网关（OpenAI 兼容）')} onChange={(e) => setSummary(e.target.value)} />
+          </Field>
+        </div>
       </div>
     </FormDrawer>
   )
@@ -365,51 +384,62 @@ export function DeployDrawer({ open, editing, preset, servers, services, monitor
       saveDisabled={!server || !service || !path.trim()}
       size="md"
     >
-      <div className="form-grid">
-        <Field label={t('服务器')} hint={t('部署在哪台机上')}>
-          <select className="select" value={server} onChange={(e) => setServer(e.target.value)}>
-            {servers.map((s) => (
-              <option key={s.id} value={s.id}>{s.name}</option>
-            ))}
-          </select>
-        </Field>
-        <Field label={t('服务')} hint={t('部署的是什么')}>
-          <select className="select" value={service} onChange={(e) => setService(e.target.value)}>
-            <option value="">{t('选一个服务…')}</option>
-            {services.map((s) => (
-              <option key={s.id} value={s.id}>{s.name}</option>
-            ))}
-          </select>
-        </Field>
-        <Field label={t('路径')} span={2} hint={t('服务器上的绝对路径（本机就是本机路径）')}>
-          <input className="input" value={path} autoFocus={!editing} placeholder="E:/workbuddy-workspace/projects/wbapi" onChange={(e) => setPath(e.target.value)} />
-        </Field>
-        <Field label={t('启动方式')} hint={t('systemd unit / 计划任务 / 裸命令')}>
-          <input className="input" value={runtime} placeholder="systemd wb2api" onChange={(e) => setRuntime(e.target.value)} />
-        </Field>
-        <Field label={t('端口')} hint={t('监听地址，可空')}>
-          <input className="input" value={port} placeholder="7863" onChange={(e) => setPort(e.target.value)} />
-        </Field>
-        <Field label={t('自启动')} span={2} hint={t('是否已配置开机 / 登录自启动（勾选后在服务名右下角标记「自启动」）')}>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', height: '36px', cursor: 'pointer', userSelect: 'none' }}>
-            <input
-              type="checkbox"
-              checked={autostart}
-              onChange={(e) => setAutostart(e.target.checked)}
-            />
-            <span style={{ fontSize: '13px' }}>{t('开机 / 登录时自启动')}</span>
-          </div>
-        </Field>
-        <Field label={t('管理页')} span={2} hint={t('能打开的页面（面板 / 后台）；没观测时点名字就跳它')}>
-          <input className="input" value={url} placeholder="http://127.0.0.1:7863" onChange={(e) => setUrl(e.target.value)} />
-        </Field>
-        <Field label={t('备注')} span={2}>
-          <input className="input" value={note} placeholder={t('例如 不参与观测')} onChange={(e) => setNote(e.target.value)} />
+      <div className="svc-drawer-section">
+        <div className="svc-drawer-heading">{t('部署位置')}</div>
+        <div className="form-grid">
+          <Field label={t('服务器')} hint={t('部署在哪台机上')}>
+            <select className="select" value={server} onChange={(e) => setServer(e.target.value)}>
+              {servers.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label={t('服务')} hint={t('部署的是什么')}>
+            <select className="select" value={service} onChange={(e) => setService(e.target.value)}>
+              <option value="">{t('选一个服务…')}</option>
+              {services.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label={t('路径')} span={2} hint={t('服务器上的绝对路径（本机就是本机路径）')}>
+            <input className="input" value={path} autoFocus={!editing} placeholder="E:/workbuddy-workspace/projects/wbapi" onChange={(e) => setPath(e.target.value)} />
+          </Field>
+        </div>
+      </div>
+      <div className="svc-drawer-section">
+        <div className="svc-drawer-heading">{t('运行与入口')}</div>
+        <div className="form-grid">
+          <Field label={t('启动方式')} hint={t('systemd unit / 计划任务 / 裸命令')}>
+            <input className="input" value={runtime} placeholder="systemd wb2api" onChange={(e) => setRuntime(e.target.value)} />
+          </Field>
+          <Field label={t('端口')} hint={t('监听地址，可空')}>
+            <input className="input" value={port} placeholder="7863" onChange={(e) => setPort(e.target.value)} />
+          </Field>
+          <Field label={t('自启动')} span={2} hint={t('是否已配置开机 / 登录自启动（勾选后在服务名右下角标记「自启动」）')}>
+            <label className="svc-check-inline">
+              <input
+                type="checkbox"
+                checked={autostart}
+                onChange={(e) => setAutostart(e.target.checked)}
+              />
+              <span>{t('开机 / 登录时自启动')}</span>
+            </label>
+          </Field>
+          <Field label={t('管理页')} span={2} hint={t('能打开的页面（面板 / 后台）；没观测时点名字就跳它')}>
+            <input className="input" value={url} placeholder="http://127.0.0.1:7863" onChange={(e) => setUrl(e.target.value)} />
+          </Field>
+          <Field label={t('备注')} span={2}>
+            <input className="input" value={note} placeholder={t('例如 不参与观测')} onChange={(e) => setNote(e.target.value)} />
+          </Field>
+        </div>
+      </div>
+      <div className="svc-drawer-section">
+        <div className="svc-drawer-heading">{t('关联观测')}</div>
+        <Field label={t('观测项')} hint={t('有观测就点名字去观测台；没有就靠管理页')}>
+          <MonitorPicker value={picked} onChange={setPicked} choices={choices} />
         </Field>
       </div>
-      <Field label={t('观测项')} hint={t('有观测就点名字去观测台；没有就靠管理页')}>
-        <MonitorPicker value={picked} onChange={setPicked} choices={choices} />
-      </Field>
     </FormDrawer>
   )
 }

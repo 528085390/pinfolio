@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
+import { Check, Copy } from 'lucide-react'
+import { cx } from '../../lib/cx'
 import { t } from '../../lib/i18n'
 import type { ServiceRow } from './model'
 
 function CopyValue({ value, label }: { value: string; label: string }) {
   const [message, setMessage] = useState('')
+  const [copied, setCopied] = useState(false)
+  const [failed, setFailed] = useState(false)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const mountedRef = useRef(true)
   const seqRef = useRef(0)
@@ -23,22 +27,32 @@ function CopyValue({ value, label }: { value: string; label: string }) {
     try {
       await navigator.clipboard.writeText(value)
       if (!mountedRef.current || seq !== seqRef.current) return
+      setFailed(false)
+      setCopied(true)
       setMessage(t('已复制'))
       if (timerRef.current !== null) clearTimeout(timerRef.current)
       timerRef.current = setTimeout(() => {
         timerRef.current = null
-        if (mountedRef.current && seq === seqRef.current) setMessage('')
+        if (mountedRef.current && seq === seqRef.current) {
+          setMessage('')
+          setCopied(false)
+        }
       }, 2500)
     } catch {
       if (!mountedRef.current || seq !== seqRef.current) return
+      setCopied(false)
+      setFailed(true)
       setMessage(t('复制失败，请手动选择文本'))
     }
   }
   return (
     <div className="svc-copy">
       <code>{value}</code>
-      <button type="button" className="btn btn-sm" onClick={copy}>{label}</button>
-      <small role="status">{message}</small>
+      <button type="button" className={cx('btn btn-sm svc-copy-btn', copied && 'is-ok')} onClick={copy}>
+        {copied ? <Check size={11} /> : <Copy size={11} />}
+        {label}
+      </button>
+      <small role="status" className={cx('svc-copy-status', copied && 'is-ok', failed && 'is-bad')}>{message}</small>
     </div>
   )
 }
@@ -49,13 +63,15 @@ export function DeploymentDetails({ rows }: { rows: ServiceRow[] }) {
   return (
     <details className="svc-details">
       <summary>{t('部署详情（{n}）', { n: visible.length })}</summary>
-      {visible.map(({ server, srv, path, port }) => (
-        <div key={server}>
-          <strong>{srv.name}</strong>
-          {path.trim() && <CopyValue key={'path:' + path} value={path} label={t('复制路径')} />}
-          {port?.trim() && <CopyValue key={'port:' + port} value={port} label={t('复制端口')} />}
-        </div>
-      ))}
+      <div className="svc-details-body">
+        {visible.map(({ server, srv, path, port }) => (
+          <div key={server} className="svc-details-row">
+            <strong className="svc-details-srv">{srv.name}</strong>
+            {path.trim() && <CopyValue key={'path:' + path} value={path} label={t('复制路径')} />}
+            {port?.trim() && <CopyValue key={'port:' + port} value={port} label={t('复制端口')} />}
+          </div>
+        ))}
+      </div>
     </details>
   )
 }

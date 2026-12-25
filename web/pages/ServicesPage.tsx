@@ -1,11 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type CSSProperties } from 'react'
-import { Boxes, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { Boxes, Pencil, Plus, Search, X } from 'lucide-react'
 import { Button, Empty, Spinner } from '../components/ui'
 import { cx } from '../lib/cx'
 import { t } from '../lib/i18n'
 import { api, type DeployRec, type ServerRec, type ServiceRec, type ServicesPayload } from '../lib/api'
 import {
-  KIND_LABEL,
   filterServiceGroups,
   groupByServer,
   groupByService,
@@ -18,8 +17,9 @@ import { DeploymentDetails } from './services/DeploymentDetails'
 import { ServiceCover, coverSpecOf } from './services/cover'
 
 /**
- * 服务页：一张卡一个服务，卡里按「端口 + 启动方式」把部署合并成几行，
- * 头顶一排服务器标签当筛选器。只登记部署关系，不做任何探测（心跳条那套在观测页）。
+ * 服务页：一张卡一个服务，整张卡就是它的封面，卡面只留居中名字 + 一行说明 + 右上悬停编辑铅笔；
+ * 部署路径与端口复制保持在卡外 <details> 折叠行；头顶一排服务器标签当真筛选器。
+ * 只登记部署关系，不做任何探测（心跳条那套在观测页）。
  */
 
 /** 增删改的入口：这一页就是 data/services.json 的编辑器，所有按钮都从这里走 */
@@ -39,27 +39,6 @@ type DelTarget =
 
 /** 观测项显示名：页面从 data/services.json 的 monitors 表建一个查表函数，子组件用 context 取。 */
 const MonNames = createContext<(id: number) => string>((id) => t('观测项 {id}', { id }))
-
-/** 观测入口：挂了观测项才是按钮，点了去观测台定位那一项 */
-function MonChips({ ids, onOpen }: { ids: number[]; onOpen?: (id: number) => void }) {
-  const mon = useContext(MonNames)
-  if (!ids.length) return null
-  return (
-    <>
-      {ids.map((id) => (
-        <button
-          key={id}
-          type="button"
-          className="monitor-chip is-btn"
-          title={t('去观测台看「{name}」', { name: mon(id) })}
-          onClick={() => onOpen?.(id)}
-        >
-          {mon(id)}
-        </button>
-      ))}
-    </>
-  )
-}
 
 /** 一张卡 = 一个服务：整张卡就是它的封面，名字居中，悬停才浮出一个小改字按钮 */
 function ServiceCard({ g, ops }: { g: ServiceGroup; ops: OpsCtx }) {
@@ -104,8 +83,8 @@ function ServiceCard({ g, ops }: { g: ServiceGroup; ops: OpsCtx }) {
   )
 }
 
-export function ServicesPage({ onOpenMonitor }: {
-  /** 点观测标签 → 观测台定位那一项（App 传 s.openMonitor 进来） */
+export function ServicesPage(_props: {
+  /** 点观测标签 → 观测台定位那一项（保留接口签名以兼容 App 传参） */
   onOpenMonitor?: (id: number) => void
 }) {
   const [q, setQ] = useState('')
@@ -210,54 +189,93 @@ export function ServicesPage({ onOpenMonitor }: {
   }, [del, srvRecs, svcRecs, deploys])
 
   const matches = (g: ServiceGroup) => srv === 'all' || g.rows.some((r) => r.server === srv)
-  const shown = services.filter(matches).length
+  const visibleServices = services.filter(matches)
+  const shown = visibleServices.length
+  const activeServer = srv === 'all' ? null : srvRecs.find((s) => s.id === srv) ?? null
 
   return (
     <MonNames.Provider value={mon}>
       <div className="page page-wide page-svc">
-        <div className="filters" style={{ marginTop: 18 }}>
-          <button
-            type="button"
-            className={cx('chip', srv === 'all' && 'active')}
-            onClick={() => setSrv('all')}
-          >
-            {t('全部')}<span className="chip-count">{sum.services}</span>
-          </button>
-          {byServer.map((g) => (
+        <div className="svc-bar">
+          <div className="filters svc-filters">
             <button
-              key={g.server.id}
               type="button"
-              className={cx('chip', srv === g.server.id && 'active')}
-              title={t('{vendor} · {ip} · {user}', { vendor: g.server.vendor, ip: g.server.ip, user: g.server.user })}
-              onClick={() => setSrv(srv === g.server.id ? 'all' : g.server.id)}
+              className={cx('chip', srv === 'all' && 'active')}
+              onClick={() => setSrv('all')}
             >
-              {g.server.name}<span className="chip-count">{new Set(g.rows.map((r) => r.service)).size}</span>
+              {t('全部')}<span className="chip-count">{sum.services}</span>
             </button>
-          ))}
-          <div style={{ width: 1, height: 18, background: 'var(--line)', margin: '0 2px' }} />
-          <span className="svc-filter-count">
-            {t('{s} 个服务 · {d} 条部署 · {n} 台服务器', { s: sum.services, d: sum.deploys, n: sum.servers })}
-          </span>
-          <span className="grow" />
-          <div style={{ position: 'relative', width: 180 }}>
-            <Search size={13} style={{ position: 'absolute', left: 9, top: 9, color: 'var(--muted)' }} />
-            <input
-              className="input input-sm"
-              style={{ paddingLeft: 27 }}
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder={t('搜服务 / 端口 / 机器')}
-            />
+            {byServer.map((g) => (
+              <button
+                key={g.server.id}
+                type="button"
+                className={cx('chip', srv === g.server.id && 'active')}
+                title={t('{vendor} · {ip} · {user}', { vendor: g.server.vendor, ip: g.server.ip, user: g.server.user })}
+                onClick={() => setSrv(srv === g.server.id ? 'all' : g.server.id)}
+              >
+                {srv === g.server.id ? <span className="svc-chip-dot" aria-hidden="true" /> : null}
+                {g.server.name}<span className="chip-count">{new Set(g.rows.map((r) => r.service)).size}</span>
+              </button>
+            ))}
+            <span className="svc-bar-sep" aria-hidden="true" />
+            <span className="svc-filter-count">
+              {t('{s} 个服务 · {d} 条部署 · {n} 台服务器', { s: sum.services, d: sum.deploys, n: sum.servers })}
+            </span>
           </div>
-          <Button size="sm" onClick={() => setSvcEdit({ open: true, rec: null })}>
-            <Plus size={13} />
-            {t('加服务')}
-          </Button>
-          <Button size="sm" onClick={() => setSrvEdit({ open: true, rec: null })}>
-            <Plus size={13} />
-            {t('加服务器')}
-          </Button>
+
+          <div className="svc-bar-actions">
+            <div className="search-field">
+              <span className="search-field-icon" aria-hidden="true"><Search size={13} /></span>
+              <input
+                className="input input-sm"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && q) {
+                    e.stopPropagation()
+                    setQ('')
+                  }
+                }}
+                placeholder={t('搜服务 / 端口 / 机器')}
+              />
+              {q ? (
+                <button
+                  type="button"
+                  className="search-field-clear"
+                  aria-label={t('清空搜索')}
+                  title={t('清空搜索')}
+                  onClick={() => setQ('')}
+                >
+                  <X size={12} />
+                </button>
+              ) : null}
+            </div>
+            <Button size="sm" variant="primary" onClick={() => setSvcEdit({ open: true, rec: null })}>
+              <Plus size={13} />
+              {t('加服务')}
+            </Button>
+            <Button size="sm" onClick={() => setSrvEdit({ open: true, rec: null })}>
+              <Plus size={13} />
+              {t('加服务器')}
+            </Button>
+          </div>
         </div>
+
+        {activeServer ? (
+          <div className="svc-scope-bar">
+            <span className="svc-scope-label">
+              {t('当前筛选：{name}', { name: activeServer.name })}
+            </span>
+            {activeServer.vendor || activeServer.ip ? (
+              <span className="svc-scope-meta">
+                {[activeServer.vendor, activeServer.ip, activeServer.user].filter(Boolean).join(' · ')}
+              </span>
+            ) : null}
+            <button type="button" className="svc-scope-reset" onClick={() => setSrv('all')}>
+              {t('查看全部')}
+            </button>
+          </div>
+        ) : null}
 
         {loading && !data ? (
           <p className="svc-loading">
@@ -275,19 +293,35 @@ export function ServicesPage({ onOpenMonitor }: {
             icon={<Boxes size={20} />}
             title={t('还没有登记任何部署')}
             text={t('在 {file} 里按 services.example.json 的格式写：servers（哪几台机）、services（哪些服务）、deploys（谁部署在谁上面）。改完刷新页面即生效。', { file: data?.file || 'data/services.json' })}
-            action={<Button onClick={() => void load()}>{t('重新读取')}</Button>}
+            action={
+              <div className="svc-empty-actions">
+                <Button variant="primary" onClick={() => setSvcEdit({ open: true, rec: null })}>
+                  <Plus size={14} /> {t('加服务')}
+                </Button>
+                <Button onClick={() => setSrvEdit({ open: true, rec: null })}>
+                  <Plus size={14} /> {t('加服务器')}
+                </Button>
+                <Button variant="ghost" onClick={() => void load()}>{t('重新读取')}</Button>
+              </div>
+            }
           />
         ) : shown === 0 ? (
           <Empty
             icon={<Search size={20} />}
             title={t('没有匹配的服务')}
-            text={t('没找到「{q}」，换个关键词试试。', { q })}
-            action={<Button onClick={() => setQ('')}>{t('清空搜索')}</Button>}
+            text={q ? t('没找到「{q}」，换个关键词试试。', { q }) : t('当前服务器下还没有登记任何服务部署。')}
+            action={
+              q ? (
+                <Button onClick={() => setQ('')}>{t('清空搜索')}</Button>
+              ) : (
+                <Button onClick={() => setSrv('all')}>{t('查看全部')}</Button>
+              )
+            }
           />
         ) : (
           <div className="svc-grid">
-            {services.filter(matches).map((g) => (
-              <div key={g.service.id}>
+            {visibleServices.map((g) => (
+              <div key={g.service.id} className="svc-item">
                 <ServiceCard g={g} ops={ops} />
                 <DeploymentDetails rows={g.rows.filter((r) => srv === 'all' || r.server === srv)} />
               </div>
