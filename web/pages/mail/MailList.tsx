@@ -23,6 +23,7 @@ export function senderName(m: MailRow) {
 }
 
 export function MailRowItem({ m, active, onOpen }: { m: MailRow; active: boolean; onOpen: (m: MailRow) => void }) {
+  const isFreshUnread = m.unread && !m.localRead
   return (
     <article
       className={cx('mail-row', m.unread && 'unread', m.localRead && 'local-read', active && 'active')}
@@ -36,6 +37,7 @@ export function MailRowItem({ m, active, onOpen }: { m: MailRow; active: boolean
       }}
     >
       <div className="mail-row-top">
+        {isFreshUnread ? <span className="mail-dot" title={t('服务器上是未读')} /> : null}
         <span className="mail-row-from">{senderName(m)}</span>
         <span className="mail-row-time">{rowTime(m.date)}</span>
       </div>
@@ -43,7 +45,6 @@ export function MailRowItem({ m, active, onOpen }: { m: MailRow; active: boolean
       <div className="mail-row-snippet">{m.snippet || t('（没有可预览的正文）')}</div>
       <div className="mail-row-foot">
         <span className="mail-row-acc">{m.accountLabel}</span>
-        {m.unread && !m.localRead ? <span className="mail-dot" title={t('服务器上是未读')} /> : null}
       </div>
     </article>
   )

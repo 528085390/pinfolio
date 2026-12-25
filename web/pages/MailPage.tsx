@@ -96,7 +96,18 @@ export function MailPage({ onSummary }: { onSummary?: (s: { unseen: number; tota
             <MailReader key={M.sel.accountId + ':' + M.sel.folder + ':' + M.sel.uid} accountId={M.sel.accountId} folder={M.sel.folder} uid={M.sel.uid} folderLabel={M.folderName} />
           ) : (
             <div className="mail-reader-empty">
-              <Empty icon={<Inbox size={20} />} title={t('选一封邮件')} text={t('点左边的邮件，正文就显示在这里（不会把服务器上的邮件标成已读）。')} />
+              <Empty
+                icon={<Inbox size={20} />}
+                title={t('选一封邮件')}
+                text={t('点左边的邮件，正文就显示在这里（不会把服务器上的邮件标成已读）。')}
+                action={
+                  <div className="mail-empty-keys" aria-hidden="true">
+                    <span><kbd className="kbd">J</kbd> / <kbd className="kbd">K</kbd> {t('上下切换邮件')}</span>
+                    <span className="mail-empty-sep">·</span>
+                    <span>{t('全程只读，不改动服务器状态')}</span>
+                  </div>
+                }
+              />
             </div>
           )}
         </section>

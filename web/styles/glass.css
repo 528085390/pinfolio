@@ -342,6 +342,8 @@
 [data-style='glass'][data-wallpaper='on'] .composer,
 [data-style='glass'][data-wallpaper='on'] .expiry-triage,
 [data-style='glass'][data-wallpaper='on'] .monitor-posture,
+[data-style='glass'][data-wallpaper='on'] .mail-list-pane,
+[data-style='glass'][data-wallpaper='on'] .mail-reader-pane,
 [data-style='glass'][data-wallpaper='on'] .note {
   background-color: var(--card-glass);
   -webkit-backdrop-filter: blur(14px) saturate(160%);

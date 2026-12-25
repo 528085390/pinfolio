@@ -39,6 +39,12 @@ export const mail: Dict = {
   '选一封邮件': 'Select a message',
   '点左边的邮件，正文就显示在这里（不会把服务器上的邮件标成已读）。':
     'Click a message on the left and its body shows up here (nothing on the server is marked as read).',
+  '上下切换邮件': 'Previous / next message',
+  '全程只读，不改动服务器状态': 'Read-only — never changes server state',
+  '仅在本机已加载列表内筛选，不向邮箱服务器发送任何写操作':
+    'Filters only the messages loaded locally — never sends any write command to the mail server',
+  '服务端后台每 {n} 秒同步一次邮箱；页面切到后台时暂停。上次同步于 {time}（{ago}）。':
+    'The server syncs the mailbox every {n}s and pauses while the page is in the background. Last synced at {time} ({ago}).',
   '返回列表': 'Back to list',
 
   // 阅读器

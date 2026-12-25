@@ -29,7 +29,7 @@ export function MailToolbar({ accounts, accountFilter, onAccountFilter, unseenTo
   onUnreadOnly: (v: boolean) => void
 }) {
   return (
-    <>
+    <div className="mail-header">
       <div className="mail-toolbar">
         <div className="mail-chips">
           <button type="button" className={cx('chip', accountFilter === 'all' && 'active')} onClick={() => onAccountFilter('all')}>
@@ -89,60 +89,53 @@ export function MailToolbar({ accounts, accountFilter, onAccountFilter, unseenTo
           ) : null}
           <button
             type="button"
-            className="btn btn-ghost btn-sm"
+            className="btn btn-sm"
             onClick={onRefresh}
             disabled={refreshing}
             title={t('立即刷新（绕过 60 秒缓存）')}
           >
-            <RefreshCw size={14} className={cx(refreshing && 'spin')} />
+            <RefreshCw size={13} className={cx(refreshing && 'spin')} />
             {refreshing ? t('刷新中') : t('刷新')}
           </button>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenAccounts} title={t('管理邮箱账号')}>
-            <Settings2 size={14} /> {t('邮箱')}
+          <button type="button" className="btn btn-sm" onClick={onOpenAccounts} title={t('管理邮箱账号')}>
+            <Settings2 size={13} /> {t('邮箱')}
           </button>
         </div>
       </div>
 
       <div className="mail-search">
-        <Search size={14} className="mail-search-icon" />
-        <input
-          className="input input-sm"
-          style={{ paddingRight: q ? 28 : undefined }}
-          placeholder={t('在当前已加载的 {n} 封里筛选（发件人 / 主题 / 摘要）', { n: loadedCount })}
-          value={q}
-          onChange={(e) => onQ(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape' && q) {
-              e.stopPropagation()
-              onQ('')
-            }
-          }}
-        />
-        {q ? (
-          <button
-            type="button"
-            aria-label={t('清空搜索')}
-            title={t('清空搜索')}
-            onClick={() => onQ('')}
-            style={{
-              border: 0,
-              background: 'transparent',
-              color: 'var(--muted)',
-              padding: 4,
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
+        <div className="search-field mail-search-field">
+          <span className="search-field-icon" aria-hidden="true"><Search size={13} /></span>
+          <input
+            className="input input-sm"
+            placeholder={t('在当前已加载的 {n} 封里筛选（发件人 / 主题 / 摘要）', { n: loadedCount })}
+            value={q}
+            onChange={(e) => onQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && q) {
+                e.stopPropagation()
+                onQ('')
+              }
             }}
-          >
-            <X size={13} />
-          </button>
-        ) : null}
-        <label className="mail-check" title={t('仅在本机已加载列表内筛选，不向邮箱服务器发送任何写操作')}>
+          />
+          {q ? (
+            <button
+              type="button"
+              className="search-field-clear"
+              aria-label={t('清空搜索')}
+              title={t('清空搜索')}
+              onClick={() => onQ('')}
+            >
+              <X size={12} />
+            </button>
+          ) : null}
+        </div>
+        <label className={cx('mail-check', unreadOnly && 'is-on')} title={t('仅在本机已加载列表内筛选，不向邮箱服务器发送任何写操作')}>
           <input type="checkbox" checked={unreadOnly} onChange={(e) => onUnreadOnly(e.target.checked)} />
-          {t('只看未读')}
+          <span>{t('只看未读')}</span>
           {typeof pageUnreadCount === 'number' && pageUnreadCount > 0 ? <span className="chip-count">{pageUnreadCount}</span> : null}
         </label>
       </div>
-    </>
+    </div>
   )
 }
