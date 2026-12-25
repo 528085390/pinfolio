@@ -39,10 +39,12 @@ export function MonitorsPage({
 
   return (
     <div className="page page-wide page-monitors">
-      <MonitorStats summary={M.summary} />
-
-      {/* 出站徽标：只说明探测现在从哪条出口出去，不参与任何状态判断（读不到时整块不渲染） */}
-      {M.meta?.configured ? <OutboundBadge /> : null}
+      <MonitorStats
+        summary={M.summary}
+        status={M.status}
+        onStatus={M.setStatus}
+        badge={M.meta?.configured ? <OutboundBadge /> : null}
+      />
 
       <MonitorFilters
         groups={M.groups}

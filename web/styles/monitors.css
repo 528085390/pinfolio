@@ -4,7 +4,73 @@
 .page-monitors { max-width: var(--page-max); }
 /* 卡片密度与列数不在这页定义：网格挂 .asset-grid.is-compact、卡片挂 .asset-card.is-compact，
    那份共享刻度在 assets.css（观测台 / 服务台 / 资产台同一套）。这里只留观测台自己的东西。 */
-.monitor-card.down { border-color: color-mix(in srgb, var(--danger) 42%, var(--line)); }
+
+/* 顶部态势引导条：全健康时克制优雅，有异常时高对比聚焦 + 一键滤出异常 */
+.monitor-posture {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-bottom: 12px; padding: 10px 14px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--surface);
+  box-shadow: var(--inner-highlight), var(--shadow-xs);
+}
+.monitor-posture.is-healthy {
+  border-color: color-mix(in srgb, var(--ok) 24%, var(--line));
+  background: color-mix(in srgb, var(--ok-soft) 55%, var(--surface));
+}
+.monitor-posture.is-incident {
+  border-color: color-mix(in srgb, var(--danger) 36%, var(--line));
+  background: color-mix(in srgb, var(--danger-soft) 72%, var(--surface));
+}
+.monitor-posture-lead {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: 13px; font-weight: 600; color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.monitor-posture-sub {
+  font-size: 12px; font-weight: 450; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.monitor-posture-right {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.monitor-posture .monitor-outbound { margin-top: 0; }
+
+.monitor-card.down {
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--line));
+}
+.monitor-card.down::before {
+  content: ''; position: absolute; left: -1px; top: 12px; bottom: 12px; width: 3px;
+  border-radius: 0 3px 3px 0; background: var(--danger);
+}
+
+/* 紧凑核心指标行：延迟 / 24h 可用率 / 最近检查 一行扫读 */
+.monitor-metrics {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
+  padding: 6px 8px; border-radius: 9px;
+  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+}
+.monitor-metric { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.monitor-metric-k { font-size: 10px; color: var(--muted); letter-spacing: 0.02em; }
+.monitor-metric-v {
+  font-family: var(--font-mono); font-size: 11.5px; font-weight: 550; color: var(--ink-2);
+  font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.monitor-metric-v.is-ok { color: var(--ok); }
+.monitor-metric-v.is-warn { color: var(--warn); }
+.monitor-metric-v.is-bad { color: var(--danger); }
+
+.chip-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; display: inline-block; }
+.chip-dot.is-up { background: var(--ok); }
+.chip-dot.is-down { background: var(--danger); }
+.chip-dot.is-warn { background: var(--warn); }
+.chip-dot.is-muted { background: var(--muted); }
+.chip.active .chip-dot { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--paper) 60%, transparent); }
+
+.live-dot {
+  width: 6px; height: 6px; border-radius: 50%; flex: none;
+  background: var(--muted); opacity: 0.55;
+  transition: background var(--dur-fast) var(--ease-out-expo), opacity var(--dur-fast) var(--ease-out-expo);
+}
+.chip.active .live-dot { background: var(--ok); opacity: 1; }
 /* 配了固定说明的观测项：名字加虚线下划线，悬停看说明（没配的样式完全不变） */
 .monitor-card .asset-name.has-note {
   text-decoration: underline dotted;
@@ -52,12 +118,12 @@
 
 .monitor-beats { display: flex; gap: 2px; height: 18px; align-items: stretch; }
 .monitor-beats i {
-  flex: 1 1 0; min-width: 2px; border-radius: 2px; background: var(--surface-3);
+  flex: 1 1 0; min-width: 2px; border-radius: 3px; background: var(--surface-3);
   /* 悬停的那一段稍微变大、把左右邻居挤开：靠 flex-grow 参与布局才挤得动（transform 只画不排版） */
-  transition: flex-grow 0.12s ease, transform 0.12s ease;
+  transition: flex-grow 130ms var(--ease-out-expo), transform 130ms var(--ease-out-expo), opacity 130ms var(--ease-out-expo);
 }
-.monitor-beats i.hot { flex-grow: 2.6; transform: scaleY(1.2); }
-.monitor-beats .s1 { background: var(--ok); opacity: 0.75; }
+.monitor-beats i.hot { flex-grow: 2.6; transform: scaleY(1.22); opacity: 1; }
+.monitor-beats .s1 { background: var(--ok); opacity: 0.8; }
 .monitor-beats .s0 { background: var(--danger); }
 .monitor-beats .s2 { background: var(--warn); }
 .monitor-beats .s3 { background: var(--muted); opacity: 0.45; }
@@ -70,11 +136,12 @@
    portal 到 body + position:fixed —— .content 是 overflow auto/hidden，卡片里绝对定位会被裁（坑 11、坑 31）。 */
 .beat-tip {
   position: fixed; z-index: 70; pointer-events: none;
-  display: flex; flex-direction: column; gap: 3px;
-  max-width: 300px; padding: 8px 10px; border-radius: 10px;
-  background: var(--surface); border: 1px solid var(--line-strong);
-  box-shadow: var(--shadow); color: var(--ink-2);
-  animation: beat-tip-in 0.1s ease-out;
+  display: flex; flex-direction: column; gap: 4px;
+  max-width: 300px; padding: 9px 11px; border-radius: 11px;
+  background: var(--surface-elevated); border: 1px solid var(--line-strong);
+  box-shadow: var(--inner-highlight), var(--shadow); color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  animation: beat-tip-in 110ms var(--ease-out-expo);
 }
 @keyframes beat-tip-in { from { opacity: 0; } to { opacity: 1; } }
 .beat-tip-head { display: flex; align-items: center; gap: 6px; }
@@ -87,24 +154,26 @@
   word-break: break-all; max-height: 5.4em; overflow: hidden;
 }
 
-.monitor-chip { font-size: 10.5px; line-height: 1.6; padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); font-family: var(--font-mono); white-space: nowrap; }
-.monitor-chip.bad { background: var(--danger-soft); color: var(--danger); }
+.monitor-chip { font-size: 10.5px; line-height: 1.6; padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.monitor-chip.bad { background: var(--danger-soft); color: var(--danger); font-weight: 550; }
 .monitor-msg { flex: 1 1 40px; min-width: 0; font-size: 10.5px; color: var(--muted); font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.monitor-updated { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.monitor-updated { font-size: 11px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .spin { animation: spin 0.8s linear infinite; }
 
 
 /* ---------- 观测项详情抽屉 ---------- */
 .monitor-card { cursor: pointer; }
 .monitor-card.paused { opacity: 0.62; }
+.monitor-card.paused:hover { opacity: 0.86; }
 .monitor-row { cursor: pointer; }
 .monitor-row.paused td { opacity: 0.62; }
 .monitor-drawer-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .monitor-drawer-kicker { font-size: 10.5px; letter-spacing: 0.1em; color: var(--muted); }
 .monitor-drawer-name { font-size: 14.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .monitor-drawer-now {
-  display: flex; flex-direction: column; gap: 8px; padding: 12px 14px;
-  border: 1px solid var(--line); border-radius: 11px; background: var(--surface);
+  display: flex; flex-direction: column; gap: 8px; padding: 13px 15px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
+  box-shadow: var(--inner-highlight), var(--shadow-xs);
 }
 .monitor-drawer-now-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .monitor-drawer-msg {
@@ -133,8 +202,9 @@
 .monitor-drawer-inline { display: flex; flex-direction: column; gap: 8px; }
 .monitor-drawer-chips { display: flex; gap: 5px; flex-wrap: wrap; }
 .monitor-chip-btn {
-  font: inherit; font-size: 11px; font-family: var(--font-mono); padding: 2px 9px; border-radius: 999px;
-  border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); cursor: pointer;
+  font: inherit; font-size: 11px; font-family: var(--font-mono); padding: 3px 10px; border-radius: 999px;
+  border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink-2); cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out-expo), border-color var(--dur-fast) var(--ease-out-expo), color var(--dur-fast) var(--ease-out-expo);
 }
 .monitor-chip-btn:hover { border-color: var(--accent); color: var(--accent); }
 .monitor-chip-btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
@@ -223,6 +293,7 @@
   font-size: 11.5px; line-height: 1.6; color: var(--muted);
 }
 @media (max-width: 560px) {
+  .monitor-posture-right { margin-left: 0; }
   .kuma-guide { margin-top: 4px; padding: 16px 15px 14px; }
   .kuma-guide-title { font-size: 15px; }
   .kuma-guide-code { font-size: 10.5px; padding: 8px 9px; }

@@ -15,7 +15,12 @@ export const monitors: Dict = {
   '关键词': 'Keyword',
   '推送': 'Push',
 
-  // 统计条 / 表格
+  // 统计条 / 态势条 / 表格
+  '观测态势': 'Monitor status overview',
+  '全部运行正常': 'All systems operational',
+  '{n} 项观测异常': (v) => `${v.n} ${Number(v.n) === 1 ? 'monitor' : 'monitors'} down`,
+  '正常 {up}/{total}': '{up}/{total} up',
+  '仅看异常 ({n})': 'Down only ({n})',
   '观测项': 'Monitors',
   // 中文是「25个」，英文只要数字：整条用占位符，别留空译文（空译文会让巡检与测试同时报警）
   '{n}个': (v) => `${v.n}`,
