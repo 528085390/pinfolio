@@ -1,0 +1,262 @@
+import { t } from '../../../i18n.js'
+import { ConflictError, NotFoundError, ValidationError } from '../../../shared/domain/errors.js'
+import { pickLink } from '../domain/links.js'
+import { buildMonitorPatch } from '../domain/patch.js'
+import {
+  PUSH_MIN_INTERVAL_MS,
+  isPushTokenWellFormed,
+  parsePushPayload,
+  pruneRateMap,
+} from '../domain/push.js'
+import { toView } from '../domain/redact.js'
+import type {
+  MonitorBackupPort,
+  MonitorEnginePort,
+  MonitorMetadataPort,
+  MonitorRepository,
+} from '../domain/repositories.js'
+import type { HeartbeatRow } from '../domain/types.js'
+import { BEAT_WINDOW, buildMonitorsPayload, mapBeat } from './payload.js'
+
+export interface MonitorsUseCasesDeps {
+  store: MonitorRepository
+  engine: MonitorEnginePort
+  metadata: MonitorMetadataPort
+  backup: MonitorBackupPort
+}
+
+export interface PushWriteResult {
+  ok: boolean
+  httpStatus: 200 | 400 | 403 | 404 | 413 | 429
+  msg: string
+}
+
+export class MonitorsUseCases {
+  private readonly lastAccepted = new Map<number, number>()
+
+  constructor(private readonly deps: MonitorsUseCasesDeps) {}
+
+  listMonitorsPayload() {
+    return buildMonitorsPayload(this.deps.store, { metadata: this.deps.metadata })
+  }
+
+  getMonitorDetail(id: number) {
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new ValidationError(t('观测项 id 不合法'))
+    }
+    const monitor = this.deps.store.getMonitorById(id)
+    if (!monitor) throw new NotFoundError(t('观测项不存在'))
+
+    const all = this.deps.store.getAllMonitors()
+    const names: Record<string, string> = {}
+    for (const m of all) names[String(m.id)] = m.name
+
+    const rawBeatsDesc = this.deps.store.getRecentHeartbeats(id, BEAT_WINDOW)
+    const beats = [...rawBeatsDesc].reverse().map(mapBeat)
+    const latest = beats.length ? beats[beats.length - 1] : null
+
+    return {
+      monitor: { ...toView({ ...monitor, outboundMode: monitor.outbound_mode }, names), group: monitor.group_name },
+      latest,
+      beats,
+      action: this.deps.metadata.resolveAction({ id: monitor.id, name: monitor.name, type: monitor.type }),
+      link: pickLink(this.deps.metadata.loadLinks(), { id: monitor.id, name: monitor.name }),
+    }
+  }
+
+  patchMonitor(id: number, body: Record<string, unknown>) {
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new ValidationError(t('观测项 id 不合法'))
+    }
+    const monitor = this.deps.store.getMonitorById(id)
+    if (!monitor) throw new NotFoundError(t('观测项不存在'))
+
+    const all = this.deps.store.getAllMonitors()
+    const allMap: Record<string, any> = {}
+    const names: Record<string, string> = {}
+    for (const m of all) {
+      allMap[String(m.id)] = m
+      names[String(m.id)] = m.name
+    }
+
+    const built = buildMonitorPatch(body, monitor, allMap)
+    if ('error' in built) {
+      if (built.status === 409) throw new ConflictError(built.error)
+      throw new ValidationError(built.error)
+    }
+
+    const next = built.next
+    this.deps.store.updateMonitor(id, {
+      name: next.name,
+      description: next.description,
+      interval: next.interval,
+      timeout: next.timeout,
+      maxretries: next.maxretries,
+      retry_interval: next.retryInterval !== undefined ? next.retryInterval : (monitor.retry_interval ?? 5),
+      show_msg: next.showMsg !== undefined ? (next.showMsg ? 1 : 0) : (monitor.show_msg ? 1 : 0),
+      outbound_mode: next.outboundMode === 'follow' ? null : next.outboundMode,
+      policy_json: next.policyJson,
+    })
+
+    if (names[String(id)]) names[String(id)] = String(next.name || '')
+    this.deps.engine.refreshSchedule()
+    this.deps.backup.refreshSnapshot(this.deps.store)
+
+    const updated = this.deps.store.getMonitorById(id)
+    return {
+      ok: true,
+      monitor: { ...toView({ ...updated, outboundMode: updated?.outbound_mode }, names), group: next.group_name || monitor.group_name },
+    }
+  }
+
+  pauseMonitor(id: number) {
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new ValidationError(t('观测项 id 不合法'))
+    }
+    const monitor = this.deps.store.getMonitorById(id)
+    if (!monitor) throw new NotFoundError(t('观测项不存在'))
+
+    this.deps.store.updateMonitor(id, { active: 0 })
+    this.deps.engine.cancelSchedule(id)
+    this.deps.backup.refreshSnapshot(this.deps.store)
+    return { ok: true, active: false }
+  }
+
+  resumeMonitor(id: number) {
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new ValidationError(t('观测项 id 不合法'))
+    }
+    const monitor = this.deps.store.getMonitorById(id)
+    if (!monitor) throw new NotFoundError(t('观测项不存在'))
+
+    this.deps.store.updateMonitor(id, { active: 1 })
+    this.deps.engine.scheduleMonitor(id)
+    this.deps.backup.refreshSnapshot(this.deps.store)
+    return { ok: true, active: true }
+  }
+
+  deleteMonitor(id: number, confirmRaw: string) {
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new ValidationError(t('观测项 id 不合法'))
+    }
+    const monitor = this.deps.store.getMonitorById(id)
+    if (!monitor) throw new NotFoundError(t('观测项不存在'))
+
+    const confirm = String(confirmRaw || '').trim()
+    const name = String(monitor.name || '').trim()
+    if (confirm !== name) {
+      throw new ValidationError(t('要删除必须把观测项名字原样输对（当前是「{name}」）', { name }))
+    }
+
+    const backup = this.deps.backup.backupBeforeDelete()
+    this.deps.store.deleteMonitor(id)
+    this.deps.engine.cancelSchedule(id)
+    this.deps.backup.refreshSnapshot(this.deps.store)
+    return { ok: true, backup }
+  }
+
+  rotatePushToken(id: number) {
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new ValidationError(t('观测项 id 不合法'))
+    }
+    const monitor = this.deps.store.getMonitorById(id)
+    if (!monitor || monitor.type !== 'push') {
+      throw new NotFoundError(t('Push 观测项不存在'))
+    }
+    const token = this.deps.store.rotatePushToken(id)
+    if (!token) throw new NotFoundError(t('Push 观测项不存在'))
+    return { ok: true, monitorId: id, token }
+  }
+
+  async checkMonitor(id: number) {
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new ValidationError(t('观测项 id 不合法'))
+    }
+    const monitor = this.deps.store.getMonitorById(id)
+    if (!monitor) throw new NotFoundError(t('观测项不存在'))
+
+    if (!monitor.active) {
+      throw new ValidationError(t('这个观测项已暂停，先恢复再立即观测'))
+    }
+
+    const recipe = this.deps.metadata.resolveAction({ id, name: monitor.name, type: monitor.type })
+    if (recipe.disabledReason) {
+      throw new ValidationError(recipe.disabledReason)
+    }
+
+    const run = await this.deps.metadata.runRecipe(id, recipe, this.deps.engine)
+    this.deps.backup.refreshSnapshot(this.deps.store)
+
+    const last = this.deps.store.getLatestHeartbeat(id)
+    return {
+      ok: run.ok,
+      steps: run.steps,
+      latest: last ? mapBeat(last) : null,
+    }
+  }
+
+  recordPushHeartbeat(input: {
+    token: string
+    msg?: unknown
+    status?: unknown
+    ping?: unknown
+    rawText?: string
+    nowMs?: number
+    minIntervalMs?: number
+  }): PushWriteResult {
+    const token = String(input.token || '').trim()
+    if (!isPushTokenWellFormed(token)) {
+      return { ok: false, httpStatus: 404, msg: 'Monitor not found' }
+    }
+
+    const monitor = this.deps.store.getMonitorByPushToken(token)
+    if (!monitor || monitor.type !== 'push') {
+      return { ok: false, httpStatus: 404, msg: 'Monitor not found' }
+    }
+    if (!monitor.active) {
+      return { ok: false, httpStatus: 403, msg: 'Monitor is paused' }
+    }
+
+    const current = input.nowMs ?? Date.now()
+    const minIntervalMs = input.minIntervalMs ?? PUSH_MIN_INTERVAL_MS
+    const previous = this.lastAccepted.get(monitor.id)
+    if (previous !== undefined && current - previous < minIntervalMs) {
+      return { ok: false, httpStatus: 429, msg: 'Too many requests' }
+    }
+
+    const parsed = parsePushPayload({
+      msg: input.msg,
+      status: input.status,
+      ping: input.ping,
+      rawText: input.rawText,
+    })
+    if (!parsed.ok) {
+      return { ok: false, httpStatus: parsed.httpStatus, msg: parsed.msg }
+    }
+
+    const prevBeat = this.deps.store.getLatestHeartbeat(monitor.id)
+    const downCount =
+      parsed.status === 1
+        ? 0
+        : (prevBeat && (prevBeat.status === 0 || prevBeat.status === 2)
+            ? prevBeat.down_count
+            : 0) + 1
+
+    const beat: Omit<HeartbeatRow, 'id'> = {
+      monitor_id: monitor.id,
+      status: parsed.status,
+      ping: parsed.ping,
+      msg: parsed.msg,
+      time: new Date(current).toISOString(),
+      duration: parsed.ping ?? 0,
+      down_count: downCount,
+    }
+
+    const beatId = this.deps.store.recordHeartbeat(beat)
+    pruneRateMap(this.lastAccepted, current, minIntervalMs)
+    this.lastAccepted.set(monitor.id, current)
+    this.deps.engine.notifyBeat(monitor.id, { id: beatId, ...beat })
+
+    return { ok: true, httpStatus: 200, msg: 'Heartbeat recorded' }
+  }
+}

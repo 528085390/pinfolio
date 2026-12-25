@@ -1,0 +1,105 @@
+import net from 'node:net'
+import tls from 'node:tls'
+import dns from 'node:dns'
+import { SocksClient } from 'socks'
+import { ProxyAgent, Agent } from 'undici'
+import { assertSocksProxy } from '../domain/outbound.js'
+import type { ResolvedOutbound } from '../domain/types.js'
+
+/**
+ * Establish a connected TCP socket through a SOCKS5 proxy tunnel.
+ */
+export async function createSocksSocket(
+  proxyUrl: string,
+  targetHost: string,
+  targetPort: number,
+  timeoutMs: number = 10000
+): Promise<net.Socket> {
+  const normalized = assertSocksProxy(proxyUrl)
+  const url = new URL(normalized)
+  const protocol = url.protocol.replace(':', '').toLowerCase()
+
+  const port = parseInt(url.port, 10)
+  if (isNaN(port) || port < 1 || port > 65535) {
+    throw new Error(`Invalid proxy port: ${url.port}`)
+  }
+
+  const proxy: any = {
+    host: url.hostname,
+    port,
+    type: 5,
+  }
+
+  if (url.username || url.password) {
+    proxy.userId = decodeURIComponent(url.username || '')
+    proxy.password = decodeURIComponent(url.password || '')
+  }
+
+  let destination = { host: targetHost, port: targetPort }
+  if (protocol === 'socks5') {
+    const { address } = await dns.promises.lookup(targetHost, { family: 0 })
+    destination = { host: address, port: targetPort }
+  }
+
+  try {
+    const { socket } = await SocksClient.createConnection({
+      proxy,
+      destination,
+      command: 'connect',
+      timeout: timeoutMs,
+    })
+    return socket
+  } catch (e: any) {
+    const message = e?.message || String(e)
+    if (e?.code === 'ETIMEDOUT' || /timed?\s*out/i.test(message)) {
+      throw new Error(`代理不可用：${protocol} ${proxy.host}:${proxy.port} 连接超时（${timeoutMs}ms）`)
+    }
+    throw new Error(`代理不可用：${protocol} ${proxy.host}:${proxy.port} ${message}`)
+  }
+}
+
+/**
+ * Get HTTP dispatcher (undici Agent or ProxyAgent) for native fetch based on resolved outbound.
+ */
+export function getHttpDispatcher(outbound: ResolvedOutbound): any {
+  if (outbound.mode !== 'proxy') {
+    return undefined
+  }
+  const raw = String(outbound.proxy ?? '').trim()
+  if (!raw) {
+    throw new Error('出站模式为「代理」但还没有配置代理服务器，已阻止直连（请检查 设置 → 出站模式）')
+  }
+  let protocol: string
+  try {
+    protocol = new URL(raw).protocol.toLowerCase()
+  } catch {
+    throw new Error('出站模式为「代理」但代理地址无效，已阻止直连（请检查 设置 → 出站模式）')
+  }
+  if (protocol === 'socks5:' || protocol === 'socks5h:') {
+    const connector: any = (opts: any, cb: any) => {
+      createSocksSocket(raw, opts.hostname, parseInt(opts.port, 10), 15000)
+        .then((sock) => {
+          if (opts.protocol === 'https:') {
+            const tlsSocket = tls.connect({
+              socket: sock,
+              servername: opts.servername || opts.hostname,
+            })
+            tlsSocket.on('error', (err) => cb(err, null))
+            tlsSocket.on('secureConnect', () => cb(null, tlsSocket))
+          } else {
+            cb(null, sock)
+          }
+        })
+        .catch((err) => cb(err, null))
+    }
+
+    return new Agent({
+      connect: connector,
+    })
+  }
+
+  if (protocol === 'http:' || protocol === 'https:') {
+    return new ProxyAgent(raw)
+  }
+  throw new Error(`出站模式为「代理」但不支持协议 ${protocol.replace(':', '')}（支持 socks5h / socks5 / http / https），已阻止直连`)
+}
