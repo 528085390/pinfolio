@@ -1,0 +1,89 @@
+import { all, get, nowIso, run, syncNoteTags, withTransaction } from '../../../db.js'
+import { hydrateNotes, type NoteRow } from '../../../hydrate.js'
+import type { PageParams } from '../../../shared/domain/pagination.js'
+import type { CreateNoteCommand, NoteFilter, NoteView, UpdateNoteCommand } from '../domain/note.js'
+import type { NotesRepository } from '../domain/repositories.js'
+import { deleteNoteAndAttachments, syncNoteAttachmentsInTx } from './attachment-store-bridge.js'
+
+/** SQLite 便签仓储适配器（事务边界覆盖正文、标签与多对多附件关联）。 */
+export class SqliteNotesRepository implements NotesRepository {
+  findPage(filter: NoteFilter, page: PageParams): { items: NoteView[]; total: number } {
+    const where: string[] = []
+    const params: any[] = []
+    const archived = filter.archived ?? '0'
+    if (archived !== 'all') {
+      where.push('n.archived = ?')
+      params.push(archived === '1' ? 1 : 0)
+    }
+    if (filter.pinned === '1') where.push('n.pinned = 1')
+    if (filter.done === '1') where.push('n.done = 1')
+    if (filter.done === '0') where.push('n.done = 0')
+    if (filter.q) {
+      where.push('n.content LIKE ?')
+      params.push('%' + filter.q + '%')
+    }
+    if (filter.tag) {
+      where.push('n.id IN (SELECT nt.note_id FROM note_tags nt JOIN tags t ON t.id = nt.tag_id WHERE t.name = ?)')
+      params.push(filter.tag)
+    }
+    if (filter.assetId !== undefined && filter.assetId !== null && Number.isFinite(filter.assetId)) {
+      where.push('n.asset_id = ?')
+      params.push(filter.assetId)
+    }
+    const whereSql = where.length ? ' WHERE ' + where.join(' AND ') : ''
+    const total = Number(get<{ n: number }>('SELECT COUNT(*) AS n FROM notes n' + whereSql, ...params)?.n ?? 0)
+    const sql = 'SELECT * FROM notes n' + whereSql +
+      ' ORDER BY n.pinned DESC, n.done ASC, n.created_at DESC, n.id DESC LIMIT ? OFFSET ?'
+    const rows = all<NoteRow>(sql, ...params, page.limit, page.offset)
+    return { items: hydrateNotes(rows) as NoteView[], total }
+  }
+
+  findById(id: number): NoteView | null {
+    const row = get<NoteRow>('SELECT * FROM notes WHERE id = ?', id)
+    if (!row) return null
+    return hydrateNotes([row])[0] as NoteView
+  }
+
+  create(cmd: CreateNoteCommand): NoteView {
+    const now = nowIso()
+    const id = withTransaction(() => {
+      const { id } = run(
+        'INSERT INTO notes (content, pinned, archived, done, asset_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        cmd.content, cmd.pinned, cmd.archived, cmd.done, cmd.assetId, now, now,
+      )
+      syncNoteTags(id, cmd.content)
+      // 正文里的图片/文件引用现在有主了（先传后存便签时，note_id 与关联表在此补齐）
+      syncNoteAttachmentsInTx(id, cmd.content)
+      return id
+    })
+    return hydrateNotes(all<NoteRow>('SELECT * FROM notes WHERE id = ?', id))[0] as NoteView
+  }
+
+  update(id: number, patch: UpdateNoteCommand): NoteView {
+    const sets: string[] = []
+    const params: any[] = []
+    if (patch.content !== undefined) { sets.push('content = ?'); params.push(patch.content) }
+    if (patch.pinned !== undefined) { sets.push('pinned = ?'); params.push(patch.pinned) }
+    if (patch.archived !== undefined) { sets.push('archived = ?'); params.push(patch.archived) }
+    if (patch.done !== undefined) { sets.push('done = ?'); params.push(patch.done) }
+    if (patch.assetId !== undefined) { sets.push('asset_id = ?'); params.push(patch.assetId) }
+    sets.push('updated_at = ?')
+    params.push(nowIso(), id)
+    withTransaction(() => {
+      run('UPDATE notes SET ' + sets.join(', ') + ' WHERE id = ?', ...params)
+      const row = get<NoteRow>('SELECT * FROM notes WHERE id = ?', id)!
+      if (patch.content !== undefined) {
+        syncNoteTags(id, row.content)
+        // 正文删掉的附件解绑（7 天后清扫），新贴进来的附件绑上
+        syncNoteAttachmentsInTx(id, row.content)
+      }
+    })
+    const row = get<NoteRow>('SELECT * FROM notes WHERE id = ?', id)!
+    return hydrateNotes([row])[0] as NoteView
+  }
+
+  async deleteWithAttachments(id: number): Promise<void> {
+    // A1：先事务删便签行 + 解绑标 orphaned_at = now，再异步删真身
+    await deleteNoteAndAttachments(id)
+  }
+}
