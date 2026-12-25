@@ -26,42 +26,47 @@ export function Sidebar({ page, setPage, stats, mailSum, mon, host, dark, onTogg
         </div>
       </div>
 
-      <nav className="nav">
-        <button className={cx('nav-item', page === 'notes' && 'active')} onClick={() => setPage('notes')} title={t('便签')}>
+      <nav className="nav" aria-label={t('主导航')}>
+        <div className="nav-group-label">{t('工作区')}</div>
+        <button className={cx('nav-item', page === 'notes' && 'active')} aria-current={page === 'notes' ? 'page' : undefined} onClick={() => setPage('notes')} title={t('便签')}>
           <StickyNote size={17} />
           <span className="nav-label">{t('便签')}</span>
           <span className="nav-badge">{stats?.notes ?? ''}</span>
         </button>
-        <button className={cx('nav-item', page === 'mail' && 'active')} onClick={() => setPage('mail')} title={t('邮件')}>
+        <button className={cx('nav-item', page === 'mail' && 'active')} aria-current={page === 'mail' ? 'page' : undefined} onClick={() => setPage('mail')} title={t('邮件')}>
           <MailIcon size={17} />
           <span className="nav-label">{t('邮件')}</span>
           <span className="nav-badge">{mailSum?.unseen || ''}</span>
         </button>
-        <button className={cx('nav-item', page === 'assets' && 'active')} onClick={() => setPage('assets')} title={t('资产台账')}>
+        <button className={cx('nav-item', page === 'assets' && 'active')} aria-current={page === 'assets' ? 'page' : undefined} onClick={() => setPage('assets')} title={t('资产台账')}>
           <Package size={17} />
           <span className="nav-label">{t('资产')}</span>
           <span className="nav-badge">{stats?.assets ?? ''}</span>
         </button>
-        <button className={cx('nav-item', page === 'monitors' && 'active')} onClick={() => setPage('monitors')} title={t('观测台')}>
+
+        <div className="nav-group-label">{t('运维观测')}</div>
+        <button className={cx('nav-item', page === 'monitors' && 'active')} aria-current={page === 'monitors' ? 'page' : undefined} onClick={() => setPage('monitors')} title={t('观测台')}>
           <Activity size={17} />
           <span className="nav-label">{t('观测')}</span>
-          <span className="nav-badge">{mon ? mon.up + '/' + mon.total : ''}</span>
+          <span className={cx('nav-badge', mon && mon.down > 0 && 'is-alert')}>{mon ? mon.up + '/' + mon.total : ''}</span>
         </button>
-        <button className={cx('nav-item', page === 'hosts' && 'active')} onClick={() => setPage('hosts')} title={t('主机指标')}>
+        <button className={cx('nav-item', page === 'hosts' && 'active')} aria-current={page === 'hosts' ? 'page' : undefined} onClick={() => setPage('hosts')} title={t('主机指标')}>
           <Server size={17} />
           <span className="nav-label">{t('主机')}</span>
           <span className="nav-badge">{host ? host.online + '/' + host.total : ''}</span>
         </button>
-        <button className={cx('nav-item', page === 'services' && 'active')} onClick={() => setPage('services')} title={t('服务器 ↔ 服务部署关系')}>
+        <button className={cx('nav-item', page === 'services' && 'active')} aria-current={page === 'services' ? 'page' : undefined} onClick={() => setPage('services')} title={t('服务器 ↔ 服务部署关系')}>
           <Boxes size={17} />
           <span className="nav-label">{t('服务')}</span>
           <span className="nav-badge" />
         </button>
-        <button className={cx('nav-item', page === 'backup' && 'active')} onClick={() => setPage('backup')} title={t('备份')}>
+
+        <div className="nav-group-label">{t('系统')}</div>
+        <button className={cx('nav-item', page === 'backup' && 'active')} aria-current={page === 'backup' ? 'page' : undefined} onClick={() => setPage('backup')} title={t('备份')}>
           <Archive size={17} />
           <span className="nav-label">{t('备份')}</span>
         </button>
-        <button className={cx('nav-item', page === 'settings' && 'active')} onClick={() => setPage('settings')} title={t('设置')}>
+        <button className={cx('nav-item', page === 'settings' && 'active')} aria-current={page === 'settings' ? 'page' : undefined} onClick={() => setPage('settings')} title={t('设置')}>
           <Settings size={17} />
           <span className="nav-label">{t('设置')}</span>
         </button>
@@ -72,7 +77,7 @@ export function Sidebar({ page, setPage, stats, mailSum, mon, host, dark, onTogg
       <div className="sidebar-foot">
         <div className="side-stat" title={t('SQLite: data/pinboard.db')}>{t('数据只存在本机')}</div>
         <div className="side-actions">
-          <Button variant="ghost" size="sm" icon title={t('切换深浅色')} onClick={onToggleTheme}>
+          <Button variant="ghost" size="sm" icon title={t('切换深浅色')} aria-label={t('切换深浅色')} onClick={onToggleTheme}>
             {dark ? <Sun size={15} /> : <Moon size={15} />}
           </Button>
           <Button
@@ -80,6 +85,7 @@ export function Sidebar({ page, setPage, stats, mailSum, mon, host, dark, onTogg
             size="sm"
             icon
             title={t('退出登录')}
+            aria-label={t('退出登录')}
             onClick={async () => {
               await fetch(API_BASE + '/auth/logout', { method: 'POST' })
               location.reload()

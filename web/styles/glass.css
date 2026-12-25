@@ -15,18 +15,22 @@
   /* 底色：暖纸（沿用纸主题的身份），玻璃只负责「透」，不另外换一套配色 */
   --paper: #f2ede3;
   --surface: rgba(255, 253, 247, 0.92);      /* 内容层：接近实底，不叠第二层半透明 */
-  --surface-2: rgba(60, 44, 24, 0.05);
-  --surface-3: rgba(60, 44, 24, 0.09);
-  --ink: #211d18;
+  --surface-elevated: rgba(255, 254, 250, 0.98);
+  --surface-2: rgba(60, 44, 24, 0.055);
+  --surface-3: rgba(60, 44, 24, 0.095);
+  --ink: #1e1a15;
   --ink-2: #4c443a;
-  --muted: #837a6c;
+  --muted: #786f62;
   --line: rgba(60, 44, 24, 0.10);
-  --line-strong: rgba(60, 44, 24, 0.16);
+  --line-strong: rgba(60, 44, 24, 0.17);
+  --inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.72);
   --accent: #b4530a;          /* 原来的暖橙，不换 Apple systemBlue */
   --accent-strong: #8f3f06;
   --accent-soft: rgba(180, 83, 10, 0.12);
   --accent-ring: rgba(180, 83, 10, 0.22);
-  --ok: #15803d;  --warn: #a16207;  --danger: #b42318;
+  --ok: #15803d;  --ok-soft: rgba(21, 128, 61, 0.11);
+  --warn: #a16207;  --warn-soft: rgba(161, 98, 7, 0.12);
+  --danger: #b42318;  --danger-soft: rgba(180, 35, 24, 0.11);
   --shadow-sm: 0 1px 2px rgba(60, 44, 24, 0.06);
   --shadow: 0 1px 2px rgba(60, 44, 24, 0.05), 0 14px 34px -22px rgba(60, 44, 24, 0.35);
   --shadow-lg: 0 30px 80px -34px rgba(60, 44, 24, 0.45);
@@ -50,15 +54,19 @@
 [data-style='glass'][data-theme='dark'] {
   --paper: #14110d;
   --surface: rgba(30, 27, 22, 0.92);
-  --surface-2: rgba(255, 245, 230, 0.06);
-  --surface-3: rgba(255, 245, 230, 0.10);
-  --ink: #f4efe6;  --ink-2: #c9c0b2;  --muted: #8c8378;
+  --surface-elevated: rgba(38, 34, 28, 0.96);
+  --surface-2: rgba(255, 245, 230, 0.065);
+  --surface-3: rgba(255, 245, 230, 0.105);
+  --ink: #f4efe6;  --ink-2: #c9c0b2;  --muted: #93897d;
   --line: rgba(255, 245, 230, 0.10);
   --line-strong: rgba(255, 245, 230, 0.18);
+  --inner-highlight: inset 0 1px 0 rgba(255, 245, 230, 0.09);
   --accent: #e08a4a;  --accent-strong: #f0a468;
   --accent-soft: rgba(224, 138, 74, 0.18);
   --accent-ring: rgba(224, 138, 74, 0.28);
-  --ok: #34d399;  --warn: #fbbf24;  --danger: #ff6961;
+  --ok: #34d399;  --ok-soft: rgba(52, 211, 153, 0.15);
+  --warn: #fbbf24;  --warn-soft: rgba(251, 191, 36, 0.15);
+  --danger: #ff6961;  --danger-soft: rgba(255, 105, 97, 0.16);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.40);
   --shadow: 0 2px 6px rgba(0, 0, 0, 0.32), 0 18px 40px -24px rgba(0, 0, 0, 0.80);
   --shadow-lg: 0 34px 90px -36px rgba(0, 0, 0, 0.90);
@@ -162,12 +170,14 @@
    弱于 controls.css 的 .btn:hover（0,2,0），所以下面的 hover 能正常生效；
    又因为 glass.css 排在最后，仍能覆盖 .btn 的基础底色。 */
 :where([data-style='glass']) .btn:where(:not(.btn-primary):not(.btn-ghost):not(.btn-danger)),
+:where([data-style='glass']) .topbar-search-btn,
 :where([data-style='glass']) .chip:where(:not(.active)) {
   background: var(--glass-tint);
 }
 /* 玻璃态自己的 hover：比 --glass-tint 稍深一点，既有反馈又保持玻璃观感。
    btn-primary / btn-ghost / btn-danger 的既有 hover 不受影响（上面已排除）。 */
-:where([data-style='glass']) .btn:where(:not(.btn-primary):not(.btn-ghost):not(.btn-danger)):hover {
+:where([data-style='glass']) .btn:where(:not(.btn-primary):not(.btn-ghost):not(.btn-danger)):hover,
+:where([data-style='glass']) .topbar-search-btn:hover {
   background: var(--glass-tint-hover);
 }
 
@@ -325,6 +335,10 @@
 [data-style='glass'][data-wallpaper='on'] .svc-card,
 [data-style='glass'][data-wallpaper='on'] .host-card,
 [data-style='glass'][data-wallpaper='on'] .monitor-card,
+[data-style='glass'][data-wallpaper='on'] .stat,
+[data-style='glass'][data-wallpaper='on'] .composer,
+[data-style='glass'][data-wallpaper='on'] .expiry-triage,
+[data-style='glass'][data-wallpaper='on'] .monitor-posture,
 [data-style='glass'][data-wallpaper='on'] .note {
   background-color: var(--card-glass);
   -webkit-backdrop-filter: blur(14px) saturate(160%);

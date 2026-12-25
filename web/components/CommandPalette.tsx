@@ -163,19 +163,26 @@ export function CommandPalette({ open, onClose, onNavigate, onOpenAsset }: {
           {items.map((it, i) => (
             <button
               key={it.key}
+              type="button"
               data-sel={i === sel ? '1' : '0'}
               className={cx('palette-item', i === sel && 'active')}
               onMouseEnter={() => setSel(i)}
               onClick={() => { it.run(); onClose() }}
             >
-              <span style={{ color: 'var(--muted)', display: 'flex' }}>{it.icon}</span>
+              <span className="palette-item-icon">{it.icon}</span>
               <span className="grow" style={{ minWidth: 0 }}>
-                <span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.label}</span>
+                <span className="palette-item-label">{it.label}</span>
                 {it.sub ? <span className="snippet">{it.sub}</span> : null}
               </span>
-              {i === sel ? <CornerDownLeft size={13} style={{ color: 'var(--muted)' }} /> : null}
+              {i === sel ? <CornerDownLeft size={13} style={{ color: 'var(--muted)', flex: 'none' }} /> : null}
             </button>
           ))}
+        </div>
+
+        <div className="palette-foot">
+          <span className="palette-foot-tip"><span className="kbd">↑↓</span> {t('选择')}</span>
+          <span className="palette-foot-tip"><span className="kbd">↵</span> {t('打开')}</span>
+          <span className="palette-foot-tip"><span className="kbd">Esc</span> {t('关闭')}</span>
         </div>
       </div>
       </div>

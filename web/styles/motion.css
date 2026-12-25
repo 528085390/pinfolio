@@ -3,13 +3,17 @@
    这一片只放令牌与全局无障碍兜底；具体组件的过渡规则不放这里。 */
 :root {
   /* 缓动：easings.co / Ionic（iOS 抽屉曲线），不自创 */
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-out: cubic-bezier(.23, 1, .32, 1);
   --ease-in-out: cubic-bezier(.77, 0, .175, 1);
   --ease-drawer: cubic-bezier(.32, .72, 0, 1);
   /* 时长：UI 一律 < 300ms；主题切换是罕见操作，单独给长值 */
   --dur-press: 120ms;
-  --dur-hover: 140ms;
+  --dur-hover: 150ms;
+  --dur-fast: 150ms;
   --dur-pop: 180ms;
+  --dur-base: 200ms;
+  --dur-slow: 240ms;
   --dur-overlay: 260ms;
   --dur-theme: 600ms;
 }

@@ -62,8 +62,14 @@ export const shell: Dict = {
   '退出登录': 'Sign out',
   '服务器 ↔ 服务部署关系': 'Server ↔ service deployment map',
 
-  // 顶栏搜索按钮
+  // 顶栏搜索按钮与导航分组
+  '主导航': 'Primary navigation',
+  '工作区': 'Workspace',
+  '运维观测': 'Operations',
+  '系统': 'System',
   '快速搜索 / 命令': 'Quick search / commands',
+  '搜索或跳转…': 'Search or jump to…',
+  '选择': 'Select',
 
   // 演示站横幅
   '演示站': 'Live demo',
