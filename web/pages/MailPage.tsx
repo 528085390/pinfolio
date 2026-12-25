@@ -61,6 +61,7 @@ export function MailPage({ onSummary }: { onSummary?: (s: { unseen: number; tota
         onRefresh={M.refresh}
         onOpenAccounts={() => M.setDrawer(true)}
         loadedCount={M.items.length}
+        pageUnreadCount={M.items.filter((m) => m.unread && !m.localRead).length}
         q={M.q}
         onQ={M.setQ}
         unreadOnly={M.unreadOnly}

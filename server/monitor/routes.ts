@@ -8,6 +8,13 @@ import { buildMonitorsPayload, mapBeat, BEAT_WINDOW } from './payload.js'
 import { buildMonitorPatch } from './patch.js'
 import { toView } from './redact.js'
 import { backupPinboardDb, refreshMonitorSnapshot } from './backup.js'
+import {
+  PUSH_MAX_BODY_BYTES,
+  PUSH_MIN_INTERVAL_MS,
+  isPushTokenWellFormed,
+  parsePushPayload,
+  pruneRateMap,
+} from './push.js'
 import type { MonitorStore } from './store.js'
 import type { MonitorEngine } from './engine.js'
 import type { HeartbeatRow } from './types.js'
@@ -32,6 +39,9 @@ export interface MonitorsRouteOptions {
 export interface PushRouteOptions {
   store: MonitorStore
   engine: MonitorEngine
+  /** 可注入时钟做频率限制单测 */
+  now?: () => number
+  minIntervalMs?: number
 }
 
 export function createMonitorsRoute(options: MonitorsRouteOptions): Hono {
@@ -132,6 +142,8 @@ export function createMonitorsRoute(options: MonitorsRouteOptions): Hono {
       interval: next.interval,
       timeout: next.timeout,
       maxretries: next.maxretries,
+      retry_interval: next.retryInterval !== undefined ? next.retryInterval : (monitor.retry_interval ?? 5),
+      show_msg: next.showMsg !== undefined ? (next.showMsg ? 1 : 0) : (monitor.show_msg ? 1 : 0),
       outbound_mode: next.outboundMode === 'follow' ? null : next.outboundMode,
       policy_json: next.policyJson,
     })
@@ -220,6 +232,26 @@ export function createMonitorsRoute(options: MonitorsRouteOptions): Hono {
     return c.json({ ok: true, backup })
   })
 
+  /* ---------------- POST /:id/push-token: 签发/轮换独立 Push 令牌 ---------------- */
+  // 需要登录（/api/* 走 authMiddleware）；明文只在这一次响应里出现，库里只存哈希。
+  app.post('/:id/push-token', (c) => {
+    const id = Number(c.req.param('id'))
+    if (!Number.isInteger(id) || id <= 0) {
+      return c.json({ error: t('观测项 id 不合法') }, 400)
+    }
+    const ct = c.req.header('content-type')
+    if (ct && !isJsonContentType(ct)) {
+      return c.json({ error: t('写操作必须用 application/json') }, 415)
+    }
+    const monitor = store.getMonitorById(id)
+    if (!monitor || monitor.type !== 'push') {
+      return c.json({ error: t('Push 观测项不存在') }, 404)
+    }
+    const token = store.rotatePushToken(id)
+    if (!token) return c.json({ error: t('Push 观测项不存在') }, 404)
+    return c.json({ ok: true, monitorId: id, token })
+  })
+
   /* ---------------- POST /:id/check & /:id/beat: 立即观测 ---------------- */
   const checkHandler = async (c: any) => {
     const id = Number(c.req.param('id'))
@@ -264,70 +296,71 @@ export function createMonitorsRoute(options: MonitorsRouteOptions): Hono {
 
 export function createPushRoute(options: PushRouteOptions): Hono {
   const { store, engine } = options
+  const now = options.now ?? (() => Date.now())
+  const minIntervalMs = options.minIntervalMs ?? PUSH_MIN_INTERVAL_MS
   const app = new Hono()
+  // 每项最近一次成功接收的时间，用来限制上报频率（进程内；多实例部署还需在代理侧限流）
+  const lastAccepted = new Map<number, number>()
 
   const pushHandler = async (c: any) => {
     const token = String(c.req.param('token') || '').trim()
-    if (!token) {
+    if (!isPushTokenWellFormed(token)) {
       return c.json({ ok: false, msg: 'Monitor not found' }, 404)
     }
 
-    const monitor = store.getMonitorByPushTokenOrId(token)
-    if (!monitor) {
+    // 只认当前有效的独立 Push 令牌（数字编号兼容已关闭），日志与响应永不回显令牌
+    const monitor = store.getMonitorByPushToken(token)
+    if (!monitor || monitor.type !== 'push') {
       return c.json({ ok: false, msg: 'Monitor not found' }, 404)
     }
+    if (!monitor.active) {
+      return c.json({ ok: false, msg: 'Monitor is paused' }, 403)
+    }
 
-    // Extract query params
-    let msgParam = c.req.query('msg')
-    let statusParam = c.req.query('status')
-    let pingParam = c.req.query('ping')
+    const current = now()
+    const previous = lastAccepted.get(monitor.id)
+    if (previous !== undefined && current - previous < minIntervalMs) {
+      return c.json({ ok: false, msg: 'Too many requests' }, 429)
+    }
 
-    // If POST and body exists
+    let msgParam: unknown
+    let statusParam: unknown
+    let pingParam: unknown
+    let rawText: string | undefined
+
     if (c.req.method === 'POST') {
+      const declared = Number(c.req.header('content-length') ?? 0)
+      if (Number.isFinite(declared) && declared > PUSH_MAX_BODY_BYTES) {
+        return c.json({ ok: false, msg: 'Message too long' }, 413)
+      }
       const ct = (c.req.header('content-type') || '').toLowerCase()
       if (ct.includes('application/json')) {
         try {
           const body = await c.req.json()
           if (body && typeof body === 'object') {
-            if (msgParam === undefined && (body.msg !== undefined || body.message !== undefined)) {
-              msgParam = String(body.msg ?? body.message)
-            }
-            if (statusParam === undefined && body.status !== undefined) {
-              statusParam = String(body.status)
-            }
-            if (pingParam === undefined && body.ping !== undefined) {
-              pingParam = String(body.ping)
-            }
+            msgParam = body.msg !== undefined ? body.msg : body.message
+            statusParam = body.status
+            pingParam = body.ping
           }
         } catch {
-          // ignore json parse error
+          return c.json({ ok: false, msg: 'Invalid JSON body' }, 400)
         }
       } else {
-        const text = await c.req.text().catch(() => '')
-        if (text && msgParam === undefined) {
-          msgParam = text.trim()
-        }
+        rawText = await c.req.text().catch(() => '')
       }
     }
+    if (msgParam === undefined) msgParam = c.req.query('msg')
+    if (statusParam === undefined) statusParam = c.req.query('status')
+    if (pingParam === undefined) pingParam = c.req.query('ping')
 
-    // Determine status (1 = UP, 0 = DOWN)
-    let status = 1
-    if (statusParam !== undefined) {
-      const s = String(statusParam).toLowerCase().trim()
-      if (s === '0' || s === 'down' || s === 'fail' || s === 'error') {
-        status = 0
-      } else if (s === '1' || s === 'up' || s === 'ok' || s === 'success') {
-        status = 1
-      }
+    const parsed = parsePushPayload({ msg: msgParam, status: statusParam, ping: pingParam, rawText })
+    if (!parsed.ok) {
+      return c.json({ ok: false, msg: parsed.msg }, parsed.httpStatus)
     }
 
-    const pingNum = Number.isFinite(Number(pingParam)) ? Number(pingParam) : null
-    const msgText = String(msgParam !== undefined ? msgParam : 'OK').trim()
-
-    // Calculate downCount
     const prevBeat = store.getLatestHeartbeat(monitor.id)
     const downCount =
-      status === 1
+      parsed.status === 1
         ? 0
         : (prevBeat && (prevBeat.status === 0 || prevBeat.status === 2)
             ? prevBeat.down_count
@@ -335,15 +368,18 @@ export function createPushRoute(options: PushRouteOptions): Hono {
 
     const beat: Omit<HeartbeatRow, 'id'> = {
       monitor_id: monitor.id,
-      status,
-      ping: pingNum,
-      msg: msgText,
-      time: new Date().toISOString(),
-      duration: pingNum ?? 0,
+      status: parsed.status,
+      ping: parsed.ping,
+      msg: parsed.msg,
+      time: new Date(current).toISOString(),
+      duration: parsed.ping ?? 0,
       down_count: downCount,
     }
 
     const beatId = store.recordHeartbeat(beat)
+    // 写入时惰性清理过期条目并限制容量，避免已删除观测项长期占内存
+    pruneRateMap(lastAccepted, current, minIntervalMs)
+    lastAccepted.set(monitor.id, current)
     engine.notifyBeat(monitor.id, { id: beatId, ...beat })
 
     return c.json({ ok: true, msg: 'Heartbeat recorded' })

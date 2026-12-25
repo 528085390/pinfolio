@@ -51,6 +51,7 @@ export function MonitorsPage({
         allCount={M.all.length}
         status={M.status}
         onStatus={M.setStatus}
+        statusCounts={M.statusCounts}
         searchInput={M.searchInput}
         onSearchInput={M.setSearchInput}
         auto={M.auto}

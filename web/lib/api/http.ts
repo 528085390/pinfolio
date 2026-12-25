@@ -7,7 +7,9 @@ export const UNAUTHORIZED_EVENT = 'pb:unauthorized'
 /** 部署在子路径时（PINBOARD_BASE=/pinfolio/ 或注入的 __PB_BASE__），API 也带同一前缀，由反代剥掉。 */
 export const API_BASE = BASE.replace(/\/$/, '') + '/api'
 
-export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export type PageResult<T> = { items: T[]; total: number; hasMore: boolean }
+
+async function fetchApiResponse(path: string, init?: RequestInit): Promise<Response> {
   const headers: Record<string, string> = {}
   // 写方法一律带 JSON 头（DELETE 没有 body 也带，省得撞上服务端的 CSRF 校验）
   const method = (init?.method ?? 'GET').toUpperCase()
@@ -25,5 +27,21 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {}
     throw new Error(msg)
   }
+  return res
+}
+
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetchApiResponse(path, init)
   return (await res.json()) as T
+}
+
+export async function requestPage<T>(path: string, init?: RequestInit): Promise<PageResult<T>> {
+  const res = await fetchApiResponse(path, init)
+  const items = (await res.json()) as T[]
+  const rawTotal = res.headers.get('X-Total-Count')
+  const parsedTotal = rawTotal !== null ? Number(rawTotal) : NaN
+  const total = Number.isFinite(parsedTotal) && parsedTotal >= 0 ? Math.floor(parsedTotal) : items.length
+  const rawHasMore = res.headers.get('X-Has-More')
+  const hasMore = rawHasMore === 'true' ? true : rawHasMore === 'false' ? false : items.length < total
+  return { items, total, hasMore }
 }

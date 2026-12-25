@@ -55,3 +55,9 @@ test('paletteHint：搜不到且没在搜时才出空态，文案里带去掉空
   assert.deepEqual(paletteHint('zzz', true, 0), { group: '', empty: '' })
   assert.deepEqual(paletteHint('', false, 0), { group: '', empty: '' })
 })
+
+test('paletteHint：请求失败与无结果、空输入分开', () => {
+  assert.deepEqual(paletteHint('abc', false, 0, true), { group: '', empty: '搜索失败，请稍后重试' })
+  assert.equal(paletteHint(' ', false, 2, true).group, '命令')
+  assert.equal(paletteHint('abc', true, 0, true).empty, '')
+})

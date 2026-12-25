@@ -33,10 +33,10 @@ test('daysBetween：今天 0、明天 1、昨天 -1', () => {
   assert.equal(daysBetween('不是日期'), null)
 })
 
-test('expiry：今天到期 / 快到期 / 还早 / 已过期', () => {
+test('expiry：今日到期 / 快到期 / 还早 / 已过期', () => {
   const t = new Date()
   const at = (offset: number) => ymd(new Date(t.getFullYear(), t.getMonth(), t.getDate() + offset))
-  assert.deepEqual(expiry(at(0)), { text: '今天到期', tone: 'bad', days: 0 })
+  assert.deepEqual(expiry(at(0)), { text: '今日到期', tone: 'bad', days: 0 })
   assert.deepEqual(expiry(at(10)), { text: '10 天后到期', tone: 'warn', days: 10 })
   assert.deepEqual(expiry(at(40)), { text: '还剩 40 天', tone: 'ok', days: 40 })
   assert.deepEqual(expiry(at(-2)), { text: '已过期 2 天', tone: 'bad', days: -2 })

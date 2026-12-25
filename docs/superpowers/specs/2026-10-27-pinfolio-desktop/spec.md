@@ -1,3 +1,5 @@
+> **历史归档（非现行规范）**。保留当时的设计、验收条件和命令，不能作为当前操作步骤。 现行依据见 [主题真源](../../../desktop.zh.md) 和 [文档总控台](../../../README.md)。
+
 # pinfolio 桌面端（Electron）设计 spec
 
 > 状态：待审阅 · 2026-10-27 · 分支 feat/desktop（worktree .worktrees/desktop）

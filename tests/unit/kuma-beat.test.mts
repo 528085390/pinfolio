@@ -40,9 +40,31 @@ test('mapBeat：字段归一 + 四态', () => {
     msg: '[绿] ok',
     ping: 12,
     tone: '绿',
+    outboundMode: null,
+    outboundResult: null,
+    outboundVersion: null,
   })
 })
 
 test('mapBeat：空对象全给默认值', () => {
-  assert.deepEqual(mapBeat({}), { status: null, time: null, msg: '', ping: null, tone: null })
+  assert.deepEqual(mapBeat({}), {
+    status: null, time: null, msg: '', ping: null, tone: null,
+    outboundMode: null, outboundResult: null, outboundVersion: null,
+  })
+})
+
+test('mapBeat：历史心跳没有出口字段时保持 null（界面显示「未知」），新心跳带真实出口', () => {
+  assert.deepEqual(mapBeat({
+    status: 0, time: '2026-12-25T03:00:00.000Z', msg: 'blocked', ping: null,
+    outbound_mode: 'proxy', outbound_result: 'blocked', outbound_version: 'abc123',
+  }), {
+    status: 0,
+    time: '2026-12-25T03:00:00.000Z',
+    msg: 'blocked',
+    ping: null,
+    tone: null,
+    outboundMode: 'proxy',
+    outboundResult: 'blocked',
+    outboundVersion: 'abc123',
+  })
 })

@@ -10,7 +10,7 @@ import { t, useLocale } from '../lib/i18n'
 export type BeatCell = { status: number | null; tone: string | null }
 
 /** 一拍的心跳细节：卡片从列表 payload 的 beatTimes/beatMsgs/beatPings 取，抽屉从详情接口的 beats 取。 */
-export type BeatDetail = { time?: string | null; msg?: string | null; ping?: number | null }
+export type BeatDetail = { time?: string | null; msg?: string | null; ping?: number | null; outboundMode?: string | null }
 
 export function beatClass(b: BeatCell, type: string): string {
   // 四态前缀是心跳消息里的中文标签（数据，不是界面文案），写成 \u 转义，免得被 i18n 巡检当成待翻译
@@ -133,6 +133,9 @@ export function BeatStrip({ cells, type, title, details, variant = 'strip', heig
               <div className="beat-tip-sub">
                 <span>{d.time ? relativeTime(d.time) : t('时间未知')}</span>
                 {typeof d.ping === 'number' ? <span>{d.ping} ms</span> : null}
+                <span>{t('出口：{mode}', {
+                  mode: d.outboundMode === 'direct' ? t('直连') : d.outboundMode === 'proxy' ? t('经代理') : t('未知'),
+                })}</span>
                 <span className="beat-tip-idx">{t('第 {i}/{n} 拍', { i: hit.i + 1, n: cells.length })}</span>
               </div>
               {d.msg ? <div className="beat-tip-msg">{d.msg}</div> : null}

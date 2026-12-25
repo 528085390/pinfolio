@@ -1,4 +1,4 @@
-import { Pin, Plus, Search, Archive, CheckCircle2 } from 'lucide-react'
+import { Pin, Plus, Search, Archive, CheckCircle2, X } from 'lucide-react'
 import { cx, type Tag } from '../../lib/api'
 import type { DoneFilter } from './useNotes'
 import { t } from '../../lib/i18n'
@@ -65,11 +65,39 @@ export function FilterBar(p: FilterBarProps) {
         <Search size={13} style={{ position: 'absolute', left: 9, top: 9, color: 'var(--muted)' }} />
         <input
           className="input input-sm"
-          style={{ paddingLeft: 27 }}
+          style={{ paddingLeft: 27, paddingRight: p.searchInput ? 26 : undefined }}
           placeholder={t('搜索便签')}
           value={p.searchInput}
           onChange={(e) => p.onSearchInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && p.searchInput) {
+              e.stopPropagation()
+              p.onSearchInput('')
+            }
+          }}
         />
+        {p.searchInput ? (
+          <button
+            type="button"
+            aria-label={t('清空搜索')}
+            title={t('清空搜索')}
+            onClick={() => p.onSearchInput('')}
+            style={{
+              position: 'absolute',
+              right: 6,
+              top: 6,
+              border: 0,
+              background: 'transparent',
+              color: 'var(--muted)',
+              padding: 2,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+            }}
+          >
+            <X size={13} />
+          </button>
+        ) : null}
       </div>
     </div>
   )

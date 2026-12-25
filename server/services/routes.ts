@@ -23,11 +23,17 @@ export const servicesRoute = new Hono()
 
 servicesRoute.get('/', (c) => c.json(loadServices()))
 
-/** 写接口统一收口：状态码按错误文案前缀分（没有…=404，已经有…=409，其余 400）。 */
+/** 写接口统一收口：按稳定业务错误码映射 HTTP 状态码（中英文切换一致，不再依赖文案前缀）。 */
+const ERROR_STATUS = {
+  not_found: 404,
+  conflict: 409,
+  invalid: 400,
+} as const
+
 function done(c: Context, r: EditResult, monitorNames?: unknown) {
   if (!r.ok) {
-    const code: 400 | 404 | 409 = r.error.startsWith(t('没有')) ? 404 : r.error.startsWith(t('已经有')) ? 409 : 400
-    return c.json({ error: r.error }, code)
+    const code = ERROR_STATUS[r.code] ?? 400
+    return c.json({ error: r.error, code: r.code }, code)
   }
   return c.json(saveServices(monitorNames === undefined ? r.data : mergeMonitorNames(r.data, monitorNames)))
 }

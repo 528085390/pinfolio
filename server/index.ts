@@ -36,8 +36,12 @@ if (process.argv.includes('--backup')) {
   for (const [dest, r] of Object.entries(report)) {
     console.log('  ' + (dest === 'local' ? t('本机文件') : t('远端数据库')) + '  ->  ' + (r.ok ? t('成功：') + (r.detail || '') : t('失败：') + (r.error || '')))
   }
-  if (!Object.keys(report).length) console.log('  没有可用的备份目的地（本机已关且未配置远端库）')
-  process.exit(0)
+  const hasFailed = Object.values(report).some((r) => r && !r.ok)
+  if (!Object.keys(report).length) {
+    console.log('  没有可用的备份目的地（本机已关且未配置远端库）')
+    process.exit(0)
+  }
+  process.exit(hasFailed ? 1 : 0)
 }
 
 const handle = await startServer()

@@ -313,3 +313,55 @@ test('MonitorEngine: start schedules heartbeat pruning, and stop clears timer', 
   assert.equal((engine as any).pruneTimer, null)
   assert.equal(engine.isRunning(), false)
 })
+
+test('MonitorEngine: retryInterval controls fast retry schedule delay (default 5s, custom value, clamped)', async () => {
+  const { db, store } = createTestDb()
+  const engine = new MonitorEngine({ db, store })
+  const scheduled: Array<{ id: number; delayMs: number }> = []
+
+  ;(engine as any).running = true
+  ;(engine as any).scheduleNext = (id: number, delayMs: number) => {
+    scheduled.push({ id, delayMs })
+  }
+  ;(engine as any).executeProbe = async () => ({ status: 0, ping: null, msg: 'fail' })
+
+  const defaultId = store.insertMonitor({
+    name: 'Default Retry',
+    type: 'http',
+    url: 'http://127.0.0.1:9999',
+    interval: 60,
+    maxretries: 2,
+    active: 1,
+  })
+  const customId = store.insertMonitor({
+    name: 'Custom Retry',
+    type: 'http',
+    url: 'http://127.0.0.1:9999',
+    interval: 60,
+    maxretries: 2,
+    retry_interval: 17,
+    active: 1,
+  })
+  const clampedId = store.insertMonitor({
+    name: 'Clamped Retry',
+    type: 'http',
+    url: 'http://127.0.0.1:9999',
+    interval: 60,
+    maxretries: 2,
+    retry_interval: 9999,
+    active: 1,
+  })
+
+  // 直接绕过 insertMonitor 钳制验证引擎防御（库内脏值）
+  db.prepare('UPDATE monitors SET retry_interval = 9999 WHERE id = ?').run(clampedId)
+
+  await (engine as any).executeSingleProbe(defaultId)
+  await (engine as any).executeSingleProbe(customId)
+  await (engine as any).executeSingleProbe(clampedId)
+
+  assert.deepEqual(scheduled, [
+    { id: defaultId, delayMs: 5000 },
+    { id: customId, delayMs: 17000 },
+    { id: clampedId, delayMs: 3600000 },
+  ])
+})

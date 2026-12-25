@@ -1,6 +1,8 @@
 import { Hono } from 'hono'
 import { t } from '../i18n.js'
-import { db } from '../db.js'
+import { DATA_DIR, db } from '../db.js'
+import { encryptText, isEncrypted, redactSecrets } from '../secrets/crypto.js'
+import { loadKey } from '../secrets/key.js'
 import { isJsonContentType } from '../monitor/routes.js'
 import { validateOutboundBody } from '../monitor/outbound.js'
 import { AT_KEY, MODE_KEY, PROXY_KEY, buildProxyWrite, diffWritten, viewOf } from '../monitor/outbound-view.js'
@@ -42,7 +44,7 @@ outboundRoute.get('/', (c) => {
   try {
     return c.json(viewOf(readSettings()))
   } catch (e: any) {
-    return c.json({ error: String(e?.message || e) }, 500)
+    return c.json({ error: redactSecrets(e?.message || e) }, 500)
   }
 })
 
@@ -69,6 +71,9 @@ outboundRoute.post('/', async (c) => {
     next[AT_KEY] = new Date().toISOString()
     // direct 只改模式与时间，不动 monitorOutboundProxy：用户切回代理时不该重填一遍
     const proxyWrite = payload.mode === 'proxy' && payload.proxy ? buildProxyWrite(before[PROXY_KEY], payload.proxy) : undefined
+    if (proxyWrite && typeof proxyWrite.password === 'string' && proxyWrite.password && !isEncrypted(proxyWrite.password)) {
+      proxyWrite.password = encryptText(proxyWrite.password, loadKey(DATA_DIR))
+    }
     if (proxyWrite) next[PROXY_KEY] = proxyWrite
 
     const upsert = db.prepare(`
@@ -94,13 +99,13 @@ outboundRoute.post('/', async (c) => {
     try {
       getGlobalEngine()?.refreshSchedule()
     } catch (e: any) {
-      console.warn('[outbound] 切换后重探没启动：' + String(e?.message || e))
+      console.warn('[outbound] 切换后重探没启动：' + redactSecrets(e?.message || e))
     }
 
     const rechecking = store.getAllMonitors(true).length
     return c.json({ ...viewOf(after), rechecking })
   } catch (e: any) {
-    return c.json({ error: String(e?.message || e) }, 500)
+    return c.json({ error: redactSecrets(e?.message || e) }, 500)
   }
 })
 
@@ -113,6 +118,6 @@ outboundRoute.post('/recheck', (c) => {
     const queued = store.getAllMonitors(true).length
     return c.json({ queued })
   } catch (e: any) {
-    return c.json({ error: String(e?.message || e) }, 500)
+    return c.json({ error: redactSecrets(e?.message || e) }, 500)
   }
 })

@@ -1,7 +1,8 @@
 import { Hono } from 'hono'
 import {
   clearLocalRead, createAccount, deleteAccount, getAccount, listAccounts, localReadCount,
-  localReadKeys, markLocalRead, normalizeAccountInput, publicAccount, unmarkLocalRead, updateAccount,
+  localReadKeys, markLocalRead, normalizeAccountInput, publicAccount, sameMailboxIdentity,
+  unmarkLocalRead, updateAccount,
 } from './store.js'
 import type { MailAccountRow } from './store.js'
 import {
@@ -13,7 +14,7 @@ import {
   missingTestField, parseAttachmentQuery, parseClearQuery, parseListQuery, parseMarkBody, pickTargets,
   posInt, testInputFrom,
 } from './params.js'
-import { anySyncing, isSyncing, syncFolder, syncInBackground } from './sync.js'
+import { anySyncing, invalidateAccountSync, isSyncing, syncFolder, syncInBackground } from './sync.js'
 import * as repo from './repo.js'
 import { t } from '../i18n.js'
 
@@ -89,14 +90,22 @@ mailRoute.post('/accounts', async (c) => {
 
 mailRoute.put('/accounts/:id', async (c) => {
   const id = Number(c.req.param('id'))
-  if (!getAccount(id)) return c.json({ error: t('账号不存在') }, 404)
+  const prev = getAccount(id)
+  if (!prev) return c.json({ error: t('账号不存在') }, 404)
   const body: any = await c.req.json().catch(() => ({}))
   const parsed = normalizeAccountInput(body)
   if ('error' in parsed) return c.json({ error: parsed.error }, 400)
   const row = updateAccount(id, parsed.value)
   dropConnection(id)
   clearAccountCaches(id)
-  // 改完（可能换了服务器/密码/代理）重新同步一次，旧行会在 uidValidity 变化时整段重建
+  // clearAccountCaches 已递增 accountEpoch，无论身份是否变更都移除旧 inflight，避免随后的 syncInBackground 复用已中止的 promise
+  invalidateAccountSync(id)
+  if (!sameMailboxIdentity(prev, row!)) {
+    // 换了服务器/端口/用户名/邮箱地址，清理旧库里的列表、正文、游标与本地已读
+    repo.purgeAccount(id)
+    clearLocalRead(id)
+  }
+  // 改完（可能换了服务器/密码/代理）重新同步一次
   syncInBackground(row!, DEFAULT_FOLDER)
   return c.json(publicAccount(row!))
 })
@@ -106,6 +115,7 @@ mailRoute.delete('/accounts/:id', (c) => {
   const ok = deleteAccount(id)
   dropConnection(id)
   clearAccountCaches(id)
+  invalidateAccountSync(id)
   repo.purgeAccount(id)
   if (!ok) return c.json({ error: t('账号不存在') }, 404)
   return c.json({ ok: true })

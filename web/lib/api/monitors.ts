@@ -22,12 +22,14 @@ export type Monitor = {
   beatMsgs?: string[]
   /** 与 beats 一一对应：该拍的响应毫秒；色条悬停提示用 */
   beatPings?: (number | null)[]
+  /** 与 beats 一一对应：该拍实际出口（direct / proxy），老心跳为 null = 未知 */
+  beatOutboundModes?: (string | null)[]
   link: { url: string; label: string } | null
 }
 export type MonitorGroup = { id: number; name: string; monitors: Monitor[] }
 /** 观测台的快捷入口卡：只是外链，不参与观测（根目录 quick-links.json） */
 export type QuickLink = { name: string; url: string; note: string; label: string; icon: string }
-export type MonitorSummary = { total: number; up: number; down: number; pending: number; uptime24: number | null }
+export type MonitorSummary = { total: number; up: number; down: number; pending: number; paused?: number; uptime24: number | null }
 export type MonitorsPayload = {
   kuma: { base: string; slug: string; title: string }
   updatedAt: string
@@ -43,6 +45,8 @@ export type MonitorBeat = {
   status: number | null; time: string | null; msg: string; ping: number | null
   /** 消息前缀的四态字符（绿/黄/红/灰），普通观测项为 null */
   tone: string | null
+  /** 该拍实际出口（direct / proxy），老心跳为 null = 未知 */
+  outboundMode?: string | null
 }
 export type MonitorActionStep = { type: string; label: string; hint?: string }
 export type MonitorAction = {

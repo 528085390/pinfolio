@@ -16,7 +16,7 @@ export function AssetTable({ assets, onOpen }: { assets: Asset[]; onOpen: (id: n
         </thead>
         <tbody>
           {assets.map((a) => {
-            const ex = expiry(a.expiresAt)
+            const ex = a.status === 'retired' ? null : expiry(a.expiresAt)
             return (
               <tr key={a.id} onClick={() => onOpen(a.id)}>
                 <td style={{ fontWeight: 550 }}>
@@ -38,7 +38,7 @@ export function AssetTable({ assets, onOpen }: { assets: Asset[]; onOpen: (id: n
                 <td className="muted">{a.location || '—'}</td>
                 <td className="muted">{a.vendor || '—'}</td>
                 <td className={cx(ex && ex.tone === 'bad' && 'text-danger')} style={ex ? { color: ex.tone === 'bad' ? 'var(--danger)' : ex.tone === 'warn' ? 'var(--warn)' : undefined } : undefined}>
-                  {a.expiresAt || '—'}
+                  {a.expiresAt || '—'}{ex && ex.days <= 30 ? <div>{ex.text}</div> : null}
                 </td>
                 <td className="mono">{a.price !== null ? money(a.price, a.currency) : '—'}</td>
               </tr>

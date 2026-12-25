@@ -33,10 +33,13 @@ import { startBackupScheduler } from './backup/schedule.js'
 import { startTunnelProbe } from './tunnel.js'
 import { startMetricsPoller } from './metrics/poll.js'
 import { cancelSnapshot, scheduleSnapshot, writeSnapshot } from './snapshot.js'
+import { shouldScheduleSnapshot } from './snapshot/target.js'
 import { loadKey } from './secrets/key.js'
+import { isEncrypted, readSecret, redactSecrets } from './secrets/crypto.js'
 import { migrateSecrets } from './secrets/migrate.js'
 import { mountStatic } from './static.js'
 import { pickLocale, withLocale } from './i18n.js'
+import { isTestMode } from './test-mode.js'
 import { ensureDesktopSession, clearDesktopSession } from './desktop-session.js'
 
 /**
@@ -113,8 +116,10 @@ function getGlobalOutboundFromSettings(database: typeof db): OutboundConfig {
         const parsed = JSON.parse(proxyRow.value)
         if (parsed && typeof parsed === 'object') {
           const proto = parsed.protocol || 'socks5h'
+          const rawPwd = typeof parsed.password === 'string' ? parsed.password : ''
+          const pwd = rawPwd && isEncrypted(rawPwd) ? readSecret(rawPwd, loadKey(DATA_DIR)) : rawPwd
           const auth = parsed.username
-            ? `${encodeURIComponent(parsed.username)}${parsed.password ? `:${encodeURIComponent(parsed.password)}` : ''}@`
+            ? `${encodeURIComponent(parsed.username)}${pwd ? `:${encodeURIComponent(pwd)}` : ''}` + '@'
             : ''
           proxyUrl = `${proto}://${auth}${parsed.host}:${parsed.port}`
         } else if (typeof parsed === 'string') {
@@ -167,11 +172,10 @@ export function createApp(): Hono {
   // 除白名单外，/api/* 一律要登录（见 server/auth/middleware.ts）
   api.use('*', authMiddleware)
 
-  // 任何写操作（POST/PUT/PATCH/DELETE）成功后，防抖重生成根目录的 SNAPSHOT.md
+  // 只有影响便签/资产/标签/字段的写操作成功后，才防抖重生成根目录的 SNAPSHOT.md（C3）
   api.use('*', async (c, next) => {
     await next()
-    const m = c.req.method
-    if (m !== 'GET' && m !== 'HEAD' && m !== 'OPTIONS' && c.res.status < 400) scheduleSnapshot()
+    if (!isTestMode() && shouldScheduleSnapshot(c.req.method, c.req.path, c.res.status)) scheduleSnapshot()
   })
 
   api.route('/auth', authRoute)
@@ -199,8 +203,9 @@ export function createApp(): Hono {
   })
 
   app.onError((err, c) => {
-    console.error('[api error]', err)
-    return c.json({ error: String(err && err.message ? err.message : err) }, 500)
+    const safeMsg = redactSecrets(err && err.message ? err.message : err)
+    console.error('[api error]', safeMsg)
+    return c.json({ error: safeMsg }, 500)
   })
 
   return app
@@ -212,11 +217,13 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
 
   bootstrapPassword(db)
 
-  // 静态加密（spec 03）：加载主密钥，把还躺在明文里的凭据就地加密。幂等，每次启动都跑。
+  // 静态加密（spec 03 + B7）：加载主密钥，绑定到 MonitorStore，把还躺在明文里的凭据就地加密。幂等，每次启动都跑。
   const secretKey = loadKey(DATA_DIR)
+  monitorStore.setSecretKey(secretKey)
   const sealed = migrateSecrets(db, secretKey, DATA_DIR)
-  // 自动迁移 Kuma 数据：如果 monitors 为空且存在 kuma.db
-  if (monitorStore.getAllMonitors().length === 0) {
+  // 自动迁移 Kuma 数据：测试隔离模式绝不读历史导入（也不碰个人库 / 旧 Kuma 目录）
+  const testMode = isTestMode()
+  if (!testMode && monitorStore.getAllMonitors().length === 0) {
     const kumaDbCandidate = process.env.KUMA_DB_PATH || (
       existsSync('e:/bqj/kuma/data/kuma.db')
         ? 'e:/bqj/kuma/data/kuma.db'
@@ -233,14 +240,22 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       }
     }
   }
-  if (sealed.mail || sealed.kuma || sealed.metrics) {
-    console.log('  凭据已就地加密  ->  邮箱 ' + sealed.mail + ' 条 / Kuma 口令 ' + sealed.kuma + ' / 指标源 ' + sealed.metrics)
+  if (sealed.mail || sealed.kuma || sealed.metrics || sealed.monitors || sealed.outbound) {
+    console.log(
+      '  凭据已就地加密  ->  邮箱 ' + sealed.mail + ' 条 / Kuma 口令 ' + sealed.kuma +
+        ' / 指标源 ' + sealed.metrics + ' / SSH 监控 ' + sealed.monitors + ' 条 / 出站代理 ' + sealed.outbound + ' 条',
+    )
   }
 
   // 4 个后台任务各自返回 stop，close() 时逐个停掉。同进程里二次 startServer()（比如端口被占后重试）
   // 不会挂出双份轮询 / 双份 03:00 备份链：各模块内部有自己的重入守卫。
   const stops: Array<() => void> = []
   const server: ServerType = serve({ fetch: app.fetch, port, hostname }, () => {
+    if (testMode) {
+      // 测试实例不挂后台任务：不轮询指标、不探公网、不自动备份、不扫附件、不同步邮箱、不主动探测。
+      stops.push(() => monitorEngine.stop())
+      return
+    }
     monitorEngine.start()
     // 启动时先生成一次快照（失败只打日志，不影响服务）
     void writeSnapshot()
@@ -260,8 +275,10 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   })
 
   // 1 GB 附件经公网慢慢传可能要几十分钟：Node 默认 requestTimeout=300s 会中途把还在传的上传掐成 408。
-  // 反代侧 proxy_read_timeout 已是 3600s，这里把总时长也放开（0 = 不限）；连接断了由 nginx / socket 自己收尾。
+  // 这里放开总时长，但保留 headersTimeout=60s 与 socket 空闲超时 120s，挡住慢速头攻击与僵死连接。
   if ('requestTimeout' in server) server.requestTimeout = 0
+  if ('headersTimeout' in server) server.headersTimeout = 60_000
+  if ('timeout' in server) server.timeout = 120_000
 
   // port 传 0 时端口是系统分配的，只能等 listening 之后从地址里读（serve() 的返回值上没有 port）
   const actualPort = await new Promise<number>((resolve, reject) => {

@@ -13,6 +13,12 @@ export interface ProbeResult {
   status: number // 1 = UP, 0 = DOWN, 2 = PENDING, 3 = MAINTENANCE
   ping: number | null // latency in ms
   msg: string
+  /** 实际出口信息：由引擎在校验出口后写入心跳（未记录的历史心跳显示未知） */
+  outbound?: {
+    mode: 'direct' | 'proxy' | 'unknown'
+    result: 'ok' | 'failed' | 'blocked' | 'n/a'
+    version: string | null
+  }
 }
 
 export interface OutboundConfig {
@@ -35,6 +41,8 @@ export type MonitorRow = {
   interval: number
   timeout: number
   maxretries: number
+  retry_interval?: number
+  show_msg?: number
   url: string | null
   keyword: string | null
   invert_keyword: number
@@ -64,4 +72,7 @@ export type HeartbeatRow = {
   time: string
   duration: number
   down_count: number
+  outbound_mode?: 'direct' | 'proxy' | 'unknown' | null
+  outbound_result?: 'ok' | 'failed' | 'blocked' | 'n/a' | null
+  outbound_version?: string | null
 }

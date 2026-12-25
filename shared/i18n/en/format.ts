@@ -10,7 +10,7 @@ export const format: Dict = {
   '{n} 小时前': (v) => `${v.n} ${plural(v.n, 'hour', 'hours')} ago`,
   '{n} 天前': (v) => `${v.n} ${plural(v.n, 'day', 'days')} ago`,
   '已过期 {n} 天': (v) => `expired ${v.n} ${plural(v.n, 'day', 'days')} ago`,
-  '今天到期': 'expires today',
+  '今日到期': 'expires today',
   '{n} 天后到期': (v) => `expires in ${v.n} ${plural(v.n, 'day', 'days')}`,
   '还剩 {n} 天': (v) => `${v.n} ${plural(v.n, 'day', 'days')} left`,
 

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type Note } from '../../lib/api'
+import { mergeUniqueById, PAGE_SIZE } from '../../lib/pagination'
 import { t } from '../../lib/i18n'
 
 export type DoneFilter = '' | '0' | '1'
@@ -7,7 +8,10 @@ export type DoneFilter = '' | '0' | '1'
 /** 便签列表 + 筛选 + 单条操作。草稿输入框的状态在 useComposer 里，不在这里。 */
 export function useNotes(refreshMeta: () => void) {
   const [notes, setNotes] = useState<Note[]>([])
+  const [total, setTotal] = useState(0)
+  const [hasMore, setHasMore] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
   const [searchInput, setSearchInput] = useState('')
   const [q, setQ] = useState('')
@@ -17,6 +21,13 @@ export function useNotes(refreshMeta: () => void) {
   const [archivedMode, setArchivedMode] = useState(false)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [editText, setEditText] = useState('')
+  const reqSeqRef = useRef(0)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
   useEffect(() => {
     const timer = setTimeout(() => setQ(searchInput.trim()), 220)
@@ -24,23 +35,58 @@ export function useNotes(refreshMeta: () => void) {
   }, [searchInput])
 
   const load = useCallback(async () => {
+    const seq = ++reqSeqRef.current
     setLoading(true)
+    setLoadingMore(false)
     try {
-      const data = await api.notes.list({
+      const page = await api.notes.listPage({
         q,
         tag: tag || undefined,
         pinned: pinnedOnly ? '1' : undefined,
         done: doneFilter || undefined,
         archived: archivedMode ? '1' : undefined,
+        limit: PAGE_SIZE,
+        offset: 0,
       })
-      setNotes(data)
+      if (seq !== reqSeqRef.current || !mountedRef.current) return
+      setNotes(page.items)
+      setTotal(page.total)
+      setHasMore(page.hasMore)
       setError('')
     } catch (e: any) {
+      if (seq !== reqSeqRef.current || !mountedRef.current) return
       setError(e.message)
     } finally {
-      setLoading(false)
+      if (seq === reqSeqRef.current && mountedRef.current) setLoading(false)
     }
   }, [q, tag, pinnedOnly, doneFilter, archivedMode])
+
+  const loadMore = useCallback(async () => {
+    if (loading || loadingMore || !hasMore) return
+    const seq = reqSeqRef.current
+    setLoadingMore(true)
+    try {
+      const page = await api.notes.listPage({
+        q,
+        tag: tag || undefined,
+        pinned: pinnedOnly ? '1' : undefined,
+        done: doneFilter || undefined,
+        archived: archivedMode ? '1' : undefined,
+        limit: PAGE_SIZE,
+        offset: notes.length,
+      })
+      if (seq !== reqSeqRef.current || !mountedRef.current) return
+      setNotes((prev) => mergeUniqueById(prev, page.items))
+      setTotal(page.total)
+      setHasMore(page.hasMore)
+      setError('')
+    } catch (e: any) {
+      if (seq !== reqSeqRef.current || !mountedRef.current) return
+      setError(e.message)
+    } finally {
+      if (seq === reqSeqRef.current && mountedRef.current) setLoadingMore(false)
+    }
+  }, [loading, loadingMore, hasMore, q, tag, pinnedOnly, doneFilter, archivedMode, notes.length])
 
   useEffect(() => { load() }, [load])
 
@@ -114,12 +160,12 @@ export function useNotes(refreshMeta: () => void) {
   const rest = notes.filter((n) => !n.pinned)
 
   return {
-    notes, loading, error, setError,
+    notes, total, hasMore, loading, loadingMore, error, setError,
     searchInput, setSearchInput, q,
     tag, setTag, pinnedOnly, setPinnedOnly, doneFilter, setDoneFilter,
     archivedMode, toggleArchivedMode,
     editingId, editText, setEditText,
-    reload: load,
+    reload: load, loadMore,
     togglePin, archive, restore, toggleDone, remove,
     startEdit, cancelEdit, saveEdit,
     pinned, rest,

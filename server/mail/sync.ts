@@ -5,7 +5,8 @@
 // 页面带 fresh=1 时会当场等一次（有封顶），其余情况只读库。
 import { nowIso } from '../db.js'
 import type { MailAccountRow } from './store.js'
-import { listAccounts } from './store.js'
+import { accountEpoch, clearFolderCaches } from './cache.js'
+import { deleteLocalRead, listAccounts } from './store.js'
 import { getClient, OP_TIMEOUT, withTimeout } from './pool.js'
 import { FETCH_CHUNK, fetchEnvelopes, folderSnapshot, searchUids } from './client.js'
 import { friendlyError, proxyOf } from './errors.js'
@@ -46,38 +47,74 @@ export function anySyncing(): boolean {
   return inflight.size > 0
 }
 
+/** 账号身份变更或删除时移除旧的 inflight 记录，使后续同步开新任务而非复用旧 promise。 */
+export function invalidateAccountSync(accountId: number): void {
+  const prefix = accountId + '\u0000'
+  for (const k of [...inflight.keys()]) {
+    if (k.startsWith(prefix)) inflight.delete(k)
+  }
+}
+
 export function syncFolder(a: MailAccountRow, folder: string, opts: { maxNew?: number } = {}): Promise<SyncOutcome> {
   const k = keyOf(a.id, folder)
   const cur = inflight.get(k)
   if (cur) return cur
-  const p = runSync(a, folder, opts).finally(() => { inflight.delete(k) })
+  const p = runSync(a, folder, opts)
   inflight.set(k, p)
+  const cleanup = () => {
+    if (inflight.get(k) === p) inflight.delete(k)
+  }
+  p.then(cleanup, cleanup)
   return p
 }
 
 async function runSync(a: MailAccountRow, folder: string, opts: { maxNew?: number }): Promise<SyncOutcome> {
   const started = Date.now()
+  const epoch = accountEpoch(a.id)
+  const isStale = () => accountEpoch(a.id) !== epoch
+  const abortedOutcome = (): SyncOutcome => ({
+    accountId: a.id,
+    folder,
+    added: 0,
+    removed: 0,
+    flags: 0,
+    total: 0,
+    unseen: 0,
+    done: 0,
+    partial: false,
+    ms: Date.now() - started,
+  })
   repo.markStatus(a.id, folder, 'syncing', '')
   try {
     const client = await getClient(a)
+    if (isStale()) return abortedOutcome()
     const lock = await withTimeout(
       client.getMailboxLock(folder, { readOnly: true } as any),
       OP_TIMEOUT,
       t('打开文件夹 {name}', { name: folder }),
     )
     try {
+      if (isStale()) return abortedOutcome()
       const snap = folderSnapshot(client)
       const prev = repo.getState(a.id, folder)
-      // uidValidity 变了 = 服务器给这批邮件换了编号体系，本地行与正文全部作废重来
+      // uidValidity 变了 = 服务器给这批邮件换了编号体系，本地行、正文、内存缓存与已读标记全部作废重来
       const reset = !!prev && !!snap.uidValidity && !!prev.uid_validity && prev.uid_validity !== snap.uidValidity
       if (reset) {
         repo.deleteRows(a.id, folder)
         repo.deleteBodies(a.id, folder)
+        deleteLocalRead(a.id, folder)
+        clearFolderCaches(a.id, folder)
       }
       const local = reset ? [] : repo.uidFlags(a.id, folder)
       const remote = await searchUids(client)
+      if (isStale()) return abortedOutcome()
       const { added, removed } = diffUids(local.map((r) => r.uid), remote.all)
-      if (removed.length) repo.deleteRows(a.id, folder, removed)
+      if (removed.length) {
+        repo.deleteRows(a.id, folder, removed)
+        repo.deleteBodies(a.id, folder, removed)
+        deleteLocalRead(a.id, folder, removed)
+        clearFolderCaches(a.id, folder, removed)
+      }
       // 新信按 UID 从大到小抓：首次全量同步时先落最近的，被 maxNew 截断也能立刻看到新信
       const queue = fetchOrder(added)
       const take = opts.maxNew && opts.maxNew > 0 ? queue.slice(0, opts.maxNew) : queue
@@ -85,13 +122,16 @@ async function runSync(a: MailAccountRow, folder: string, opts: { maxNew?: numbe
       repo.setProgress(a.id, folder, done, remote.all.length)
       for (const batch of repo.chunk(take, FETCH_CHUNK)) {
         const rows = await withTimeout(fetchEnvelopes(client, a.id, folder, batch), 120_000, t('抓取邮件列表'))
+        if (isStale()) return abortedOutcome()
         repo.insertRows(a.id, folder, rows)
         done += rows.length
         repo.setProgress(a.id, folder, done, remote.all.length)
       }
+      if (isStale()) return abortedOutcome()
       const unseen = new Set(remote.unseen)
       const flags = flagChanges(repo.uidFlags(a.id, folder), unseen)
       if (flags.length) repo.applyFlags(a.id, folder, flags)
+      if (isStale()) return abortedOutcome()
       const outcome: SyncOutcome = {
         accountId: a.id,
         folder,
@@ -122,6 +162,7 @@ async function runSync(a: MailAccountRow, folder: string, opts: { maxNew?: numbe
       try { lock.release() } catch { /* ignore */ }
     }
   } catch (err) {
+    if (isStale()) return abortedOutcome()
     const msg = friendlyError(err, proxyOf(a))
     repo.markStatus(a.id, folder, 'error', msg)
     throw new Error(msg)

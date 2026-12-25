@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { snapshotBeforeMigrate } from './backup/premigrate.js'
 import { ATTACHMENTS_SCHEMA } from './schema/attachments.js'
+import { attachmentIdsIn } from './attachments/core.js'
 import { CORE_SCHEMA } from './schema/core.js'
 import { MAIL_CACHE_SCHEMA, MAIL_SCHEMA } from './schema/mail.js'
 import { METRICS_SCHEMA } from './schema/metrics.js'
@@ -106,6 +107,75 @@ function v6(db: DatabaseSync) {
   db.exec(MAIL_CACHE_SCHEMA)
 }
 
+// v7：多张便签共用附件（2026-12-25）。新增 note_attachments 多对多表与 orphaned_at，
+// 按全部便签正文回填并校正 note_id；重复执行不改结果（幂等）。
+function v7(db: DatabaseSync) {
+  // 老库先补列，再执行 schema（里面含 orphaned_at 索引，否则会报 no such column）
+  if (!columns(db, 'attachments').includes('orphaned_at')) {
+    db.exec('ALTER TABLE attachments ADD COLUMN orphaned_at TEXT')
+  }
+  db.exec(ATTACHMENTS_SCHEMA)
+
+  // 正文是唯一真相：扫全部便签正文，得到 attachment_id -> note_id[] 的完整映射
+  const noteRows = db.prepare('SELECT id, content FROM notes').all() as Array<{ id: number; content: string }>
+  const linkedByAttachment = new Map<number, number[]>()
+  for (const note of noteRows) {
+    for (const aid of attachmentIdsIn(note.content)) {
+      const list = linkedByAttachment.get(aid)
+      if (list) list.push(Number(note.id))
+      else linkedByAttachment.set(aid, [Number(note.id)])
+    }
+  }
+
+  const now = new Date().toISOString()
+  const exists = db.prepare('SELECT 1 FROM attachments WHERE id = ?')
+  const insertLink = db.prepare(
+    'INSERT OR IGNORE INTO note_attachments (note_id, attachment_id, created_at) VALUES (?, ?, ?)',
+  )
+  for (const [aid, noteIds] of linkedByAttachment) {
+    if (!exists.get(aid)) continue // 正文里写了不存在的附件 id，跳过
+    for (const nid of noteIds) insertLink.run(nid, aid, now)
+  }
+
+  // 校正兼容缓存 note_id 与解绑时间：有引用就清 orphaned_at；
+  // 无引用一律以迁移当时的 now 作为孤儿起点（绝不用 created_at，避免线上升级后首次清扫零宽限期误删）。
+  const atts = db.prepare('SELECT id, note_id, created_at FROM attachments').all() as Array<{
+    id: number; note_id: number | null; created_at: string
+  }>
+  const update = db.prepare('UPDATE attachments SET note_id = ?, orphaned_at = ? WHERE id = ?')
+  for (const att of atts) {
+    const noteIds = linkedByAttachment.get(att.id) ?? []
+    if (noteIds.length) {
+      const first = noteIds.includes(att.note_id as number) ? att.note_id : noteIds[0]
+      update.run(first, null, att.id)
+    } else {
+      update.run(null, now, att.id)
+    }
+  }
+}
+
+// v8：心跳记录实际出口（2026-12-25）。历史行三列均为 NULL，界面显示「未知」，不伪造出口。
+function v8(db: DatabaseSync) {
+  const have = new Set(columns(db, 'heartbeats'))
+  if (!have.has('outbound_mode')) db.exec('ALTER TABLE heartbeats ADD COLUMN outbound_mode TEXT')
+  if (!have.has('outbound_result')) db.exec('ALTER TABLE heartbeats ADD COLUMN outbound_result TEXT')
+  if (!have.has('outbound_version')) db.exec('ALTER TABLE heartbeats ADD COLUMN outbound_version TEXT')
+}
+
+// v9：资产到期与状态联合索引（2026-12-25）。只追加索引，不动旧表结构与历史迁移步。
+function v9(db: DatabaseSync) {
+  db.exec('CREATE INDEX IF NOT EXISTS idx_assets_expires_status ON assets(expires_at, status)')
+}
+
+// v10：观测项补齐 retry_interval 与 show_msg 列（2026-12-26）。
+// 旧记录 retry_interval 默认 5 秒（沿用原引擎硬编码快速重试，避免升级改变探测频率），
+// show_msg 默认 0（卡片不常显最近一次消息）。幂等检查防止新建空库或重复执行报错。
+function v10(db: DatabaseSync) {
+  const have = new Set(columns(db, 'monitors'))
+  if (!have.has('retry_interval')) db.exec('ALTER TABLE monitors ADD COLUMN retry_interval INTEGER NOT NULL DEFAULT 5')
+  if (!have.has('show_msg')) db.exec('ALTER TABLE monitors ADD COLUMN show_msg INTEGER NOT NULL DEFAULT 0')
+}
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, up: v1 },
   { version: 2, up: v2 },
@@ -113,6 +183,10 @@ export const MIGRATIONS: Migration[] = [
   { version: 4, up: v4 },
   { version: 5, up: v5 },
   { version: 6, up: v6 },
+  { version: 7, up: v7 },
+  { version: 8, up: v8 },
+  { version: 9, up: v9 },
+  { version: 10, up: v10 },
 ]
 
 export type MigrateOptions = {

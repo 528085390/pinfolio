@@ -32,7 +32,7 @@ export const api = {
 }
 
 export { cx }
-export { request } from './api/http'
+export { request, requestPage, type PageResult } from './api/http'
 
 export type { Tag, FieldDef, Stats } from './api/types'
 export type { SessionInfo, ApiToken } from './api/auth'

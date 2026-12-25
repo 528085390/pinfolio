@@ -1,8 +1,73 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, type Monitor } from './api'
+import { api, type Monitor, type MonitorsPayload } from './api'
+import { UNAUTHORIZED_EVENT } from './api/http'
+import { useVisibilityPoll } from './visibility-poll'
 
-/** 通知轮询间隔：和观测页一致。后端 /api/monitors 有 5 秒缓存，Kuma 探测间隔通常 60 秒 */
+/** 通知轮询间隔：和观测页一致。 */
 export const ALERT_POLL_MS = 30000
+
+/** 共享观测列表请求短缓存 TTL（毫秒），避免通知轮询与观测页同一周期重复打 /api/monitors */
+export const MONITORS_CACHE_TTL_MS = 3000
+
+let sharedCache: { at: number; data: MonitorsPayload } | null = null
+let sharedInflight: Promise<MonitorsPayload> | null = null
+let reqSeq = 0
+let cacheSeq = 0
+
+export function resetMonitorsSharedCache(): void {
+  sharedCache = null
+  sharedInflight = null
+  // 推进水位，防止 reset / 401 之前的在途慢响应回填旧会话数据
+  cacheSeq = ++reqSeq
+}
+
+// 401 登出或会话失效时立即清空共享缓存，防止 3s 内重新登录命中上一会话快照
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener(UNAUTHORIZED_EVENT, () => {
+    resetMonitorsSharedCache()
+  })
+}
+
+/**
+ * 共享观测台请求：
+ * - 非强制刷新且 3s 内已有结果时直接复用缓存；
+ * - 已有进行中的同源请求时复用同一个 Promise（去重并发）；
+ * - 强制刷新（force=true）绕过 TTL 缓存，并在完成后刷新共享缓存；
+ * - 单调序号保护：仅当 seq >= cacheSeq 时写入 sharedCache，防止慢速旧请求覆盖新快照；
+ * - 失败不缓存，避免一次抖动卡住后续轮询。
+ */
+export function fetchMonitorsShared(
+  force = false,
+  fetcher: (fresh?: boolean) => Promise<MonitorsPayload> = (fresh) => api.monitors.get(fresh),
+  now: () => number = Date.now,
+): Promise<MonitorsPayload> {
+  if (!force) {
+    if (sharedCache && now() - sharedCache.at < MONITORS_CACHE_TTL_MS) {
+      return Promise.resolve(sharedCache.data)
+    }
+    if (sharedInflight) {
+      return sharedInflight
+    }
+  }
+
+  const seq = ++reqSeq
+  const pending = fetcher(force)
+    .then((data) => {
+      if (seq >= cacheSeq) {
+        sharedCache = { at: now(), data }
+        cacheSeq = seq
+      }
+      return data
+    })
+    .finally(() => {
+      if (sharedInflight === pending) {
+        sharedInflight = null
+      }
+    })
+
+  sharedInflight = pending
+  return pending
+}
 
 export type MonitorAlert = {
   id: number
@@ -50,7 +115,7 @@ export function useMonitorAlerts() {
   const check = useCallback(async () => {
     let d
     try {
-      d = await api.monitors.get()
+      d = await fetchMonitorsShared(false)
     } catch {
       return // 这轮读不到就跳过：不清空也不新增
     }
@@ -81,9 +146,10 @@ export function useMonitorAlerts() {
 
   useEffect(() => {
     void check()
-    const timer = setInterval(() => { void check() }, ALERT_POLL_MS)
-    return () => clearInterval(timer)
   }, [check])
+
+  // 页面隐藏时暂停后台轮询，切回前台立刻补查一次
+  useVisibilityPoll(() => { void check() }, ALERT_POLL_MS, true)
 
   const dismiss = useCallback((id: number) => {
     dismissed.current.add(id)

@@ -27,6 +27,7 @@ export const monitors: Dict = {
   '响应': 'Response',
   '最近检查': 'Last check',
   '无数据': 'No data',
+  '出口：{mode}': 'Egress: {mode}',
   '已暂停': 'Paused',
 
   // 筛选条
@@ -160,4 +161,8 @@ export const monitors: Dict = {
   // 共用组件（Lightbox 是便签图片与观测共用的大图浮层）
   '查看大图': 'View full size',
   '关闭（Esc）': 'Close (Esc)',
+  "尚无记录": "No record yet",
+  "观测已暂停，历史心跳不代表当前状态。": "Monitoring is paused. Past heartbeats do not indicate current status.",
+  "Push 只接收外部上报，不主动探测。": "Push receives external reports only. No active checks are run.",
+  "等待首次心跳，暂时无法判断状态。": "Waiting for the first heartbeat to determine status.",
 }

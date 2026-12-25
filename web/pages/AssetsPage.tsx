@@ -57,6 +57,15 @@ export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setO
         <AssetTable assets={A.assets} onOpen={setOpenAssetId} />
       )}
 
+      {A.hasMore ? (
+        <div style={{ display: 'flex', justifyContent: 'center', marginTop: 18 }}>
+          <Button variant="ghost" size="sm" onClick={A.loadMore} disabled={A.loadingMore}>
+            {A.loadingMore ? <Spinner /> : null}
+            {t('加载更多（已显示 {shown} / 共 {total}）', { shown: A.assets.length, total: A.total })}
+          </Button>
+        </div>
+      ) : null}
+
       <AssetDrawer
         open={openAssetId !== null}
         assetId={openAssetId}

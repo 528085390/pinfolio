@@ -37,8 +37,9 @@ export function moveSel(sel: number, delta: number, length: number): number {
 }
 
 /** 列表顶部的分组标题与空态文案：`group` 为空表示不显示标题，`empty` 为空表示不显示空态。 */
-export function paletteHint(term: string, loading: boolean, count: number): { group: string; empty: string } {
+export function paletteHint(term: string, loading: boolean, count: number, failed = false): { group: string; empty: string } {
   const q = term.trim()
+  if (q && failed && !loading) return { group: '', empty: t('搜索失败，请稍后重试') }
   const group = count > 0 ? (q ? t('结果') : t('命令')) : ''
   const empty = !loading && q && count === 0 ? t('没有找到「{q}」', { q }) : ''
   return { group, empty }

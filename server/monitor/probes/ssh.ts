@@ -1,7 +1,19 @@
 import { performance } from 'node:perf_hooks'
 import { Client } from 'ssh2'
-import { createSocksSocket } from '../outbound.ts'
+import { DATA_DIR } from '../../db.js'
+import { decryptText, isEncrypted } from '../../secrets/crypto.js'
+import { loadKey } from '../../secrets/key.js'
+import { assertSocksProxy, createSocksSocket } from '../outbound.ts'
 import type { MonitorRow, ResolvedOutbound, ProbeResult } from '../types.ts'
+
+function unsealSshField(value: string, label: string): string {
+  if (!isEncrypted(value)) return value
+  try {
+    return decryptText(value, loadKey(DATA_DIR))
+  } catch (err: any) {
+    throw new Error(`${label} 解密失败（请检查 PINBOARD_SECRET 或 data/secret.key）：${err?.message || '密钥不匹配或已损坏'}`)
+  }
+}
 
 const MAX_OUTPUT_LENGTH = 200
 const MAX_CAPTURE_LENGTH = 4096
@@ -61,23 +73,25 @@ export async function buildConnectOptions(
     if (!monitor.ssh_private_key) {
       throw new Error('SSH private key is required for key-based authentication')
     }
-    options.privateKey = monitor.ssh_private_key
+    options.privateKey = unsealSshField(monitor.ssh_private_key, 'SSH 私钥')
     if (monitor.ssh_passphrase) {
-      options.passphrase = monitor.ssh_passphrase
+      options.passphrase = unsealSshField(monitor.ssh_passphrase, 'SSH 私钥口令')
     }
   } else {
     if (!monitor.ssh_password) {
       throw new Error('SSH password is required for password authentication')
     }
-    options.password = monitor.ssh_password
+    options.password = unsealSshField(monitor.ssh_password, 'SSH 密码')
   }
 
   let sock: any = null
   if (outbound.mode === 'proxy') {
     if (!outbound.proxy) {
-      throw new Error('出站模式为「代理」但还没有配置代理服务器')
+      throw new Error('出站模式为「代理」但还没有配置代理服务器，已阻止直连（请检查 设置 → 出站模式）')
     }
-    sock = await createSocksSocket(outbound.proxy, options.host, options.port, timeoutMs)
+    // 纵深防御：即使跳过引擎校验直接调 probeSsh，也只接受 socks5 / socks5h
+    const proxy = assertSocksProxy(outbound.proxy)
+    sock = await createSocksSocket(proxy, options.host, options.port, timeoutMs)
     options.sock = sock
   }
 

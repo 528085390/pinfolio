@@ -1,9 +1,10 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Activity,
   ArrowDown,
   ArrowUp,
   CalendarDays,
+  Check,
   Clock3,
   Cpu,
   Download,
@@ -16,14 +17,17 @@ import {
   Radio,
   Server,
   Settings2,
+  Terminal,
   Trash2,
   Upload,
 } from 'lucide-react'
 import { cx, type Host, type HostProbeBeat } from '../../lib/api'
+import { copyText } from '../../lib/clipboard'
 import { t } from '../../lib/i18n'
 import { findAssetsForHost } from '../../lib/telemetry-link'
 import { assetHref } from '../../components/monitor-drawer/display'
 import { hostFlag, hostRegion, hostVendor } from './region'
+import { buildSshCommand } from './ssh'
 
 // 主机卡：参考 Nezha 的 376×390 玻璃卡。数据全部来自 Host，缺字段显示「—」，
 // 不补假值；暂停、删除藏在 hover 操作区，不抢卡面。
@@ -185,6 +189,33 @@ export function HostCard({ h, busy, onTogglePause, onDelete, onOnboard, onEdit, 
   const system = h.os || h.kernel || '—'
   const topText = (h.top ?? []).map((tg) => tg.comm + ' ' + Math.round(tg.rss_kb / 1024) + 'M').join(' · ')
   const address = (h.address || '').trim()
+  const sshCmd = buildSshCommand(address)
+  const [sshCopied, setSshCopied] = useState(false)
+  const sshTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const sshSeq = useRef(0)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (sshTimer.current !== null) clearTimeout(sshTimer.current)
+    }
+  }, [])
+  async function copySsh() {
+    if (!sshCmd) return
+    const seq = ++sshSeq.current
+    if (sshTimer.current !== null) {
+      clearTimeout(sshTimer.current)
+      sshTimer.current = null
+    }
+    const ok = await copyText(sshCmd)
+    if (!mountedRef.current || seq !== sshSeq.current || !ok) return
+    setSshCopied(true)
+    sshTimer.current = setTimeout(() => {
+      sshTimer.current = null
+      if (mountedRef.current && seq === sshSeq.current) setSshCopied(false)
+    }, 2000)
+  }
   const isV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(address)
   const isV6 = address.includes(':') && !address.includes('/')
   const unitStates = Object.entries(h.units ?? {})
@@ -214,6 +245,17 @@ export function HostCard({ h, busy, onTogglePause, onDelete, onOnboard, onEdit, 
           {isV6 ? <span className="hm-net" title={address}>IPv6</span> : null}
           <span className={cx('hm-status', stateClass)} title={stateLabel} />
           <div className="hm-ops">
+            {sshCmd ? (
+              <button
+                className="hm-op"
+                title={sshCopied ? t('已复制 SSH 命令') : t('复制 SSH 命令：{cmd}', { cmd: sshCmd })}
+                aria-label={sshCopied ? t('已复制 SSH 命令') : t('复制 SSH 命令：{cmd}', { cmd: sshCmd })}
+                disabled={busy}
+                onClick={copySsh}
+              >
+                {sshCopied ? <Check size={11} /> : <Terminal size={11} />}
+              </button>
+            ) : null}
             <button
               className="hm-op"
               title={h.paused ? t('恢复采集') : t('暂停采集（保留卡片与历史，只是不再拉取）')}

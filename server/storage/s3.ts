@@ -26,11 +26,22 @@ export type S3GetResult = {
   body: ReadableStream<Uint8Array> | null
 }
 
+export type S3PutOptions = {
+  contentLength?: number
+  payloadHash?: string
+  now?: Date
+}
+
 export type S3Client = {
   bucket: string
   endpoint: string
   objectUrl(key: string): string
-  putObject(key: string, body: Uint8Array, contentType: string, now?: Date): Promise<{ etag: string }>
+  putObject(
+    key: string,
+    body: Uint8Array | ReadableStream<Uint8Array> | NodeJS.ReadableStream,
+    contentType: string,
+    nowOrOpts?: Date | S3PutOptions,
+  ): Promise<{ etag: string }>
   getObject(key: string, range?: string, now?: Date): Promise<S3GetResult>
   headObject(key: string, now?: Date): Promise<{ size: number; contentType: string } | null>
   deleteObject(key: string, now?: Date): Promise<void>
@@ -90,18 +101,37 @@ export function createS3Client(cfg: StorageConfig, timeoutMs: number = DEFAULT_T
     endpoint,
     objectUrl,
 
-    async putObject(key, body, contentType, now) {
+    async putObject(key, body, contentType, nowOrOpts) {
       const url = objectUrl(key)
-      const hash = sha256Hex(body)
-      const headers = signedHeaders('PUT', url, { 'content-type': contentType }, hash, now)
-      const res = await fetch(url, {
+      const opts: S3PutOptions = nowOrOpts instanceof Date ? { now: nowOrOpts } : (nowOrOpts ?? {})
+      const isBytes = body instanceof Uint8Array
+      const hash = opts.payloadHash || (isBytes ? sha256Hex(body) : 'UNSIGNED-PAYLOAD')
+      const headers = signedHeaders('PUT', url, { 'content-type': contentType }, hash, opts.now)
+      if (!isBytes && typeof opts.contentLength === 'number' && Number.isFinite(opts.contentLength)) {
+        headers['content-length'] = String(opts.contentLength)
+      }
+      const fetchInit: Record<string, unknown> = {
         method: 'PUT',
         headers,
         body,
         signal: AbortSignal.timeout(Math.max(timeoutMs, PUT_TIMEOUT_MS)),
-      })
-      if (!res.ok) await failed(res, '上传对象')
-      return { etag: String(res.headers.get('etag') ?? '') }
+      }
+      if (!isBytes) fetchInit.duplex = 'half'
+      try {
+        const res = await fetch(url, fetchInit as any)
+        if (!res.ok) await failed(res, '上传对象')
+        return { etag: String(res.headers.get('etag') ?? '') }
+      } finally {
+        // H3：非字节流在 fetch 失败或未消费时确保句柄被关闭
+        if (!isBytes) {
+          const s = body as { destroy?: () => void; cancel?: () => Promise<void> }
+          if (typeof s.destroy === 'function') {
+            try { s.destroy() } catch { /* ignore */ }
+          } else if (typeof s.cancel === 'function') {
+            void s.cancel().catch(() => {})
+          }
+        }
+      }
     },
 
     async getObject(key, range, now) {

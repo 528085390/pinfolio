@@ -8,7 +8,7 @@ import type { FolderInfo, MailMessage, MailRow } from './types.js'
 import { addrList, addrOne, toIso } from './parse.js'
 import { friendlyError, proxyOf } from './errors.js'
 import { getClient, isEncrypted, makeClient, OP_TIMEOUT, withMailbox, withTimeout } from './pool.js'
-import { BODY_TTL, bodyCache, bodyKey, FOLDER_TTL, folderCache, pruneBodyCache, type BodyEntry } from './cache.js'
+import { BODY_TTL, bodyCache, bodyKey, folderEpoch, FOLDER_TTL, folderCache, pruneBodyCache, type BodyEntry } from './cache.js'
 import { filterSelectable, sortFolders, toRow } from './rows.js'
 import * as repo from './repo.js'
 import { t } from '../i18n.js'
@@ -130,9 +130,11 @@ export async function getMessage(
   opts: { fresh?: boolean; needAttachments?: boolean } = {},
 ): Promise<BodyEntry> {
   const key = bodyKey(a.id, folder, uid)
+  const currentUidValidity = repo.getState(a.id, folder)?.uid_validity ?? ''
   const hit = bodyCache.get(key)
+  const versionOk = !hit?.uidValidity || !currentUidValidity || hit.uidValidity === currentUidValidity
   const hasAllBytes = !!hit && hit.attachments.length >= hit.message.attachments.length
-  if (hit && !opts.fresh && Date.now() - hit.at < BODY_TTL && (!opts.needAttachments || hasAllBytes)) {
+  if (hit && versionOk && !opts.fresh && Date.now() - hit.at < BODY_TTL && (!opts.needAttachments || hasAllBytes)) {
     bodyCache.delete(key)
     bodyCache.set(key, hit)
     return hit
@@ -140,22 +142,30 @@ export async function getMessage(
   if (!opts.fresh && !opts.needAttachments) {
     const stored = repo.getBody(a.id, folder, uid)
     if (stored) {
-      const entry: BodyEntry = { at: Date.now(), message: stored, attachments: [] }
+      const entry: BodyEntry = { at: Date.now(), message: stored, attachments: [], uidValidity: currentUidValidity }
       bodyCache.set(key, entry)
       pruneBodyCache()
       return entry
     }
   }
+  const epoch = folderEpoch(a.id, folder)
   const entry = await fetchBodyFromImap(a, folder, uid)
+  // 若请求在途期间发生过 UIDVALIDITY 重置、按 UID 删除或账号身份变更，或该 UID 已不在 mail_messages 中，
+  // 丢弃回填，避免旧正文写回缓存/库
+  if (folderEpoch(a.id, folder) !== epoch || !repo.hasMessage(a.id, folder, uid)) {
+    return entry
+  }
+  const nextUidValidity = repo.getState(a.id, folder)?.uid_validity ?? currentUidValidity
+  const tagged: BodyEntry = { ...entry, uidValidity: nextUidValidity }
   try {
-    repo.putBody(entry.message)
+    repo.putBody(tagged.message)
   } catch (err) {
     // 落库失败不该让用户看不到正文；下次打开再试
     console.warn('[mail] 正文落库失败 account=' + a.id + ' uid=' + uid + ' ' + String(err))
   }
-  bodyCache.set(key, entry)
+  bodyCache.set(key, tagged)
   pruneBodyCache()
-  return entry
+  return tagged
 }
 
 // ---- 再导出：让 routes.ts / 测试继续从 client.js 取，调用点不用改 ----

@@ -157,4 +157,8 @@ export const services: Dict = {
   '。点名字：有观测去观测台，没观测就打开管理页（都没有的点了不跳）；行尾的':
     '. Click a name: with a monitor it opens Monitors, otherwise the admin page (not clickable if it has neither); the',
   '换到另一个视角。': 'at the end of the row switches to the other view.',
+  "部署详情（{n}）": "Deployments ({n})",
+  "复制路径": "Copy path",
+  "复制端口": "Copy port",
+  "复制失败，请手动选择文本": "Copy failed. Select the text manually.",
 }

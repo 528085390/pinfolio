@@ -132,6 +132,8 @@ export const settings: Dict = {
     'Green through a proxy only means the machine is alive, not that the target is reachable from China without a proxy',
   '通知推送（webhook / 邮件）不受此开关影响，仍走直连':
     'Notification delivery (webhook / mail) is unaffected by this switch and still goes direct',
+  'HTTP 探针支持 socks5h / socks5 / http / https；端口与 SSH 探针只支持 socks5 / socks5h。缺代理配置或不支持时拒绝探测，不会直连':
+    'HTTP probes support socks5h / socks5 / http / https; port and SSH probes support only socks5 / socks5h. Missing or unsupported proxy configuration blocks the probe instead of falling back to direct',
   '跟随全局': 'Follow global',
   '钉：直连': 'Pinned: direct',
   '钉：代理': 'Pinned: proxy',

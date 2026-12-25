@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, type KumaMeta, type MonitorSummary, type MonitorsPayload } from '../../lib/api'
+import { fetchMonitorsShared } from '../../lib/monitors'
+import { useVisibilityPoll } from '../../lib/visibility-poll'
 
 /**
  * 观测页的数据与视图状态：拉取（带 force）、30 秒轮询、分组/状态/关键词筛选、
@@ -46,11 +48,11 @@ export function useMonitors({
     return () => clearTimeout(t)
   }, [searchInput])
 
-  // force=true 才绕过后端缓存（手动点刷新）；30 秒轮询走缓存，避免每次都去戳 Kuma 的慢接口
+  // force=true 才绕过共享短缓存（手动点刷新）；30 秒轮询复用共享请求，避免与通知轮询重复打接口
   const load = useCallback(async (force = false) => {
     setLoading(true)
     try {
-      const d = await api.monitors.get(force)
+      const d = await fetchMonitorsShared(force)
       setData(d)
       setError(d.error || '')
       if (d.summary) onSummary?.(d.summary)
@@ -89,12 +91,8 @@ export function useMonitors({
     }
   }, [focusId, data, group, status, searchInput, q, view, onFocusDone])
 
-  useEffect(() => {
-    // 抽屉开着时停掉 30s 轮询：详情里有表单，后台刷新会把用户正在改的值冲掉
-    if (!auto || openId !== null) return
-    const t = setInterval(() => setTick((n) => n + 1), 30000)
-    return () => clearInterval(t)
-  }, [auto, openId])
+  // 抽屉开着或页面隐藏时停掉 30s 轮询：详情里有表单，后台刷新会把用户正在改的值冲掉；切回前台立即刷新
+  useVisibilityPoll(() => setTick((n) => n + 1), 30000, auto && openId === null)
 
   const groups = data?.groups || []
   const all = useMemo(() => groups.flatMap((g) => g.monitors), [groups])
@@ -106,15 +104,35 @@ export function useMonitors({
       .map((g) => ({
         ...g,
         monitors: g.monitors.filter((m) => {
-          if (status === 'up' && m.status !== 1) return false
-          if (status === 'down' && m.status !== 0) return false
-          if (status === 'pending' && m.status !== 2) return false
+          if (status === 'paused') {
+            if (m.active) return false
+          } else if (status === 'up') {
+            if (!m.active || m.status !== 1) return false
+          } else if (status === 'down') {
+            if (!m.active || m.status !== 0) return false
+          } else if (status === 'pending') {
+            if (!m.active || m.status !== 2) return false
+          }
           if (term && !(m.name + ' ' + m.group + ' ' + m.msg).toLowerCase().includes(term)) return false
           return true
         }),
       }))
       .filter((g) => g.monitors.length > 0)
   }, [groups, group, status, q])
+
+  const statusCounts = useMemo(() => {
+    let up = 0
+    let down = 0
+    let pending = 0
+    let paused = 0
+    for (const m of all) {
+      if (!m.active) { paused++; continue }
+      if (m.status === 1) up++
+      else if (m.status === 0) down++
+      else if (m.status === 2) pending++
+    }
+    return { up, down, pending, paused }
+  }, [all])
 
   const shown = visible.flatMap((g) => g.monitors)
   const summary = data?.summary
@@ -131,7 +149,7 @@ export function useMonitors({
     searchInput, setSearchInput, q,
     view, setView, auto, setAuto,
     openId, setOpenId,
-    groups, all, visible, shown,
+    groups, all, visible, shown, statusCounts,
     load, clearFilters,
   }
 }

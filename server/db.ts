@@ -39,6 +39,19 @@ export function run(sql: string, ...params: any[]) {
   return { changes: Number(r.changes), id: Number(r.lastInsertRowid) }
 }
 
+/** 同步写事务：正文、标签与附件关联一起提交，失败整段回滚（不要嵌套调用） */
+export function withTransaction<T>(fn: () => T): T {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const out = fn()
+    db.exec('COMMIT')
+    return out
+  } catch (err) {
+    try { db.exec('ROLLBACK') } catch { /* 事务可能已自动回滚 */ }
+    throw err
+  }
+}
+
 export function upsertTag(name: string) {
   run('INSERT INTO tags (name, color) VALUES (?, ?) ON CONFLICT(name) DO NOTHING', name, tagColor(name))
   return get<{ id: number }>('SELECT id FROM tags WHERE name = ?', name)!.id

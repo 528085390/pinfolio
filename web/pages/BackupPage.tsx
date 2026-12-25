@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
-import { Archive, CloudUpload, Database, Download, RefreshCw, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Archive, Check, CloudUpload, Copy, Database, Download, RefreshCw, Trash2 } from 'lucide-react'
 import { api, type BackupStatus, type Manifest, type RemoteRow } from '../lib/api'
 import { API_BASE } from '../lib/api/http'
+import { copyText } from '../lib/clipboard'
 import { localeTag, t } from '../lib/i18n'
 
 // 备份页（spec 05）：本机 tar.gz + 远程数据库两个目的地，各自显示份数 / 上次时间 / 结果。
@@ -19,12 +20,82 @@ function size(n: number): string {
   return Math.round(n / 1024) + ' KB'
 }
 
+export function BackupScope({
+  members,
+  ledger,
+  external,
+}: {
+  members?: Manifest['members']
+  ledger?: Manifest['ledger']
+  external?: Manifest['external']
+}) {
+  const names = new Set(members?.map((m) => m.name))
+  const hasLedgerMember = names.has('services.json') || names.has('data/services.json')
+  const ledgerLine = ledger
+    ? ledger.status === 'ok'
+      ? t('清单已包含有效服务台账（{member}）。', { member: ledger.member })
+      : t('服务部署台账：{status}（未入包）', { status: ledger.status })
+    : hasLedgerMember
+      ? t('清单列有服务台账，请核对恢复路径。')
+      : t('未确认服务台账，请另存 services.json 或 SERVICES_FILE 指定的文件。')
+  const externalLine = external
+    ? external.objects.length
+      ? t('外部对象存储附件：{n} 个不在包内，需单独复制对象桶', { n: external.objects.length })
+      : t('外部对象存储桶的附件需单独备份。')
+    : t('外部对象存储桶的附件需单独备份。')
+  return (
+    <ul className="sec-hint">
+      <li>{names.has('pinboard.db') ? t('清单列有数据库快照。') : t('未确认数据库快照，请核对原包。')}</li>
+      <li>{ledgerLine}</li>
+      <li>{externalLine}</li>
+    </ul>
+  )
+}
+
+/** 生成标准备份包的本地恢复命令（默认解包到独立空目录，不直接覆盖线上库；过滤控制字符并做 POSIX 单引号转义） */
+export function buildRestoreCommand(filename: string): string {
+  const clean = String(filename ?? '').replace(/[\u0000-\u001f\u007f]/g, '')
+  const rel = `data/backups/${clean}`
+  const safeRel = /^[A-Za-z0-9._/-]+$/.test(rel) ? rel : `'${rel.replace(/'/g, `'\\''`)}'`
+  return `pnpm restore -- --backup ${safeRel} --target data-restored`
+}
+
 export function BackupPage() {
   const [st, setSt] = useState<BackupStatus | null>(null)
   const [rows, setRows] = useState<RemoteRow[]>([])
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState('')
   const [manifest, setManifest] = useState<Manifest | null>(null)
+  const [manifestLoading, setManifestLoading] = useState(false)
+  const [copiedFile, setCopiedFile] = useState('')
+  const copyTimer = useRef<number | null>(null)
+  const copySeq = useRef(0)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current)
+    }
+  }, [])
+
+  async function copyRestoreCmd(name: string) {
+    const seq = ++copySeq.current
+    const cmd = buildRestoreCommand(name)
+    const ok = await copyText(cmd)
+    if (!mountedRef.current || seq !== copySeq.current) return
+    if (ok) {
+      setCopiedFile(name)
+      setMsg(t('已复制恢复命令：{cmd}', { cmd }))
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current)
+      copyTimer.current = window.setTimeout(() => {
+        if (mountedRef.current && seq === copySeq.current) setCopiedFile('')
+      }, 2000)
+    } else {
+      setMsg(cmd)
+    }
+  }
 
   const load = useCallback(async () => {
     try {
@@ -62,8 +133,20 @@ export function BackupPage() {
     try { await api.backup.removeLocal(name); await load() } catch (e: any) { setMsg(e.message) } finally { setBusy('') }
   }
 
+  const requestId = useRef(0)
   async function showManifest(name: string) {
-    try { setManifest(await api.backup.manifest(name)) } catch (e: any) { setMsg(e.message) }
+    const id = ++requestId.current
+    setManifest(null)
+    setManifestLoading(true)
+    setMsg('')
+    try {
+      const result = await api.backup.manifest(name)
+      if (id === requestId.current) setManifest(result)
+    } catch (e: any) {
+      if (id === requestId.current) setMsg(e.message)
+    } finally {
+      if (id === requestId.current) setManifestLoading(false)
+    }
   }
 
   const local = st?.local
@@ -75,7 +158,8 @@ export function BackupPage() {
         <div className="section-title" style={{ marginTop: 0 }}><Archive size={14} /> {t('本机文件')}</div>
         <p className="sec-hint">
           {t('每天 03:00 自动打一个包，落在')} <code>data/backups/</code>{t('，保留最近 14 份。')}{' '}
-          {t('包里是库快照 + 当天观测心跳（CSV）+ 配置 + 密钥文件，恢复时整包解开即可。')}
+          {t('包里是库快照 + 当天观测心跳（CSV）+ 配置 + 密钥文件 + 有效服务部署台账（data/services.json），恢复时整包解开即可。')}{' '}
+          {t('对象存储附件不在包里，需另行复制对象桶；旧包请核对清单。')}
         </p>
 
         <div className="bk-stat">
@@ -106,6 +190,9 @@ export function BackupPage() {
                       <a className="btn btn-sm" href={API_BASE + '/backup/local/' + encodeURIComponent(f.name) + '/download'}>
                         <Download size={12} /> {t('下载')}
                       </a>
+                      <button className="btn btn-sm" onClick={() => copyRestoreCmd(f.name)} title={buildRestoreCommand(f.name)}>
+                        {copiedFile === f.name ? <Check size={12} /> : <Copy size={12} />} {copiedFile === f.name ? t('已复制') : t('恢复命令')}
+                      </button>
                       <button className="btn btn-sm" onClick={() => showManifest(f.name)}>{t('清单')}</button>
                       <button className="btn btn-sm" onClick={() => removeLocal(f.name)} disabled={busy === f.name}>
                         <Trash2 size={12} />
@@ -118,18 +205,39 @@ export function BackupPage() {
           </div>
         ) : <div className="bk-empty">{t('还没有备份文件')}</div>}
 
-        {manifest ? (
+        {manifestLoading ? (
+          <div className="bk-manifest">
+            <div className="bk-manifest-head">
+              <span>{t('清单加载中…')}</span>
+            </div>
+          </div>
+        ) : manifest ? (
           <div className="bk-manifest">
             <div className="bk-manifest-head">
               <span>{t('包内容 · {time}', { time: fmt(manifest.createdAt) })}</span>
               <button className="btn btn-sm" onClick={() => setManifest(null)}>{t('收起')}</button>
             </div>
-            {manifest.members.map((m) => (
+            <BackupScope members={manifest.members} ledger={manifest.ledger} external={manifest.external} />
+            {manifest.members?.map((m) => (
               <div className="bk-member" key={m.name}>
                 <span className="bk-name">{m.name}</span>
                 <span className="bk-dim">{size(m.size)}</span>
               </div>
             ))}
+            {manifest.ledger && manifest.ledger.status !== 'ok' ? (
+              <div className="bk-member">
+                <span className="bk-name">{t('服务部署台账：{status}（未入包）', { status: manifest.ledger.status })}</span>
+                <span className="bk-dim">{manifest.ledger.reason || ''}</span>
+              </div>
+            ) : null}
+            {manifest.external?.objects.length ? (
+              <div className="bk-member">
+                <span className="bk-name">
+                  {t('外部对象存储附件：{n} 个不在包内，需单独复制对象桶', { n: manifest.external.objects.length })}
+                </span>
+                <span className="bk-dim">{manifest.external.bucket || ''}</span>
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>

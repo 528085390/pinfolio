@@ -98,6 +98,10 @@ export function applyFlags(accountId: number, folder: string, changes: UidFlag[]
   return changes.length
 }
 
+export function hasMessage(accountId: number, folder: string, uid: number): boolean {
+  return !!get<{ uid: number }>('SELECT uid FROM mail_messages WHERE account_id = ? AND folder = ? AND uid = ?', accountId, folder, uid)
+}
+
 export function countRows(accountId: number, folder: string): number {
   return get<{ n: number }>('SELECT COUNT(*) AS n FROM mail_messages WHERE account_id = ? AND folder = ?', accountId, folder)?.n ?? 0
 }
@@ -193,7 +197,18 @@ export function getBody(accountId: number, folder: string, uid: number): MailMes
   }
 }
 
-export function deleteBodies(accountId: number, folder?: string): number {
+export function deleteBodies(accountId: number, folder?: string, uids?: number[]): number {
+  if (uids && !uids.length) return 0
+  if (uids && folder !== undefined) {
+    let n = 0
+    for (const part of chunk(uids, 500)) {
+      n += run(
+        'DELETE FROM mail_bodies WHERE account_id = ? AND folder = ? AND uid IN (' + placeholders(part.length) + ')',
+        accountId, folder, ...part,
+      ).changes
+    }
+    return n
+  }
   return folder
     ? run('DELETE FROM mail_bodies WHERE account_id = ? AND folder = ?', accountId, folder).changes
     : run('DELETE FROM mail_bodies WHERE account_id = ?', accountId).changes

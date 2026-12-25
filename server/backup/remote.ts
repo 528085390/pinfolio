@@ -27,6 +27,14 @@ const TABLE_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
 
 export const DEFAULT_TABLE = 'pinfolio_backups'
 
+/** 远端数据库单行 BLOB 上限（默认 512 MB，硬上限 1024 MB 防误配 OOM，可用 BACKUP_REMOTE_MAX_MB 调整） */
+const REMOTE_HARD_MAX_MB = 1024
+export function REMOTE_MAX_BYTES(): number {
+  const mb = Number(process.env.BACKUP_REMOTE_MAX_MB ?? 512)
+  if (!Number.isFinite(mb) || mb <= 0) return 512 * 1024 * 1024
+  return Math.floor(Math.min(mb, REMOTE_HARD_MAX_MB) * 1024 * 1024)
+}
+
 export function normalizeConfig(input: Partial<RemoteConfig>): RemoteConfig {
   const type = input.type === 'postgres' ? 'postgres' : 'mysql'
   const host = String(input.host ?? '').trim()
@@ -143,6 +151,10 @@ export async function ensureTable(cfg: RemoteConfig): Promise<void> {
 }
 
 export async function upload(cfg: RemoteConfig, row: { id: string; instanceId: string; filename: string; createdAt: string; sha256: string; data: Buffer }): Promise<void> {
+  const limit = REMOTE_MAX_BYTES()
+  if (row.data.length > limit) {
+    throw new Error(t('备份包超过远端单行上限（{mb} MB），请改用本地备份或对象存储', { mb: Math.round(limit / (1024 * 1024)) }))
+  }
   await ensureTable(cfg)
   await withConn(cfg, async (c) => {
     const ph = cfg.type === 'postgres' ? ['$1', '$2', '$3', '$4', '$5', '$6', '$7'] : ['?', '?', '?', '?', '?', '?', '?']
@@ -150,18 +162,29 @@ export async function upload(cfg: RemoteConfig, row: { id: string; instanceId: s
       'INSERT INTO ' + cfg.table + ' (id, instance_id, filename, created_at, size, sha256, payload) VALUES (' + ph.join(', ') + ')',
       [row.id, row.instanceId, row.filename, row.createdAt, row.data.length, row.sha256, row.data],
     )
-    // 回读校验：传上去的和本地的必须逐字节一致
-    const back = await c.query('SELECT size, sha256 FROM ' + cfg.table + ' WHERE id = ' + (cfg.type === 'postgres' ? '$1' : '?'), [row.id])
+    // 回读校验：同时核对记录的 size/sha256 与实际落盘字节数 OCTET_LENGTH(payload)
+    const back = await c.query(
+      'SELECT size, sha256, OCTET_LENGTH(payload) AS actual_size FROM ' + cfg.table + ' WHERE id = ' + (cfg.type === 'postgres' ? '$1' : '?'),
+      [row.id],
+    )
     const got = Array.isArray(back) ? back[0] : undefined
-    if (!got || Number(got.size) !== row.data.length || String(got.sha256) !== row.sha256) {
+    if (
+      !got ||
+      Number(got.size) !== row.data.length ||
+      Number(got.actual_size) !== row.data.length ||
+      String(got.sha256) !== row.sha256
+    ) {
       throw new Error(t('远端回读校验失败（大小或 sha256 不一致）'))
     }
   })
 }
 
-export async function listRows(cfg: RemoteConfig): Promise<RemoteRow[]> {
+export async function listRows(cfg: RemoteConfig, instanceId?: string): Promise<RemoteRow[]> {
   return withConn(cfg, async (c) => {
-    const rows = await c.query('SELECT id, filename, created_at, size, sha256 FROM ' + cfg.table + ' ORDER BY created_at DESC')
+    const sql = instanceId
+      ? 'SELECT id, filename, created_at, size, sha256 FROM ' + cfg.table + ' WHERE instance_id = ' + (cfg.type === 'postgres' ? '$1' : '?') + ' ORDER BY created_at DESC'
+      : 'SELECT id, filename, created_at, size, sha256 FROM ' + cfg.table + ' ORDER BY created_at DESC'
+    const rows = await c.query(sql, instanceId ? [instanceId] : [])
     return (Array.isArray(rows) ? rows : []).map((r: any) => ({
       id: String(r.id),
       filename: String(r.filename),
@@ -187,9 +210,9 @@ export async function deleteRow(cfg: RemoteConfig, id: string): Promise<void> {
   })
 }
 
-/** 保留最近 keep 份，多的删掉（按 created_at 倒序） */
-export async function pruneRows(cfg: RemoteConfig, keep = 14): Promise<number> {
-  const rows = await listRows(cfg)
+/** 保留最近 keep 份，多的删掉（按 created_at 倒序；传 instanceId 时只清理本实例的备份） */
+export async function pruneRows(cfg: RemoteConfig, keep = 14, instanceId?: string): Promise<number> {
+  const rows = await listRows(cfg, instanceId)
   const expired = rows.slice(keep)
   for (const r of expired) await deleteRow(cfg, r.id)
   return expired.length

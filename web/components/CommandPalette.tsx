@@ -18,6 +18,8 @@ export function CommandPalette({ open, onClose, onNavigate, onOpenAsset }: {
   const [notes, setNotes] = useState<Note[]>([])
   const [assets, setAssets] = useState<Asset[]>([])
   const [loading, setLoading] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const trigger = useRef<HTMLElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
 
@@ -27,15 +29,19 @@ export function CommandPalette({ open, onClose, onNavigate, onOpenAsset }: {
     setSel(0)
     setNotes([])
     setAssets([])
-    setTimeout(() => inputRef.current?.focus(), 30)
+    trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    inputRef.current?.focus()
   }, [open])
 
   useEffect(() => {
     if (!open) return
     const term = q.trim()
-    if (!term) { setNotes([]); setAssets([]); return }
+    setNotes([])
+    setAssets([])
+    setFailed(false)
+    setLoading(Boolean(term))
+    if (!term) return
     let alive = true
-    setLoading(true)
     const timer = setTimeout(async () => {
       try {
         const r = await api.search(term)
@@ -43,6 +49,8 @@ export function CommandPalette({ open, onClose, onNavigate, onOpenAsset }: {
         setNotes(r.notes.slice(0, 5))
         setAssets(r.assets.slice(0, 5))
         setSel(0)
+      } catch {
+        if (alive) setFailed(true)
       } finally {
         if (alive) setLoading(false)
       }
@@ -97,12 +105,21 @@ export function CommandPalette({ open, onClose, onNavigate, onOpenAsset }: {
 
   useEffect(() => { setSel(0) }, [items.length])
 
-  const hint = paletteHint(q, loading, items.length)
+  const hint = paletteHint(q, loading, items.length, failed)
+
+  const closePalette = () => {
+    onClose()
+    trigger.current?.focus({ preventScroll: true })
+  }
 
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); onClose(); return }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        closePalette()
+        return
+      }
       if (e.key === 'ArrowDown') { e.preventDefault(); setSel((s) => moveSel(s, 1, items.length)) }
       if (e.key === 'ArrowUp') { e.preventDefault(); setSel((s) => moveSel(s, -1, items.length)) }
       if (e.key === 'Enter') {
@@ -124,8 +141,8 @@ export function CommandPalette({ open, onClose, onNavigate, onOpenAsset }: {
 
   return (
     <>
-      <div className="overlay" onClick={onClose} />
-      <div className="palette-wrap" onClick={onClose}>
+      <div className="overlay" onClick={closePalette} />
+      <div className="palette-wrap" onClick={closePalette}>
       <div className="palette" onClick={(e) => e.stopPropagation()}>
         <div className="palette-input-row">
           <Search size={15} style={{ color: 'var(--muted)' }} />
@@ -141,7 +158,7 @@ export function CommandPalette({ open, onClose, onNavigate, onOpenAsset }: {
 
         <div className="palette-list" ref={listRef}>
           {loading ? <div className="palette-group">{t('搜索中…')}</div> : null}
-          {hint.empty ? <div className="palette-group">{hint.empty}</div> : null}
+          {hint.empty ? <div className="palette-group" role="status">{hint.empty}</div> : null}
           {hint.group ? <div className="palette-group">{hint.group}</div> : null}
           {items.map((it, i) => (
             <button

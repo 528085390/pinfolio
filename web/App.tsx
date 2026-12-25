@@ -2,7 +2,6 @@ import { Suspense, lazy } from 'react'
 import { NotesPage } from './pages/NotesPage'
 import { AssetsPage } from './pages/AssetsPage'
 import { MonitorsPage } from './pages/MonitorsPage'
-import { HostsPage } from './pages/HostsPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { CommandPalette } from './components/CommandPalette'
 import { AlertStack } from './components/AlertStack'
@@ -15,6 +14,7 @@ import { Spinner } from './components/ui'
 import { t, useLocale } from './lib/i18n'
 
 const MailPage = lazy(() => import('./pages/MailPage').then((m) => ({ default: m.MailPage })))
+const HostsPage = lazy(() => import('./pages/HostsPage').then((m) => ({ default: m.HostsPage })))
 const ServicesPage = lazy(() => import('./pages/ServicesPage').then((m) => ({ default: m.ServicesPage })))
 const BackupPage = lazy(() => import('./pages/BackupPage').then((m) => ({ default: m.BackupPage })))
 

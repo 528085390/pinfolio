@@ -58,7 +58,7 @@ const AUTO_PREFIX_RE = /^outbound.*\.ts$/
 const ALLOWED_LOGS: Array<{ file: string; arg: string }> = [
   {
     file: 'server/routes/outbound.ts',
-    arg: "'[outbound] 切换后重探没启动：' + String(e?.message || e)",
+    arg: "'[outbound] 切换后重探没启动：' + redactSecrets(e?.message || e)",
   },
 ]
 
@@ -327,12 +327,12 @@ test('护栏自证：注入打印请求体 / 密码的日志都会被抓红（�
   }
 
   // 对照：现在文件里那条合法日志单独拿出来必须放行（否则上面全是「因为提取不到所以红」）
-  const okSnippet = "console.warn('[outbound] 切换后重探没启动：' + String(e?.message || e))"
+  const okSnippet = "console.warn('[outbound] 切换后重探没启动：' + redactSecrets(e?.message || e))"
   assert.deepEqual(inspectSource(okSnippet, ROUTE).bad, [])
 })
 
 test('护栏自证：白名单按「文件 + 内容」判 —— 合法日志换个文件就必须红', () => {
-  const okSnippet = "console.warn('[outbound] 切换后重探没启动：' + String(e?.message || e))"
+  const okSnippet = "console.warn('[outbound] 切换后重探没启动：' + redactSecrets(e?.message || e))"
   // 白名单里没有 outbound-view.ts 的条目：把路由那条日志搬到掩码模块也必须红（那里能拿到明文密码）
   assert.notDeepEqual(inspectSource(okSnippet, 'server/monitor/outbound-view.ts').bad, [])
   // 掩码模块里打原始 settings（复评 M8）—— 既不在白名单，也命中 settings 黑名单
@@ -345,7 +345,7 @@ test('护栏自证：注释里的 console 字样不影响判定（不制造假�
   // 说明文档里写一句 console.warn(JSON.stringify(body)) 不该把测试弄红 —— 那是注释，不是日志
   const withComment = [
     '// 反面教材：console.warn(JSON.stringify(body)) 这种写法会被下面的护栏抓',
-    "console.warn('[outbound] 切换后重探没启动：' + String(e?.message || e))",
+    "console.warn('[outbound] 切换后重探没启动：' + redactSecrets(e?.message || e))",
   ].join('\n')
   assert.deepEqual(inspectSource(withComment, 'server/routes/outbound.ts').bad, [])
 })

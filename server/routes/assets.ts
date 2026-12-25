@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { all, get, run, nowIso, setAssetTags } from '../db.js'
 import { hydrateAssets, hydrateNotes, type AssetRow, type NoteRow } from '../hydrate.js'
+import { parsePageParams, paginationHeaders } from '../pagination.js'
 import { t } from '../i18n.js'
 
 export const assetsRoute = new Hono()
@@ -10,6 +11,7 @@ assetsRoute.get('/', (c) => {
   const kind = (c.req.query('kind') || '').trim()
   const status = (c.req.query('status') || '').trim()
   const tag = (c.req.query('tag') || '').trim()
+  const { limit, offset } = parsePageParams(c.req.query('limit'), c.req.query('offset'))
   const where: string[] = []
   const params: any[] = []
   if (kind) { where.push('a.kind = ?'); params.push(kind) }
@@ -22,9 +24,14 @@ assetsRoute.get('/', (c) => {
     where.push('a.id IN (SELECT at.asset_id FROM asset_tags at JOIN tags t ON t.id = at.tag_id WHERE t.name = ?)')
     params.push(tag)
   }
-  const sql = 'SELECT * FROM assets a' + (where.length ? ' WHERE ' + where.join(' AND ') : '') +
-    ' ORDER BY CASE a.status WHEN \'active\' THEN 0 WHEN \'idle\' THEN 1 ELSE 2 END, a.updated_at DESC LIMIT 500'
-  return c.json(hydrateAssets(all<AssetRow>(sql, ...params)))
+  const whereSql = where.length ? ' WHERE ' + where.join(' AND ') : ''
+  const total = Number(get<{ n: number }>('SELECT COUNT(*) AS n FROM assets a' + whereSql, ...params)?.n ?? 0)
+  const sql = 'SELECT * FROM assets a' + whereSql +
+    ' ORDER BY CASE a.status WHEN \'active\' THEN 0 WHEN \'idle\' THEN 1 ELSE 2 END, a.updated_at DESC, a.id DESC LIMIT ? OFFSET ?'
+  const rows = all<AssetRow>(sql, ...params, limit, offset)
+  const headers = paginationHeaders(total, offset, rows.length)
+  for (const [k, v] of Object.entries(headers)) c.header(k, v)
+  return c.json(hydrateAssets(rows))
 })
 
 assetsRoute.get('/:id', (c) => {
@@ -32,7 +39,7 @@ assetsRoute.get('/:id', (c) => {
   const row = get<AssetRow>('SELECT * FROM assets WHERE id = ?', id)
   if (!row) return c.json({ error: t('资产不存在') }, 404)
   const asset = hydrateAssets([row])[0]
-  const linked = all<NoteRow>('SELECT * FROM notes WHERE asset_id = ? ORDER BY created_at DESC LIMIT 100', id)
+  const linked = all<NoteRow>('SELECT * FROM notes WHERE asset_id = ? ORDER BY created_at DESC, id DESC LIMIT 100', id)
   return c.json({ ...asset, linkedNotes: hydrateNotes(linked) })
 })
 

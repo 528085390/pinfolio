@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS monitors (
   interval             INTEGER NOT NULL DEFAULT 60,
   timeout              INTEGER NOT NULL DEFAULT 20,
   maxretries           INTEGER NOT NULL DEFAULT 1,
+  retry_interval       INTEGER NOT NULL DEFAULT 5,
+  show_msg             INTEGER NOT NULL DEFAULT 0,
   url                  TEXT,
   keyword              TEXT,
   invert_keyword       INTEGER NOT NULL DEFAULT 0,
@@ -38,7 +40,10 @@ CREATE TABLE IF NOT EXISTS heartbeats (
   msg         TEXT NOT NULL DEFAULT '',
   time        TEXT NOT NULL,
   duration    INTEGER NOT NULL DEFAULT 0,
-  down_count  INTEGER NOT NULL DEFAULT 0
+  down_count  INTEGER NOT NULL DEFAULT 0,
+  outbound_mode    TEXT,
+  outbound_result  TEXT,
+  outbound_version TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_heartbeats_monitor_time ON heartbeats(monitor_id, time DESC);

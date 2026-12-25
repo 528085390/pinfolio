@@ -1,9 +1,94 @@
+import { createHash } from 'node:crypto'
 import net from 'node:net'
 import tls from 'node:tls'
 import dns from 'node:dns'
 import { SocksClient } from 'socks'
 import { ProxyAgent, Agent } from 'undici'
 import type { OutboundConfig, ResolvedOutbound } from './types.ts'
+
+/** 出站配置版本（不含凭据）：模式或代理变化换版本，凭据变化不换版本；非法 URL 只标 invalid */
+export function outboundConfigVersion(outbound: Pick<ResolvedOutbound, 'mode' | 'proxy'>): string | null {
+  let identity = outbound.mode
+  if (outbound.mode === 'proxy' && outbound.proxy) {
+    try {
+      const u = new URL(outbound.proxy.trim())
+      identity += '|' + u.protocol + '|' + u.host
+    } catch {
+      identity += '|invalid'
+    }
+  }
+  return createHash('sha256').update(identity).digest('hex').slice(0, 12)
+}
+
+/** TCP / SSH 探针直连路径的纵深校验：只允许 socks5 / socks5h，返回规范化（trim 后）代理地址 */
+export function assertSocksProxy(proxyUrl: string): string {
+  const raw = String(proxyUrl ?? '').trim()
+  if (!raw) {
+    throw new Error('出站模式为「代理」但还没有配置代理服务器，已阻止直连（请检查 设置 → 出站模式）')
+  }
+  let protocol: string
+  try {
+    protocol = new URL(raw).protocol.replace(':', '').toLowerCase()
+  } catch {
+    throw new Error('出站模式为「代理」但代理地址无效，已阻止直连（请检查 设置 → 出站模式）')
+  }
+  if (protocol !== 'socks5' && protocol !== 'socks5h') {
+    throw new Error(`出站模式为「代理」但 ${protocol} 不支持 TCP / SSH 探针（仅支持 socks5 / socks5h），已阻止直连`)
+  }
+  return raw
+}
+
+/**
+ * 执行探针前统一校验出口与协议矩阵。
+ * 固定代理但缺配置、或协议不被该探针支持时，一律明确失败并**禁止发起默认直连请求**。
+ */
+export function validateOutboundForProbe(
+  outbound: ResolvedOutbound,
+  probeType: 'http' | 'port' | 'ssh',
+): { ok: true; mode: 'direct' | 'proxy'; proxy: string | null; version: string | null }
+  | { ok: false; mode: 'direct' | 'proxy'; version: string | null; error: string } {
+  const version = outboundConfigVersion(outbound)
+  if (outbound.mode === 'direct') {
+    return { ok: true, mode: 'direct', proxy: null, version }
+  }
+  const raw = String(outbound.proxy ?? '').trim()
+  if (!raw) {
+    return {
+      ok: false,
+      mode: 'proxy',
+      version,
+      error: '出站模式为「代理」但还没有配置代理服务器，已阻止直连（请检查 设置 → 出站模式）',
+    }
+  }
+  let protocol: string
+  try {
+    protocol = new URL(raw).protocol.replace(':', '').toLowerCase()
+  } catch {
+    return {
+      ok: false,
+      mode: 'proxy',
+      version,
+      error: '出站模式为「代理」但代理地址无效，已阻止直连（请检查 设置 → 出站模式）',
+    }
+  }
+  if (!PROTOCOLS.includes(protocol)) {
+    return {
+      ok: false,
+      mode: 'proxy',
+      version,
+      error: `出站模式为「代理」但不支持协议 ${protocol}（支持 socks5h / socks5 / http / https），已阻止直连`,
+    }
+  }
+  if (probeType !== 'http' && protocol !== 'socks5' && protocol !== 'socks5h') {
+    return {
+      ok: false,
+      mode: 'proxy',
+      version,
+      error: `出站模式为「代理」但 ${protocol} 不支持 TCP / SSH 探针（仅支持 socks5 / socks5h），已阻止直连`,
+    }
+  }
+  return { ok: true, mode: 'proxy', proxy: raw, version }
+}
 
 /**
  * Resolve outbound routing (direct or proxy) based on monitor pin and global setting.
@@ -45,16 +130,9 @@ export async function createSocksSocket(
   targetPort: number,
   timeoutMs: number = 10000
 ): Promise<net.Socket> {
-  if (!proxyUrl) {
-    throw new Error('出站模式为「代理」但还没有配置代理服务器')
-  }
-
-  const url = new URL(proxyUrl)
-  const protocol = url.protocol.replace(':', '')
-
-  if (protocol !== 'socks5' && protocol !== 'socks5h') {
-    throw new Error(`Unsupported proxy protocol: ${protocol}. Expected socks5 or socks5h`)
-  }
+  const normalized = assertSocksProxy(proxyUrl)
+  const url = new URL(normalized)
+  const protocol = url.protocol.replace(':', '').toLowerCase()
 
   const port = parseInt(url.port, 10)
   if (isNaN(port) || port < 1 || port > 65535) {
@@ -100,14 +178,25 @@ export async function createSocksSocket(
  * Get HTTP dispatcher (undici Agent or ProxyAgent) for native fetch based on resolved outbound.
  */
 export function getHttpDispatcher(outbound: ResolvedOutbound): any {
-  if (outbound.mode !== 'proxy' || !outbound.proxy) {
+  if (outbound.mode !== 'proxy') {
     return undefined
   }
-
-  if (outbound.proxy.startsWith('socks5:') || outbound.proxy.startsWith('socks5h:')) {
+  // 固定代理却没有地址时绝不返回 undefined —— 否则 fetch 会静默走默认直连
+  const raw = String(outbound.proxy ?? '').trim()
+  if (!raw) {
+    throw new Error('出站模式为「代理」但还没有配置代理服务器，已阻止直连（请检查 设置 → 出站模式）')
+  }
+  let protocol: string
+  try {
+    protocol = new URL(raw).protocol.toLowerCase()
+  } catch {
+    throw new Error('出站模式为「代理」但代理地址无效，已阻止直连（请检查 设置 → 出站模式）')
+  }
+  // 与 validateOutboundForProbe 保持完全一致的协议白名单与大小写归一
+  if (protocol === 'socks5:' || protocol === 'socks5h:') {
     // SOCKS proxy dispatcher for undici fetch
     const connector: any = (opts: any, cb: any) => {
-      createSocksSocket(outbound.proxy!, opts.hostname, parseInt(opts.port, 10), 15000)
+      createSocksSocket(raw, opts.hostname, parseInt(opts.port, 10), 15000)
         .then((sock) => {
           if (opts.protocol === 'https:') {
             const tlsSocket = tls.connect({
@@ -128,7 +217,10 @@ export function getHttpDispatcher(outbound: ResolvedOutbound): any {
     })
   }
 
-  return new ProxyAgent(outbound.proxy)
+  if (protocol === 'http:' || protocol === 'https:') {
+    return new ProxyAgent(raw)
+  }
+  throw new Error(`出站模式为「代理」但不支持协议 ${protocol.replace(':', '')}（支持 socks5h / socks5 / http / https），已阻止直连`)
 }
 
 /** 只支持这四种（socks5h 默认：DNS 也交给代理解，避免本机解析泄漏） */

@@ -1,36 +1,32 @@
 # 备份与恢复
 
-> 设计见 `docs/superpowers/specs/2026-10-23-pinfolio-oss/05-backup.md`，代码在 `server/backup/*`。
-> 这篇只讲**怎么用、怎么恢复**，改逻辑时两边一起改。
+[总控台](README.md) · [打包实现](../server/backup/collect.ts) · [计划任务](../server/backup/schedule.ts) · [远端驱动](../server/backup/remote.ts)
 
-## 一句话
+备份包可能同时包含凭据密文和密钥文件，也含邮件缓存与个人内容。按敏感数据保护整个包，不要提交或公开传输。
 
-每天 03:00 自动打一个包落到 `data/backups/`，保留 14 份；可以另外配一个 MySQL / PostgreSQL 当远端目的地。
-包里有库快照、**当天每个时间点的观测心跳 CSV**、配置和密钥文件——换机时解开就能接着跑。
+以包内清单核对具体文件。**标准包已包含有效的服务部署台账（`data/services.json`）**；缺失或损坏时会在清单 `ledger` 字段显式标记未入包，实际位置见 [服务台账配置](deploy.zh.md#运行参数)。使用 `PINBOARD_SECRET` 时仍须另存该密钥。
 
 ## 包里有什么
 
 | 成员 | 内容 | 什么时候有 |
 |---|---|---|
 | `pinboard.db` | 库的一致性快照（`node:sqlite` 的 `backup()`，WAL 下不用停服；含便签、资产、观测项定义与心跳数据） | 每次 |
-| `heartbeats-YYYYMMDD.csv.gz` | 当天全部观测心跳：`time,monitor_id,monitor_name,status,msg,ping` | 每次（当天没有心跳就是只有表头） |
-| `monitors.json` | 观测项定义（id / 名字 / 分组 / 间隔 / URL），对着 CSV 看是谁 | 每次 |
-| `data/metrics.json`、`data/secret.key` | 主机采集配置 / **主密钥** | 存在才打 |
-| `monitor-links.json`、`monitor-actions.json`、`host-services.json`、`quick-links.json` | 项目根目录的四个配置 | 存在才打 |
+| `heartbeats-YYYYMMDD.csv.gz` | 当天打包时已有的观测心跳 | 当天查到心跳时 |
+| `monitors.json` | 观测项定义摘要，含 id、名字、类型、间隔与目标 | 查到观测项时 |
+| `data/metrics.json`、`data/secret.key`（兼容旧文件 `data/kuma-pass.txt`） | 主机采集配置 / **主密钥** | 存在才打 |
+| `data/services.json` | 有效服务部署台账（JSON 合法时入包） | 存在且有效时打 |
+| `monitor-links.json`、`monitor-actions.json`、`host-services.json`、`quick-links.json` | 优先取数据目录，其次取进程工作目录 | 存在才打 |
 | `data/uploads/<id>.<ext>` | **本地**附件原件（图片 / 视频 / 音频 / 其它文件） | 存在才打 |
-| `manifest.json` | 每个成员的名字 / 大小 / sha256 + 生成时间 + 实例 id | 每次 |
+| `manifest.json` | 每个成员的名字 / 大小 / sha256 + 生成时间 + 实例 id + `ledger` 状态 + `external` 外部对象清单 | 每次 |
 
-日常一份约 0.5–0.7 MB。页面上的「清单」读的就是 `manifest.json`。
-
-> **走对象存储的附件不在包里。** 设了 `S3_*`（S3 兼容对象存储）时附件存在桶里（`S3_PREFIX` + `<id>.<ext>`），
-> 只把 `pinboard.db` 恢复回来便签还在、图也能显示，但**文件本身要另外从桶里搬**：
-> 桶是私有的，用 OCI CLI / rclone / S3 客户端按前缀同步一份到本地或另一个桶即可（本机自用实例就是 OCI `pinfolio` 桶 + `att/` 前缀）。
-> 换机恢复时先把桶拷到新环境，再把同一组 `S3_*` 填进 `.env`。
+> 对象存储只备份库中引用，需另行复制桶内对象，恢复时按 [存储配置](deploy.zh.md#运行参数) 核对桶与前缀。自定义配置路径需自行核对是否在清单中。
 
 ## 自动与手动
 
-- 自动：进程内定时器，每天 **03:00**（`BACKUP_HOUR` 可改）。`BACKUP=0` 关掉本机备份。
+- 自动：进程内定时器，按下表配置运行。
 - 手动：备份页「立即备份」；或命令行
+
+运行前核对当前进程的数据目录、密钥与目标库配置，以下 node 命令不自动加载 .env。
 
 ```powershell
 node dist/server.js --backup            # 两个目的地都跑（按已配置的）
@@ -44,44 +40,31 @@ node dist/server.js --backup --remote   # 只传远端库
 
 | 变量 | 默认 | 作用 |
 |---|---|---|
-| `BACKUP` | `1` | `0` = 关掉本机定时备份（远端也一起不跑） |
+| `BACKUP` | `1` | `0` 停定时任务且禁用本地写包，手动远端另按配置执行 |
 | `BACKUP_HOUR` | `3` | 每天几点跑（0–23） |
 | `BACKUP_KEEP` | `14` | 本机保留份数，多的删最旧 |
-| `BACKUP_DIR` | `<data>/backups` | 备份包目录 |
+| `BACKUP_DIR` | `<data>/backups` | 本机包目录，不改变迁移前快照路径 |
+| `BACKUP_REMOTE_MAX_MB` | `512` | 远端数据库单行 BLOB 上限（MB），超限明确报错 |
+
+命令行 `--backup` 在任一目的地失败时会以退出码 `1` 结束。同进程并发触发会被互斥拒绝，打包失败也会持久化到备份状态中供页面查看。
+
 ## 远端数据库
 
 在备份页右下角「连接远程数据库」里填：类型（MySQL / PostgreSQL）、地址、端口、库名、用户名、密码、表名
-（默认 `pinfolio_backups`，只允许字母数字下划线）。点「测试连接」会返回服务端版本，保存后密码按 03 的方式加密落盘。
+（默认 `pinfolio_backups`，只允许字母数字下划线）。点「测试连接」会返回服务端版本，保存后密码加密落盘。
 
-表由程序自己建（`CREATE TABLE IF NOT EXISTS`），列：
+[upload](../server/backup/remote.ts) 在写入前调用 ensureTable 建表，并校验包大小不超过 `BACKUP_REMOTE_MAX_MB`。上传后回读 `size`、`sha256` 与 `OCTET_LENGTH(payload)` 核对实际落盘字节数；多实例共用远端表时清理按 `instance_id` 隔离。[取回接口](../server/routes/backup.ts) 获取文件名和 payload 后直接写入本地备份目录。恢复前应独立核对文件摘要与包内清单。
 
-```sql
-id VARCHAR(36) PRIMARY KEY,  -- randomUUID()
-instance_id VARCHAR(36),     -- 这台实例的 id（/api/health 里的 id）
-filename VARCHAR(128),
-created_at VARCHAR(32),      -- ISO 字符串，不是 DATETIME（见坑 43）
-size BIGINT,
-sha256 CHAR(64),
-payload LONGBLOB / BYTEA
-```
-
-上传后会把 `payload` 读回来算 sha256 比对，不一致直接报错，不会静默成功。
-MySQL 的 `max_allowed_packet` 默认 64 MB，包超过限制时页面会直说——去 `my.ini` 调大或改用本机文件。
+若 MySQL 报包大小超限，查目标库 max_allowed_packet 和实际归档大小。
 
 ## 恢复
 
 ### A. 整机换机（最常见）
 
-1. 停服务：`stop.cmd`（或 `docker compose down`）。
-2. 把备份包解开到新机器的项目目录：
-
-   ```powershell
-   tar -xzf pinfolio-20261026-0300.tar.gz -C <项目目录>
-   ```
-
-   它会覆盖 `data/pinboard.db`、`data/secret.key`、`data/metrics.json` 等，并把四个配置放回根目录。
-3. **删掉旧的 WAL 残留**：`data/pinboard.db-wal` 与 `data/pinboard.db-shm`（如果存在）——不删的话 SQLite 会把旧 WAL 重放到新库上，直接坏库。
-4. 起服务，用**备份那一刻的密码**登录（`sessions` 表也一起回来了，手机上原来的会话还有效）。
+1. 停止目标服务，保留旧数据目录的完整副本。推荐直接运行 `pnpm restore -- --backup <备份包.tar.gz> --target <空目标目录> [--services-file <SERVICES_FILE>]` 校验摘要并解开（会校验各成员 sha256 摘要（含 `pinboard.db`）并清理 WAL/SHM 残留、还原台账并提示旧包缺台账或外部对象桶附件）。
+2. 手工解包时：**包根的 `pinboard.db` 必须放入目标数据目录**（默认 `data/`，也可能是 `PINBOARD_DATA` 或容器的 `/data`）。请使用干净目录，避免混入旧库的 WAL 和 SHM 文件。
+3. 将包内 `data/` 下的文件和子目录（含 `services.json`）复制到同一目标数据目录，恢复匹配的主密钥。按原配置放回包根的四类配置文件，并另行恢复对象存储桶内附件。
+4. 启动服务，用备份时的密码登录，检查便签、附件、服务台账和观测项。
 
 ### B. 只回滚数据库（程序没换）
 
@@ -90,40 +73,32 @@ MySQL 的 `max_allowed_packet` 默认 64 MB，包超过限制时页面会直说�
 
 ### C. 从远端库取回
 
-备份页远端栏那一行的「取回」→ 落到 `data/backups/`，之后按 A 的第 1–4 步。
+确认本地备份目录存在且可写，检查是否有同名文件。取回后在 `BACKUP_DIR` 对应目录核对文件，再按 A 的第 1–4 步操作。
 
 ## secret.key 丢了怎么办
 
-`secret.key`（或 `PINBOARD_SECRET`）是邮箱密码 / 指标 token 的加密密钥，**丢了这些字段就解不开**。
-
-- 有备份包：解开包里那份 `data/secret.key` 放回去即可。
-- 没有：删掉 `data/secret.key` 让程序重新生成（旧密文永远解不开），然后**在页面里重填**邮箱密码、
-  主机采集地址。解密失败时账号列表会提示「请点编辑重填一次」，
-  不会假装成「没设密码」。
+先找与这份数据库匹配的密钥文件或部署密钥。缺少原始密钥时旧密文无法解密，先保留原数据和配置副本，再重新配置受影响的凭据。
 
 ## 观测历史（审计）
 
-- 每个包里的 `heartbeats-YYYYMMDD.csv.gz` 覆盖**当天**的心跳；跨天要拼多份包。
-- 同时每天在 `data/audit/heartbeats-YYYYMMDD.csv.gz` 留一份，**不受 14 份保留策略影响**——这是长期审计的来源。
-  长期审计靠这个目录归档。
+- CSV 只含打包时已记录的当日心跳。[归档逻辑](../server/backup/local.ts) 在有数据时写入 `data/audit/heartbeats-YYYYMMDD.csv.gz`，同日已有文件不会覆盖。归档独立于 14 份保留策略，不能据此认定全天数据完整。
 - 用法：`zcat heartbeats-20261026.csv.gz | head`，或直接用 pandas / Excel 打开（UTF-8，字段里有逗号会加引号）。
 
 ## 验收一次备份
 
 1. 备份页点「立即备份」，等状态变绿，记下文件名。
-2. 点「清单」看成员数（应有 10–12 个）。
+2. 点「清单」按实际配置核对成员和摘要（主包先原子 rename 落盘，边车 `.manifest.json` 随后最佳努力写入；缺失时自动流式回退只解第一个成员），文件数随附件及配置变化。
 3. 解开到临时目录，用 node 打开快照对比条数：
 
    ```powershell
    node -e "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync('tmp/pinboard.db');console.log(d.prepare('select count(*) c from notes').get())"
    ```
 
-   数字应与线上一致（线上查：`curl http://127.0.0.1:7788/api/notes` 的条数）。
-4. CSV 行数 = 当天心跳数：`zcat heartbeats-*.csv.gz | wc -l`。
+   与备份时的便签总数核对，包含已归档便签。
+4. 若有 CSV，用 CSV 解析器跳过表头，核对记录数与时间范围。
 
 ## 常见问题
 
-- **备份跑失败但服务正常**：设计如此，失败只记日志与页面状态，不影响请求。看 `logs/pinboard.log` 里的 `[backup]` 行。
-- **远端连接超时**：先确认数据库监听地址（MySQL 默认只监听 127.0.0.1；容器里要填宿主 IP 或 `host.docker.internal`）。
+- **定时任务失败**。检查备份页状态与进程日志中的 `[backup]` 行。
+- **远端连接超时**。从服务进程所在网络检查地址、监听端口与访问权限。
 - **PostgreSQL 报 `relation "pinfolio_backups" does not exist`**：保存配置后先点一次「立即上传」，表是那时建的。
-

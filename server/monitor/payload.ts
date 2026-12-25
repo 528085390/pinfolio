@@ -48,6 +48,9 @@ export function mapBeat(b: {
   time?: string | null
   msg?: string | null
   ping?: number | null
+  outbound_mode?: string | null
+  outbound_result?: string | null
+  outbound_version?: string | null
 }) {
   return {
     status: typeof b.status === 'number' ? b.status : null,
@@ -55,6 +58,10 @@ export function mapBeat(b: {
     msg: String(b.msg || '').trim(),
     ping: typeof b.ping === 'number' ? b.ping : null,
     tone: toneChar(b.msg),
+    // 历史心跳三列为空 → null（前端显示「未知」），不猜出口
+    outboundMode: b.outbound_mode ?? null,
+    outboundResult: b.outbound_result ?? null,
+    outboundVersion: b.outbound_version ?? null,
   }
 }
 
@@ -78,6 +85,8 @@ export type Monitor = {
   beatTimes: (string | null)[]
   beatMsgs: string[]
   beatPings: (number | null)[]
+  /** 与 beats 一一对应：该拍实际出口（direct / proxy），老心跳为 null = 未知 */
+  beatOutboundModes: (string | null)[]
   downCount: number
   lastDown: string | null
   link: { url: string; label: string } | null
@@ -93,6 +102,7 @@ export type MonitorsPayload = {
     up: number
     down: number
     pending: number
+    paused?: number
     uptime24: number | null
   }
   groups: Group[]
@@ -116,31 +126,13 @@ export function buildMonitorsPayload(
   const links = options.links ?? loadLinks()
   const quick = options.quick ?? loadQuick()
 
-  // Calculate 24h uptime per monitor
+  // 批量读取 24h 可用率（排除维护态）与最近心跳窗口，避免 (store as any).db 与 N+1 查询
   const cutoff = new Date(Date.now() - 24 * 3600 * 1000).toISOString()
-  const uptimeMap = new Map<number, number>()
-  try {
-    const db = (store as any).db
-    if (db?.prepare) {
-      const rows = db
-        .prepare(
-          `SELECT monitor_id,
-                  COUNT(*) as total,
-                  SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END) as up_count
-           FROM heartbeats
-           WHERE time >= ?
-           GROUP BY monitor_id`
-        )
-        .all(cutoff) as Array<{ monitor_id: number; total: number; up_count: number }>
-      for (const r of rows) {
-        if (r.total > 0) {
-          uptimeMap.set(r.monitor_id, r.up_count / r.total)
-        }
-      }
-    }
-  } catch {
-    // fallback if query fails
-  }
+  const uptimeMap = store.getUptime24h(cutoff)
+  const recentBatch = store.getRecentHeartbeatsBatch(
+    allMonitors.map((m) => m.id),
+    BEAT_WINDOW
+  )
 
   // Group monitors by group_name
   const grouped = new Map<string, MonitorRow[]>()
@@ -163,15 +155,12 @@ export function buildMonitorsPayload(
       id: groupIdx++,
       name: groupName,
       monitors: list.map((m) => {
-        const rawBeatsDesc = store.getRecentHeartbeats(m.id, BEAT_WINDOW)
+        const rawBeatsDesc = recentBatch.get(m.id) ?? []
         const recent = [...rawBeatsDesc].reverse()
         const last = rawBeatsDesc[0] as HeartbeatRow | undefined
         const downBeat = [...recent].reverse().find((b) => b.status === 0)
-        const pct = uptimeMap.has(m.id)
-          ? uptimeMap.get(m.id)!
-          : recent.length > 0
-            ? recent.filter((b) => b.status === 1).length / recent.length
-            : null
+        // 24h 内无有效样本时返回 null（未知），不用更早的历史心跳冒充今日可用率
+        const pct = uptimeMap.get(m.id)?.pct ?? null
 
         return {
           id: m.id,
@@ -193,6 +182,7 @@ export function buildMonitorsPayload(
           beatTimes: recent.map((b) => toIso(b.time)),
           beatMsgs: recent.map((b) => clipMsg(b.msg)),
           beatPings: recent.map((b) => (typeof b.ping === 'number' ? b.ping : null)),
+          beatOutboundModes: recent.map((b) => b.outbound_mode ?? null),
           downCount: recent.filter((b) => b.status === 0).length,
           lastDown: toIso(downBeat?.time),
           link: pickLink(links, m),
@@ -202,7 +192,10 @@ export function buildMonitorsPayload(
   })
 
   const all = groups.reduce<Monitor[]>((acc, g) => acc.concat(g.monitors), [])
-  const rated = all.filter((m) => m.uptime24 !== null)
+  // 暂停项单独计数，不计入正常/异常/待定，也不拉偏 24h 可用率均值
+  const active = all.filter((m) => m.active)
+  const paused = all.length - active.length
+  const rated = active.filter((m) => m.uptime24 !== null)
 
   return {
     kuma: {
@@ -213,9 +206,10 @@ export function buildMonitorsPayload(
     updatedAt: options.now ?? new Date().toISOString(),
     summary: {
       total: all.length,
-      up: all.filter((m) => m.status === 1).length,
-      down: all.filter((m) => m.status === 0).length,
-      pending: all.filter((m) => m.status === 2).length,
+      up: active.filter((m) => m.status === 1).length,
+      down: active.filter((m) => m.status === 0).length,
+      pending: active.filter((m) => m.status === 2).length,
+      paused,
       uptime24: rated.length
         ? rated.reduce((s, m) => s + (m.uptime24 as number), 0) / rated.length
         : null,

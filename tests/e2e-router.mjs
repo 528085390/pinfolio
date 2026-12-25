@@ -55,6 +55,7 @@ try {
   await step('点资产', () => nav('资产'))
   ok('点资产后 URL=/assets', path() === '/assets', path())
   ok('点资产后渲染资产页', await onAssets())
+  ok('资产显示到期范围', await page.getByText(/到期统计排除退役资产/).isVisible())
   ok('资产页标题', (await page.title()).includes('资产'), await page.title())
 
   // ---- 3. 刷新后仍停在资产 ----
@@ -104,6 +105,64 @@ try {
   await page.reload({ waitUntil: 'networkidle' })
   await page.waitForTimeout(400)
   ok('刷新后仍在便签', await onNotes())
+
+  await step('命令面板', async () => {
+    const trigger = page.locator('button[title="快速搜索 / 命令"]')
+    await trigger.focus()
+    await page.keyboard.press('Control+k')
+    const input = page.locator('.palette-input')
+    await input.waitFor()
+    let release
+    const delayed = new Promise((resolve) => { release = resolve })
+    await page.route('**/api/search?*', async (route) => {
+      const q = new URL(route.request().url()).searchParams.get('q')
+      if (q === 'slow') await delayed
+      if (q === 'error') return route.abort()
+      return route.fulfill({ json: { notes: [], assets: q === 'slow' ? [{ id: 1, name: 'old', kind: 'other' }] : [] } })
+    })
+    await input.fill('slow')
+    await page.waitForRequest('**/api/search?q=slow')
+    await input.fill('none')
+    await page.getByText('没有找到「none」').waitFor()
+    const done = page.waitForResponse('**/api/search?q=slow')
+    release()
+    await done
+    await page.waitForTimeout(100)
+    ok('旧响应不覆盖新查询', await page.getByText('没有找到「none」').isVisible())
+    await input.fill('error')
+    await page.getByText('搜索失败，请稍后重试').waitFor()
+    await input.fill(' ')
+    await page.locator('.palette-item').first().waitFor()
+    await input.press('Escape')
+    ok('Esc 恢复触发焦点', await trigger.evaluate((el) => document.activeElement === el))
+  })
+
+  await step('部署复制', async () => {
+    await page.route('**/api/services', (route) => route.fulfill({ json: {
+      servers: [{ id: 'box', name: 'Box' }],
+      services: [{ id: 'app', name: 'Demo', kind: 'project', summary: '' }],
+      deploys: [{ server: 'box', service: 'app', path: '/opt/demo', port: '8080', runtime: 'node' }],
+    } }))
+    await page.goto(B + '/services')
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: {
+        writeText: async (value) => {
+          if (value === '8080') throw new Error('denied')
+          window.copied = value
+        },
+      } })
+    })
+    await page.locator('.svc-details summary').press('Enter')
+    await page.getByRole('button', { name: '复制路径' }).press('Enter')
+    await page.getByText('已复制', { exact: true }).waitFor()
+    ok('只复制当前路径', await page.evaluate(() => window.copied === '/opt/demo'))
+    await page.getByRole('button', { name: '复制端口' }).press('Space')
+    await page.getByText('复制失败，请手动选择文本').waitFor()
+    ok('端口复制失败仍可选', await page.locator('.svc-copy code').last().evaluate((el) =>
+      el.textContent === '8080' && getComputedStyle(el).userSelect === 'text'))
+  })
+  await page.goto(B + '/backup', { waitUntil: 'networkidle' })
+  ok('备份说明分开提示台账与桶', await page.getByText(/有效服务部署台账（data\/services\.json）.*对象存储附件不在包里/).isVisible())
 
   ok('无 console / page 错误', errors.length === 0, errors.join(' | '))
   const isApi5xx = (h) => /^5\d\d \S+ \/api\//.test(h)

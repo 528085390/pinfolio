@@ -21,6 +21,14 @@ export type Manifest = {
   instanceId: string
   createdAt: string
   members: { name: string; size: number; sha256: string }[]
+  ledger?: { member: string; status: 'ok' | 'missing' | 'corrupted'; source: string; reason?: string }
+  external?: {
+    driver: 'local' | 's3'
+    credentialSource: 'env' | 'none'
+    bucket?: string
+    prefix?: string
+    objects: { key: string; bytes: number; sha256: string | null }[]
+  }
 }
 export type RemoteInput = {
   type: 'mysql' | 'postgres'

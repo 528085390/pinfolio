@@ -120,6 +120,15 @@ export function NotesPage({ tags, refreshMeta, onOpenAsset, archivedCount }: {
         </>
       )}
 
+      {N.hasMore ? (
+        <div style={{ display: 'flex', justifyContent: 'center', marginTop: 18 }}>
+          <Button variant="ghost" size="sm" onClick={N.loadMore} disabled={N.loadingMore}>
+            {N.loadingMore ? <Spinner /> : null}
+            {t('加载更多（已显示 {shown} / 共 {total}）', { shown: N.notes.length, total: N.total })}
+          </Button>
+        </div>
+      ) : null}
+
       <Modal
         open={C.newTagOpen}
         onClose={() => C.setNewTagOpen(false)}

@@ -16,9 +16,10 @@ test('空库迁移到最新版本，表齐全', () => {
   assert.equal(to, MIGRATIONS[MIGRATIONS.length - 1].version)
   assert.equal(currentVersion(db), to)
   const t = tables(db)
-  for (const name of ['tags', 'field_defs', 'assets', 'notes', 'note_tags', 'asset_tags', 'mail_accounts', 'mail_local_read', 'host_metrics', 'attachments', 'monitors', 'heartbeats']) {
+  for (const name of ['tags', 'field_defs', 'assets', 'notes', 'note_tags', 'asset_tags', 'mail_accounts', 'mail_local_read', 'host_metrics', 'attachments', 'note_attachments', 'monitors', 'heartbeats']) {
     assert.ok(t.includes(name), '缺表 ' + name)
   }
+  assert.ok(cols(db, 'attachments').includes('orphaned_at'))
 })
 
 test('预设标签写入一次，重复迁移不会重复塞', () => {
@@ -94,4 +95,125 @@ test('v4 库升级到 v5：attachments 补上 kind / storage / object_key / sha2
   assert.equal(row.storage, 'local')
   assert.equal(row.object_key, null)
   assert.equal(row.sha256, null)
+})
+
+test('v6 库升到 v7：按全部正文回填多对多关联并校正悬空 note_id，重复执行不改结果', () => {
+  const db = new DatabaseSync(':memory:')
+  migrate(db, MIGRATIONS.slice(0, 6))
+  assert.equal(currentVersion(db), 6)
+  const now = '2026-12-01T00:00:00.000Z'
+  db.prepare(`INSERT INTO notes (content, created_at, updated_at) VALUES
+    ('A 看图 ![](/api/attachments/1)', ?, ?),
+    ('B 复制了同一张图 ![](/api/attachments/1)', ?, ?),
+    ('C 引用孤儿 ![](/api/attachments/2)', ?, ?)`).run(now, now, now, now, now, now)
+  // 老逻辑：表里只记了一个 note_id=1，note 2 / 3 的引用在正文里但没关联
+  db.prepare(`INSERT INTO attachments (id, note_id, mime, ext, bytes, name, storage, created_at) VALUES
+    (1, 1, 'image/png', 'png', 12, 'shared.png', 'local', ?),
+    (2, NULL, 'image/png', 'png', 12, 'orphan.png', 'local', ?)`).run(now, now)
+  // 造一条指向已删便签的悬空 note_id（真实旧库里 ON DELETE SET NULL 失效或历史遗留时会出现）
+  db.exec('PRAGMA foreign_keys = OFF')
+  db.prepare("INSERT INTO attachments (id, note_id, mime, ext, bytes, name, storage, created_at) VALUES (3, 999, 'image/png', 'png', 12, 'dangling.png', 'local', ?)").run(now)
+  db.exec('PRAGMA foreign_keys = ON')
+
+  assert.equal(migrate(db, MIGRATIONS), MIGRATIONS[MIGRATIONS.length - 1].version)
+  const links = db.prepare('SELECT note_id, attachment_id FROM note_attachments ORDER BY attachment_id, note_id').all()
+    .map((r: any) => ({ note_id: Number(r.note_id), attachment_id: Number(r.attachment_id) }))
+  assert.deepEqual(links, [
+    { note_id: 1, attachment_id: 1 },
+    { note_id: 2, attachment_id: 1 },
+    { note_id: 3, attachment_id: 2 },
+  ])
+  const att1 = db.prepare('SELECT note_id, orphaned_at FROM attachments WHERE id = 1').get() as any
+  assert.equal(att1.note_id, 1)
+  assert.equal(att1.orphaned_at, null)
+  const att3 = db.prepare('SELECT note_id, orphaned_at FROM attachments WHERE id = 3').get() as any
+  assert.equal(att3.note_id, null, '指向已不存在便签的 note_id 应被清掉')
+  assert.notEqual(att3.orphaned_at, now, '历史无引用附件不得按 created_at 记孤儿起点')
+  assert.ok(Math.abs(Date.now() - Date.parse(att3.orphaned_at)) < 60_000, '孤儿起点应是迁移当时的 now，享有完整 7 天宽限期')
+
+  const snapshot = () => JSON.stringify({
+    links: db.prepare('SELECT * FROM note_attachments ORDER BY note_id, attachment_id').all(),
+    atts: db.prepare('SELECT id, note_id, orphaned_at FROM attachments ORDER BY id').all(),
+  })
+  const before = snapshot()
+  assert.equal(migrate(db, MIGRATIONS), MIGRATIONS[MIGRATIONS.length - 1].version, '重复迁移应幂等')
+  assert.equal(snapshot(), before)
+})
+
+test('v7 库升到 v8：心跳补实际出口三列，历史行留空显示未知', () => {
+  const db = new DatabaseSync(':memory:')
+  migrate(db, MIGRATIONS.slice(0, 7))
+  assert.equal(currentVersion(db), 7)
+  // 手造 v7 时代的 heartbeats 表（没有实际出口三列）
+  db.exec('DROP TABLE heartbeats')
+  db.exec(`CREATE TABLE heartbeats (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    monitor_id INTEGER NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
+    status INTEGER NOT NULL,
+    ping INTEGER,
+    msg TEXT NOT NULL DEFAULT '',
+    time TEXT NOT NULL,
+    duration INTEGER NOT NULL DEFAULT 0,
+    down_count INTEGER NOT NULL DEFAULT 0
+  )`)
+  assert.ok(!cols(db, 'heartbeats').includes('outbound_mode'))
+  const now = '2026-12-25T03:00:00.000Z'
+  const mid = db.prepare('INSERT INTO monitors (name, type, created_at, updated_at) VALUES (?, ?, ?, ?)').run('m', 'http', now, now).lastInsertRowid
+  db.prepare('INSERT INTO heartbeats (monitor_id, status, time) VALUES (?, 1, ?)').run(mid, now)
+  assert.equal(migrate(db, MIGRATIONS), MIGRATIONS[MIGRATIONS.length - 1].version)
+  for (const name of ['outbound_mode', 'outbound_result', 'outbound_version']) {
+    assert.ok(cols(db, 'heartbeats').includes(name), '缺列 ' + name)
+  }
+  const row = db.prepare('SELECT outbound_mode, outbound_result, outbound_version FROM heartbeats').get() as any
+  assert.equal(row.outbound_mode, null)
+  assert.equal(row.outbound_result, null)
+  assert.equal(row.outbound_version, null)
+})
+
+test('v8 库升到 v9：assets 补上 idx_assets_expires_status 索引', () => {
+  const db = new DatabaseSync(':memory:')
+  migrate(db, MIGRATIONS.slice(0, 8))
+  assert.equal(currentVersion(db), 8)
+  const indexesBefore = db.prepare('PRAGMA index_list(assets)').all().map((r: any) => String(r.name))
+  assert.ok(!indexesBefore.includes('idx_assets_expires_status'))
+
+  assert.equal(migrate(db, MIGRATIONS.slice(0, 9)), 9)
+  const indexesAfter = db.prepare('PRAGMA index_list(assets)').all().map((r: any) => String(r.name))
+  assert.ok(indexesAfter.includes('idx_assets_expires_status'), '缺索引 idx_assets_expires_status')
+})
+
+test('v9 库升到 v10：monitors 补上 retry_interval（默认 5）与 show_msg（默认 0），重复执行幂等', () => {
+  const db = new DatabaseSync(':memory:')
+  migrate(db, MIGRATIONS.slice(0, 9))
+  assert.equal(currentVersion(db), 9)
+  // 手造 v9 时代的 monitors 表（没有 retry_interval / show_msg 两列）
+  db.exec('PRAGMA foreign_keys = OFF')
+  db.exec('DROP TABLE monitors')
+  db.exec(`CREATE TABLE monitors (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL,
+    group_name TEXT NOT NULL DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    interval INTEGER NOT NULL DEFAULT 60,
+    timeout INTEGER NOT NULL DEFAULT 20,
+    maxretries INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`)
+  const now = '2026-12-25T12:00:00.000Z'
+  db.prepare('INSERT INTO monitors (name, type, created_at, updated_at) VALUES (?, ?, ?, ?)').run('old-m', 'http', now, now)
+  db.exec('PRAGMA foreign_keys = ON')
+  assert.ok(!cols(db, 'monitors').includes('retry_interval'))
+  assert.ok(!cols(db, 'monitors').includes('show_msg'))
+
+  assert.equal(migrate(db, MIGRATIONS), 10)
+  assert.ok(cols(db, 'monitors').includes('retry_interval'))
+  assert.ok(cols(db, 'monitors').includes('show_msg'))
+  const row = db.prepare('SELECT retry_interval, show_msg FROM monitors WHERE name = ?').get('old-m') as any
+  assert.equal(row.retry_interval, 5)
+  assert.equal(row.show_msg, 0)
+
+  // 重复执行幂等
+  assert.equal(migrate(db, MIGRATIONS), 10)
 })

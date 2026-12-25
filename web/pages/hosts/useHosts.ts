@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, type HostSummary, type HostsPayload } from '../../lib/api'
+import { useVisibilityPoll } from '../../lib/visibility-poll'
 
 // 主机的加载逻辑：进页面拉一次，之后每 60 秒刷一次（服务端自己 5 分钟才真正去 my-server 取一次）。
 export function useHosts({ onSummary }: { onSummary?: (s: HostSummary) => void } = {}) {
@@ -23,11 +24,8 @@ export function useHosts({ onSummary }: { onSummary?: (s: HostSummary) => void }
 
   useEffect(() => { void load() }, [load])
 
-  useEffect(() => {
-    if (!auto) return
-    const t = setInterval(() => { void load() }, 60_000)
-    return () => clearInterval(t)
-  }, [auto, load])
+  // 页面隐藏时暂停后台轮询，切回前台立即刷新
+  useVisibilityPoll(() => { void load() }, 60_000, auto)
 
   /** 写接口（增 / 暂停 / 删）成功后服务端直接回新快照，换上就行，不用再 GET 一次 */
   const apply = useCallback((next: HostsPayload) => {

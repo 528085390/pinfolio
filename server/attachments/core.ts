@@ -128,12 +128,19 @@ export function sniffImage(buf: Uint8Array | null | undefined): { mime: string; 
   return { mime: sniffed.mime, ext: sniffed.ext }
 }
 
-/** 正文里引用了哪些附件（去重、升序）。认 `/api/attachments/12`，也认手写的 `attachments/12` */
+/**
+ * 正文里引用了哪些附件（去重、升序）。
+ * 认 `/api/attachments/12`、手写的 `attachments/12`，以及 URL 编码斜杠
+ * （`attachments%2F12`、`%2Fattachments%2F12`）和 HTML 实体（`&#47;` / `&#x2F;`），大小写不敏感。
+ */
 export function attachmentIdsIn(content: string): number[] {
   const ids = new Set<number>()
-  const re = /(?:\/|\b)attachments\/(\d+)/g
+  const normalized = String(content || '')
+    .replace(/&#(?:47|x2f);/gi, '/')
+    .replace(/%2f/gi, '/')
+  const re = /(?:\/|\b)attachments\/(\d+)/gi
   let m: RegExpExecArray | null
-  while ((m = re.exec(String(content || '')))) {
+  while ((m = re.exec(normalized))) {
     const id = Number(m[1])
     if (Number.isSafeInteger(id) && id > 0) ids.add(id)
   }

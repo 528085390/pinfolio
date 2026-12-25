@@ -85,3 +85,19 @@ export function decryptText(stored: string, key: Buffer): string {
 export function readSecret(value: string, key: Buffer): string {
   return isEncrypted(value) ? decryptText(value, key) : value
 }
+
+/** 对日志或错误文案中的凭据脱敏：隐藏 enc:v1: 密文、URL 密码与常见 key=value 口令。 */
+export function redactSecrets(input: unknown): string {
+  let s = String(input ?? '')
+  if (!s) return ''
+  // 1) 密文串整体遮罩
+  s = s.replace(/enc:v\d+:[A-Za-z0-9+/=:-]+/g, 'enc:***')
+  // 2) URL 里的 user:pass@host 遮罩密码
+  s = s.replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/\s:@]+:)([^@\s/]+)(@)/g, '$1***$3')
+  // 3) 常见凭据键值遮罩
+  s = s.replace(
+    /((?:password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?key|authorization|token|ssh_private_key)\s*[=:]\s*)(["']?)[^\s"',;}&]+\2/gi,
+    '$1***',
+  )
+  return s
+}

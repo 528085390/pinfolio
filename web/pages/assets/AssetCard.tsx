@@ -8,7 +8,7 @@ import { t } from '../../lib/i18n'
 
 /** 卡片视图的一件资产。e2e 依赖 .asset-card / .asset-name / .asset-icon */
 export function AssetCard({ asset, fields, onClick }: { asset: Asset; fields: FieldDef[]; onClick: () => void }) {
-  const ex = expiry(asset.expiresAt)
+  const ex = asset.status === 'retired' ? null : expiry(asset.expiresAt)
   const meta = cardMeta(asset, fields)
 
   return (

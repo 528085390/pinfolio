@@ -5,10 +5,11 @@ import { Hono } from 'hono'
 import { initMonitorTables, MonitorStore } from '../../server/monitor/store.ts'
 import { MonitorEngine } from '../../server/monitor/engine.ts'
 import { createMonitorsRoute, createPushRoute } from '../../server/monitor/routes.ts'
+import { hashPushToken } from '../../server/monitor/push.ts'
 import { isPublic } from '../../server/auth/middleware.ts'
 import type { ProbeResult } from '../../server/monitor/types.ts'
 
-function setupTestEnv() {
+function setupTestEnv(pushOpts: { now?: () => number; minIntervalMs?: number } = {}) {
   const db = new DatabaseSync(':memory:')
   db.exec('PRAGMA foreign_keys = ON')
   initMonitorTables(db)
@@ -42,7 +43,7 @@ function setupTestEnv() {
   } as unknown as MonitorEngine
 
   const monitorsRoute = createMonitorsRoute({ db, store, engine })
-  const pushRoute = createPushRoute({ store, engine })
+  const pushRoute = createPushRoute({ store, engine, ...pushOpts })
 
   const app = new Hono()
   app.route('/api/monitors', monitorsRoute)
@@ -350,10 +351,14 @@ test('POST /api/monitors/:id/check & /beat: executes recipe and directly calls e
   assert.match(pausedData.error, /已暂停/)
 })
 
-test('GET & POST /api/push/:token: records heartbeat for push token or push monitor id', async () => {
-  const { app, store, getNotifiedBeat } = setupTestEnv()
+test('GET & POST /api/push/:token: only a valid push token can write a heartbeat', async () => {
+  let clock = Date.now()
+  const { app, store, getNotifiedBeat } = setupTestEnv({
+    now: () => clock,
+    minIntervalMs: 1000,
+  })
 
-  // 1. Push monitor with push_token
+  // 1. Push monitor with its own token (legacy plaintext token still works)
   const idWithToken = store.insertMonitor({
     name: 'Push With Token',
     type: 'push',
@@ -361,26 +366,32 @@ test('GET & POST /api/push/:token: records heartbeat for push token or push moni
     active: 1,
   })
 
-  // 2. Push monitor matching id
+  // 2. Push monitor with rotated hashed token but no legacy numeric-id fallback
   const idAsToken = store.insertMonitor({
     id: 987,
-    name: 'Push By ID',
+    name: 'Push By Token',
     type: 'push',
     push_token: null,
     active: 1,
   })
+  const rotated = store.rotatePushToken(idAsToken)
+  assert.ok(rotated)
+  assert.ok(!store.getMonitorById(idAsToken)!.push_token!.startsWith('pb_push_'), '库里只存哈希')
 
-  // Not found
-  const notFound = await app.request('/api/push/unknown-token')
-  assert.equal(notFound.status, 404)
-  const notFoundJson = await notFound.json()
-  assert.equal(notFoundJson.ok, false)
+  // Unknown token / numeric id fallback / token of another monitor type all rejected
+  for (const bad of ['unknown-token', '987', String(idWithToken)]) {
+    const notFound = await app.request('/api/push/' + bad)
+    assert.equal(notFound.status, 404, bad)
+    assert.deepEqual(await notFound.json(), { ok: false, msg: 'Monitor not found' })
+  }
+  const httpMonitor = store.insertMonitor({ name: 'HTTP', type: 'http', push_token: 'http-like-token', active: 1 })
+  assert.equal((await app.request('/api/push/http-like-token')).status, 404)
+  assert.equal(httpMonitor > 0, true)
 
   // Push by token via GET
   const getPush = await app.request('/api/push/secret-token-123?status=up&msg=FromGet&ping=33')
   assert.equal(getPush.status, 200)
-  const getPushJson = await getPush.json()
-  assert.equal(getPushJson.ok, true)
+  assert.equal((await getPush.json()).ok, true)
 
   const beats1 = store.getRecentHeartbeats(idWithToken)
   assert.equal(beats1.length, 1)
@@ -389,19 +400,15 @@ test('GET & POST /api/push/:token: records heartbeat for push token or push moni
   assert.equal(beats1[0].ping, 33)
   assert.equal(getNotifiedBeat()?.id, idWithToken)
 
-  // Push by ID via POST with JSON body
-  const postPush = await app.request('/api/push/987', {
+  // Push by rotated token via POST with JSON body (advance clock past rate limit)
+  clock += 2000
+  const postPush = await app.request('/api/push/' + rotated, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      status: 'down',
-      msg: 'Job failed',
-      ping: 15,
-    }),
+    body: JSON.stringify({ status: 'down', msg: 'Job failed', ping: 15 }),
   })
   assert.equal(postPush.status, 200)
-  const postPushJson = await postPush.json()
-  assert.equal(postPushJson.ok, true)
+  assert.equal((await postPush.json()).ok, true)
 
   const beats2 = store.getRecentHeartbeats(idAsToken)
   assert.equal(beats2.length, 1)
@@ -410,6 +417,69 @@ test('GET & POST /api/push/:token: records heartbeat for push token or push moni
   assert.equal(beats2[0].ping, 15)
   assert.equal(beats2[0].down_count, 1)
   assert.equal(getNotifiedBeat()?.id, idAsToken)
+
+  // 同一项超频，但另一项不受影响（限流按 monitor id 计）
+  assert.equal((await app.request('/api/push/' + rotated + '?status=up')).status, 429)
+  clock += 2000
+  assert.equal((await app.request('/api/push/secret-token-123?status=up')).status, 200)
+
+  // 轮换后旧令牌立即失效
+  const newToken = store.rotatePushToken(idAsToken)
+  assert.ok(newToken && newToken !== rotated)
+  assert.equal((await app.request('/api/push/' + rotated)).status, 404)
+  assert.equal((await app.request('/api/push/' + newToken)).status, 200)
+})
+
+test('Push 鉴权边界：停用项、未知状态、超长消息、超频请求都不改变最后心跳', async () => {
+  let clock = Date.now()
+  const { app, store, getNotifiedBeat } = setupTestEnv({ now: () => clock, minIntervalMs: 5000 })
+  const id = store.insertMonitor({ name: 'Push Edge', type: 'push', push_token: 'edge-token', active: 1 })
+  store.recordHeartbeat({ monitor_id: id, status: 1, ping: 7, msg: 'baseline', time: new Date(clock).toISOString(), duration: 7, down_count: 0 })
+
+  // 未知状态不能悄悄当成 UP
+  for (const bad of ['weird', '2', '']) {
+    const r = await app.request('/api/push/edge-token?status=' + encodeURIComponent(bad))
+    assert.equal(r.status, 400, bad)
+  }
+  // 超长消息
+  assert.equal((await app.request('/api/push/edge-token?msg=' + 'x'.repeat(1001))).status, 400)
+  // 非法 JSON
+  assert.equal((await app.request('/api/push/edge-token', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{bad',
+  })).status, 400)
+  // 超长 body
+  assert.equal((await app.request('/api/push/edge-token', {
+    method: 'POST', headers: { 'Content-Type': 'text/plain', 'Content-Length': '99999' }, body: 'x'.repeat(5000),
+  })).status, 413)
+
+  assert.equal(store.getRecentHeartbeats(id).length, 1, '上述失败请求不得写心跳')
+  assert.equal(getNotifiedBeat(), null)
+
+  // 正常一次后触发频率限制
+  clock += 6000
+  assert.equal((await app.request('/api/push/edge-token?status=down&msg=oops')).status, 200)
+  assert.equal((await app.request('/api/push/edge-token?status=up')).status, 429)
+  assert.equal(store.getRecentHeartbeats(id).length, 2)
+
+  // 停用后拒绝写入
+  clock += 6000
+  store.updateMonitor(id, { active: 0 })
+  assert.equal((await app.request('/api/push/edge-token?status=up')).status, 403)
+  assert.equal(store.getRecentHeartbeats(id).length, 2)
+})
+
+test('POST /api/monitors/:id/push-token: 为非 Push 项拒绝，为 Push 项签发新令牌', async () => {
+  const { app, store } = setupTestEnv()
+  const httpId = store.insertMonitor({ name: 'HTTP', type: 'http', active: 1 })
+  const pushId = store.insertMonitor({ name: 'Push', type: 'push', active: 1 })
+  assert.equal((await app.request(`/api/monitors/${httpId}/push-token`, { method: 'POST' })).status, 404)
+  const res = await app.request(`/api/monitors/${pushId}/push-token`, { method: 'POST' })
+  assert.equal(res.status, 200)
+  const json = await res.json()
+  assert.equal(json.ok, true)
+  assert.equal(json.monitorId, pushId)
+  assert.match(json.token, /^pb_push_/)
+  assert.equal(store.getMonitorById(pushId)!.push_token, hashPushToken(json.token))
 })
 
 test('Auth middleware isPublic: exempts /api/push/* from authentication', () => {
@@ -418,4 +488,83 @@ test('Auth middleware isPublic: exempts /api/push/* from authentication', () => 
   assert.equal(isPublic('GET', '/api/push/'), true)
   assert.equal(isPublic('GET', '/api/monitors'), false)
   assert.equal(isPublic('POST', '/api/monitors/1/check'), false)
+})
+
+test('Push 令牌安全：库内 sha256: 哈希串不能直接通过鉴权，历史明文令牌仍可匹配', async () => {
+  const { app, store } = setupTestEnv({ minIntervalMs: 0 })
+  const id = store.insertMonitor({ name: 'Push Hash', type: 'push', push_token: 'legacy-plain-token', active: 1 })
+  // 轮换后库里只存哈希
+  const rotated = store.rotatePushToken(id)!
+  const stored = store.getMonitorById(id)!.push_token!
+  assert.ok(stored.startsWith('sha256:'))
+
+  // 泄露的哈希串直接当令牌请求必须拒绝
+  for (const bad of [stored, stored.toUpperCase().replace('SHA256:', 'SHA256:'), 'sha256:' + '0'.repeat(64)]) {
+    const r = await app.request('/api/push/' + encodeURIComponent(bad))
+    assert.equal(r.status, 404, bad)
+    assert.deepEqual(await r.json(), { ok: false, msg: 'Monitor not found' })
+  }
+  // 旧明文令牌失效、新明文令牌可用
+  assert.equal((await app.request('/api/push/legacy-plain-token')).status, 404)
+  assert.equal((await app.request('/api/push/' + rotated)).status, 200)
+
+  // 历史明文令牌仍正常匹配（另一项未轮换）
+  const id2 = store.insertMonitor({ name: 'Push Legacy', type: 'push', push_token: 'legacy-plain-token', active: 1 })
+  assert.equal((await app.request('/api/push/legacy-plain-token')).status, 200)
+  assert.equal(store.getRecentHeartbeats(id2).length, 1)
+})
+
+test('PATCH /api/monitors/:id: retryInterval 与 showMsg 持久化、重读与 payload 返回一致', async () => {
+  const { db, store, engine, app } = setupTestEnv()
+  const id = store.insertMonitor({
+    name: 'Retry Test',
+    type: 'http',
+    url: 'http://127.0.0.1:9999',
+    interval: 60,
+    timeout: 10,
+    maxretries: 2,
+    active: 1,
+  })
+
+  // 默认值：retryInterval=5, showMsg=false
+  const d0 = await (await app.request(`/api/monitors/${id}`)).json()
+  assert.equal(d0.monitor.retryInterval, 5)
+  assert.equal(d0.monitor.showMsg, false)
+
+  // 修改 retryInterval 与 showMsg
+  const patchRes = await app.request(`/api/monitors/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ retryInterval: 30, showMsg: true }),
+  })
+  assert.equal(patchRes.status, 200)
+  const patched = await patchRes.json()
+  assert.equal(patched.monitor.retryInterval, 30)
+  assert.equal(patched.monitor.showMsg, true)
+
+  // 模拟进程重启：重建 store 与路由读同一 db
+  const freshStore = new MonitorStore(db)
+  const freshApp = new Hono()
+  freshApp.route('/api/monitors', createMonitorsRoute({ db, store: freshStore, engine }))
+
+  const d1 = await (await freshApp.request(`/api/monitors/${id}`)).json()
+  assert.equal(d1.monitor.retryInterval, 30)
+  assert.equal(d1.monitor.showMsg, true)
+
+  const list = await (await freshApp.request('/api/monitors')).json()
+  const item = list.groups.flatMap((g: any) => g.monitors).find((m: any) => m.id === id)
+  assert.ok(item)
+  assert.equal(item.showMsg, true)
+
+  // 只改 description 时不得覆盖已有 retryInterval 与 showMsg
+  const patchDesc = await freshApp.request(`/api/monitors/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ description: 'updated' }),
+  })
+  assert.equal(patchDesc.status, 200)
+  const d2 = await (await freshApp.request(`/api/monitors/${id}`)).json()
+  assert.equal(d2.monitor.description, 'updated')
+  assert.equal(d2.monitor.retryInterval, 30)
+  assert.equal(d2.monitor.showMsg, true)
 })

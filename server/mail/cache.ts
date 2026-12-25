@@ -11,18 +11,63 @@ export type BodyEntry = {
   message: MailMessage
   /** 附件字节只在内存里；空数组 = 这条是从库里拼出来的，没有字节（下载时再回源） */
   attachments: Buffer[]
+  /** 写入时的文件夹 UIDVALIDITY 快照（用于二次校验，防止编号复用串信） */
+  uidValidity?: string
 }
 
 export const bodyCache = new Map<string, BodyEntry>()
 export const folderCache = new Map<string, { at: number; folders: FolderInfo[] }>()
 
-export function bodyKey(accountId: number, folder: string, uid: number): string {
-  return accountId + ':' + folder + ':' + uid
+// 单调世代号：UIDVALIDITY 重置、按 UID 删除或账号身份变更时递增，阻止在途的旧请求回填缓存。
+const accountEpochs = new Map<number, number>()
+const folderEpochs = new Map<string, number>()
+
+const KEY_SEP = '\u0000'
+
+function accountPrefix(accountId: number): string {
+  return accountId + KEY_SEP
 }
 
-/** 账号删改后清掉它的缓存（改密码/换服务器后旧正文不该还留着） */
+function folderPrefix(accountId: number, folder: string): string {
+  return accountId + KEY_SEP + folder + KEY_SEP
+}
+
+export function bodyKey(accountId: number, folder: string, uid: number): string {
+  return folderPrefix(accountId, folder) + uid
+}
+
+export function accountEpoch(accountId: number): number {
+  return accountEpochs.get(accountId) ?? 0
+}
+
+export function folderEpoch(accountId: number, folder: string): string {
+  return accountEpoch(accountId) + ':' + (folderEpochs.get(folderPrefix(accountId, folder)) ?? 0)
+}
+
+export function bumpFolderEpoch(accountId: number, folder: string): void {
+  const k = folderPrefix(accountId, folder)
+  folderEpochs.set(k, (folderEpochs.get(k) ?? 0) + 1)
+}
+
+export function bumpAccountEpoch(accountId: number): void {
+  accountEpochs.set(accountId, accountEpoch(accountId) + 1)
+}
+
+/** 清理某个账号-文件夹的内存正文缓存并递增世代号（包括按 UID 删，阻止在途旧 fetchBody 回填）。 */
+export function clearFolderCaches(accountId: number, folder: string, uids?: number[]): void {
+  const prefix = folderPrefix(accountId, folder)
+  bumpFolderEpoch(accountId, folder)
+  if (uids) {
+    for (const uid of uids) bodyCache.delete(prefix + uid)
+    return
+  }
+  for (const k of [...bodyCache.keys()]) if (k.startsWith(prefix)) bodyCache.delete(k)
+}
+
+/** 账号删改后清掉它的缓存并递增世代号（改密码/换服务器后旧正文和在途请求不该再落回缓存） */
 export function clearAccountCaches(accountId: number) {
-  const prefix = accountId + ':'
+  bumpAccountEpoch(accountId)
+  const prefix = accountPrefix(accountId)
   for (const k of [...bodyCache.keys()]) if (k.startsWith(prefix)) bodyCache.delete(k)
   folderCache.delete(String(accountId))
 }

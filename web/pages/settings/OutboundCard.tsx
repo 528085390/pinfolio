@@ -123,6 +123,8 @@ export function OutboundCard() {
         {t('经代理的绿色只代表机器存活，不代表国内直连可用')}
         <br />
         {t('通知推送（webhook / 邮件）不受此开关影响，仍走直连')}
+        <br />
+        {t('HTTP 探针支持 socks5h / socks5 / http / https；端口与 SSH 探针只支持 socks5 / socks5h。缺代理配置或不支持时拒绝探测，不会直连')}
       </div>
 
       {/* ⑤ 保存成功 / 测试结果 */}

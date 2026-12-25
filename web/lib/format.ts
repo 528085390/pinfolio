@@ -54,7 +54,7 @@ export function expiry(dateStr: string | null) {
   const days = daysBetween(dateStr)
   if (days === null) return null
   if (days < 0) return { text: t('已过期 {n} 天', { n: Math.abs(days) }), tone: 'bad' as const, days }
-  if (days === 0) return { text: t('今天到期'), tone: 'bad' as const, days }
+  if (days === 0) return { text: t('今日到期'), tone: 'bad' as const, days }
   if (days <= 30) return { text: t('{n} 天后到期', { n: days }), tone: 'warn' as const, days }
   return { text: t('还剩 {n} 天', { n: days }), tone: 'ok' as const, days }
 }

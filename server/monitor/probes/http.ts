@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks'
+import { redactSecrets } from '../../secrets/crypto.js'
 import { getHttpDispatcher } from '../outbound.ts'
 import type { MonitorRow, ResolvedOutbound, ProbeResult } from '../types.ts'
 
@@ -117,7 +118,7 @@ export async function probeHttp(
     return {
       status: 0,
       ping: null,
-      msg: err?.message || String(err),
+      msg: redactSecrets(err?.message || String(err)),
     }
   }
 }

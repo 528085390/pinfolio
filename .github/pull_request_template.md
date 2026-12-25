@@ -8,18 +8,13 @@
 
 ## How I checked it
 
-```bash
-pnpm test        # typecheck + unit tests + snippets
-pnpm build
-node tests/run.mjs --only=ci
-```
-
-<!-- paste anything else you ran: a manual flow, a screenshot, a specific suite -->
+List checks and outcomes from the [test guide](../tests/README.md).
 
 ## Checklist
 
 - [ ] One topic only; no unrelated formatting churn
 - [ ] New behaviour has a test (a bug fix has a test that failed before it)
 - [ ] No real data, secrets, `data/` files or personal paths in the diff
-- [ ] Docs updated when behaviour or configuration changed
-- [ ] A new pitfall was added to `docs/pitfalls.md` if I hit one
+- [ ] I checked the [topic owner and sync checklist](../docs/README.md), linked the changed implementation and guide, or explained why no guide changed.
+- [ ] I ran the [documentation checks](../docs/doc-check.md) and recorded the result.
+- [ ] I recorded any new [pitfall](../docs/pitfalls.md) with its version and current rule.

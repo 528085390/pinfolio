@@ -4,11 +4,18 @@ import {
   canInline,
   cleanFileName,
   contentDisposition,
-  FALLBACK_FILE,
   MAX_UPLOAD_BYTES,
-  sniffFile,
 } from '../attachments/core.js'
-import { AttachmentQuotaError, findAttachment, openAttachment, saveAttachment } from '../attachments/store.js'
+import {
+  AttachmentEmptyError,
+  AttachmentIdleTimeoutError,
+  AttachmentQuotaError,
+  AttachmentTooLargeError,
+  AttachmentUploadBusyError,
+  findAttachment,
+  openAttachment,
+  saveAttachmentStream,
+} from '../attachments/store.js'
 import { t } from '../i18n.js'
 
 export const attachmentsRoute = new Hono()
@@ -17,7 +24,7 @@ export const attachmentsRoute = new Hono()
 export const UPLOAD_HEADER = 'x-pinfolio-upload'
 
 /**
- * 上传一个附件：请求体就是文件二进制（不走 multipart，省一层解析、也省一个依赖）。
+ * 上传一个附件：请求体就是文件二进制（流式读写、单遍哈希、并发与配额预留，零整文件内存缓冲）。
  * 类型只看魔数：后缀和 Content-Type 都不可信。
  */
 attachmentsRoute.post('/', async (c) => {
@@ -28,18 +35,13 @@ attachmentsRoute.post('/', async (c) => {
   if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES) {
     return c.json({ error: t('文件太大，单个上限 1 GB') }, 413)
   }
-  const buf = Buffer.from(await c.req.arrayBuffer())
-  if (!buf.length) return c.json({ error: t('空文件') }, 400)
-  if (buf.length > MAX_UPLOAD_BYTES) return c.json({ error: t('文件太大，单个上限 1 GB') }, 413)
-  const sniffed = sniffFile(buf) ?? FALLBACK_FILE
   const noteId = Number(c.req.query('noteId') || '') || null
   const name = cleanFileName(c.req.query('name') || c.req.header('x-file-name') || '')
   try {
-    const row = await saveAttachment({
-      data: buf,
-      kind: sniffed.kind,
-      mime: sniffed.mime,
-      ext: sniffed.ext,
+    const row = await saveAttachmentStream({
+      stream: c.req.raw.body,
+      declaredBytes: Number.isFinite(declared) && declared > 0 ? declared : 0,
+      maxBytes: MAX_UPLOAD_BYTES,
       name,
       noteId,
     })
@@ -48,8 +50,20 @@ attachmentsRoute.post('/', async (c) => {
       201,
     )
   } catch (err) {
+    if (err instanceof AttachmentEmptyError) {
+      return c.json({ error: t('空文件') }, 400)
+    }
+    if (err instanceof AttachmentTooLargeError) {
+      return c.json({ error: t('文件太大，单个上限 1 GB') }, 413)
+    }
     if (err instanceof AttachmentQuotaError) {
       return c.json({ error: t('附件空间已满（上限 15 GB），先清理旧文件') }, 507)
+    }
+    if (err instanceof AttachmentUploadBusyError) {
+      return c.json({ error: err.message }, 429)
+    }
+    if (err instanceof AttachmentIdleTimeoutError) {
+      return c.json({ error: err.message }, 408)
     }
     throw err
   }

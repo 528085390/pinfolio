@@ -9,13 +9,35 @@ export const SERVICES_FILE = process.env.SERVICES_FILE || join(DATA_DIR, 'servic
 
 export type ServicesPayload = ServicesData & { file: string }
 
-export function loadServices(): ServicesPayload {
+export type ServicesLedger =
+  | { status: 'ok'; path: string; raw: string; data: ServicesData }
+  | { status: 'missing'; path: string; reason: string }
+  | { status: 'corrupted'; path: string; reason: string }
+
+/** 读原始台账并明确区分「缺失 / 损坏 / 有效」，供备份清单标记恢复范围 */
+export function readServicesLedger(file: string = SERVICES_FILE): ServicesLedger {
+  let raw: string
   try {
-    return { ...parseServices(JSON.parse(readFileSync(SERVICES_FILE, 'utf8'))), file: SERVICES_FILE }
-  } catch {
-    // 文件不存在（或写坏了）就当没登记：页面给「还没有登记」的空态，不报错
-    return { servers: [], services: [], deploys: [], monitors: {}, file: SERVICES_FILE }
+    raw = readFileSync(file, 'utf8')
+  } catch (e: any) {
+    if (e?.code === 'ENOENT') return { status: 'missing', path: file, reason: '台账文件不存在' }
+    return { status: 'corrupted', path: file, reason: String(e?.message || e) }
   }
+  if (!raw.trim()) return { status: 'missing', path: file, reason: '台账文件为空' }
+  try {
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('顶层不是 JSON 对象')
+    return { status: 'ok', path: file, raw, data: parseServices(parsed) }
+  } catch (e: any) {
+    return { status: 'corrupted', path: file, reason: String(e?.message || e) }
+  }
+}
+
+export function loadServices(): ServicesPayload {
+  const ledger = readServicesLedger()
+  if (ledger.status === 'ok') return { ...ledger.data, file: SERVICES_FILE }
+  // 文件不存在（或写坏了）就当没登记：页面给「还没有登记」的空态，不报错
+  return { servers: [], services: [], deploys: [], monitors: {}, file: SERVICES_FILE }
 }
 
 // 每次写盘前先把旧文件留一份：页面上删错一台机，还能从这里捞回来。

@@ -185,9 +185,34 @@ export function unmarkLocalRead(accountId: number, folder: string, uid: number) 
   run('DELETE FROM mail_local_read WHERE account_id = ? AND folder = ? AND uid = ?', accountId, folder, uid)
 }
 
+export function sameMailboxIdentity(
+  a: Pick<MailAccountRow, 'host' | 'port' | 'username' | 'email'>,
+  b: Pick<MailAccountRow, 'host' | 'port' | 'username' | 'email'>,
+): boolean {
+  return a.host.toLowerCase() === b.host.toLowerCase() &&
+    a.port === b.port &&
+    a.username === b.username &&
+    a.email === b.email
+}
+
 export function clearLocalRead(accountId?: number) {
   if (accountId === undefined) run('DELETE FROM mail_local_read')
   else run('DELETE FROM mail_local_read WHERE account_id = ?', accountId)
+}
+
+/** 按文件夹或指定 UID 清理本地已读标记（UIDVALIDITY 重置或邮件已删时避免新信继承旧标记） */
+export function deleteLocalRead(accountId: number, folder: string, uids?: number[]): number {
+  if (uids && !uids.length) return 0
+  if (!uids) return run('DELETE FROM mail_local_read WHERE account_id = ? AND folder = ?', accountId, folder).changes
+  let n = 0
+  for (let i = 0; i < uids.length; i += 500) {
+    const part = uids.slice(i, i + 500)
+    n += run(
+      'DELETE FROM mail_local_read WHERE account_id = ? AND folder = ? AND uid IN (' + part.map(() => '?').join(',') + ')',
+      accountId, folder, ...part,
+    ).changes
+  }
+  return n
 }
 
 export function localReadCount(): number {

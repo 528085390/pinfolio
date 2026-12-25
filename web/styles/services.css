@@ -365,3 +365,10 @@
   background:
     linear-gradient(180deg, rgba(6, 6, 6, 0.88) 0%, rgba(6, 6, 6, 0.3) 34%, rgba(6, 6, 6, 0.5) 74%, rgba(6, 6, 6, 0.94) 100%);
 }
+
+.svc-details { margin: 6px 4px; font-size: 13px; }
+.svc-details summary { color: var(--muted); cursor: pointer; }
+.svc-details > div { margin-top: 8px; }
+.svc-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; align-items: center; }
+.svc-copy code { overflow-wrap: anywhere; user-select: text; }
+.svc-copy small { grid-column: 1 / -1; color: var(--muted); }

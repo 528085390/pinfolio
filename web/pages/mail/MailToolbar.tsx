@@ -1,10 +1,11 @@
-import { CircleAlert, FolderOpen, RefreshCw, Search, Settings2 } from 'lucide-react'
+import { CircleAlert, FolderOpen, RefreshCw, Search, Settings2, X } from 'lucide-react'
 import { cx, type MailAccount, type MailFolder } from '../../lib/api'
+import { relativeTime } from '../../lib/format'
 import { POLL_MS } from './useInbox'
 import { localeTag, t } from '../../lib/i18n'
 
 /** 顶部两行：账号 chips + 文件夹/刷新/邮箱管理，然后是在已加载邮件里筛选。 */
-export function MailToolbar({ accounts, accountFilter, onAccountFilter, unseenTotal, folders, folder, onFolder, fetchedAt, syncing, progress, refreshing, onRefresh, onOpenAccounts, loadedCount, q, onQ, unreadOnly, onUnreadOnly }: {
+export function MailToolbar({ accounts, accountFilter, onAccountFilter, unseenTotal, folders, folder, onFolder, fetchedAt, syncing, progress, refreshing, onRefresh, onOpenAccounts, loadedCount, pageUnreadCount, q, onQ, unreadOnly, onUnreadOnly }: {
   accounts: MailAccount[]
   accountFilter: 'all' | number
   onAccountFilter: (v: 'all' | number) => void
@@ -20,6 +21,8 @@ export function MailToolbar({ accounts, accountFilter, onAccountFilter, unseenTo
   onRefresh: () => void
   onOpenAccounts: () => void
   loadedCount: number
+  /** 当前已加载列表中未读（含本地已读判定）的封数，纯本地统计，绝不触发 IMAP 写入 */
+  pageUnreadCount?: number
   q: string
   onQ: (v: string) => void
   unreadOnly: boolean
@@ -75,7 +78,11 @@ export function MailToolbar({ accounts, accountFilter, onAccountFilter, unseenTo
           ) : fetchedAt ? (
             <span
               className="mail-updated"
-              title={t('服务端后台每 {n} 秒同步一次邮箱；页面切到后台时暂停。这个时间是最近一次同步完成的时刻。', { n: Math.round(POLL_MS / 1000) })}
+              title={t('服务端后台每 {n} 秒同步一次邮箱；页面切到后台时暂停。上次同步于 {time}（{ago}）。', {
+                n: Math.round(POLL_MS / 1000),
+                time: new Date(fetchedAt).toLocaleTimeString(localeTag(), { hour12: false }),
+                ago: relativeTime(new Date(fetchedAt).toISOString()),
+              })}
             >
               {t('数据截至 {time}', { time: new Date(fetchedAt).toLocaleTimeString(localeTag(), { hour12: false }) })}
             </span>
@@ -100,12 +107,40 @@ export function MailToolbar({ accounts, accountFilter, onAccountFilter, unseenTo
         <Search size={14} className="mail-search-icon" />
         <input
           className="input input-sm"
+          style={{ paddingRight: q ? 28 : undefined }}
           placeholder={t('在当前已加载的 {n} 封里筛选（发件人 / 主题 / 摘要）', { n: loadedCount })}
           value={q}
           onChange={(e) => onQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && q) {
+              e.stopPropagation()
+              onQ('')
+            }
+          }}
         />
-        <label className="mail-check">
-          <input type="checkbox" checked={unreadOnly} onChange={(e) => onUnreadOnly(e.target.checked)} /> {t('只看未读')}
+        {q ? (
+          <button
+            type="button"
+            aria-label={t('清空搜索')}
+            title={t('清空搜索')}
+            onClick={() => onQ('')}
+            style={{
+              border: 0,
+              background: 'transparent',
+              color: 'var(--muted)',
+              padding: 4,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+            }}
+          >
+            <X size={13} />
+          </button>
+        ) : null}
+        <label className="mail-check" title={t('仅在本机已加载列表内筛选，不向邮箱服务器发送任何写操作')}>
+          <input type="checkbox" checked={unreadOnly} onChange={(e) => onUnreadOnly(e.target.checked)} />
+          {t('只看未读')}
+          {typeof pageUnreadCount === 'number' && pageUnreadCount > 0 ? <span className="chip-count">{pageUnreadCount}</span> : null}
         </label>
       </div>
     </>

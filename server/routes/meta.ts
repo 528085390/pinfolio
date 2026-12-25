@@ -1,15 +1,23 @@
 import { Hono } from 'hono'
-import { DB_PATH, all, db, get, nowIso, run, setAssetTags, syncNoteTags } from '../db.js'
+import { DB_PATH, DATA_DIR, ROOT, all, db, get, nowIso, run, setAssetTags, syncNoteTags } from '../db.js'
 import { hydrateAssets, hydrateNotes, type AssetRow, type NoteRow } from '../hydrate.js'
 import { daysLeft } from '../dates.js'
 import { instanceId } from '../tunnel.js'
+import { isTestMode } from '../test-mode.js'
+import { isIsolatedDataDir } from '../snapshot/target.js'
 import { t } from '../i18n.js'
 
 // 不属于某个具体资源的杂项接口：健康检查、启动引导、全局搜索、统计、导出、示例数据。
 export const metaRoute = new Hono()
 
-// id = 本机实例 id，公网映射探活靠它确认「这条路通到的是我」
-metaRoute.get('/health', (c) => c.json({ ok: true, id: instanceId(db) }))
+// id = 本机实例 id，公网映射探活靠它确认「这条路通到的是我」；
+// isolated / testMode 供 tests/run.mjs 核对外部实例确实是隔离实例，绝不误打个人库。
+metaRoute.get('/health', (c) => c.json({
+  ok: true,
+  id: instanceId(db),
+  isolated: isIsolatedDataDir({ root: ROOT, dataDir: DATA_DIR }),
+  testMode: isTestMode(),
+}))
 
 metaRoute.get('/bootstrap', (c) => {
   const tags = all<any>([
@@ -46,17 +54,16 @@ metaRoute.get('/stats', (c) => {
   const assets = get<{ n: number }>('SELECT COUNT(*) AS n FROM assets')!.n
   const active = get<{ n: number }>('SELECT COUNT(*) AS n FROM assets WHERE status = ?', 'active')!.n
   const value = get<{ v: number }>('SELECT COALESCE(SUM(price), 0) AS v FROM assets WHERE status <> ?', 'retired')!.v
-  const rows = all<AssetRow>(
-    'SELECT * FROM assets WHERE expires_at IS NOT NULL AND expires_at <> ? AND status <> ? ORDER BY expires_at ASC LIMIT 50',
+  const rows = all<{ id: number; name: string; kind: string; expiresAt: string }>(
+    'SELECT id, name, kind, expires_at AS expiresAt FROM assets WHERE expires_at <> ? AND status <> ? ORDER BY expires_at, id',
     '', 'retired',
   )
-  const expiring = hydrateAssets(rows)
-    .map((a) => ({ id: a.id, name: a.name, kind: a.kind, expiresAt: a.expiresAt, days: a.expiresAt ? daysLeft(a.expiresAt) : null }))
-    .filter((a) => a.days !== null)
+  const expiring = rows.map((a) => ({ ...a, days: daysLeft(a.expiresAt) }))
+    .filter((a): a is typeof a & { days: number } => a.days !== null)
   return c.json({
     notes, archived, notesDone, notesPending, assets, active, totalValue: value,
-    expiringSoon: expiring.filter((a) => (a.days as number) <= 30 && (a.days as number) >= 0).length,
-    expired: expiring.filter((a) => (a.days as number) < 0).length,
+    expiringSoon: expiring.filter((a) => a.days <= 30 && a.days >= 0).length,
+    expired: expiring.filter((a) => a.days < 0).length,
     expiring: expiring.slice(0, 8),
   })
 })

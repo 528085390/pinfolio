@@ -54,6 +54,34 @@ export function csvCell(v: unknown): string {
 
 export const HEARTBEAT_HEADER = 'time,monitor_id,monitor_name,status,msg,ping'
 
+/** 服务部署台账在备份包里的固定相对路径（实际 SERVICES_FILE 可自定义） */
+export const SERVICES_MEMBER = 'data/services.json'
+
+export type ManifestLedger = {
+  member: typeof SERVICES_MEMBER
+  status: 'ok' | 'missing' | 'corrupted'
+  source: string
+  reason?: string
+}
+
+export type ManifestExternal = {
+  driver: 'local' | 's3'
+  /** 只标来源类型，绝不写密钥值 */
+  credentialSource: 'env' | 'none'
+  bucket?: string
+  prefix?: string
+  /** 未进备份包、需单独从对象桶复制/恢复的附件对象 */
+  objects: Array<{ key: string; bytes: number; sha256: string | null }>
+}
+
+export type Manifest = {
+  instanceId: string
+  createdAt: string
+  members: { name: string; size: number; sha256: string }[]
+  ledger?: ManifestLedger
+  external?: ManifestExternal
+}
+
 /** 心跳 → CSV（审计用：Excel / pandas 直接打开） */
 export function heartbeatCsv(rows: HeartbeatRow[]): string {
   const lines = [HEARTBEAT_HEADER]

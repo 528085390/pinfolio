@@ -1,4 +1,4 @@
-import { Plus, Search, LayoutGrid, List } from 'lucide-react'
+import { Plus, Search, LayoutGrid, List, X } from 'lucide-react'
 import { cx } from '../../lib/cx'
 import { KIND_META, KINDS, STATUS_META } from '../../lib/format'
 import { Button } from '../../components/ui'
@@ -38,11 +38,39 @@ export function AssetFilters({ kind, onKind, status, onStatus, searchInput, onSe
         <Search size={13} style={{ position: 'absolute', left: 9, top: 9, color: 'var(--muted)' }} />
         <input
           className="input input-sm"
-          style={{ paddingLeft: 27 }}
+          style={{ paddingLeft: 27, paddingRight: searchInput ? 26 : undefined }}
           placeholder={t('搜索名称/序列号/备注')}
           value={searchInput}
           onChange={(e) => onSearchInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && searchInput) {
+              e.stopPropagation()
+              onSearchInput('')
+            }
+          }}
         />
+        {searchInput ? (
+          <button
+            type="button"
+            aria-label={t('清空搜索')}
+            title={t('清空搜索')}
+            onClick={() => onSearchInput('')}
+            style={{
+              position: 'absolute',
+              right: 6,
+              top: 6,
+              border: 0,
+              background: 'transparent',
+              color: 'var(--muted)',
+              padding: 2,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+            }}
+          >
+            <X size={13} />
+          </button>
+        ) : null}
       </div>
       <div className="row" style={{ gap: 2 }}>
         <Button variant={view === 'grid' ? 'default' : 'ghost'} size="sm" icon onClick={() => onView('grid')} title={t('卡片视图')}>

@@ -60,6 +60,10 @@ jobs:
         run: node tests/run.mjs --only=ci
         env:
           PINBOARD_PASSWORD: e2e-password
+      - name: e2e (services ledger UI)
+        run: node tests/run.mjs --only=services
+        env:
+          PINBOARD_PASSWORD: e2e-password
 
   edge:
     name: edge image (ghcr, dev only)

@@ -62,7 +62,12 @@ export function MonitorCard({ m, onOpen }: { m: Monitor; onOpen: () => void }) {
         cells={m.beats.map((b, i) => ({ status: b, tone: m.beatTones?.[i] ?? null }))}
         type={m.type}
         details={m.beatTimes && m.beatTimes.length > 0
-          ? m.beats.map((_, i) => ({ time: m.beatTimes?.[i] ?? null, msg: m.beatMsgs?.[i] ?? '', ping: m.beatPings?.[i] ?? null }))
+          ? m.beats.map((_, i) => ({
+              time: m.beatTimes?.[i] ?? null,
+              msg: m.beatMsgs?.[i] ?? '',
+              ping: m.beatPings?.[i] ?? null,
+              outboundMode: m.beatOutboundModes?.[i] ?? null,
+            }))
           : undefined}
         title={t('最近 {n} 次心跳', { n: m.beats.length })}
       />

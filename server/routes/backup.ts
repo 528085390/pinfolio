@@ -1,8 +1,8 @@
 import { Hono } from 'hono'
 import { createReadStream, existsSync, writeFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename } from 'node:path'
 import { db } from '../db.js'
-import { BACKUP_DIR, backupPath, deleteLocal, listLocal, readManifest } from '../backup/local.js'
+import { backupPath, deleteLocal, listLocal, readManifestAsync } from '../backup/local.js'
 import { backupStatus, runBackup } from '../backup/run.js'
 import { clearRemoteConfig, deleteRow, fetchRow, listRows, loadRemoteConfig, normalizeConfig, saveRemoteConfig, testConnection } from '../backup/remote.js'
 import { t } from '../i18n.js'
@@ -14,8 +14,8 @@ backupRoute.get('/', (c) => c.json({ ...backupStatus(db), local: { ...backupStat
 
 backupRoute.get('/local', (c) => c.json({ files: listLocal() }))
 
-backupRoute.get('/local/:name/manifest', (c) => {
-  const m = readManifest(c.req.param('name'))
+backupRoute.get('/local/:name/manifest', async (c) => {
+  const m = await readManifestAsync(c.req.param('name'))
   if (!m) return c.json({ error: t('找不到这份备份或清单损坏') }, 404)
   return c.json(m)
 })
@@ -100,9 +100,10 @@ backupRoute.post('/remote/:id/download', async (c) => {
   try {
     const row = await fetchRow(cfg, c.req.param('id'))
     if (!row) return c.json({ error: t('远端找不到这份备份') }, 404)
-    const target = join(BACKUP_DIR, basename(row.filename))
+    const target = backupPath(row.filename)
+    if (!target) return c.json({ error: t('远端备份文件名不合法') }, 400)
     writeFileSync(target, row.data)
-    return c.json({ ok: true, file: basename(row.filename), size: row.data.length })
+    return c.json({ ok: true, file: basename(target), size: row.data.length })
   } catch (e) {
     return c.json({ error: String((e as Error).message ?? e) }, 500)
   }

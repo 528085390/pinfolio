@@ -13,6 +13,14 @@ import { join, resolve } from 'node:path'
  * 优先级：`PINBOARD_SNAPSHOT` 显式指定 > 隔离判定。显式指定时即便数据目录是隔离的也照写
  * （桌面端就是这么用的：数据目录和快照都放到用户目录，替掉项目根那份）。
  */
+/**
+ * 数据目录是不是隔离实例（不是 `<root>/data` 就算隔离）。
+ * 单独导出是为了让 /api/health 能向测试运行器声明「我不是个人库」。
+ */
+export function isIsolatedDataDir(input: { root: string; dataDir: string }): boolean {
+  return normalizeForCompare(input.dataDir) !== normalizeForCompare(join(input.root, 'data'))
+}
+
 export function resolveSnapshotTarget(input: {
   /** `process.env.PINBOARD_SNAPSHOT`；空串/纯空白按「没设置」处理（docker-compose 里常见 `VAR=`） */
   snapshotEnv: string | undefined
@@ -24,8 +32,24 @@ export function resolveSnapshotTarget(input: {
   const explicit = input.snapshotEnv?.trim()
   if (explicit) return explicit
   // 数据目录不是 <root>/data 就是隔离实例（邮件 e2e、桌面端那种），不写快照
-  if (normalizeForCompare(input.dataDir) !== normalizeForCompare(join(input.root, 'data'))) return null
+  if (isIsolatedDataDir(input)) return null
   return join(input.root, 'SNAPSHOT.md')
+}
+
+/**
+ * 决定一次 API 写操作要不要触发 SNAPSHOT.md 重建（纯函数，C3）。
+ * 只认会影响便签 / 资产 / 标签 / 字段（含附件关联改动）的成功写请求；
+ * 邮件已读、观测探测、Push 心跳、备份、服务台账、登录退出、主机指标都不再触发全量快照。
+ */
+const SNAPSHOT_WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+const SNAPSHOT_PREFIXES = ['/notes', '/assets', '/tags', '/fields']
+
+export function shouldScheduleSnapshot(method: string, path: string, status: number): boolean {
+  if (status >= 400) return false
+  if (!SNAPSHOT_WRITE_METHODS.has(method.toUpperCase())) return false
+  const stripped = path.startsWith('/api/') ? path.slice(4) : path === '/api' ? '/' : path
+  if (stripped === '/seed') return true
+  return SNAPSHOT_PREFIXES.some((p) => stripped === p || stripped.startsWith(p + '/'))
 }
 
 /**

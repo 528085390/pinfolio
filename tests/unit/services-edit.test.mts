@@ -75,6 +75,20 @@ test('addServer：加一台，观测项规整；重复 id（不分大小写）�
   assert.match(errOf(addServer(base(), { id: 'bad id', name: 'x' })), /id 只能用字母、数字/)
   assert.match(errOf(addServer(base(), { id: 'x2', name: '  ' })), /名字/)
   assert.match(errOf(addServer(base(), { id: 'x3', name: 'x', monitors: [0] })), /观测项 id 只能是正整数/)
+
+  // 稳定业务错误码（C3）：中英文切换不依赖错误文案前缀
+  const dup = addServer(base(), { id: 'LOCAL', name: '重名' })
+  assert.equal(dup.ok, false)
+  if (!dup.ok) assert.equal(dup.code, 'conflict')
+  const missing = removeServer(base(), 'nope')
+  assert.equal(missing.ok, false)
+  if (!missing.ok) assert.equal(missing.code, 'not_found')
+  const bad = addServer(base(), { id: 'bad id', name: 'x' })
+  assert.equal(bad.ok, false)
+  if (!bad.ok) assert.equal(bad.code, 'invalid')
+  const missingSrvDeploy = addDeploy(base(), { server: 'ghost', service: 'wbapi', path: '/srv/app' })
+  assert.equal(missingSrvDeploy.ok, false)
+  if (!missingSrvDeploy.ok) assert.equal(missingSrvDeploy.code, 'not_found')
 })
 
 test('patchServer：改名不动部署；改 id 把部署一起指过去；撞别人的 id 拒绝', () => {

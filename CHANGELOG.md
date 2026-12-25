@@ -1,3 +1,5 @@
+> **历史归档（非现行规范）**。条目按版本记录，未发布区不代表线上状态。 现行依据见 [主题真源](docs/release.md) 和 [文档总控台](docs/README.md)。
+
 # 更新日志
 
 本项目的改动都记在这里。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
+import { redactSecrets } from '../secrets/crypto.js'
 import type {
   HeartbeatRow,
   MonitorRow,
@@ -6,11 +7,11 @@ import type {
   ProbeResult,
 } from './types.ts'
 import { MonitorStore } from './store.ts'
-import { resolveOutbound } from './outbound.ts'
+import { resolveOutbound, validateOutboundForProbe } from './outbound.ts'
 import { probeHttp } from './probes/http.ts'
 import { probePort } from './probes/port.ts'
 import { probeSsh } from './probes/ssh.ts'
-import { evaluatePolicy, type PolicyContext } from './policy.ts'
+import { evaluatePolicy, extractPolicyMonitorDeps, type PolicyContext } from './policy.ts'
 
 export interface MonitorEngineOptions {
   db: DatabaseSync
@@ -21,6 +22,15 @@ export interface MonitorEngineOptions {
 }
 
 let globalEngineInstance: MonitorEngine | null = null
+
+/** 心跳里的实际出口字段：没有探针出口信息时统一记 unknown，历史行显示「未知」 */
+function outboundFields(result?: ProbeResult) {
+  return {
+    outbound_mode: result?.outbound?.mode ?? 'unknown',
+    outbound_result: result?.outbound?.result ?? 'n/a',
+    outbound_version: result?.outbound?.version ?? null,
+  }
+}
 
 export function setGlobalEngine(engine: MonitorEngine | null): void {
   globalEngineInstance = engine
@@ -90,7 +100,7 @@ export class MonitorEngine {
       try {
         this.onBeat(monitorId, beat)
       } catch (err) {
-        console.error(`[MonitorEngine] onBeat subscriber error for #${monitorId}:`, err)
+        console.error(`[MonitorEngine] onBeat subscriber error for #${monitorId}:`, redactSecrets(err))
       }
     }
   }
@@ -229,26 +239,44 @@ export class MonitorEngine {
   private async executeProbe(monitor: MonitorRow): Promise<ProbeResult> {
     const globalOutbound = this.getGlobalOutbound()
     const outbound = resolveOutbound(monitor.outbound_mode, globalOutbound)
+    const check = validateOutboundForProbe(outbound, monitor.type === 'ssh' ? 'ssh' : monitor.type === 'port' ? 'port' : 'http')
+    if (!check.ok) {
+      // 缺配置 / 协议不支持：不发起任何默认请求，直接返回明确失败原因
+      return {
+        status: 0,
+        ping: null,
+        msg: check.error,
+        outbound: { mode: check.mode, result: 'blocked', version: check.version },
+      }
+    }
 
-    switch (monitor.type) {
-      case 'http':
-        return await probeHttp(monitor, outbound)
-      case 'port':
-        return await probePort(monitor, outbound)
-      case 'ssh':
-        return await probeSsh(monitor, outbound)
-      case 'push':
-        return {
-          status: 0,
-          ping: null,
-          msg: 'Push monitors cannot be probed actively',
-        }
-      default:
-        return {
-          status: 0,
-          ping: null,
-          msg: `Unknown monitor type: ${(monitor as any).type}`,
-        }
+    let result: ProbeResult
+    if (monitor.type === 'http') {
+      result = await probeHttp(monitor, outbound)
+    } else if (monitor.type === 'port') {
+      result = await probePort(monitor, outbound)
+    } else if (monitor.type === 'ssh') {
+      result = await probeSsh(monitor, outbound)
+    } else if (monitor.type === 'push') {
+      result = {
+        status: 0,
+        ping: null,
+        msg: 'Push monitors cannot be probed actively',
+      }
+    } else {
+      result = {
+        status: 0,
+        ping: null,
+        msg: `Unknown monitor type: ${(monitor as any).type}`,
+      }
+    }
+    return {
+      ...result,
+      outbound: {
+        mode: check.mode,
+        result: result.status === 1 ? 'ok' : 'failed',
+        version: check.version,
+      },
     }
   }
 
@@ -283,6 +311,7 @@ export class MonitorEngine {
       time: new Date().toISOString(),
       duration: result.ping ?? 0,
       down_count: downCount,
+      ...outboundFields(result),
     }
 
     const beatId = this.store.recordHeartbeat(beat)
@@ -307,16 +336,25 @@ export class MonitorEngine {
         return
       }
 
-      // Build policy evaluation context
+      // Build policy evaluation context: only query other monitors' heartbeats when policy actually references them
       const prevBeat = this.store.getLatestHeartbeat(monitorId)
-      const allMonitors = this.store.getAllMonitors(false)
       const monitorsStatus: Record<number, number> = {}
+      const deps = extractPolicyMonitorDeps(monitor.policy_json)
 
-      for (const m of allMonitors) {
-        if (m.id !== monitorId) {
-          const hb = this.store.getLatestHeartbeat(m.id)
-          if (hb) {
-            monitorsStatus[m.id] = hb.status
+      if (deps.ids.length > 0 || deps.names.length > 0) {
+        const depIds = new Set(deps.ids.filter((id) => id !== monitorId))
+        if (deps.names.length > 0) {
+          const wantedNames = new Set(deps.names)
+          for (const m of this.store.getAllMonitors(false)) {
+            if (m.id !== monitorId && wantedNames.has(m.name)) {
+              depIds.add(m.id)
+            }
+          }
+        }
+        if (depIds.size > 0) {
+          const latestMap = this.store.getLatestHeartbeats([...depIds])
+          for (const [id, hb] of latestMap.entries()) {
+            monitorsStatus[id] = hb.status
           }
         }
       }
@@ -341,6 +379,7 @@ export class MonitorEngine {
           time: new Date().toISOString(),
           duration: 0,
           down_count: prevBeat?.down_count ?? 0,
+          ...outboundFields(),
         }
         const beatId = this.store.recordHeartbeat(beat)
         this.notifyBeat(monitorId, { id: beatId, ...beat })
@@ -368,6 +407,7 @@ export class MonitorEngine {
           time: new Date().toISOString(),
           duration: result.ping ?? 0,
           down_count: 0,
+          ...outboundFields(result),
         }
         const beatId = this.store.recordHeartbeat(beat)
         this.notifyBeat(monitorId, { id: beatId, ...beat })
@@ -399,14 +439,18 @@ export class MonitorEngine {
             time: new Date().toISOString(),
             duration: result.ping ?? 0,
             down_count: downCount,
+            ...outboundFields(result),
           }
           const beatId = this.store.recordHeartbeat(beat)
           this.notifyBeat(monitorId, { id: beatId, ...beat })
 
           const current = this.store.getMonitorById(monitorId)
           if (this.running && current?.active) {
-            // Schedule fast retry in 5000ms
-            this.scheduleNext(monitorId, 5000)
+            const rawRetrySec = Number(current.retry_interval)
+            const retrySec = Number.isFinite(rawRetrySec) && rawRetrySec > 0
+              ? Math.min(3600, Math.max(1, Math.round(rawRetrySec)))
+              : 5
+            this.scheduleNext(monitorId, retrySec * 1000)
           }
         } else {
           // Max retries reached or already DOWN -> keep retry counter >= maxRetries
@@ -421,6 +465,7 @@ export class MonitorEngine {
             time: new Date().toISOString(),
             duration: result.ping ?? 0,
             down_count: downCount,
+            ...outboundFields(result),
           }
           const beatId = this.store.recordHeartbeat(beat)
           this.notifyBeat(monitorId, { id: beatId, ...beat })

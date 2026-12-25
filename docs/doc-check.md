@@ -1,0 +1,95 @@
+# 文档复检
+
+[文档总控台](README.md) · [提交检查清单](README.md#代码变更同步文档检查清单)
+
+从 pinboard 根执行。使用 Git 与 Python 3.7+ 标准库，无需安装项目依赖，不启动服务。先把新增文档加入索引，保持待提交文件与工作目录一致。PowerShell 中执行下列命令可直接运行本页的 Python 代码。
+
+```powershell
+python -X utf8 -c "from pathlib import Path; exec(Path('docs/doc-check.md').read_text(encoding='utf8').split(chr(96)*3+'python'+chr(10))[1].split(chr(96)*3)[0])"
+git -c core.whitespace=cr-at-eol diff --cached --check
+git diff --cached --stat
+git status --short
+```
+
+检查覆盖 Git 索引中的 Markdown，按工作目录内容读取。逐项核对相对文件、图片、目录、引用定义及常用标题锚点，忽略外部 URL 和代码示例。索引本身计入覆盖。对照 [路由装配](../server/app.ts) 与 [API 表](api.zh.md) 的方法和路径，差异返回非零状态。归档资料只验证可追溯性，不能把历史接口算进现行表。
+
+本页按本仓现有 Markdown 和 Hono 写法匹配。若引入嵌套括号链接、重复标题、动态路由、不同 HTTP 方法或新的挂载方式，扩展检查并人工核对。检查不判断请求体、权限、错误码、配置优先级与外部仓库状态。若工作区包含其他仓库，分别记录提交、文档范围和缺失的本地生成物。
+
+```python
+from pathlib import Path
+from urllib.parse import urlsplit, unquote
+import posixpath, re, subprocess, sys
+from collections import Counter
+
+def read(name):
+    return Path(name).read_text(encoding="utf-8-sig")
+
+files = set(subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")) - {""}
+docs = sorted(p for p in files if p.lower().endswith(".md"))
+index = "docs/README.md"
+issues, indexed, anchors = [], set(), {}
+links = 0
+
+def prose(name):
+    # Ignore examples in fenced blocks and inline code, including attachment syntax.
+    text = re.sub(r"(?ms)^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?^ {0,3}\1[ \t]*$", "", read(name))
+    return re.sub(r"(`+)[^`\n]*?\1", "", text)
+
+for name in docs:
+    heads = re.findall(r"(?m)^#{1,6}\s+(.+)$", read(name))
+    anchors[name] = {re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-") for h in heads}
+
+for name in docs:
+    text = prose(name)
+    refs = re.findall(r"\]\(\s*([^\s)]+)", text)
+    refs += re.findall(r"(?m)^ {0,3}\[[^\]]+\]:\s*(\S+)", text)
+    refs += re.findall(r"""(?:href|src)=["']([^"']+)["']""", text)
+    for ref in refs:
+        url = urlsplit(ref.strip("<>"))
+        if url.scheme or url.netloc:
+            continue
+        links += 1
+        path = unquote(url.path)
+        dst = posixpath.normpath(posixpath.join(posixpath.dirname(name), path)) if path else name
+        if dst not in files and not any(f.startswith(dst + "/") for f in files):
+            issues.append((name, "missing", ref))
+        elif url.fragment and dst in anchors and unquote(url.fragment) not in anchors[dst]:
+            issues.append((name, "anchor", ref))
+        if name == index:
+            indexed.add(dst)
+    if name.startswith(("docs/history/", "docs/superpowers/")):
+        if "历史归档（非现行规范）" not in text[:200] or not re.search(r"\]\([^)]+\.md\)", text[:260]):
+            issues.append((name, "archive header"))
+
+for name in set(docs) - indexed - {index}:
+    issues.append(("missing from index", name))
+
+# The current app mounts named Hono subrouters and two monitor factories.
+app = read("server/app.ts")
+routes, manual = Counter(), Counter()
+for prefix, symbol in re.findall(r"api\.route\('([^']+)', (\w+)", app):
+    imp = re.search(r"import \{[^}]*\b" + symbol + r"\b[^}]*\} from '\./([^']+)\.js'", app)
+    if not imp:
+        issues.append(("router import", symbol))
+        continue
+    src = read("server/" + imp[1] + ".ts")
+    owner = symbol
+    if symbol.startswith("create"):
+        src = src.split("export function " + symbol + "(", 1)[1].split("return app", 1)[0]
+        owner = "app"
+    matches = re.findall(r"\b" + owner + r"\.(get|post|put|patch|delete)\('([^']+)'", src)
+    if not matches:
+        issues.append(("empty router", symbol))
+    for method, tail in matches:
+        routes[method.upper(), prefix.rstrip("/") + tail.rstrip("/")] += 1
+for methods, path in re.findall(r"(?m)^\| ([A-Z/]+) \| `(/[^`]+)` \|", read("docs/api.zh.md")):
+    for method in methods.split("/"):
+        manual[method, path] += 1
+if not routes or routes != manual:
+    issues.append(("missing in docs", routes - manual, "extra in docs", manual - routes))
+print("Markdown", len(docs), "indexed (including index)", len(indexed.intersection(docs) | {index}))
+print("relative links", links, "API method/path pairs", sum(routes.values()), "issues", len(issues))
+for issue in issues:
+    print(issue)
+sys.exit(bool(issues))
+```

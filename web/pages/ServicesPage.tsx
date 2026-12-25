@@ -14,6 +14,7 @@ import {
   type ServiceGroup,
 } from './services/model'
 import { DeleteDialog, DeployDrawer, ServerDrawer, ServiceDrawer } from './services/drawers'
+import { DeploymentDetails } from './services/DeploymentDetails'
 import { ServiceCover, coverSpecOf } from './services/cover'
 
 /**
@@ -286,7 +287,10 @@ export function ServicesPage({ onOpenMonitor }: {
         ) : (
           <div className="svc-grid">
             {services.filter(matches).map((g) => (
-              <ServiceCard key={g.service.id} g={g} ops={ops} />
+              <div key={g.service.id}>
+                <ServiceCard g={g} ops={ops} />
+                <DeploymentDetails rows={g.rows.filter((r) => srv === 'all' || r.server === srv)} />
+              </div>
             ))}
           </div>
         )}

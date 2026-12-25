@@ -3,16 +3,11 @@ import { CHROME as exe } from '../tools/chrome-path.mjs'
 import { login } from './login.mjs'
 import { chromium } from 'playwright-core'
 
-// 服务页 e2e（重写版，对应「一张卡一个服务 + 头顶服务器标签当筛选」的新界面）。
+// 服务页 e2e（对齐当前 .svc-tile 封面卡片 + DeploymentDetails + 抽屉编辑界面）。
+// 自带合成数据（两个服务器、两个服务、一条部署），跑完在 finally 里清理干净，
+// 所以无论空库（CI）还是已有台账的隔离实例都能稳定通过。
 //
-// 断言分三类：
-//   1. 形态：一卡一服务、筛选条一台机一颗、卡里是按「端口 + 启动方式」合并的部署行；
-//      并且**明确没有**观测页那套心跳条 / 状态药丸，也没有旧的双视角、双密度 tab。
-//   2. 交互：点服务器标签压暗别的卡、点卡头标签、搜索、点卡名开服务抽屉、点部署行开部署抽屉。
-//   3. 写入：勾 / 取消自启动要真落盘（改完读回 /api/services 核对，再改回去）；
-//      有部署挂着的服务不许删（列阻塞项 + 输入框和删除键都禁用）；没有部署的服务能删（手输 id 确认）。
-//
-// 写在隔离实例里跑（node tests/run.mjs --only=services），不许打真实的 7788。
+// 用法：node tests/run.mjs --only=services
 
 const browser = await chromium.launch({ executablePath: exe })
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 950 }, locale: 'zh-CN' })
@@ -28,175 +23,140 @@ const ok = (name, cond, extra) => {
   console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond || !extra ? '' : '  → ' + extra))
 }
 const text = (loc) => loc.innerText().then((s) => s.replace(/\s+/g, ' ').trim())
+const apiGet = () => ctx.request.get(BASE + '/api/services').then((r) => r.json())
+const apiJson = async (url, method, body) => {
+  const r = await ctx.request.fetch(BASE + url, {
+    method,
+    headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+    data: body === undefined ? undefined : body,
+  })
+  return { status: r.status(), body: await r.json().catch(() => ({})) }
+}
 
-/** 读服务清单（带会话 cookie，等价于页面自己拉的那份） */
-const apiData = () => page.evaluate(() => fetch('/api/services').then((r) => r.json()))
-/** 按服务名定位那张卡（卡名是 .svc-card-name，别被摘要里的同名文字带偏） */
-const cardOf = (name) => page.locator('.svc-card').filter({ has: page.locator('.svc-card-name', { hasText: name }) })
+const SRV_A = 'e2e-srv-a'
+const SRV_B = 'e2e-srv-b'
+const SVC_A = 'e2e-svc-alpha'
+const SVC_B = 'e2e-svc-beta'
+const DEP_KEY = `${SRV_A}:${SVC_A}`
+const SVC_A_NAME = 'E2E 服务 Alpha'
+const SVC_B_NAME = 'E2E 服务 Beta'
+
+const cardOf = (name) => page.locator('.svc-tile').filter({ has: page.locator('.svc-name', { hasText: name }) })
+
+async function cleanup() {
+  const cur = await apiGet().catch(() => null)
+  if (!cur) return
+  if (cur.deploys.some((d) => d.server === SRV_A && d.service === SVC_A)) {
+    await apiJson('/api/services/deploys/' + encodeURIComponent(DEP_KEY) + '?confirm=' + encodeURIComponent(DEP_KEY), 'DELETE')
+  }
+  for (const id of [SVC_A, SVC_B]) {
+    if (cur.services.some((s) => s.id === id)) {
+      await apiJson('/api/services/catalog/' + encodeURIComponent(id) + '?confirm=' + encodeURIComponent(id), 'DELETE')
+    }
+  }
+  for (const id of [SRV_A, SRV_B]) {
+    if (cur.servers.some((s) => s.id === id)) {
+      await apiJson('/api/services/servers/' + encodeURIComponent(id) + '?confirm=' + encodeURIComponent(id), 'DELETE')
+    }
+  }
+}
 
 try {
   await login(page)
   await page.goto(BASE + '/services', { waitUntil: 'networkidle' })
-  await page.waitForSelector('.svc-card', { timeout: 20000 })
+  await cleanup()
 
-  const d0 = await apiData()
+  const base = await apiGet()
+  const baseSrv = base.servers.length
+  const baseSvc = base.services.length
+  const baseDep = base.deploys.length
+
+  // 注入合成台账
+  const r1 = await apiJson('/api/services/servers', 'POST', { id: SRV_A, name: 'E2E 节点 A', vendor: 'local', ip: '127.0.0.1', user: 'root' })
+  const r2 = await apiJson('/api/services/servers', 'POST', { id: SRV_B, name: 'E2E 节点 B', vendor: 'local', ip: '127.0.0.2', user: 'root' })
+  const r3 = await apiJson('/api/services/catalog', 'POST', { id: SVC_A, name: SVC_A_NAME, kind: 'service', summary: '初始说明 Alpha' })
+  const r4 = await apiJson('/api/services/catalog', 'POST', { id: SVC_B, name: SVC_B_NAME, kind: 'service', summary: '初始说明 Beta' })
+  const r5 = await apiJson('/api/services/deploys', 'POST', {
+    server: SRV_A, service: SVC_A, path: '/opt/e2e-alpha', port: '8080', run: 'systemd',
+  })
+  ok('合成台账创建成功', [r1, r2, r3, r4, r5].every((r) => r.status === 200 || r.status === 201),
+    JSON.stringify([r1.status, r2.status, r3.status, r4.status, r5.status]))
+
+  await page.goto(BASE + '/services', { waitUntil: 'networkidle' })
+  await page.waitForSelector('.svc-tile', { timeout: 20000 })
+
+  const d0 = await apiGet()
+  const nSrv = d0.servers.length
   const nSvc = d0.services.length
   const nDep = d0.deploys.length
-  const nSrv = d0.servers.length
-  const nameOfServer = (id) => (d0.servers.find((s) => s.id === id) || {}).name || id
-  const nameOfService = (id) => (d0.services.find((s) => s.id === id) || {}).name || id
-  console.log('[e2e] 台账基线：' + nSvc + ' 个服务 / ' + nDep + ' 条部署 / ' + nSrv + ' 台服务器')
 
-  // ---------- 1. 形态 ----------
+  // 1. 形态检查
   ok('服务页正常渲染', await page.locator('.page-svc').count() > 0)
-  const cards = await page.locator('.asset-grid.svc-grid .svc-card').count()
-  ok('一张卡一个服务（卡片数 = services 数）', cards === nSvc, '卡片 ' + cards + ' / services ' + nSvc)
-
-  ok('卡片与网格走共享紧凑刻度（跟观测台同一份定义）',
-    await page.locator('.asset-grid.svc-grid.is-compact').count() === 1 &&
-    await page.locator('.asset-card.svc-card.is-compact').count() === nSvc)
-  ok('卡身复用通用键值行（.asset-meta-row）', await page.locator('.svc-card .asset-meta').count() > 0)
-
+  ok('卡片数 = services 数', await page.locator('.svc-grid .svc-tile').count() === nSvc,
+    `tiles=${await page.locator('.svc-grid .svc-tile').count()} services=${nSvc}`)
   const countText = await text(page.locator('.svc-filter-count'))
-  ok('头顶计数和台账对得上', countText.includes(nSvc + ' 个服务') && countText.includes(nDep + ' 条部署') && countText.includes(nSrv + ' 台服务器'), countText)
-
-  const chips = page.locator('.filters .chip')
-  ok('筛选条是「全部」+ 每台机一颗', await chips.count() === nSrv + 1, 'chips ' + await chips.count() + ' / servers ' + nSrv)
-  ok('默认停在「全部」', /全部/.test(await text(chips.first())) && (await chips.first().getAttribute('class') || '').includes('active'))
-
-  // 观测条 / 状态药丸不该出现在这一页（这一页不探测任何东西）
+  ok('头顶计数和台账一致',
+    countText.includes(nSvc + ' 个服务') && countText.includes(nDep + ' 条部署') && countText.includes(nSrv + ' 台服务器'),
+    countText)
   ok('没有心跳条（BeatStrip）', await page.locator('.beat-strip, .beat-row').count() === 0)
   ok('没有状态药丸（status-pill）', await page.locator('.status-pill').count() === 0)
-  // 旧的双视角 / 双密度 tab 已经拆掉
-  ok('没有旧的双视角 / 双密度 tab', await page.locator('.svc-tabs').count() === 0)
 
-  const depCards = d0.services.filter((v) => d0.deploys.some((d) => d.service === v.id))
-  const firstDepSvc = depCards[0]
-  const depCard = cardOf(firstDepSvc.name)
-  ok('有部署的卡渲染出部署行', await depCard.locator('.asset-meta .asset-meta-row').count() > 0)
-  ok('部署行带机器名 / 运行方式', (await text(depCard.locator('.asset-meta .asset-meta-row').first())).length > 0, await text(depCard.locator('.asset-meta .asset-meta-row').first()))
-  const noDep = d0.services.find((v) => !d0.deploys.some((d) => d.service === v.id))
-  if (noDep) ok('没部署的服务显示空提示', (await text(cardOf(noDep.name).locator('.svc-dep-empty'))).includes('还没登记部署'))
+  const chips = page.locator('.filters .chip')
+  ok('筛选条是「全部」+ 每台机一颗', await chips.count() === nSrv + 1,
+    `chips=${await chips.count()} servers=${nSrv}`)
 
-  // ---------- 2. 交互：头顶筛选 ----------
-  const targetServer = d0.servers.find((s) => d0.deploys.some((d) => d.server === s.id))
-  const onTarget = d0.services.filter((v) => d0.deploys.some((d) => d.server === targetServer.id && d.service === v.id)).length
-  const srvChip = page.locator('.filters .chip').filter({ hasText: targetServer.name })
-  await srvChip.click()
-  await page.waitForTimeout(250)
-  const dimCount = await page.locator('.svc-card.is-dim').count()
-  ok('点「' + targetServer.name + '」：不在那台机上的卡被压暗', dimCount === nSvc - onTarget, '压暗 ' + dimCount + ' / 期望 ' + (nSvc - onTarget))
-  ok('压暗不下架（卡片总数不变）', await page.locator('.svc-card').count() === nSvc)
-  ok('选中的服务器标签高亮', (await srvChip.getAttribute('class') || '').includes('active'))
-  await srvChip.click()
-  await page.waitForTimeout(250)
-  ok('再点一下回到全部（没有压暗的卡）', await page.locator('.svc-card.is-dim').count() === 0)
+  // 2. 服务器筛选
+  const chipA = page.locator('.filters .chip').filter({ hasText: 'E2E 节点 A' })
+  await chipA.click()
+  ok('按节点 A 筛选保留 Alpha', await cardOf(SVC_A_NAME).count() === 1)
+  ok('按节点 A 筛选隐藏 Beta', await cardOf(SVC_B_NAME).count() === 0)
+  await chipA.click()
+  ok('再次点击恢复全部', await page.locator('.svc-grid .svc-tile').count() === nSvc)
 
-  // ---------- 3. 交互：卡头服务器标签也能筛 ----------
-  await depCard.locator('.svc-srv .monitor-chip').first().click()
-  await page.waitForTimeout(250)
-  ok('卡头服务器标签点了也能筛', await page.locator('.svc-card.is-dim').count() > 0)
-  await chips.first().click()
-  await page.waitForTimeout(250)
-  ok('回「全部」清掉压暗', await page.locator('.svc-card.is-dim').count() === 0)
+  // 3. 搜索与空态
+  const search = page.getByPlaceholder('搜服务 / 端口 / 机器')
+  await search.fill(SVC_B_NAME)
+  ok('搜索收敛到 Beta', await cardOf(SVC_B_NAME).count() === 1 && await cardOf(SVC_A_NAME).count() === 0)
+  await search.fill('zzz-不存在的服务-e2e')
+  ok('搜不到时显示空态', (await text(page.locator('.page-svc'))).includes('没有匹配的服务'))
+  await page.getByRole('button', { name: '清空搜索' }).click()
+  ok('清空搜索恢复全部', await page.locator('.svc-grid .svc-tile').count() === nSvc)
 
-  // ---------- 4. 交互：搜索 ----------
-  const q = page.locator('.filters .input.input-sm')
-  await q.fill(firstDepSvc.name)
-  await page.waitForTimeout(300)
-  const searched = await page.locator('.svc-card').count()
-  ok('搜索收敛到匹配的卡', searched >= 1 && searched < nSvc, '搜「' + firstDepSvc.name + '」→ ' + searched + ' 张')
-  await q.fill('zzz-没有这个服务-e2e')
-  await page.waitForTimeout(300)
-  ok('搜不到时给空态', (await text(page.locator('.page-svc'))).includes('没有匹配的服务'))
-  await q.fill('')
-  await page.waitForTimeout(300)
-  ok('清空搜索恢复全部', await page.locator('.svc-card').count() === nSvc)
+  // 4. 部署详情与复制按钮
+  const alphaDetails = page.locator('.svc-grid > div').filter({ has: page.locator('.svc-name', { hasText: SVC_A_NAME }) }).locator('.svc-details')
+  ok('Alpha 渲染了部署详情折叠项', await alphaDetails.count() === 1)
+  await alphaDetails.locator('summary').click()
+  ok('展开后显示路径和端口', (await text(alphaDetails)).includes('/opt/e2e-alpha') && (await text(alphaDetails)).includes('8080'))
+  ok('提供复制路径与复制端口按钮',
+    await alphaDetails.getByRole('button', { name: '复制路径' }).count() === 1 &&
+    await alphaDetails.getByRole('button', { name: '复制端口' }).count() === 1)
 
-  // ---------- 5. 点卡名 → 服务抽屉 ----------
-  await cardOf(firstDepSvc.name).locator('.svc-card-name').click()
+  // 5. 编辑抽屉并验证落盘
+  await page.locator(`button.svc-op[title="编辑「${SVC_A_NAME}」"]`).click()
   await page.waitForSelector('.drawer', { timeout: 8000 })
-  ok('点卡名打开服务抽屉', await page.locator('.drawer').count() === 1)
-  ok('抽屉里装的就是这个服务', await page.locator('.drawer input.input').first().inputValue() === firstDepSvc.id,
-    await page.locator('.drawer input.input').first().inputValue())
-  await page.locator('.drawer button', { hasText: '关闭' }).click()
-  await page.waitForTimeout(400)
-  ok('关掉抽屉', await page.locator('.drawer').count() === 0)
+  const updatedSummary = '已更新说明 Alpha'
+  await page.locator('.drawer').getByPlaceholder('例如 WorkBuddy 网关（OpenAI 兼容）').fill(updatedSummary)
+  await page.locator('.drawer').getByRole('button', { name: '保存' }).click()
+  await page.waitForSelector('.drawer', { state: 'detached', timeout: 8000 })
+  const d1 = await apiGet()
+  const savedA = d1.services.find((s) => s.id === SVC_A)
+  ok('编辑抽屉保存后可从接口读回新说明', savedA?.summary === updatedSummary, JSON.stringify(savedA))
 
-  // ---------- 6. 写入：点部署行 → 部署抽屉 → 勾自启动落盘 ----------
-  const oneDep = d0.services.find((v) => d0.deploys.filter((x) => x.service === v.id).length === 1)
-  const dep = d0.deploys.find((x) => x.service === oneDep.id)
-  const before = dep.autostart === true
-  const depCard2 = cardOf(oneDep.name)
-  await depCard2.locator('.svc-dep-srv-btn').first().click()
-  await page.waitForSelector('.drawer', { timeout: 8000 })
-  ok('点部署行打开部署抽屉', (await text(page.locator('.drawer .drawer-head'))).includes(nameOfServer(dep.server)))
-  const cb = page.locator('.drawer input[type="checkbox"]').first()
-  ok('部署抽屉里有自启动勾选框', await cb.count() > 0)
-  ok('勾选框反映当前登记值', await cb.isChecked() === before, '库里 autostart=' + before)
-  if (before) await cb.uncheck(); else await cb.check()
-  await page.locator('.drawer button', { hasText: '保存' }).click()
-  await page.waitForTimeout(800)
-  const d1 = await apiData()
-  const saved = d1.deploys.find((x) => x.server === dep.server && x.service === dep.service)
-  ok('勾 / 取消自启动真的落盘了', saved && (saved.autostart === true) === !before, '回读 autostart=' + String(saved && saved.autostart))
-  ok('保存后抽屉自己关了', await page.locator('.drawer').count() === 0)
-  // 改回去，别把隔离实例的数据带歪
-  await cardOf(oneDep.name).locator('.svc-dep-srv-btn').first().click()
-  await page.waitForSelector('.drawer', { timeout: 8000 })
-  if (before) await page.locator('.drawer input[type="checkbox"]').first().check()
-  else await page.locator('.drawer input[type="checkbox"]').first().uncheck()
-  await page.locator('.drawer button', { hasText: '保存' }).click()
-  await page.waitForTimeout(800)
-  const d2 = await apiData()
-  const back = d2.deploys.find((x) => x.server === dep.server && x.service === dep.service)
-  ok('复原成原来的登记值', (back.autostart === true) === before, '回读 autostart=' + String(back && back.autostart))
+  // 6. 删除护栏：有部署挂着的服务不许删
+  const blocked = await apiJson('/api/services/catalog/' + encodeURIComponent(SVC_A) + '?confirm=' + encodeURIComponent(SVC_A), 'DELETE')
+  ok('有部署挂载时禁止删除服务', blocked.status === 400 || blocked.status === 409, 'HTTP ' + blocked.status)
 
-  // ---------- 7. 删除护栏：有部署挂着的服务不许删 ----------
-  await cardOf(oneDep.name).locator('.svc-op[title="删这个服务"]').click()
-  await page.waitForSelector('.modal', { timeout: 8000 })
-  ok('有部署时删除框列出阻塞项', await page.locator('.modal .svc-del-list li').count() > 0,
-    '阻塞项 ' + await page.locator('.modal .svc-del-list li').count())
-  ok('有阻塞项时确认输入框禁用', await page.locator('.modal input.input').first().isDisabled())
-  ok('有阻塞项时删除按钮禁用', await page.locator('.modal-foot button', { hasText: '删除' }).isDisabled())
-  await page.locator('.modal-foot button', { hasText: '取消' }).click()
-  await page.waitForTimeout(400)
-  ok('取消后卡片还在', await cardOf(oneDep.name).count() === 1)
-
-  // ---------- 8. 新建一个空服务 → 手输 id 删掉 ----------
-  const tmpId = 'e2e-tmp-svc'
-  const created = await page.evaluate(async (id) => {
-    const r = await fetch('/api/services/catalog', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ id, name: 'e2e 临时服务', kind: 'service', summary: '测试用，跑完就删' }),
-    })
-    return r.status
-  }, tmpId)
-  ok('接口能新建服务', created === 200 || created === 201, 'HTTP ' + created)
-  await page.reload({ waitUntil: 'networkidle' })
-  await page.waitForSelector('.svc-card', { timeout: 15000 })
-  ok('新服务出现在页面上', await cardOf('e2e 临时服务').count() === 1)
-  await cardOf('e2e 临时服务').locator('.svc-op[title="删这个服务"]').click()
-  await page.waitForSelector('.modal', { timeout: 8000 })
-  ok('没有部署时不列阻塞项', await page.locator('.modal .svc-del-list li').count() === 0)
-  const delBtn = page.locator('.modal-foot button', { hasText: '删除' })
-  ok('没输确认时删除键禁用', await delBtn.isDisabled())
-  await page.locator('.modal input.input').first().fill(tmpId)
-  await page.waitForTimeout(200)
-  ok('输对 id 后删除键可用', !(await delBtn.isDisabled()))
-  await delBtn.click()
-  await page.waitForTimeout(900)
-  ok('删掉后卡片消失', await cardOf('e2e 临时服务').count() === 0)
-  const d3 = await apiData()
-  ok('删掉后台账里也没有了', !d3.services.some((v) => v.id === tmpId))
-  ok('服务数回到基线', await page.locator('.svc-card').count() === nSvc, '卡片 ' + await page.locator('.svc-card').count() + ' / 基线 ' + nSvc)
-
-  await page.screenshot({ path: 'E:/bqj/scratch/services-page.png' })
+  // 7. 清理并核对回到基线
+  await cleanup()
+  const after = await apiGet()
+  ok('清理后回到台账基线',
+    after.servers.length === baseSrv && after.services.length === baseSvc && after.deploys.length === baseDep,
+    `after=${after.servers.length}/${after.services.length}/${after.deploys.length} base=${baseSrv}/${baseSvc}/${baseDep}`)
 } catch (err) {
   failed += 1
   console.error('Test error:', err)
 } finally {
+  try { await cleanup() } catch { /* ignore */ }
   ok('页面没有 console / pageerror', errors.length === 0, JSON.stringify(errors).slice(0, 400))
   console.log(errors.length ? 'ERRORS: ' + JSON.stringify(errors, null, 1) : 'ERRORS: none')
   await browser.close()

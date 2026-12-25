@@ -30,6 +30,7 @@ export function loadKey(dataDir: string): Buffer {
   } else {
     const file = secretFile(dataDir)
     if (existsSync(file)) {
+      try { chmodSync(file, 0o600) } catch { /* Windows 上 chmod 基本无效，忽略 */ }
       secret = readFileSync(file, 'utf8').trim()
       parseSecret(secret)
     } else {

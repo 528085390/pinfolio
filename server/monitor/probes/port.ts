@@ -1,6 +1,6 @@
 import net from 'node:net'
 import { performance } from 'node:perf_hooks'
-import { createSocksSocket } from '../outbound.ts'
+import { assertSocksProxy, createSocksSocket } from '../outbound.ts'
 import type { MonitorRow, ResolvedOutbound, ProbeResult } from '../types.ts'
 
 /**
@@ -31,8 +31,10 @@ export async function probePort(
     }
 
     try {
+      // 纵深防御：即使跳过引擎校验直接调 probePort，也只接受 socks5 / socks5h
+      const proxy = assertSocksProxy(outbound.proxy)
       const socket = await createSocksSocket(
-        outbound.proxy,
+        proxy,
         monitor.hostname,
         monitor.port,
         timeoutMs

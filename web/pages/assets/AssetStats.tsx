@@ -22,6 +22,9 @@ export function AssetStats({ stats }: { stats: Stats | null }) {
         <div className="stat-label">{t('已过期')}</div>
         <div className="stat-value" style={{ color: stats.expired ? 'var(--danger)' : undefined }}>{stats.expired}<small>{t('项')}</small></div>
       </div>
+      <div className="stat-label" style={{ gridColumn: '1 / -1' }}>
+        {t('到期统计排除退役资产。今日至第 30 天计入即将到期，今日之前计入已过期。')}
+      </div>
     </div>
   )
 }

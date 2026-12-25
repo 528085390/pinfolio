@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
-import { Pin, PinOff, Pencil, Trash2, Check, X, Link2, Circle, CheckCircle2, Archive, RotateCcw, Paperclip } from 'lucide-react'
+import { Pin, PinOff, Pencil, Trash2, Check, X, Link2, Circle, CheckCircle2, Archive, RotateCcw, Paperclip, Copy } from 'lucide-react'
 import { cx, type Note } from '../../lib/api'
+import { copyText } from '../../lib/clipboard'
 import { relativeTime, fullTime } from '../../lib/format'
 import { Button, TagChip } from '../../components/ui'
 import { Markdown } from '../../components/Markdown'
@@ -36,10 +37,39 @@ export type NoteCardProps = {
 export function NoteCard(p: NoteCardProps) {
   const n = p.note
   const editRef = useRef<HTMLTextAreaElement | null>(null)
+  const [copied, setCopied] = useState(false)
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const copySeq = useRef(0)
+  const mountedRef = useRef(true)
   // 行内编辑也能贴图 / 拖图：改的是 p.editText，保存时随正文一起提交
   const att = useAttachmentUpload({ value: p.editText, onChange: p.onEditText, taRef: editRef, onError: p.onError })
   // 退出行内编辑（保存 / 取消）就把上传列表清掉
   useEffect(() => { if (!p.editing) att.clear() }, [p.editing])
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (copyTimer.current !== null) clearTimeout(copyTimer.current)
+    }
+  }, [])
+  async function handleCopy() {
+    const seq = ++copySeq.current
+    if (copyTimer.current !== null) {
+      clearTimeout(copyTimer.current)
+      copyTimer.current = null
+    }
+    const ok = await copyText(n.content)
+    if (!mountedRef.current || seq !== copySeq.current) return
+    if (!ok) {
+      p.onError(t('复制失败，请手动选择文本'))
+      return
+    }
+    setCopied(true)
+    copyTimer.current = setTimeout(() => {
+      copyTimer.current = null
+      if (mountedRef.current && seq === copySeq.current) setCopied(false)
+    }, 2000)
+  }
   return (
     <article
       className={cx('note', n.pinned && 'pinned', n.done && 'done')}
@@ -62,6 +92,16 @@ export function NoteCard(p: NoteCardProps) {
         {n.updatedAt !== n.createdAt ? <span className="muted">{t('· 已编辑')}</span> : null}
         {n.done ? <span className="done-pill">{t('已完成')}</span> : null}
         <div className="note-actions">
+          <Button
+            variant="ghost"
+            size="sm"
+            icon
+            title={copied ? t('已复制') : t('复制正文')}
+            aria-label={copied ? t('已复制') : t('复制正文')}
+            onClick={handleCopy}
+          >
+            {copied ? <Check size={14} style={{ color: 'var(--accent)' }} /> : <Copy size={14} />}
+          </Button>
           {p.archivedMode ? (
             <>
               <Button variant="ghost" size="sm" icon title={t('恢复')} onClick={p.onRestore}>

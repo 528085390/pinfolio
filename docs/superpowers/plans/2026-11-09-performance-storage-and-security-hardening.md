@@ -1,3 +1,5 @@
+> **历史归档（非现行规范）**。保留当时的设计、验收条件和命令，不能作为当前操作步骤。 现行依据见 [主题真源](../../architecture.md) 和 [文档总控台](../../README.md)。
+
 # pinfolio 数据库调优、心跳生命周期闭环与网络传输压缩实施计划
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.

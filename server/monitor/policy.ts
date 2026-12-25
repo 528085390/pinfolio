@@ -258,6 +258,50 @@ export function parsePolicy(input: any): { policy: ParsedPolicy | null; error: E
   return { policy: { ...input, v: 1 }, error: null }
 }
 
+/**
+ * 提取策略里 monitorStatus 原子显式依赖的其它观测项 id / name。
+ * 无依赖时返回空数组，调度器可跳过跨项心跳查询，避免 O(N²) 查询放大。
+ */
+export function extractPolicyMonitorDeps(
+  policyJson: string | null | undefined
+): { ids: number[]; names: string[] } {
+  const { policy, error } = parsePolicy(policyJson)
+  if (error || !policy) return { ids: [], names: [] }
+
+  const ids = new Set<number>()
+  const names = new Set<string>()
+
+  const walk = (node: any) => {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) return
+    if (Array.isArray(node.all)) node.all.forEach(walk)
+    if (Array.isArray(node.any)) node.any.forEach(walk)
+    if (node.not !== undefined) walk(node.not)
+    const ms = node.monitorStatus
+    if (ms && typeof ms === 'object') {
+      if (typeof ms.id === 'number' && Number.isInteger(ms.id) && ms.id > 0) {
+        ids.add(ms.id)
+      } else if (typeof ms.id === 'string') {
+        const parsed = parseInt(ms.id, 10)
+        if (Number.isInteger(parsed) && parsed > 0) ids.add(parsed)
+      }
+      if (typeof ms.name === 'string' && ms.name.trim()) {
+        names.add(ms.name.trim())
+      }
+    }
+  }
+
+  if (policy.gate?.when !== undefined) walk(policy.gate.when)
+  if (Array.isArray(policy.interval?.rules)) {
+    for (const rule of policy.interval.rules) {
+      if (rule && typeof rule === 'object' && rule.when !== undefined) {
+        walk(rule.when)
+      }
+    }
+  }
+
+  return { ids: [...ids], names: [...names] }
+}
+
 function resolveDepId(value: any, ctx: InternalContext): number | null {
   if (typeof value.id === 'number') return value.id
   if (typeof value.id === 'string') {

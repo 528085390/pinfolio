@@ -102,4 +102,5 @@ export const assets: Dict = {
   '24h 可用率': '24h uptime',
   '观测完成': 'Check completed',
   '观测失败': 'Check failed',
+  "到期统计排除退役资产。今日至第 30 天计入即将到期，今日之前计入已过期。": "Expiry counts exclude retired assets. Due soon includes today through day 30. Earlier dates are overdue.",
 }

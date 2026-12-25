@@ -1,3 +1,5 @@
+> **历史归档（非现行规范）**。保留当时的设计、验收条件和命令，不能作为当前操作步骤。 现行依据见 [主题真源](../../desktop.zh.md) 和 [文档总控台](../../README.md)。
+
 # pinfolio 桌面端（Electron）实施计划
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:subagent-driven-development 或 superpowers:executing-plans，按任务逐条执行。步骤用 `- [ ]` 复选框跟踪。
