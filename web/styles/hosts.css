@@ -172,3 +172,8 @@
 @media (max-width: 560px) {
   .host-cadence { display: none; }
 }
+@media (prefers-reduced-motion: reduce) {
+  .host-auto,
+  .host-auto-dot { transition: none; }
+  .host-auto:active { transform: none; }
+}

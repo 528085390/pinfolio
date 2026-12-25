@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, Copy, KeyRound, Lock, LogOut, ShieldCheck, Smartphone, Trash2 } from 'lucide-react'
 import { api, type ApiToken, type SessionInfo } from '../../lib/api'
 import { copyText } from '../../lib/clipboard'
@@ -16,6 +16,17 @@ export function SecurityCard() {
   const [tokenName, setTokenName] = useState('')
   const [fresh, setFresh] = useState('')
   const [copiedToken, setCopiedToken] = useState(false)
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const copySeq = useRef(0)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (copyTimer.current !== null) clearTimeout(copyTimer.current)
+    }
+  }, [])
 
   const load = useCallback(async () => {
     try {
@@ -51,6 +62,11 @@ export function SecurityCard() {
 
   async function newToken() {
     const tk = await api.auth.createToken(tokenName.trim() || 'token')
+    copySeq.current += 1
+    if (copyTimer.current !== null) {
+      clearTimeout(copyTimer.current)
+      copyTimer.current = null
+    }
     setFresh(tk.token)
     setCopiedToken(false)
     setTokenName('')
@@ -60,11 +76,18 @@ export function SecurityCard() {
 
   async function copyFresh() {
     if (!fresh) return
-    const ok = await copyText(fresh)
-    if (ok) {
-      setCopiedToken(true)
-      setTimeout(() => setCopiedToken(false), 2000)
+    const seq = ++copySeq.current
+    if (copyTimer.current !== null) {
+      clearTimeout(copyTimer.current)
+      copyTimer.current = null
     }
+    const ok = await copyText(fresh)
+    if (!mountedRef.current || seq !== copySeq.current || !ok) return
+    setCopiedToken(true)
+    copyTimer.current = setTimeout(() => {
+      copyTimer.current = null
+      if (mountedRef.current && seq === copySeq.current) setCopiedToken(false)
+    }, 2000)
   }
 
   return (
