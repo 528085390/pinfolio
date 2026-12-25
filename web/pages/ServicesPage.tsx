@@ -242,8 +242,8 @@ export function ServicesPage(_props: {
                 <button
                   type="button"
                   className="search-field-clear"
-                  aria-label={t('清空搜索')}
-                  title={t('清空搜索')}
+                  aria-label={t('清除输入')}
+                  title={t('清除输入')}
                   onClick={() => setQ('')}
                 >
                   <X size={12} />

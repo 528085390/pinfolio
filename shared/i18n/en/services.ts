@@ -162,6 +162,7 @@ export const services: Dict = {
   '复制端口': 'Copy port',
   '复制失败，请手动选择文本': 'Copy failed. Select the text manually.',
   '搜服务 / 端口 / 机器': 'Search services / ports / servers',
+  '清除输入': 'Clear input',
   '没有匹配的服务': 'No matching services',
   '当前服务器下还没有登记任何服务部署。': 'No deployments registered on this server yet.',
   '当前筛选：{name}': 'Filtered by: {name}',
