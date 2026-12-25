@@ -265,18 +265,23 @@ test('normalizeForKuma：outboundMode 原样透传（值域校验只在 buildMon
 })
 
 test('路由层不丢字段：PATCH 把请求体整包交给 buildMonitorPatch，next 再整包交给 editMonitor', () => {
-  const src = readFileSync(new URL('../../server/monitor/routes.ts', import.meta.url), 'utf8')
-  const start = src.indexOf("app.patch('/:id'")
-  const end = src.indexOf("app.post('/:id/pause'")
+  const routeSrc = readFileSync(new URL('../../server/contexts/monitoring/interfaces/http/monitors-route.ts', import.meta.url), 'utf8')
+  const start = routeSrc.indexOf("app.patch('/:id'")
+  const end = routeSrc.indexOf("app.post('/:id/pause'")
   assert.ok(start > 0 && end > start, '找不到 PATCH 处理块')
-  const blockSrc = src.slice(start, end)
-  assert.match(blockSrc, /buildMonitorPatch\(body, monitor, allMap\)/)
-  assert.match(blockSrc, /store\.updateMonitor\(id,/)
+  const blockSrc = routeSrc.slice(start, end)
+  assert.match(blockSrc, /useCases\.patchMonitor\(id, body\)/)
   // 路由里一旦出现 body.<字段> 就是白名单，新字段会被静默丢掉 —— 一个都不许有
   assert.deepEqual([...blockSrc.matchAll(/\bbody\.([A-Za-z_]\w*)/g)].map((m) => m[1]), [])
 
-
-
+  const ucSrc = readFileSync(new URL('../../server/contexts/monitoring/application/monitoring-use-cases.ts', import.meta.url), 'utf8')
+  const ucStart = ucSrc.indexOf('patchMonitor(id: number')
+  const ucEnd = ucSrc.indexOf('pauseMonitor(id: number')
+  assert.ok(ucStart > 0 && ucEnd > ucStart, '找不到 patchMonitor 用例')
+  const ucBlock = ucSrc.slice(ucStart, ucEnd)
+  assert.match(ucBlock, /buildMonitorPatch\(body, monitor, allMap\)/)
+  assert.match(ucBlock, /store\.updateMonitor\(id,/)
+  assert.deepEqual([...ucBlock.matchAll(/\bbody\.([A-Za-z_]\w*)/g)].map((m) => m[1]), [])
 })
 
 /* ---------------- 抽屉表单层（web/components/monitor-drawer/form.ts） ---------------- */

@@ -42,9 +42,10 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 /** 显式点名的受保护文件（少一个就红；要扩面就加到这里） */
 const GUARDED = [
-  'server/routes/outbound.ts', // GET/POST /api/outbound：请求体（含明文密码）就在这里
-  'server/monitor/outbound-view.ts', // maskProxy / viewOf：这里的 raw 是 getSettings 的原值，带明文密码
-
+  'server/routes/outbound.ts', // GET/POST /api/outbound：兼容门面（含重探失败告警回调）
+  'server/monitor/outbound-view.ts', // maskProxy / viewOf：兼容门面
+  'server/contexts/monitoring/interfaces/http/outbound-route.ts', // GET/POST /api/outbound：请求体就在这里
+  'server/contexts/monitoring/domain/outbound-view.ts', // maskProxy / viewOf：原始 settings 在这里脱敏
 ]
 
 /** 覆盖规则②：server/kuma 下文件名以 outbound 开头的 .ts 模块自动纳入（见文件头） */

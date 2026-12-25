@@ -317,17 +317,28 @@ test('H3 回归：syncFolder 内部 runSync 拒绝时不触发 unhandledRejectio
   }
 })
 
-test('只读红线：server/mail/ 不含 IMAP STORE 调用且保持 readOnly: true', () => {
-  const dir = join(process.cwd(), 'server', 'mail')
-  const files = readdirSync(dir).filter((f) => f.endsWith('.ts'))
+test('只读红线：server/mail/ 与 server/contexts/mail/ 不含 IMAP STORE 调用且保持 readOnly: true', () => {
+  const walkTs = (dir: string): string[] => {
+    const out: string[] = []
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) out.push(...walkTs(full))
+      else if (entry.name.endsWith('.ts')) out.push(full)
+    }
+    return out
+  }
+  const files = [
+    ...walkTs(join(process.cwd(), 'server', 'mail')),
+    ...walkTs(join(process.cwd(), 'server', 'contexts', 'mail')),
+  ]
   let sawReadOnlyLock = false
-  for (const f of files) {
-    const src = readFileSync(join(dir, f), 'utf8')
+  for (const full of files) {
+    const src = readFileSync(full, 'utf8')
     const code = src
       .replace(/\/\*[\s\S]*?\*\//g, '')
       .replace(/\/\/.*$/gm, '')
-    assert.doesNotMatch(code, /\.(?:messageFlagsAdd|messageFlagsRemove|messageFlagsSet|messageDelete|messageMove|messageCopy|append)\s*\(/, f)
-    assert.doesNotMatch(code, /['"`]\s*STORE\b/i, f)
+    assert.doesNotMatch(code, /\.(?:messageFlagsAdd|messageFlagsRemove|messageFlagsSet|messageDelete|messageMove|messageCopy|append)\s*\(/, full)
+    assert.doesNotMatch(code, /['"`]\s*STORE\b/i, full)
     if (code.includes('getMailboxLock') && code.includes('readOnly: true')) sawReadOnlyLock = true
   }
   assert.equal(sawReadOnlyLock, true, '必须保持 getMailboxLock(..., { readOnly: true })')
