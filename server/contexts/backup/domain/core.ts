@@ -1,0 +1,149 @@
+import { t } from '../../../i18n.js'
+
+export type HeartbeatRow = {
+  time: string
+  monitor_id: number
+  monitor_name: string
+  status: number
+  msg: string | null
+  ping: number | null
+}
+
+/** BACKUP=0 / off / false / no 关掉定时任务；空串或未设算开启（默认开）。 */
+export function scheduledEnabled(): boolean {
+  const v = String(process.env.BACKUP ?? '').trim().toLowerCase()
+  return !(v === '0' || v === 'off' || v === 'false' || v === 'no')
+}
+
+export function localEnabled(): boolean {
+  return process.env.BACKUP !== '0'
+}
+
+const pad = (n: number, w = 2) => String(n).padStart(w, '0')
+
+export function stamp(d: Date): string {
+  return String(d.getFullYear()) + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes())
+}
+
+export function backupFileName(d: Date): string {
+  return 'pinfolio-' + stamp(d) + '.tar.gz'
+}
+
+export function isWeeklySnapshot(d: Date): boolean {
+  return d.getDay() === 0
+}
+
+const BACKUP_RE = /^pinfolio-\d{8}-\d{4}\.tar\.gz$/
+const SAFE_BACKUP_NAME_RE = /^[A-Za-z0-9._-]+\.tar\.gz$/
+
+export function isSafeBackupFileName(name: string): boolean {
+  return SAFE_BACKUP_NAME_RE.test(name)
+}
+
+/** 只接受相对路径，禁止 .. / . / 空段 / 空字节 / 反斜杠 / 盘符 / 绝对路径 */
+export function safeMember(name: string): boolean {
+  if (!name || name.includes('\0') || name.startsWith('/') || name.includes('\\') || /^[A-Za-z]:/.test(name)) return false
+  return !name.split('/').some((seg) => seg === '..' || seg === '.' || seg === '')
+}
+
+export function pickExpired(names: string[], keep: number): string[] {
+  if (keep <= 0) return []
+  const backups = names.filter((n) => BACKUP_RE.test(n)).sort()
+  if (backups.length <= keep) return []
+  return backups.slice(0, backups.length - keep)
+}
+
+export function csvCell(v: unknown): string {
+  if (v === null || v === undefined) return ''
+  const s = String(v)
+  if (/[",\n\r]/.test(s)) return '"' + s.replace(/"/g, '""') + '"'
+  return s
+}
+
+export const HEARTBEAT_HEADER = 'time,monitor_id,monitor_name,status,msg,ping'
+export const SERVICES_MEMBER = 'data/services.json'
+
+export type ManifestLedger = {
+  member: typeof SERVICES_MEMBER
+  status: 'ok' | 'missing' | 'corrupted'
+  source: string
+  reason?: string
+}
+
+export type ManifestExternal = {
+  driver: 'local' | 's3'
+  credentialSource: 'env' | 'none'
+  bucket?: string
+  prefix?: string
+  objects: Array<{ key: string; bytes: number; sha256: string | null }>
+}
+
+export type Manifest = {
+  instanceId: string
+  createdAt: string
+  members: { name: string; size: number; sha256: string }[]
+  ledger?: ManifestLedger
+  external?: ManifestExternal
+}
+
+export function parseManifest(raw: string): Manifest {
+  const parsed = JSON.parse(raw)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Array.isArray(parsed.members)) {
+    throw new Error('members 字段缺失或不是数组')
+  }
+  return parsed as Manifest
+}
+
+export function heartbeatCsv(rows: HeartbeatRow[]): string {
+  const lines = [HEARTBEAT_HEADER]
+  for (const r of rows) {
+    lines.push([csvCell(r.time), csvCell(r.monitor_id), csvCell(r.monitor_name), csvCell(r.status), csvCell(r.msg), csvCell(r.ping)].join(','))
+  }
+  return lines.join('\n') + '\n'
+}
+
+export function dayStamp(d: Date): string {
+  return String(d.getFullYear()) + pad(d.getMonth() + 1) + pad(d.getDate())
+}
+
+// ---- 远端配置与上限 ----
+
+export type RemoteType = 'mysql' | 'postgres'
+
+export type RemoteConfig = {
+  type: RemoteType
+  host: string
+  port: number
+  database: string
+  user: string
+  password: string
+  table: string
+}
+
+export type RemoteRow = { id: string; filename: string; created_at: string; size: number; sha256: string }
+
+const TABLE_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
+export const DEFAULT_TABLE = 'pinfolio_backups'
+const REMOTE_HARD_MAX_MB = 1024
+
+export function REMOTE_MAX_BYTES(): number {
+  const mb = Number(process.env.BACKUP_REMOTE_MAX_MB ?? 512)
+  if (!Number.isFinite(mb) || mb <= 0) return 512 * 1024 * 1024
+  return Math.floor(Math.min(mb, REMOTE_HARD_MAX_MB) * 1024 * 1024)
+}
+
+export function normalizeConfig(input: Partial<RemoteConfig>): RemoteConfig {
+  const type = input.type === 'postgres' ? 'postgres' : 'mysql'
+  const host = String(input.host ?? '').trim()
+  const database = String(input.database ?? '').trim()
+  const user = String(input.user ?? '').trim()
+  const table = String(input.table ?? DEFAULT_TABLE).trim() || DEFAULT_TABLE
+  if (!host) throw new Error(t('地址不能为空'))
+  if (!database) throw new Error(t('库名不能为空'))
+  if (!user) throw new Error(t('用户名不能为空'))
+  if (!TABLE_RE.test(table)) throw new Error(t('表名只能用字母、数字、下划线'))
+  const defPort = type === 'postgres' ? 5432 : 3306
+  const port = Number(input.port ?? defPort)
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error(t('端口不对'))
+  return { type, host, port, database, user, password: String(input.password ?? ''), table }
+}

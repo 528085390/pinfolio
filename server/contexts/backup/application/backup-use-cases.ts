@@ -1,0 +1,227 @@
+import { randomUUID } from 'node:crypto'
+import { t } from '../../../i18n.js'
+import { REMOTE_MAX_BYTES, localEnabled, normalizeConfig, type RemoteConfig } from '../domain/core.js'
+import type {
+  BackupLocalStoragePort,
+  BackupRemoteStoragePort,
+  BackupStateRepository,
+  BackupStatus,
+  BuiltPackageFile,
+  DestState,
+  RunReport,
+} from '../domain/repositories.js'
+
+const LOCAL_STATE = 'backup.local.state'
+const REMOTE_STATE = 'backup.remote.state'
+
+let backupRunning = false
+
+export function isBackupRunning(): boolean {
+  return backupRunning
+}
+
+export interface BackupUseCasesDeps {
+  state: BackupStateRepository
+  local: BackupLocalStoragePort
+  remote: BackupRemoteStoragePort
+}
+
+export class BackupUseCases {
+  constructor(private readonly deps: BackupUseCasesDeps) {}
+
+  isRunning(): boolean {
+    return backupRunning
+  }
+
+  getStatus(): BackupStatus {
+    const cfg = this.deps.remote.loadConfig()
+    const { password, ...rest } = cfg ?? ({} as RemoteConfig)
+    return {
+      local: {
+        enabled: localEnabled(),
+        count: this.deps.local.listLocal().length,
+        state: this.deps.state.readState(LOCAL_STATE),
+      },
+      remote: {
+        enabled: !!cfg,
+        state: this.deps.state.readState(REMOTE_STATE),
+        config: cfg ? { ...rest, hasPassword: !!password } : null,
+      },
+    }
+  }
+
+  listLocal() {
+    return this.deps.local.listLocal()
+  }
+
+  async readManifest(name: string) {
+    return this.deps.local.readManifestAsync(name)
+  }
+
+  getLocalFilePath(name: string): string | null {
+    const p = this.deps.local.backupPath(name)
+    if (!p || !this.deps.local.exists(p)) return null
+    return p
+  }
+
+  deleteLocal(name: string): boolean {
+    return this.deps.local.deleteLocal(name)
+  }
+
+  async runBackup(opts: { only?: 'local' | 'remote'; date?: Date } = {}): Promise<RunReport> {
+    const now = opts.date ?? new Date()
+    const at = now.toISOString()
+    const id = this.deps.state.getInstanceId()
+    const report: RunReport = {}
+    const needLocal = opts.only !== 'remote' && localEnabled()
+    const remoteCfg = opts.only === 'local' ? null : this.deps.remote.loadConfig()
+
+    if (backupRunning) {
+      const busy: DestState = { ok: false, at, error: t('已有备份任务正在运行，请稍后重试') }
+      if (needLocal) report.local = busy
+      if (remoteCfg) report.remote = busy
+      if (!needLocal && !remoteCfg) report.local = busy
+      return report
+    }
+
+    backupRunning = true
+    let pkg: BuiltPackageFile | null = null
+    let publishedPath: string | null = null
+
+    try {
+      const prevDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+      try { this.deps.local.archiveHeartbeats(prevDay, { overwrite: true }) } catch (e) { console.error('[backup] 上一日心跳归档失败:', String(e)) }
+      try { this.deps.local.archiveHeartbeats(now) } catch (e) { console.error('[backup] 心跳归档失败:', String(e)) }
+
+      if (needLocal || remoteCfg) {
+        try {
+          pkg = await this.deps.local.buildPackageFile(now, id)
+        } catch (e) {
+          const err = t('打包失败：') + String((e as Error).message ?? e)
+          if (needLocal) {
+            const s: DestState = { ok: false, at, error: err }
+            this.deps.state.writeState(LOCAL_STATE, s)
+            report.local = s
+          }
+          if (remoteCfg) {
+            const s: DestState = { ok: false, at, error: err }
+            this.deps.state.writeState(REMOTE_STATE, s)
+            report.remote = s
+          }
+        }
+      }
+
+      if (needLocal && pkg) {
+        try {
+          const { file, size } = this.deps.local.publishLocal(pkg)
+          publishedPath = file
+          const removed = this.deps.local.pruneLocal(this.deps.local.keepCount())
+          const count = this.deps.local.listLocal().length
+          const s: DestState = {
+            ok: true,
+            at,
+            detail: pkg.name + ' · ' + Math.round(size / 1024) + ' KB' + (removed.length ? t(' · 清理 {n} 份', { n: removed.length }) : ''),
+            count,
+          }
+          this.deps.state.writeState(LOCAL_STATE, s)
+          report.local = s
+        } catch (e) {
+          const s: DestState = { ok: false, at, error: String((e as Error).message ?? e) }
+          this.deps.state.writeState(LOCAL_STATE, s)
+          report.local = s
+        }
+      }
+
+      if (remoteCfg && pkg) {
+        try {
+          if (pkg.size > REMOTE_MAX_BYTES()) {
+            throw new Error(t('备份包超过远端单行上限（{mb} MB），请改用本地备份或对象存储', { mb: Math.round(REMOTE_MAX_BYTES() / (1024 * 1024)) }))
+          }
+          const sourcePath = publishedPath ?? pkg.tmpFile
+          const data = this.deps.local.readFileBytes(sourcePath)
+          await this.deps.remote.upload(remoteCfg, { id: randomUUID(), instanceId: id, filename: pkg.name, createdAt: at, sha256: pkg.sha256, data })
+          const pruned = await this.deps.remote.pruneRows(remoteCfg, this.deps.local.keepCount(), id)
+          const s: DestState = {
+            ok: true,
+            at,
+            detail: pkg.name + ' · ' + Math.round(pkg.size / 1024) + ' KB' + (pruned ? t(' · 清理 {n} 份', { n: pruned }) : ''),
+          }
+          this.deps.state.writeState(REMOTE_STATE, s)
+          report.remote = s
+        } catch (e) {
+          const s: DestState = { ok: false, at, error: String((e as Error).message ?? e) }
+          this.deps.state.writeState(REMOTE_STATE, s)
+          report.remote = s
+        }
+      }
+
+      return report
+    } finally {
+      if (pkg && !publishedPath) pkg.cleanup()
+      backupRunning = false
+    }
+  }
+
+  async listRemote() {
+    const cfg = this.deps.remote.loadConfig()
+    if (!cfg) return { enabled: false, rows: [] }
+    try {
+      const rows = await this.deps.remote.listRows(cfg)
+      return { enabled: true, rows }
+    } catch (e) {
+      return { enabled: true, rows: [], error: String((e as Error).message ?? e) }
+    }
+  }
+
+  async testRemote(body: any) {
+    const saved = this.deps.remote.loadConfig()
+    try {
+      const cfg = normalizeConfig({ ...(saved ?? {}), ...body, password: body?.password || saved?.password || '' })
+      const r = await this.deps.remote.testConnection(cfg)
+      return { ok: true as const, version: r.version }
+    } catch (e) {
+      return { ok: false as const, error: String((e as Error).message ?? e) }
+    }
+  }
+
+  saveRemoteConfig(body: any) {
+    try {
+      const cfg = this.deps.remote.saveConfig(body)
+      const { password, ...rest } = cfg
+      return { ok: true as const, config: { ...rest, hasPassword: true } }
+    } catch (e) {
+      return { ok: false as const, error: String((e as Error).message ?? e) }
+    }
+  }
+
+  clearRemoteConfig() {
+    this.deps.remote.clearConfig()
+    return { ok: true }
+  }
+
+  async deleteRemote(id: string) {
+    const cfg = this.deps.remote.loadConfig()
+    if (!cfg) return { ok: false as const, status: 400 as const, error: t('还没配置远端库') }
+    try {
+      await this.deps.remote.deleteRow(cfg, id)
+      return { ok: true as const }
+    } catch (e) {
+      return { ok: false as const, status: 500 as const, error: String((e as Error).message ?? e) }
+    }
+  }
+
+  async downloadRemoteToLocal(id: string) {
+    const cfg = this.deps.remote.loadConfig()
+    if (!cfg) return { ok: false as const, status: 400 as const, error: t('还没配置远端库') }
+    try {
+      const row = await this.deps.remote.fetchRow(cfg, id)
+      if (!row) return { ok: false as const, status: 404 as const, error: t('远端找不到这份备份') }
+      const target = this.deps.local.backupPath(row.filename)
+      if (!target) return { ok: false as const, status: 400 as const, error: t('远端备份文件名不合法') }
+      this.deps.local.writeDownloadedBackup(target, row.data)
+      return { ok: true as const, target, size: row.data.length }
+    } catch (e) {
+      return { ok: false as const, status: 500 as const, error: String((e as Error).message ?? e) }
+    }
+  }
+}
