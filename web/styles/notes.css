@@ -2,17 +2,37 @@
 /* ---------- composer / notes ---------- */
 .composer {
   position: relative;
-  border: 1px solid var(--line); background: var(--surface); border-radius: 16px;
-  padding: 14px 16px 12px; box-shadow: var(--shadow-sm); transition: border-color 0.18s, box-shadow 0.18s;
+  border: 1px solid var(--line-strong); background: var(--surface); border-radius: 16px;
+  padding: 15px 18px 12px;
+  box-shadow: var(--inner-highlight), var(--shadow-sm);
+  transition:
+    border-color var(--dur-base) var(--ease-out-expo),
+    box-shadow var(--dur-base) var(--ease-out-expo),
+    background var(--dur-base) var(--ease-out-expo);
 }
-.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); box-shadow: 0 0 0 3px var(--accent-ring), var(--shadow-sm); }
+.composer:hover { border-color: color-mix(in srgb, var(--ink) 22%, transparent); }
+.composer:focus-within,
+.composer.is-active {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--line));
+  box-shadow: var(--inner-highlight), 0 0 0 3px var(--accent-ring), var(--shadow);
+}
 .composer textarea {
   width: 100%; border: 0; background: transparent; resize: none; outline: none;
-  font-size: 15px; line-height: 1.72; color: var(--ink); font-family: inherit; min-height: 54px;
+  font-size: 15px; line-height: 1.74; color: var(--ink); font-family: inherit; min-height: 54px;
 }
-.composer-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding-top: 10px; border-top: 1px dashed var(--line); }
-.composer-hint { font-size: 11.5px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
-.composer-hint code { font-family: var(--font-mono); background: var(--surface-2); padding: 1px 4px; border-radius: 4px; font-size: 11px; }
+.composer textarea::placeholder { color: var(--muted); opacity: 0.82; }
+.composer-foot {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line);
+}
+.composer-foot .chip {
+  padding: 4px 10px; font-size: 12px;
+  border-color: transparent; background: var(--surface-2); color: var(--ink-2);
+}
+.composer-foot .chip:hover { background: var(--surface-3); color: var(--ink); border-color: transparent; }
+.composer-foot .chip.active { background: var(--accent-soft); color: var(--accent-strong); border-color: color-mix(in srgb, var(--accent) 32%, transparent); }
+.composer-hint { font-size: 11.5px; color: var(--muted); display: flex; align-items: center; gap: 5px; margin-left: 4px; opacity: 0.86; }
+.composer-hint code { font-family: var(--font-mono); background: var(--surface-2); padding: 1px 5px; border-radius: 4px; font-size: 11px; color: var(--ink-2); }
 @media (max-width: 560px) { .composer-hint { display: none; } }
 
 /* 图片拖进输入框时的提示层（见 web/pages/notes/useImageUpload.ts） */
@@ -20,8 +40,8 @@
   position: absolute; inset: 8px; z-index: 2; pointer-events: none;
   display: flex; align-items: center; justify-content: center;
   border: 1.5px dashed color-mix(in srgb, var(--accent) 60%, transparent);
-  border-radius: 12px; background: color-mix(in srgb, var(--accent) 9%, transparent);
-  font-size: 13px; color: var(--accent);
+  border-radius: 12px; background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  font-size: 13px; font-weight: 500; color: var(--accent-strong);
 }
 
 /* 上传队列（useAttachmentUpload → UploadTray）：选/拖/粘文件后在输入框下面逐条显示进度 */
@@ -50,20 +70,40 @@
 .upload-err { margin-top: 4px; font-size: 11.5px; color: var(--danger); }
 
 .filters { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.notes-filters { flex-direction: column; align-items: stretch; gap: 10px; margin-top: 18px; }
+.notes-filters-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.notes-view-pills { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.notes-tag-rail {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding-top: 8px; border-top: 1px solid var(--line);
+}
 .chip {
   display: inline-flex; align-items: center; gap: 5px; padding: 5px 11px; border-radius: 999px;
-  font-size: 12.5px; border: 1px solid var(--line-strong); background: var(--surface);
-  color: var(--ink-2); cursor: pointer; transition: all 0.15s; white-space: nowrap;
+  font-size: 12.5px; font-weight: 450; border: 1px solid var(--line-strong); background: var(--surface);
+  color: var(--ink-2); cursor: pointer; white-space: nowrap;
+  box-shadow: var(--shadow-xs);
+  transition:
+    background var(--dur-fast) var(--ease-out-expo),
+    border-color var(--dur-fast) var(--ease-out-expo),
+    color var(--dur-fast) var(--ease-out-expo),
+    transform var(--dur-press) var(--ease-out-expo);
 }
-.chip:hover { border-color: var(--ink-2); }
-.chip.active { background: var(--ink); color: var(--paper); border-color: var(--ink); }
-.chip-count { font-size: 10.5px; opacity: 0.6; font-variant-numeric: tabular-nums; }
+.chip:hover { border-color: color-mix(in srgb, var(--ink) 32%, transparent); color: var(--ink); }
+.chip:active { transform: scale(0.97); }
+.chip.active { background: var(--ink); color: var(--paper); border-color: var(--ink); font-weight: 550; }
+.chip-tag {
+  padding: 3.5px 9px; font-size: 12px;
+  border-color: var(--line); background: color-mix(in srgb, var(--surface) 78%, transparent);
+  box-shadow: none;
+}
+.chip-tag:hover { border-color: var(--line-strong); background: var(--surface); }
+.chip-count { font-size: 10.5px; opacity: 0.68; font-variant-numeric: tabular-nums; }
 .tag-bar { margin-top: 10px; }
-.filter-label { font-size: 11px; letter-spacing: 0.12em; color: var(--muted); margin-right: 2px; }
+.filter-label { font-size: 10.5px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin-right: 2px; opacity: 0.85; }
 
 .section-title {
-  display: flex; align-items: center; gap: 8px; font-size: 11.5px; letter-spacing: 0.14em;
-  text-transform: uppercase; color: var(--muted); margin: 26px 2px 10px;
+  display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.12em;
+  text-transform: uppercase; color: var(--muted); margin: 24px 2px 10px;
 }
 .section-title::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 
@@ -77,20 +117,37 @@
 }
 .note-grid.masonry { grid-auto-rows: 8px; }
 .note {
-  position: relative; padding: 12px 14px; border-radius: 14px;
-  border: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow-sm);
-  transition: border-color 0.15s, box-shadow 0.15s;
+  position: relative; padding: 14px 16px; border-radius: 14px;
+  border: 1px solid var(--line); background: var(--surface);
+  box-shadow: var(--inner-highlight), var(--shadow-sm);
+  transition:
+    border-color var(--dur-base) var(--ease-out-expo),
+    box-shadow var(--dur-base) var(--ease-out-expo),
+    transform var(--dur-base) var(--ease-out-expo);
 }
-.note:hover { border-color: var(--line-strong); box-shadow: var(--shadow); }
+.note:hover { border-color: var(--line-strong); box-shadow: var(--inner-highlight), var(--shadow); transform: translateY(-1px); }
+.note.pinned {
+  background: color-mix(in srgb, var(--accent-soft) 24%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--line));
+}
 .note.pinned::before {
-  content: ''; position: absolute; left: -1px; top: 16px; bottom: 16px; width: 3px;
+  content: ''; position: absolute; left: -1px; top: 14px; bottom: 14px; width: 3px;
   border-radius: 0 3px 3px 0; background: var(--accent);
 }
-.note-head { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--muted); margin-bottom: 7px; min-height: 22px; }
-.note-actions { margin-left: auto; display: flex; gap: 1px; opacity: 0; transition: opacity 0.15s; }
-.note:hover .note-actions, .note:focus-within .note-actions { opacity: 1; }
-.note-body { font-size: 14px; }
-.note-body .prose { font-size: 14px; line-height: 1.7; }
+.note-head { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--muted); margin-bottom: 8px; min-height: 24px; font-variant-numeric: tabular-nums; }
+.note-actions {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 1px;
+  padding: 2px; border-radius: 8px;
+  background: color-mix(in srgb, var(--surface-2) 72%, transparent);
+  opacity: 0; transform: translateY(-1px);
+  transition:
+    opacity var(--dur-fast) var(--ease-out-expo),
+    transform var(--dur-fast) var(--ease-out-expo);
+}
+.note:hover .note-actions, .note:focus-within .note-actions { opacity: 1; transform: none; }
+@media (hover: none) { .note-actions { opacity: 1; transform: none; } }
+.note-body { font-size: 14.5px; }
+.note-body .prose { font-size: 14.5px; line-height: 1.72; }
 /* 列表里图片限高：等比缩到 max-height、整张可见不裁切（横图竖图都收得住）；
    点图开灯箱看原图，灯箱与编辑框不受这条限制。别把 max-height 去掉——去掉后一张竖屏
    截图就占满一屏，下面的便签要翻页才看得到（坑 60）。 */
@@ -103,49 +160,61 @@
   width: 20px; height: 20px; padding: 0; flex: none;
   border-radius: 50%; border: 1px solid var(--line-strong);
   background: transparent; color: var(--muted); cursor: pointer;
-  transition: color 0.15s, border-color 0.15s, background 0.15s;
+  transition:
+    color var(--dur-fast) var(--ease-out-expo),
+    border-color var(--dur-fast) var(--ease-out-expo),
+    background var(--dur-fast) var(--ease-out-expo),
+    transform var(--dur-press) var(--ease-out-expo);
 }
 .note-check:hover { border-color: var(--ok); color: var(--ok); }
+.note-check:active { transform: scale(0.92); }
 .note-check.on { background: var(--ok); border-color: var(--ok); color: #fff; }
-.note.done .note-body { opacity: 0.5; }
+.note.done { background: color-mix(in srgb, var(--surface-2) 38%, var(--surface)); }
+.note.done .note-body { opacity: 0.52; }
 .note.done .note-body .prose > :first-child { text-decoration: line-through; text-decoration-color: var(--line-strong); }
 .note.done .note-head { opacity: 0.85; }
 .done-pill {
-  font-size: 10.5px; line-height: 15px; padding: 0 6px;
-  border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent);
+  font-size: 10.5px; font-weight: 550; line-height: 16px; padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--ok) 36%, transparent);
+  background: var(--ok-soft);
   color: var(--ok); border-radius: 999px;
 }
 .chip-add { border-style: dashed; color: var(--muted); }
-.chip-add:hover { color: var(--accent); border-color: var(--accent); }
+.chip-add:hover { color: var(--accent-strong); border-color: var(--accent); background: var(--accent-soft); }
 .tag-pop {
   position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 40;
   width: 300px; max-height: 260px;
   display: flex; flex-direction: column;   /* 标题 / 列表 / 新建按钮三段：只有列表滚，标题和按钮不会被滚走 */
   overflow: hidden;
-  background: var(--surface); border: 1px solid var(--line);
-  border-radius: 12px; padding: 10px; box-shadow: var(--shadow-lg);
+  background: var(--surface-elevated); border: 1px solid var(--line-strong);
+  border-radius: 13px; padding: 11px;
+  box-shadow: var(--inner-highlight), var(--shadow-lg);
 }
 /* 上方空间不够时往下展开（NotesPage 的 openTagMenu 按剩余空间选方向并压高度） */
 .tag-pop-down { top: calc(100% + 8px); bottom: auto; }
-.tag-pop-head { flex: none; font-size: 11px; color: var(--muted); margin-bottom: 8px; }
+.tag-pop-head { flex: none; font-size: 11px; font-weight: 550; color: var(--muted); margin-bottom: 8px; }
 .tag-pop-list { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .tag-pop-new {
   flex: none; display: flex; align-items: center; gap: 4px; width: 100%;
-  margin-top: 10px; padding-top: 8px; border: 0; border-top: 1px dashed var(--line);
-  background: transparent; color: var(--accent); font-size: 12px; cursor: pointer;
+  margin-top: 10px; padding-top: 8px; border: 0; border-top: 1px solid var(--line);
+  background: transparent; color: var(--accent); font-size: 12px; font-weight: 500; cursor: pointer;
 }
-.note-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 9px; }
+.tag-pop-new:hover { color: var(--accent-strong); }
+.note-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 11px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent); }
 .note-asset {
-  display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; padding: 2px 8px;
-  border-radius: 6px; background: var(--surface-2); color: var(--ink-2); border: 0; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; padding: 2.5px 8px;
+  border-radius: 6px; background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line); cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out-expo), border-color var(--dur-fast) var(--ease-out-expo);
 }
-.note-asset:hover { background: var(--surface-3); }
+.note-asset:hover { background: var(--surface-3); border-color: var(--line-strong); }
 
 .tag {
   display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; padding: 2.5px 8px;
   border-radius: 999px; border: 1px solid; cursor: pointer; background: transparent;
-  transition: filter 0.15s; line-height: 1.4;
+  transition: filter var(--dur-fast) var(--ease-out-expo), transform var(--dur-press) var(--ease-out-expo); line-height: 1.4;
 }
-.tag:hover { filter: brightness(0.96) saturate(1.2); }
+.tag:hover { filter: brightness(0.95) saturate(1.18); }
+.tag:active { transform: scale(0.97); }
 .tag.static { cursor: default; }
+.tag.static:active { transform: none; }
 

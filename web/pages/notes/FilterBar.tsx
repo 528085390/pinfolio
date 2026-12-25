@@ -20,85 +20,84 @@ export type FilterBarProps = {
   onSearchInput: (v: string) => void
 }
 
-/** 筛选行：全部/未完成/已完成/置顶 + 已归档 + 标签 chips + 搜索框。 */
+/** 筛选行：主视图筛选 + 搜索框置顶一行，标签栏静默归位第二行（仍保持在 .filters 内兼容既有选择器）。 */
 export function FilterBar(p: FilterBarProps) {
   return (
-    <div className="filters" style={{ marginTop: 18 }}>
-      {p.archivedMode ? null : (
-        <>
-          <button className={cx('chip', !p.pinnedOnly && !p.tag && !p.doneFilter && 'active')} onClick={p.onShowAll}>{t('全部')}</button>
-          <button className={cx('chip', p.doneFilter === '0' && 'active')} onClick={() => p.onToggleDoneFilter('0')}>{t('未完成')}</button>
-          <button className={cx('chip', p.doneFilter === '1' && 'active')} onClick={() => p.onToggleDoneFilter('1')}>
-            <CheckCircle2 size={12} /> {t('已完成')}
+    <div className="filters notes-filters">
+      <div className="notes-filters-main">
+        <div className="notes-view-pills">
+          {p.archivedMode ? null : (
+            <>
+              <button type="button" className={cx('chip', !p.pinnedOnly && !p.tag && !p.doneFilter && 'active')} aria-pressed={!p.pinnedOnly && !p.tag && !p.doneFilter} onClick={p.onShowAll}>{t('全部')}</button>
+              <button type="button" className={cx('chip', p.doneFilter === '0' && 'active')} aria-pressed={p.doneFilter === '0'} onClick={() => p.onToggleDoneFilter('0')}>{t('未完成')}</button>
+              <button type="button" className={cx('chip', p.doneFilter === '1' && 'active')} aria-pressed={p.doneFilter === '1'} onClick={() => p.onToggleDoneFilter('1')}>
+                <CheckCircle2 size={12} /> {t('已完成')}
+              </button>
+              <button type="button" className={cx('chip', p.pinnedOnly && 'active')} aria-pressed={p.pinnedOnly} onClick={p.onTogglePinned}>
+                <Pin size={12} /> {t('置顶')}
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className={cx('chip', p.archivedMode && 'active')}
+            aria-pressed={p.archivedMode}
+            onClick={p.onToggleArchived}
+            title={t('归档的便签默认不显示；在这里查看、恢复或永久删除')}
+          >
+            <Archive size={12} /> {t('已归档')}{p.archivedCount > 0 ? <span className="chip-count">{p.archivedCount}</span> : null}
           </button>
-          <button className={cx('chip', p.pinnedOnly && 'active')} onClick={p.onTogglePinned}>
-            <Pin size={12} /> {t('置顶')}
-          </button>
-        </>
-      )}
-      <button
-        className={cx('chip', p.archivedMode && 'active')}
-        onClick={p.onToggleArchived}
-        title={t('归档的便签默认不显示；在这里查看、恢复或永久删除')}
-      >
-        <Archive size={12} /> {t('已归档')}{p.archivedCount > 0 ? <span className="chip-count">{p.archivedCount}</span> : null}
-      </button>
+        </div>
+
+        <div className="grow" />
+
+        <div className="search-field">
+          <span className="search-field-icon"><Search size={13} /></span>
+          <input
+            className="input input-sm"
+            placeholder={t('搜索便签')}
+            value={p.searchInput}
+            onChange={(e) => p.onSearchInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && p.searchInput) {
+                e.stopPropagation()
+                p.onSearchInput('')
+              }
+            }}
+          />
+          {p.searchInput ? (
+            <button
+              type="button"
+              className="search-field-clear"
+              aria-label={t('清空搜索')}
+              title={t('清空搜索')}
+              onClick={() => p.onSearchInput('')}
+            >
+              <X size={13} />
+            </button>
+          ) : null}
+        </div>
+      </div>
+
       {p.archivedMode ? null : (
-        <>
-          <div style={{ width: 1, height: 18, background: 'var(--line)', margin: '0 2px' }} />
+        <div className="notes-tag-rail">
+          <span className="filter-label">{t('标签')}</span>
           {p.usedTags.map((tg) => (
             <button
               key={tg.id}
-              className={cx('chip', p.tag === tg.name && 'active')}
+              type="button"
+              className={cx('chip chip-tag', p.tag === tg.name && 'active')}
+              aria-pressed={p.tag === tg.name}
               onClick={() => p.onToggleTag(tg.name)}
             >
               #{tg.name} <span className="chip-count">{tg.notes}</span>
             </button>
           ))}
-          <button className="chip chip-add" onClick={p.onNewTag} title={t('新建一个标签')}>
+          <button type="button" className="chip chip-tag chip-add" onClick={p.onNewTag} title={t('新建一个标签')}>
             <Plus size={12} /> {t('新标签')}
           </button>
-        </>
+        </div>
       )}
-      <div className="grow" />
-      <div style={{ position: 'relative', width: 190 }}>
-        <Search size={13} style={{ position: 'absolute', left: 9, top: 9, color: 'var(--muted)' }} />
-        <input
-          className="input input-sm"
-          style={{ paddingLeft: 27, paddingRight: p.searchInput ? 26 : undefined }}
-          placeholder={t('搜索便签')}
-          value={p.searchInput}
-          onChange={(e) => p.onSearchInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape' && p.searchInput) {
-              e.stopPropagation()
-              p.onSearchInput('')
-            }
-          }}
-        />
-        {p.searchInput ? (
-          <button
-            type="button"
-            aria-label={t('清空搜索')}
-            title={t('清空搜索')}
-            onClick={() => p.onSearchInput('')}
-            style={{
-              position: 'absolute',
-              right: 6,
-              top: 6,
-              border: 0,
-              background: 'transparent',
-              color: 'var(--muted)',
-              padding: 2,
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-            }}
-          >
-            <X size={13} />
-          </button>
-        ) : null}
-      </div>
     </div>
   )
 }

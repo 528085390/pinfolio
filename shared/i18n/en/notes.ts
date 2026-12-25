@@ -13,6 +13,8 @@ export const notes: Dict = {
   '换个关键词，或清掉筛选条件。': 'Try another keyword, or clear the filters.',
   '在上面写第一条。用 #标签 归类，点 📌 置顶，点左边的圆圈标记完成。':
     'Write your first note above. Use #tags to group them, 📌 to pin, and the circle on the left to mark it done.',
+  '写第一条便签': 'Write your first note',
+  '返回便签': 'Back to notes',
 
   // 列表分区 / 筛选行
   '已归档 · 只读': 'Archived · read-only',

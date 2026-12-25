@@ -95,10 +95,29 @@ export function NotesPage({ tags, refreshMeta, onOpenAsset, archivedCount }: {
           icon={N.archivedMode ? <Archive size={22} /> : <Inbox size={22} />}
           title={N.archivedMode
             ? (N.q ? t('没有匹配的归档便签') : t('还没有归档的便签'))
-            : N.q || N.tag || N.doneFilter ? t('没有匹配的便签') : t('还没有便签')}
+            : N.q || N.tag || N.doneFilter || N.pinnedOnly ? t('没有匹配的便签') : t('还没有便签')}
           text={N.archivedMode
             ? (N.q ? t('换个关键词试试。') : t('点便签右上角的「归档」把用不着的收起来；归档后默认不显示，只在这里看得到。'))
-            : N.q || N.tag || N.doneFilter ? t('换个关键词，或清掉筛选条件。') : t('在上面写第一条。用 #标签 归类，点 📌 置顶，点左边的圆圈标记完成。')}
+            : N.q || N.tag || N.doneFilter || N.pinnedOnly ? t('换个关键词，或清掉筛选条件。') : t('在上面写第一条。用 #标签 归类，点 📌 置顶，点左边的圆圈标记完成。')}
+          action={N.archivedMode ? (
+            N.q ? (
+              <Button variant="ghost" size="sm" onClick={() => N.setSearchInput('')}>{t('清空搜索')}</Button>
+            ) : (
+              <Button variant="ghost" size="sm" onClick={N.toggleArchivedMode}>{t('返回便签')}</Button>
+            )
+          ) : N.q || N.tag || N.doneFilter || N.pinnedOnly ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => { N.setPinnedOnly(false); N.setTag(null); N.setDoneFilter(''); N.setSearchInput('') }}
+            >
+              {t('清空筛选')}
+            </Button>
+          ) : (
+            <Button variant="primary" size="sm" onClick={() => C.taRef.current?.focus()}>
+              {t('写第一条便签')}
+            </Button>
+          )}
         />
       ) : N.archivedMode ? (
         <>

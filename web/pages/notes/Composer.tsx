@@ -21,7 +21,7 @@ export function Composer({ c, tags, onError }: {
     if (ok) att.clear() // 便签保存成功，上传列表跟着清掉
   }
   return (
-    <div className="composer" onDrop={att.onDrop} onDragOver={att.onDragOver} onDragLeave={att.onDragLeave}>
+    <div className={cx('composer', (c.draft.trim().length > 0 || att.items.length > 0) && 'is-active')} onDrop={att.onDrop} onDragOver={att.onDragOver} onDragLeave={att.onDragLeave}>
       <textarea
         ref={c.taRef}
         value={c.draft}

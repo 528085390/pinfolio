@@ -81,6 +81,8 @@ export function NoteCard(p: NoteCardProps) {
           <button
             className={cx('note-check', n.done && 'on')}
             title={n.done ? t('标记为未完成') : t('标记为已完成')}
+            aria-label={n.done ? t('标记为未完成') : t('标记为已完成')}
+            aria-pressed={n.done}
             onClick={p.onToggleDone}
             type="button"
           >
@@ -104,22 +106,22 @@ export function NoteCard(p: NoteCardProps) {
           </Button>
           {p.archivedMode ? (
             <>
-              <Button variant="ghost" size="sm" icon title={t('恢复')} onClick={p.onRestore}>
+              <Button variant="ghost" size="sm" icon title={t('恢复')} aria-label={t('恢复')} onClick={p.onRestore}>
                 <RotateCcw size={14} />
               </Button>
-              <Button variant="danger" size="sm" icon title={t('永久删除')} onClick={p.onRemove}>
+              <Button variant="danger" size="sm" icon title={t('永久删除')} aria-label={t('永久删除')} onClick={p.onRemove}>
                 <Trash2 size={14} />
               </Button>
             </>
           ) : (
             <>
-              <Button variant="ghost" size="sm" icon title={n.pinned ? t('取消置顶') : t('置顶')} onClick={p.onTogglePin}>
+              <Button variant="ghost" size="sm" icon title={n.pinned ? t('取消置顶') : t('置顶')} aria-label={n.pinned ? t('取消置顶') : t('置顶')} onClick={p.onTogglePin}>
                 {n.pinned ? <PinOff size={14} /> : <Pin size={14} />}
               </Button>
-              <Button variant="ghost" size="sm" icon title={t('编辑')} onClick={p.onStartEdit}>
+              <Button variant="ghost" size="sm" icon title={t('编辑')} aria-label={t('编辑')} onClick={p.onStartEdit}>
                 <Pencil size={14} />
               </Button>
-              <Button variant="ghost" size="sm" icon title={t('归档')} onClick={p.onArchive}>
+              <Button variant="ghost" size="sm" icon title={t('归档')} aria-label={t('归档')} onClick={p.onArchive}>
                 <Archive size={14} />
               </Button>
             </>
