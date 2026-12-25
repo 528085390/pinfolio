@@ -15,9 +15,9 @@ import { authMiddleware, isHttps } from './contexts/identity/interfaces/http/aut
 import { authRoute } from './contexts/identity/interfaces/http/auth-route.js'
 import { bootstrapPassword } from './contexts/identity/infrastructure/bootstrap.js'
 import { notesRoute } from './contexts/notes/interfaces/http/notes-route.js'
-import { assetsRoute } from './routes/assets.js'
-import { tagsRoute } from './routes/tags.js'
-import { fieldsRoute } from './routes/fields.js'
+import { assetsRoute } from './contexts/assets/interfaces/http/assets-route.js'
+import { tagsRoute } from './contexts/assets/interfaces/http/tags-route.js'
+import { fieldsRoute } from './contexts/assets/interfaces/http/fields-route.js'
 import { metaRoute } from './routes/meta.js'
 // monitorsRoute migrated to native server/monitor/routes.ts
 import { outboundRoute } from './routes/outbound.js'

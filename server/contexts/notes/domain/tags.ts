@@ -1,15 +1,9 @@
 /**
  * 标签的纯函数：配色、正文里的 #标签 解析、预设标签（纯领域层，零 DB / HTTP / FS 依赖）。
  */
+import { TAG_COLORS, tagColor } from '../../../shared/domain/tag-color.js'
 
-export const TAG_COLORS = ['#b45309', '#0f766e', '#7c3aed', '#be123c', '#0369a1', '#4d7c0f', '#a16207', '#c2410c', '#0e7490', '#9333ea']
-
-/** 同一个标签名永远得到同一种颜色：对码点做 31 进制滚动哈希再取模。 */
-export function tagColor(name: string) {
-  let h = 0
-  for (const ch of name) h = (h * 31 + (ch.codePointAt(0) || 0)) >>> 0
-  return TAG_COLORS[h % TAG_COLORS.length]
-}
+export { TAG_COLORS, tagColor }
 
 // 前面必须是行首或空白/标点，避免把 URL 里的 #anchor 当成标签。
 const TAG_RE = /(?:^|[\s(（\[【,，、。．！!？?；;：:>"'“”‘’《》「」『』])#([\p{L}\p{N}_\-\/]+)/gu

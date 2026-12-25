@@ -1,7 +1,8 @@
 import { Hono } from 'hono'
 import { DB_PATH, DATA_DIR, ROOT, all, db, get, nowIso, run, setAssetTags, syncNoteTags } from '../db.js'
 import { hydrateAssets, hydrateNotes, type AssetRow, type NoteRow } from '../hydrate.js'
-import { daysLeft } from '../dates.js'
+import { ExpiryStatsUseCases } from '../contexts/assets/application/assets-use-cases.js'
+import { SqliteExpiryStatsRepository } from '../contexts/assets/infrastructure/sqlite-assets-repository.js'
 import { instanceId } from '../tunnel.js'
 import { isTestMode } from '../test-mode.js'
 import { isIsolatedDataDir } from '../snapshot/target.js'
@@ -46,6 +47,8 @@ metaRoute.get('/search', (c) => {
   return c.json({ notes: hydrateNotes(notes), assets: hydrateAssets(assets) })
 })
 
+const expiryStats = new ExpiryStatsUseCases(new SqliteExpiryStatsRepository())
+
 metaRoute.get('/stats', (c) => {
   const notes = get<{ n: number }>('SELECT COUNT(*) AS n FROM notes WHERE archived = 0')!.n
   const archived = get<{ n: number }>('SELECT COUNT(*) AS n FROM notes WHERE archived = 1')!.n
@@ -54,17 +57,12 @@ metaRoute.get('/stats', (c) => {
   const assets = get<{ n: number }>('SELECT COUNT(*) AS n FROM assets')!.n
   const active = get<{ n: number }>('SELECT COUNT(*) AS n FROM assets WHERE status = ?', 'active')!.n
   const value = get<{ v: number }>('SELECT COALESCE(SUM(price), 0) AS v FROM assets WHERE status <> ?', 'retired')!.v
-  const rows = all<{ id: number; name: string; kind: string; expiresAt: string }>(
-    'SELECT id, name, kind, expires_at AS expiresAt FROM assets WHERE expires_at <> ? AND status <> ? ORDER BY expires_at, id',
-    '', 'retired',
-  )
-  const expiring = rows.map((a) => ({ ...a, days: daysLeft(a.expiresAt) }))
-    .filter((a): a is typeof a & { days: number } => a.days !== null)
+  const expiry = expiryStats.getSummary()
   return c.json({
     notes, archived, notesDone, notesPending, assets, active, totalValue: value,
-    expiringSoon: expiring.filter((a) => a.days <= 30 && a.days >= 0).length,
-    expired: expiring.filter((a) => a.days < 0).length,
-    expiring: expiring.slice(0, 8),
+    expiringSoon: expiry.expiringSoon,
+    expired: expiry.expired,
+    expiring: expiry.expiring,
   })
 })
 
