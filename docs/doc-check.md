@@ -64,22 +64,37 @@ for name in docs:
 for name in set(docs) - indexed - {index}:
     issues.append(("missing from index", name))
 
-# The current app mounts named Hono subrouters and two monitor factories.
+# The current app mounts routes from the composition root container plus 3 shared subrouters.
 app = read("server/app.ts")
 routes, manual = Counter(), Counter()
-for prefix, symbol in re.findall(r"api\.route\('([^']+)', (\w+)", app):
-    imp = re.search(r"import \{[^}]*\b" + symbol + r"\b[^}]*\} from '\./([^']+)\.js'", app)
-    if not imp:
-        issues.append(("router import", symbol))
-        continue
-    src = read("server/" + imp[1] + ".ts")
-    owner = symbol
-    if symbol.startswith("create"):
-        src = src.split("export function " + symbol + "(", 1)[1].split("return app", 1)[0]
-        owner = "app"
+container_map = {
+    "container.identity.route": ("server/contexts/identity/interfaces/http/auth-route.ts", "authRoute"),
+    "container.notes.route": ("server/contexts/notes/interfaces/http/notes-route.ts", "notesRoute"),
+    "container.assets.assetsRoute": ("server/contexts/assets/interfaces/http/assets-route.ts", "assetsRoute"),
+    "container.assets.tagsRoute": ("server/contexts/assets/interfaces/http/tags-route.ts", "tagsRoute"),
+    "container.assets.fieldsRoute": ("server/contexts/assets/interfaces/http/fields-route.ts", "fieldsRoute"),
+    "container.monitoring.monitorsRoute": ("server/contexts/monitoring/interfaces/http/monitors-route.ts", "app"),
+    "container.monitoring.pushRoute": ("server/contexts/monitoring/interfaces/http/push-route.ts", "app"),
+    "container.monitoring.outboundRoute": ("server/contexts/monitoring/interfaces/http/outbound-route.ts", "app"),
+    "container.mail.route": ("server/contexts/mail/interfaces/http/mail-route.ts", "app"),
+    "container.hosts.route": ("server/contexts/hosts/interfaces/http/hosts-route.ts", "app"),
+    "container.services.route": ("server/contexts/services/interfaces/http/services-route.ts", "servicesRoute"),
+    "container.backup.route": ("server/contexts/backup/interfaces/http/backup-route.ts", "app"),
+}
+for prefix, expr in re.findall(r"api\.route\('([^']+)', ([A-Za-z0-9_.]+)", app):
+    if expr in container_map:
+        path, owner = container_map[expr]
+        src = read(path)
+    else:
+        imp = re.search(r"import \{[^}]*\b" + expr + r"\b[^}]*\} from '\./([^']+)\.js'", app)
+        if not imp:
+            issues.append(("router import", expr))
+            continue
+        src = read("server/" + imp[1] + ".ts")
+        owner = expr
     matches = re.findall(r"\b" + owner + r"\.(get|post|put|patch|delete)\('([^']+)'", src)
     if not matches:
-        issues.append(("empty router", symbol))
+        issues.append(("empty router", expr))
     for method, tail in matches:
         routes[method.upper(), prefix.rstrip("/") + tail.rstrip("/")] += 1
 for methods, path in re.findall(r"(?m)^\| ([A-Z/]+) \| `(/[^`]+)` \|", read("docs/api.zh.md")):
