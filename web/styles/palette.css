@@ -15,8 +15,13 @@
 @starting-style {
   .palette { opacity: 0; }
 }
-.palette-input-row { display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+.palette-input-row {
+  display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--line);
+  transition: box-shadow var(--dur-fast) var(--ease-out-expo);
+}
+.palette-input-row:focus-within { box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--accent) 55%, transparent); }
 .palette-input { flex: 1; border: 0; outline: none; background: transparent; padding: 14px 0; font-size: 14.5px; color: var(--ink); }
+.palette-input:focus-visible { outline: none; }
 .palette-input::placeholder { color: var(--muted); opacity: 0.85; }
 .palette-list { max-height: 50vh; overflow-y: auto; padding: 6px; }
 .palette-group { font-size: 10.5px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); padding: 8px 10px 4px; }
