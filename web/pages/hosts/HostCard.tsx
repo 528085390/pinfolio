@@ -8,6 +8,7 @@ import {
   Clock3,
   Cpu,
   Download,
+  Gauge,
   HardDrive,
   Link2,
   MemoryStick,
@@ -29,8 +30,8 @@ import { assetHref } from '../../components/monitor-drawer/display'
 import { hostFlag, hostRegion, hostVendor } from './region'
 import { buildSshCommand } from './ssh'
 
-// 主机卡：参考 Nezha 的 376×390 玻璃卡。数据全部来自 Host，缺字段显示「—」，
-// 不补假值；暂停、删除藏在 hover 操作区，不抢卡面。
+// 主机卡：状态锚点 + 主机标识 + 核心指标条（CPU/内存/磁盘/负载）+ 网络/探针摘要 + 操作动线。
+// 数据全部来自 Host，缺字段显示「—」，不补假值。
 function pct(v: number | undefined): string {
   return v === undefined || Number.isNaN(v) ? '—' : v.toFixed(1) + '%'
 }
@@ -123,7 +124,7 @@ function Metric({ icon, label, value, note, sub, pct: percent, kind, text }: {
   note?: string
   sub?: string
   pct?: number
-  kind?: 'cpu' | 'mem' | 'disk' | 'latency' | 'loss'
+  kind?: 'cpu' | 'mem' | 'disk' | 'load' | 'latency' | 'loss'
   text?: boolean
 }) {
   const hasBar = typeof percent === 'number' && !Number.isNaN(percent)
@@ -132,7 +133,9 @@ function Metric({ icon, label, value, note, sub, pct: percent, kind, text }: {
     <div className="hm-cell" title={note || undefined}>
       <div className="hm-line">
         <span className="hm-label">{icon}<span>{label}</span></span>
-        <b className={cx('hm-value', text && 'is-text')}>{value}{sub ? <small>{sub}</small> : null}</b>
+        <b className={cx('hm-value', text && 'is-text', hasBar && toneName !== 'ok' && 'tone-' + toneName)}>
+          {value}{sub ? <small>{sub}</small> : null}
+        </b>
       </div>
       {hasBar ? (
         <span className="hm-bar">
@@ -154,8 +157,8 @@ function beatMarks(beats: HostProbeBeat[]): Array<{ height: number; tone: string
     const kind: 'dot' | 'bar' = i < barStart ? 'dot' : 'bar'
     const normalized = typeof b.ping === 'number' ? (b.ping - min) / span : 0.4
     const height = kind === 'bar' ? 10 + Math.round(normalized * 4) : 3
-    const tone = b.status !== 1 ? 'is-bad' : typeof b.ping !== 'number' ? 'is-muted' : b.ping > 300 ? 'is-warn' : ''
-    return { height, tone, kind }
+    const toneName = b.status !== 1 ? 'is-bad' : typeof b.ping !== 'number' ? 'is-muted' : b.ping > 300 ? 'is-warn' : ''
+    return { height, tone: toneName, kind }
   })
 }
 
@@ -221,6 +224,14 @@ export function HostCard({ h, busy, onTogglePause, onDelete, onOnboard, onEdit, 
   const unitStates = Object.entries(h.units ?? {})
   const activeUnits = unitStates.filter(([, state]) => state === 'active').length
   const downUnits = unitStates.length - activeUnits
+  const load1 = h.load?.[0]
+  const loadPct = typeof load1 === 'number' && Number.isFinite(load1)
+    ? Math.min(100, (load1 / Math.max(1, h.cores || 1)) * 100)
+    : undefined
+  const loadVal = typeof load1 === 'number' && Number.isFinite(load1) ? load1.toFixed(2) : '—'
+  const loadNote = h.load?.length
+    ? t('负载 1m / 5m / 15m：{v}', { v: h.load.map((n) => n.toFixed(2)).join(' / ') })
+    : ''
   const loadText = h.load?.length ? t('负载 {n}', { n: h.load[0].toFixed(2) }) : ''
   const diskText = (h.disk ?? []).map((d) => d.path + ' ' + pct(d.pct) + ' ' + bytes(d.used) + '/' + bytes(d.total)).join(' · ')
   const serviceText = unitStates.length ? t('服务 {ok}/{n}', { ok: activeUnits, n: unitStates.length }) : ''
@@ -228,7 +239,14 @@ export function HostCard({ h, busy, onTogglePause, onDelete, onOnboard, onEdit, 
   const cardTitle = [address, system !== '—' ? system : '', loadText, serviceText, failedText, diskText, topText].filter(Boolean).join(' · ') || undefined
 
   return (
-    <article className={cx('hm-card', h.paused && 'is-paused', !h.paused && !h.online && 'is-off')} title={cardTitle}>
+    <article
+      className={cx(
+        'hm-card',
+        h.paused && 'is-paused',
+        !h.paused && !h.online && (neverSeen ? 'is-idle' : 'is-off'),
+      )}
+      title={cardTitle}
+    >
       <header className="hm-head">
         <span className="hm-flag">{flag ? <FlagIcon flag={flag} /> : <Server size={14} />}</span>
         <div className="hm-ident">
@@ -236,100 +254,125 @@ export function HostCard({ h, busy, onTogglePause, onDelete, onOnboard, onEdit, 
           <div className="hm-sub">
             {vendor ? <span className="hm-level is-vendor">{vendor}</span> : null}
             {region ? <span className="hm-region">{region}</span> : null}
-            {downUnits > 0 ? <span className="hm-level is-warn" title={unitStates.map(([u, s]) => u + ': ' + s).join('\n')}>{t('服务 {ok}/{n}', { ok: activeUnits, n: unitStates.length })}</span> : null}
+            {isV4 ? <span className="hm-net" title={address}>IPv4</span> : null}
+            {isV6 ? <span className="hm-net" title={address}>IPv6</span> : null}
+            {downUnits > 0 ? (
+              <span className="hm-level is-warn" title={unitStates.map(([u, s]) => u + ': ' + s).join('\n')}>
+                {t('服务 {ok}/{n}', { ok: activeUnits, n: unitStates.length })}
+              </span>
+            ) : null}
           </div>
         </div>
         <div className="hm-right">
-          <span className="hm-os" title={system}><Server size={11} /></span>
-          {isV4 ? <span className="hm-net" title={address}>IPv4</span> : null}
-          {isV6 ? <span className="hm-net" title={address}>IPv6</span> : null}
-          <span className={cx('hm-status', stateClass)} title={stateLabel} />
+          <span className={cx('hm-state-pill', stateClass)}>
+            <i className="hm-state-dot" aria-hidden="true" />
+            {stateLabel}
+          </span>
           <div className="hm-ops">
             {sshCmd ? (
               <button
-                className="hm-op"
+                type="button"
+                className={cx('hm-op', sshCopied && 'is-ok')}
                 title={sshCopied ? t('已复制 SSH 命令') : t('复制 SSH 命令：{cmd}', { cmd: sshCmd })}
                 aria-label={sshCopied ? t('已复制 SSH 命令') : t('复制 SSH 命令：{cmd}', { cmd: sshCmd })}
                 disabled={busy}
                 onClick={copySsh}
               >
-                {sshCopied ? <Check size={11} /> : <Terminal size={11} />}
+                {sshCopied ? <Check size={12} /> : <Terminal size={12} />}
               </button>
             ) : null}
             <button
+              type="button"
               className="hm-op"
               title={h.paused ? t('恢复采集') : t('暂停采集（保留卡片与历史，只是不再拉取）')}
               disabled={busy}
               onClick={() => onTogglePause?.(h)}
             >
-              {h.paused ? <Play size={11} /> : <Pause size={11} />}
+              {h.paused ? <Play size={12} /> : <Pause size={12} />}
             </button>
             <button
+              type="button"
               className="hm-op"
               title={t('编辑主机信息')}
               disabled={busy}
               onClick={() => onEdit?.(h)}
             >
-              <Settings2 size={11} />
+              <Settings2 size={12} />
             </button>
             <button
+              type="button"
               className="hm-op is-danger"
               title={t('删除这台主机（{id}）', { id: h.id })}
               disabled={busy}
               onClick={() => onDelete?.(h)}
             >
-              <Trash2 size={11} />
+              <Trash2 size={12} />
             </button>
           </div>
         </div>
       </header>
 
-      <div className="hm-rows">
-        <div className="hm-row">
-          <Metric icon={<Cpu size={11} />} label={t('CPU')} value={pct(h.cpu_pct)} note={h.cores ? t('{n} 核', { n: h.cores }) : ''} pct={h.cpu_pct} kind="cpu" />
-          <Metric icon={<MemoryStick size={11} />} label={t('内存')} value={pct(h.mem?.used_pct)} note={memTotal ? gb(memUsed) + ' / ' + gb(memTotal) : ''} pct={h.mem?.used_pct} kind="mem" />
-        </div>
-        <div className="hm-row">
-          <Metric icon={<HardDrive size={11} />} label={t('磁盘')} value={primaryDisk ? pct(primaryDisk.pct) : '—'} note={primaryDisk ? primaryDisk.path + ' · ' + bytes(primaryDisk.used) + ' / ' + bytes(primaryDisk.total) : ''} pct={primaryDisk?.pct} kind="disk" />
-          <Metric
-            icon={<CalendarDays size={11} />}
-            label={t('月度')}
-            value={monthly === undefined ? '—' : flow(monthly)}
-            note={net ? t('本月 ↓{rx} · ↑{tx}', { rx: flow(net.monthly_rx_bytes), tx: flow(net.monthly_tx_bytes) }) : t('采集端待升级')}
-          />
-        </div>
-        <div className="hm-row">
-          <Metric icon={<ArrowDown size={11} />} label={t('下行')} value={speed(net?.rx_rate)} note={t('当前速率')} />
-          <Metric icon={<ArrowUp size={11} />} label={t('上行')} value={speed(net?.tx_rate)} note={t('当前速率')} />
-        </div>
-        <div className="hm-row">
-          <Metric icon={<Download size={11} />} label={t('下载流量')} value={flow(net?.rx_bytes)} note={t('开机以来累计')} />
-          <Metric icon={<Upload size={11} />} label={t('上传流量')} value={flow(net?.tx_bytes)} note={t('开机以来累计')} />
-        </div>
-        <div className="hm-row hm-row-tcp">
-          <div className="hm-cell is-plain hm-cell-tcp">
-            <div className="hm-line hm-line-tcp">
-              <span className="hm-label"><Network size={10} /><span>{t('TCP线路')}<i className="hm-sep">·</i><b className="hm-tcp-value">{tcp === undefined ? '—' : String(tcp)}</b></span></span>
-            </div>
-          </div>
-          <div className="hm-cell is-plain hm-cell-window">
-            <span className="hm-window-pill">1 h</span>
-          </div>
-        </div>
-        <div className="hm-row hm-row-latency">
-          <Metric icon={<Activity size={11} />} label={t('延迟')} value={hasProbe && probe?.latencyMs !== null ? Math.round(probe.latencyMs) + ' ms' : '—'} note={hasProbe ? t('近 24 小时') : t('未接入探针')} pct={hasProbe && probe?.latencyMs !== null ? Math.min(100, probe.latencyMs / 2) : undefined} kind="latency" />
-          <Metric icon={<Radio size={11} />} label={t('丢包')} value={hasProbe && probe?.lossPct !== null ? probe.lossPct.toFixed(1) + '%' : '—'} pct={hasProbe && probe?.lossPct !== null ? probe.lossPct : undefined} kind="loss" />
-        </div>
-      </div>
-
-      {beats.length ? (
-        <div className="hm-beats" aria-hidden="true">
-          {beats.map((b, i) => (
-            <i key={i} className={[b.tone, b.kind === 'bar' ? 'is-bar' : 'is-dot'].filter(Boolean).join(' ')} style={{ height: b.height }} />
-          ))}
+      {neverSeen ? (
+        <div className="hm-onboard-empty">
+          <p className="hm-onboard-hint">{t('还没收到这台机的上报')}</p>
+          {onOnboard ? (
+            <button type="button" className="btn btn-sm btn-primary" onClick={() => onOnboard(h)}>
+              <Terminal size={13} /> {t('接入指引')}
+            </button>
+          ) : null}
         </div>
       ) : (
-        <div className="hm-beats-empty">{t('暂无探针数据')}</div>
+        <>
+          <div className="hm-core-grid">
+            <Metric icon={<Cpu size={11} />} label={t('CPU')} value={pct(h.cpu_pct)} note={h.cores ? t('{n} 核', { n: h.cores }) : ''} pct={h.cpu_pct} kind="cpu" />
+            <Metric icon={<MemoryStick size={11} />} label={t('内存')} value={pct(h.mem?.used_pct)} note={memTotal ? gb(memUsed) + ' / ' + gb(memTotal) : ''} pct={h.mem?.used_pct} kind="mem" />
+            <Metric icon={<HardDrive size={11} />} label={t('磁盘')} value={primaryDisk ? pct(primaryDisk.pct) : '—'} note={primaryDisk ? primaryDisk.path + ' · ' + bytes(primaryDisk.used) + '/' + bytes(primaryDisk.total) : ''} pct={primaryDisk?.pct} kind="disk" />
+            <Metric icon={<Gauge size={11} />} label={t('负载 1m')} value={loadVal} note={loadNote} pct={loadPct} kind="load" />
+          </div>
+
+          <div className="hm-net-grid">
+            <Metric icon={<ArrowDown size={11} />} label={t('下行')} value={speed(net?.rx_rate)} note={t('当前速率')} />
+            <Metric icon={<ArrowUp size={11} />} label={t('上行')} value={speed(net?.tx_rate)} note={t('当前速率')} />
+            <Metric icon={<Download size={11} />} label={t('下载流量')} value={flow(net?.rx_bytes)} note={t('开机以来累计')} />
+            <Metric icon={<Upload size={11} />} label={t('上传流量')} value={flow(net?.tx_bytes)} note={t('开机以来累计')} />
+            <Metric
+              icon={<CalendarDays size={11} />}
+              label={t('月度')}
+              value={monthly === undefined ? '—' : flow(monthly)}
+              note={net ? t('本月 ↓{rx} · ↑{tx}', { rx: flow(net.monthly_rx_bytes), tx: flow(net.monthly_tx_bytes) }) : t('采集端待升级')}
+            />
+            <Metric icon={<Network size={11} />} label={t('TCP线路')} value={tcp === undefined ? '—' : String(tcp)} />
+          </div>
+
+          <div className="hm-probe-panel">
+            <div className="hm-probe-row">
+              <Metric
+                icon={<Activity size={11} />}
+                label={t('延迟')}
+                value={hasProbe && probe?.latencyMs !== null ? Math.round(probe.latencyMs) + ' ms' : '—'}
+                note={hasProbe ? t('近 24 小时') : t('未接入探针')}
+                pct={hasProbe && probe?.latencyMs !== null ? Math.min(100, probe.latencyMs / 2) : undefined}
+                kind="latency"
+              />
+              <Metric
+                icon={<Radio size={11} />}
+                label={t('丢包')}
+                value={hasProbe && probe?.lossPct !== null ? probe.lossPct.toFixed(1) + '%' : '—'}
+                pct={hasProbe && probe?.lossPct !== null ? probe.lossPct : undefined}
+                kind="loss"
+              />
+            </div>
+            {beats.length ? (
+              <div className="hm-beats" aria-hidden="true">
+                {beats.map((b, i) => (
+                  <i key={i} className={[b.tone, b.kind === 'bar' ? 'is-bar' : 'is-dot'].filter(Boolean).join(' ')} style={{ height: b.height }} />
+                ))}
+              </div>
+            ) : (
+              <div className="hm-beats-empty">{t('暂无探针数据')}</div>
+            )}
+          </div>
+        </>
       )}
 
       <footer className="hm-foot">
@@ -340,8 +383,11 @@ export function HostCard({ h, busy, onTogglePause, onDelete, onOnboard, onEdit, 
         <div className="hm-foot-bottom">
           <span className="hm-updated">{h.paused ? t('暂停采集') : neverSeen ? t('未接入') : t('更新于 {time}', { time: ago(h.staleSec) })}</span>
           <div className="hm-assets">
-            {neverSeen && onOnboard ? (
-              <button className="hm-asset hm-onboard" onClick={() => onOnboard(h)}>{t('接入')}</button>
+            {onOnboard && !neverSeen ? (
+              <button type="button" className="hm-asset hm-onboard" onClick={() => onOnboard(h)} title={t('查看采集端安装命令')}>
+                <Terminal size={9} />
+                <span>{t('接入指引')}</span>
+              </button>
             ) : null}
             {effectiveLinkedAssets.map((a) => (
               <a

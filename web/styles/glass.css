@@ -189,6 +189,7 @@
 :where([data-style='glass']) .card,
 :where([data-style='glass']) .asset-card,
 :where([data-style='glass']) .svc-card,
+:where([data-style='glass']) .hm-card,
 :where([data-style='glass']) .note {
   background: var(--surface);
   -webkit-backdrop-filter: none;
@@ -334,6 +335,8 @@
 [data-style='glass'][data-wallpaper='on'] .asset-card,
 [data-style='glass'][data-wallpaper='on'] .svc-card,
 [data-style='glass'][data-wallpaper='on'] .host-card,
+[data-style='glass'][data-wallpaper='on'] .hm-card,
+[data-style='glass'][data-wallpaper='on'] .host-posture,
 [data-style='glass'][data-wallpaper='on'] .monitor-card,
 [data-style='glass'][data-wallpaper='on'] .stat,
 [data-style='glass'][data-wallpaper='on'] .composer,
