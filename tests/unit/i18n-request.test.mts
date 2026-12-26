@@ -15,6 +15,7 @@ test('请求语言决定出站校验、策略和步骤文案，用户提供的�
     assert.equal(result.ok, false)
     return [
       result.error,
+      explainPolicy({ selfStatus: 'invalid' }),
       explainPolicy({ any: [false, { selfDownCount: { gte: 3 } }] }),
       ...normalizeSteps([{ type: 'http' }, { type: 'command', label: '自定义动作' }]).map(step => step.label),
       new AttachmentUploadBusyError(4).message,
@@ -23,6 +24,7 @@ test('请求语言决定出站校验、策略和步骤文案，用户提供的�
   const [en, zh] = await Promise.all([withLocale('en', describe), withLocale('zh', describe)])
   assert.deepEqual(en, [
     'Outbound mode must be direct or proxy',
+    'Invalid status for this monitor',
     'Never or Consecutive failures ≥ 3',
     'Send an HTTP request',
     '自定义动作',
@@ -30,6 +32,7 @@ test('请求语言决定出站校验、策略和步骤文案，用户提供的�
   ])
   assert.deepEqual(zh, [
     '出站模式只能是 direct 或 proxy',
+    '自身状态 非法',
     '从不 或 连续失败 ≥ 3 次',
     '发一个 HTTP 请求',
     '自定义动作',

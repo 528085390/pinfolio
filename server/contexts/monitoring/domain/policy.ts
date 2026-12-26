@@ -460,7 +460,7 @@ function explainNode(cond: any, ctx: InternalContext): string {
         break
       case 'selfStatus': {
         const sel = normalizeStatusSel(value)
-        parts.push(t('自身状态 {status}', { status: sel === null ? t('非法') : '= ' + sel.join('/') }))
+        parts.push(sel === null ? t('自身状态 非法') : t('自身状态 {status}', { status: '= ' + sel.join('/') }))
         break
       }
       case 'monitorStatus': {

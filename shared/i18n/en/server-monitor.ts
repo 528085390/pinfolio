@@ -191,6 +191,7 @@ export const serverMonitor: Dict = {
   '时间窗 {from}-{to}{days} 之外': 'Outside the time window {from}-{to}{days}',
   '未知条件 {key}': 'Unknown condition {key}',
   '条件不成立': 'Condition not met',
+  '自身状态 非法': 'Invalid status for this monitor',
   '自身状态 {status}': 'Current monitor status {status}',
   '设置没有按预期写回：': 'Settings were not saved as expected: ',
   '读取全局出站配置失败，已阻止直连：{msg}': 'Could not read global outbound settings. Direct connection blocked: {msg}',
