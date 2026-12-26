@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type MonitorActionStepResult, type MonitorDetail } from '../../lib/api'
 import {
-  buildPatch, canSaveForm, confirmMatches, emptyForm, runDisabledOf, toForm, type MonitorForm,
+  buildPatch, canSaveForm, validateForm, confirmMatches, emptyForm, runDisabledOf, toForm, type MonitorForm,
 } from './form'
 import { t } from '../../lib/i18n'
 
@@ -16,6 +16,7 @@ export function useMonitorDetail({ id, onClose, onChanged }: {
   const [detail, setDetail] = useState<MonitorDetail | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [watch, setWatch] = useState({ enabled: false, graceS: 60 })
   const [form, setForm] = useState<MonitorForm>(emptyForm)
   const [base, setBase] = useState<MonitorForm | null>(null)
 
@@ -36,6 +37,7 @@ export function useMonitorDetail({ id, onClose, onChanged }: {
 
   const applyDetail = useCallback((d: MonitorDetail) => {
     setDetail(d)
+    setWatch({ enabled: !!d.monitor.pushWatch?.enabled, graceS: d.monitor.pushWatch?.graceS ?? 60 })
     const f = toForm(d)
     setForm(f)
     setBase(f)
@@ -72,7 +74,12 @@ export function useMonitorDetail({ id, onClose, onChanged }: {
   const m = detail?.monitor
   const action = detail?.action
 
-  const canSave = canSaveForm(form, base, saving)
+  const push = m?.type === 'push'
+  const changeWatch = push && (watch.enabled !== !!m.pushWatch?.enabled ||
+    (watch.enabled && (watch.graceS !== m.pushWatch?.graceS || form.interval !== base?.interval)))
+  const validGrace = !push || !watch.enabled || (Number.isInteger(watch.graceS) && watch.graceS >= 0 && watch.graceS <= 86400)
+  const canSave = validGrace && !busy && (canSaveForm(form, base, saving) ||
+    (!!changeWatch && !saving && Object.values(validateForm(form)).every(Boolean)))
   const runDisabled = runDisabledOf(action, m, running)
   const confirmOk = confirmMatches(m, confirmName)
 
@@ -83,7 +90,9 @@ export function useMonitorDetail({ id, onClose, onChanged }: {
     setSaveMsg('')
     try {
       // 只发改过的字段：Kuma 的 editMonitor 是全量覆盖，传得越少越不容易踩到没带回的字段
-      await api.monitors.update(id, buildPatch(form, base))
+      const patch = buildPatch(form, base)
+      if (Object.keys(patch).length) await api.monitors.update(id, patch)
+      if (changeWatch) await api.monitors.watch(id, watch.enabled, watch.graceS)
       await reload(id)
       setSaveMsg(t('已保存'))
       onChanged?.()
@@ -147,7 +156,7 @@ export function useMonitorDetail({ id, onClose, onChanged }: {
   }
 
   return {
-    detail, loading, error, form, setForm, saving, saveMsg, saveErr, busy,
+    detail, loading, error, watch, setWatch, form, setForm, saving, saveMsg, saveErr, busy,
     confirming, setConfirming, confirmName, setConfirmName, deleting, deleteErr, setDeleteErr,
     running, runErr, runSteps, runOk,
     m, action, canSave, runDisabled, confirmOk,

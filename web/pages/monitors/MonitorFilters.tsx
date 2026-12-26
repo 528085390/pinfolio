@@ -1,4 +1,4 @@
-import { Search, RefreshCw, LayoutGrid, List, X } from 'lucide-react'
+import { Plus, Search, RefreshCw, LayoutGrid, List, X } from 'lucide-react'
 import type { MonitorGroup } from '../../lib/api'
 import { cx } from '../../lib/cx'
 import { relativeTime } from '../../lib/format'
@@ -28,6 +28,7 @@ export type MonitorFiltersProps = {
   view: 'grid' | 'table'
   onView: (v: 'grid' | 'table') => void
   loading: boolean
+  onCreate: () => void
   onRefresh: () => void
   updatedAt?: string
 }
@@ -35,7 +36,7 @@ export type MonitorFiltersProps = {
 /** 分组 chips + 状态快捷筛选 chips + 搜索（支持一键/Esc 清空）+ 自动刷新 + 视图切换 + 手动刷新 */
 export function MonitorFilters({
   groups, group, onGroup, allCount, status, onStatus, statusCounts, searchInput, onSearchInput,
-  auto, onToggleAuto, view, onView, loading, onRefresh, updatedAt,
+  auto, onToggleAuto, view, onView, loading, onCreate, onRefresh, updatedAt,
 }: MonitorFiltersProps) {
   const statusItems: Array<{ key: string; label: string; count: number; dot: string; show?: boolean }> = [
     { key: 'up', label: t('正常'), count: statusCounts.up, dot: 'is-up', show: true },
@@ -132,6 +133,7 @@ export function MonitorFilters({
       <Button variant="ghost" size="sm" icon onClick={onRefresh} title={t('立即刷新')} aria-label={t('立即刷新')}>
         <RefreshCw size={14} className={loading ? 'spin' : undefined} />
       </Button>
+      <Button variant="primary" size="sm" onClick={onCreate}><Plus size={14} />{t('新建')}</Button>
       {updatedAt ? <span className="monitor-updated">{relativeTime(updatedAt)}</span> : null}
     </div>
   )

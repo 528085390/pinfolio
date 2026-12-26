@@ -23,14 +23,19 @@ export const TONE: Record<string, { label: string; color: string }> = {
 export const TONE_RE = /^\[([\u7eff\u9ec4\u7ea2\u7070])\]/
 
 /** 先看消息前缀（四态），没有再看 Kuma 状态码；两者都没有 = 无数据 */
-export function tone(m: Pick<Monitor, 'msg' | 'status'>): { label: string; color: string } | null {
+export function tone(m: Pick<Monitor, 'msg' | 'status'> & Partial<Monitor>): { label: string; color: string } | null {
+  if (m.type === 'push') {
+    if (!m.active) return { label: t('已暂停'), color: 'var(--muted)' }
+    if (m.pushWatch?.state === 'missing') return { label: t('已断报'), color: 'var(--danger)' }
+    if (m.pushWatch?.state === 'waiting_first') return { label: t('待首报'), color: 'var(--warn)' }
+  }
   const hit = m.msg ? TONE_RE.exec(m.msg) : null
   if (hit) return TONE[hit[1]] || null
   return m.status === null ? null : STATUS[m.status] || null
 }
 
 export const TYPE_LABEL: Record<string, string> = {
-  http: 'HTTP', ssh: 'SSH', port: 'TCP', ping: 'Ping', dns: 'DNS',
+  push: 'Push', http: 'HTTP', ssh: 'SSH', port: 'TCP', ping: 'Ping', dns: 'DNS',
   get keyword() { return t('关键词') }, grpc: 'gRPC',
 }
 

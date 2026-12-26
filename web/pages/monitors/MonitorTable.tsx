@@ -1,3 +1,4 @@
+import { PushDeadline } from './PushDeadline'
 import { ExternalLink } from 'lucide-react'
 import type { Monitor } from '../../lib/api'
 import { cx } from '../../lib/cx'
@@ -31,6 +32,7 @@ export function MonitorTable({ shown, onOpen }: { shown: Monitor[]; onOpen: (id:
                   ) : (
                     <span title={m.name}>{shortName(m)}</span>
                   )}
+                  <PushDeadline m={m} />
                 </td>
                 <td className="muted" title={m.group}>{shortGroup(m.group)}</td>
                 <td className="muted">{typeLabel(m.type)}</td>

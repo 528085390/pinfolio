@@ -1,7 +1,7 @@
 // 内化观测引擎后，新安装/空库时观测台原生可用，没有观测项时显示空状态，不报错、也不空白。
 // CI 里自己起一个全新数据目录的实例（不碰真实库、也不碰 runner 那个隔离实例），
 // 断言：/api/monitors/meta → configured=true；/monitors 渲染空状态；其余各页不受影响。
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createServer } from 'node:net'
@@ -60,6 +60,7 @@ const child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
   env: {
     ...process.env,
     PINBOARD_DATA: dataDir,
+    PINBOARD_TEST_MODE: '1',
     PORT: String(port),
     HOST: '127.0.0.1',
     PINBOARD_PASSWORD: PASSWORD,
@@ -92,7 +93,7 @@ try {
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message))
   page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()) })
 
-  await login(page, base)
+  await login(page, base, { pin: false })
   // 用页面自己的 fetch 拿（带登录 cookie），免得另配 token
   const meta = await page.evaluate(async () => (await fetch('/api/monitors/meta')).json())
   ok('meta.configured = true', meta.configured === true, JSON.stringify(meta))
@@ -104,6 +105,67 @@ try {
   ok('空状态说明没有观测项', (await page.locator('.empty').innerText()).includes('没有匹配的观测项'))
   ok('页面标题仍是观测', (await page.title()).includes('观测'), await page.title())
   ok('侧栏仍可点（其余六页不受影响）', (await page.locator('.nav-item').count()) >= 6)
+  const button = name => page.getByRole('button', { name, exact: true })
+  await button('新建').click()
+  const drawer = page.getByRole('dialog')
+  await drawer.locator('input[name=url]').fill(base + '/api/health')
+  await button('试测').click()
+  await drawer.locator('.monitor-preview .ok').waitFor()
+  ok('HTTP 试测不建项', await page.evaluate(async () => (await (await fetch('/api/monitors')).json()).summary.total === 0))
+  await button('Push').click()
+  await drawer.locator('input[name=name]').fill('F3 job')
+  await button('创建观测项').click()
+  await drawer.getByText('仅此一次显示，关闭后无法再次查看').waitFor()
+  ok('一次性 URL 与 curl', await drawer.locator('.push-credentials code').count() === 2)
+  await drawer.locator('.drawer-foot').getByText('关闭').click()
+  await page.locator('.monitor-card .push-deadline[data-state=waiting_first]').waitFor()
+  ok('关闭后移除凭据，待首报', await page.locator('.push-credentials').count() === 0)
+  // 仅在本脚本的临时库中调整起点，调用真实仓储扫描，避免依赖测试模式的周期任务。
+  execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
+    import { DatabaseSync } from 'node:sqlite'
+    import { MonitorStore } from './server/contexts/monitoring/infrastructure/sqlite-monitor-repository.ts'
+    const db = new DatabaseSync(process.argv[1])
+    db.exec("UPDATE push_watch SET armed_at='2020-01-01T00:00:00.000Z'")
+    const store = new MonitorStore(db)
+    if (store.scanMissing() !== 1 || store.scanMissing() !== 0) throw Error('scan')
+    db.close()
+  `, join(dataDir, 'pinboard.db')], { cwd: ROOT, windowsHide: true })
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.locator('.push-banner').waitFor()
+  ok('重新打开保留断报提示和卡片状态', await page.locator('.monitor-card .push-deadline[data-state=missing]').count() === 1)
+  await page.locator('.push-banner button').click()
+  await drawer.locator('[name=watchEnabled]').uncheck()
+  await drawer.locator('.drawer-foot').getByText('保存').click()
+  await page.locator('.monitor-card .push-deadline[data-state=off]').waitFor()
+  ok('关闭断报提醒清除提示条', await page.locator('.push-banner').count() === 0)
+  page.once('dialog', d => d.accept())
+  await button('轮换令牌').click()
+  await drawer.locator('.push-credentials').waitFor()
+  await page.keyboard.press('Escape')
+  await drawer.waitFor({ state: 'detached' })
+  ok('轮换后关闭即清除凭据', await page.locator('.push-credentials').count() === 0)
+  await page.evaluate(() => localStorage.setItem('pinboard-locale', 'en'))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.locator('.filters').getByRole('button', { name: 'New', exact: true }).click()
+  await drawer.locator('.seg-btn').nth(1).click()
+  await drawer.locator('[name=hostname]').fill('127.0.0.1')
+  await drawer.locator('[name=port]').fill(String(port))
+  await drawer.getByRole('button', { name: 'Test', exact: true }).click()
+  await drawer.locator('.monitor-preview .ok').waitFor()
+  ok('英文端口试测无中文残留', !/[\u4e00-\u9fff]/.test(await drawer.innerText()))
+  await drawer.locator('.seg-btn').last().click()
+  for (const [theme, style, wallpaper] of [['light','paper','off'], ['dark','paper','off'], ['dark','glass','on']]) {
+    const fits = await drawer.evaluate((el, prefs) => {
+      Object.assign(document.documentElement.dataset, prefs)
+      const form = el.querySelector('.monitor-create')
+      // 全局 motion.css 为退出事件保留 1ms，局部禁用过渡时 transition-property 为 none。
+      const style = getComputedStyle(form.querySelector('.seg-btn'))
+      return form.scrollWidth <= form.clientWidth + 1 &&
+        (style.transitionProperty === 'none' || parseFloat(style.transitionDuration) <= 0.001)
+    }, { theme, style, wallpaper })
+    ok('英文 Push 表单无溢出、减少动效 ' + theme + '/' + style, fits && !/[\u4e00-\u9fff]/.test(await drawer.innerText()))
+  }
   ok('无 console / page 错误', errors.length === 0, errors.join(' | '))
 } catch (e) {
   results.push('FAIL 整体异常: ' + e.message)

@@ -1,3 +1,4 @@
+import { PushDeadline } from './PushDeadline'
 import { Globe, Plug, Terminal, ExternalLink } from 'lucide-react'
 import type { Monitor } from '../../lib/api'
 import { cx } from '../../lib/cx'
@@ -16,7 +17,7 @@ function TypeIcon({ type, size = 15 }: { type: string; size?: number }) {
 /** 卡片视图的一张观测项。id 必须是 `monitor-<id>`——异常通知跳转靠它 scrollIntoView + 加 .flash */
 export function MonitorCard({ m, onOpen }: { m: Monitor; onOpen: () => void }) {
   const st = tone(m)
-  const down = isDown(m)
+  const down = st?.color === 'var(--danger)' || (m.type !== 'push' && isDown(m))
   const pillTone = !m.active ? '' : down || st?.color === 'var(--danger)' ? 'is-down' : st?.color === 'var(--ok)' ? 'is-up' : st?.color === 'var(--warn)' ? 'is-warn' : ''
   const uptimeTone = m.uptime24 === null ? '' : m.uptime24 < 0.95 ? 'is-bad' : m.uptime24 < 0.99 ? 'is-warn' : 'is-ok'
   const note = (m.description || '').trim()
@@ -76,6 +77,7 @@ export function MonitorCard({ m, onOpen }: { m: Monitor; onOpen: () => void }) {
         </div>
       </div>
 
+      <PushDeadline m={m} />
       <BeatStrip
         cells={m.beats.map((b, i) => ({ status: b, tone: m.beatTones?.[i] ?? null }))}
         type={m.type}

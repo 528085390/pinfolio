@@ -1,4 +1,5 @@
-import { Activity } from 'lucide-react'
+import { useState } from 'react'
+import { Activity, AlertTriangle } from 'lucide-react'
 import type { MonitorSummary } from '../lib/api'
 import { Button, Empty, Spinner } from '../components/ui'
 import { MonitorDrawer } from '../components/MonitorDrawer'
@@ -27,6 +28,9 @@ export function MonitorsPage({
 }) {
   const M = useMonitors({ onSummary, focusId, onFocusDone })
 
+  const [creating, setCreating] = useState(false)
+  const missing = M.all.filter(m => m.pushWatch?.state === 'missing')
+
   // 没配 Kuma（没给 KUMA_URL 也没有口令）：观测页只给引导卡，不摆统计条和筛选条——
   // 那些都是「有数据」才成立的东西，空着会让人以为坏了。其余七页不受影响。
   if (M.meta && !M.meta.configured) {
@@ -41,6 +45,7 @@ export function MonitorsPage({
     <div className="page page-wide page-monitors">
       <MonitorStats
         summary={M.summary}
+        hasMissing={missing.length > 0}
         status={M.status}
         onStatus={M.setStatus}
         badge={M.meta?.configured ? <OutboundBadge /> : null}
@@ -61,9 +66,16 @@ export function MonitorsPage({
         view={M.view}
         onView={M.setView}
         loading={M.loading}
+        onCreate={() => setCreating(true)}
         onRefresh={() => M.load(true)}
         updatedAt={M.data?.updatedAt}
       />
+
+      {missing.length > 0 && <div role="status" className="push-banner">
+        <AlertTriangle size={16} />
+        <strong>{t('{n} 项 Push 已断报', { n: missing.length })}</strong>
+        {missing.map(m => <button key={m.id} className="chip" onClick={() => M.setOpenId(m.id)}>{m.name}</button>)}
+      </div>}
 
       {M.error && M.data ? <div className="alert" style={{ marginTop: 14 }}>{M.error}</div> : null}
 
@@ -82,8 +94,8 @@ export function MonitorsPage({
         <Empty
           icon={<Activity size={22} />}
           title={t('没有匹配的观测项')}
-          text={t('换个筛选条件试试。')}
-          action={<Button size="sm" onClick={M.clearFilters}>{t('清空筛选')}</Button>}
+          text={M.all.length ? t('换个筛选条件试试。') : t('点击新建，添加 HTTP、端口或 Push 观测项。')}
+          action={M.all.length ? <Button size="sm" onClick={M.clearFilters}>{t('清空筛选')}</Button> : null}
         />
       ) : M.view === 'grid' ? (
         <div className="asset-grid monitor-grid is-compact" style={{ marginTop: 14 }}>
@@ -94,10 +106,11 @@ export function MonitorsPage({
       )}
 
       <MonitorDrawer
+        creating={creating}
         id={M.openId}
         flavor={M.meta?.flavor ?? 'fork'}
-        onClose={() => M.setOpenId(null)}
-        onChanged={() => M.load(true)}
+        onClose={() => { setCreating(false); M.setOpenId(null) }}
+        onChanged={() => { if (creating) M.clearFilters(); void M.load(true) }}
         onOpenAsset={onOpenAsset}
       />
     </div>

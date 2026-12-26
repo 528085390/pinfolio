@@ -1,6 +1,28 @@
 import { request } from './http'
 
+export type PushWatchSummary = {
+  enabled: boolean
+  state: 'waiting_first' | 'ok' | 'missing' | 'paused'
+  graceS: number
+  armedAt: string | null
+  lastReceivedAt: string | null
+  nextDeadlineAt: string | null
+  missingSince: string | null
+  notifiedAt: string | null
+}
+
+export type MonitorInput = {
+  name: string
+  group: string
+  interval: number
+} & (
+  | { type: 'push'; watchEnabled: boolean; graceS: number }
+  | ({ outboundMode: Monitor['outboundMode']; retryInterval: number }
+    & ({ type: 'http'; url: string } | { type: 'port'; hostname: string; port: number }))
+)
+
 export type Monitor = {
+  pushWatch?: PushWatchSummary
   id: number; name: string; type: string; group: string
   status: number | null; time: string | null; ping: number | null; msg: string
   /** 观测项固定说明，卡片名悬停显示；空串 = 没配 */
@@ -70,6 +92,14 @@ export type KumaFlavor = 'fork' | 'upstream'
 export type KumaMeta = { configured: boolean; flavor: KumaFlavor; url: string; error?: string }
 
 export const monitorsApi = {
+  create: (input: MonitorInput) =>
+    request<{ monitor: { id: number }; pushToken?: string }>('/monitors', { method: 'POST', body: JSON.stringify(input) }),
+  preview: (input: Exclude<MonitorInput, { type: 'push' }>, signal: AbortSignal) =>
+    request<{ ok: boolean; status: number; ping: number | null; msg: string; outbound: { mode: string } }>(
+      '/monitors/preview', { method: 'POST', body: JSON.stringify(input), signal }),
+  watch: (id: number, enabled: boolean, graceS: number) =>
+    request<{ ok: true }>('/monitors/' + id + '/watch', { method: 'PUT', body: JSON.stringify({ enabled, graceS }) }),
+  rotate: (id: number) => request<{ token: string }>('/monitors/' + id + '/rotate-token', { method: 'POST', body: '{}' }),
   meta: () => request<KumaMeta>('/monitors/meta'),
   get: (fresh?: boolean) => request<MonitorsPayload>('/monitors' + (fresh ? '?fresh=1' : '')),
   detail: (id: number) => request<MonitorDetail>('/monitors/' + id),

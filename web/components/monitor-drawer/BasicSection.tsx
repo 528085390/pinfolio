@@ -29,7 +29,7 @@ export function BasicSection({ form, setForm, m, linkedAssets, onOpenAsset }: {
     <>
       <div className="section-title" style={{ marginTop: 22 }}>{t('基本信息')}</div>
       <div className="form-grid">
-        <Field label={t('名称')} span hint={t('Kuma 里的观测项名字，改名会同步到 CLI 和 SNAPSHOT')}>
+        <Field label={t('名称')} span hint={t('观测项名称须唯一')}>
           <input
             className="input"
             name="name"
@@ -48,7 +48,7 @@ export function BasicSection({ form, setForm, m, linkedAssets, onOpenAsset }: {
             onChange={(e) => setForm({ ...form, description: e.target.value })}
           />
         </Field>
-        <Field label={t('检查频率（秒）')} hint={m.policy ? t('受下面的策略影响，真实频率可能不同') : t('20–86400 秒')}>
+        <Field label={m.type === 'push' ? t('预期上报周期（秒）') : t('检查频率（秒）')} hint={m.policy ? t('受下面的策略影响，真实频率可能不同') : t('20–86400 秒')}>
           <div className="monitor-drawer-inline">
             <input
               className="input"
@@ -58,7 +58,10 @@ export function BasicSection({ form, setForm, m, linkedAssets, onOpenAsset }: {
               max={86400}
               step={10}
               value={form.interval}
-              onChange={(e) => setForm({ ...form, interval: Number(e.target.value) })}
+              onChange={(e) => {
+                const interval = Number(e.target.value)
+                setForm({ ...form, interval, timeout: m.type === 'push' && interval >= 20 ? Math.min(form.timeout, interval - 1) : form.timeout })
+              }}
             />
             <div className="monitor-drawer-chips">
               {[30, 60, 300, 600, 1800].map((s) => (
@@ -75,7 +78,7 @@ export function BasicSection({ form, setForm, m, linkedAssets, onOpenAsset }: {
           </div>
         </Field>
         {/* 说明灰字跟着选中项走（task-12 C31）：钉死时不讲「跟随全局（当前：…）」，否则读起来像在描述选中项 */}
-        <Field
+        {m.type !== 'push' && <Field
           label={t('出站模式')}
           span
           hint={form.outboundMode === 'follow' ? pinHintText(outbound.cfg) : t('这一项已钉死，不吃上面的全局设置')}
@@ -92,7 +95,7 @@ export function BasicSection({ form, setForm, m, linkedAssets, onOpenAsset }: {
               </button>
             ))}
           </div>
-        </Field>
+        </Field>}
         <Field label={t('类型 / 目标')}>
           <div className="monitor-drawer-readonly">
             <span className="monitor-chip">{TYPE_LABEL[m.type] || m.type}</span>
