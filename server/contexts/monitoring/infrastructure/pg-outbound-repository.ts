@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.js'
 import { isEncrypted, readSecret } from '../../../secrets/crypto.js'
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
 import { AT_KEY, MODE_KEY, PROXY_KEY } from '../domain/outbound-view.js'
@@ -89,7 +90,7 @@ export class PgOutboundRepository implements OutboundSettingsRepository {
               ? this.secretKeyLoader
                 ? readSecret(rawPwd, this.secretKeyLoader())
                 : (() => {
-                    throw new Error('代理凭据已加密但未提供解密密钥')
+                    throw new Error(t('代理凭据已加密但未提供解密密钥'))
                   })()
               : rawPwd
           const auth = parsed.username

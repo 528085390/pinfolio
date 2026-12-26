@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.js'
 import { once } from 'node:events'
 import net from 'node:net'
 import tls from 'node:tls'
@@ -64,9 +65,9 @@ export async function createSocksSocket(
     transport?.destroy()
     const message = e?.message || String(e)
     if (e?.code === 'ETIMEDOUT' || /timed?\s*out/i.test(message)) {
-      throw new Error(`代理不可用：${protocol} ${proxy.host}:${proxy.port} 连接超时（${timeoutMs}ms）`)
+      throw new Error(t('代理不可用：{protocol} {host}:{port} 连接超时（{timeoutMs}ms）', { protocol, host: proxy.host, port: proxy.port, timeoutMs }))
     }
-    throw new Error(`代理不可用：${protocol} ${proxy.host}:${proxy.port} ${message}`)
+    throw new Error(t('代理不可用：{protocol} {host}:{port} {message}', { protocol, host: proxy.host, port: proxy.port, message }))
   }
 }
 
@@ -79,13 +80,13 @@ export function getHttpDispatcher(outbound: ResolvedOutbound, timeoutMs = 15000,
   }
   const raw = String(outbound.proxy ?? '').trim()
   if (!raw) {
-    throw new Error('出站模式为「代理」但还没有配置代理服务器，已阻止直连（请检查 设置 → 出站模式）')
+    throw new Error(t('出站模式为「代理」但还没有配置代理服务器，已阻止直连（请检查 设置 → 出站模式）'))
   }
   let protocol: string
   try {
     protocol = new URL(raw).protocol.toLowerCase()
   } catch {
-    throw new Error('出站模式为「代理」但代理地址无效，已阻止直连（请检查 设置 → 出站模式）')
+    throw new Error(t('出站模式为「代理」但代理地址无效，已阻止直连（请检查 设置 → 出站模式）'))
   }
   if (protocol === 'socks5:' || protocol === 'socks5h:') {
     const connector: any = (opts: any, cb: any) => {
@@ -113,5 +114,5 @@ export function getHttpDispatcher(outbound: ResolvedOutbound, timeoutMs = 15000,
   if (protocol === 'http:' || protocol === 'https:') {
     return new ProxyAgent(raw)
   }
-  throw new Error(`出站模式为「代理」但不支持协议 ${protocol.replace(':', '')}（支持 socks5h / socks5 / http / https），已阻止直连`)
+  throw new Error(t('出站模式为「代理」但不支持协议 {protocol}（支持 socks5h / socks5 / http / https），已阻止直连', { protocol: protocol.replace(':', '') }))
 }

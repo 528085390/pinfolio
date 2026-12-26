@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.js'
 /**
  * 观测台「全局出站模式」的读侧视图 / 写回构造 / 回读比对 —— 全是纯函数。
  */
@@ -69,22 +70,22 @@ export function diffWritten(
 ): string[] {
   const diffs: string[] = []
   const modeNow = after[MODE_KEY] === 'proxy' ? 'proxy' : 'direct'
-  if (modeNow !== intended.mode) diffs.push('出站模式：期望 ' + intended.mode + '，实际 ' + modeNow)
+  if (modeNow !== intended.mode) diffs.push(t('出站模式：期望 {expected}，实际 {actual}', { expected: intended.mode, actual: modeNow }))
 
   const atNow = typeof after[AT_KEY] === 'string' ? after[AT_KEY] : ''
-  if (atNow !== intended.changedAt) diffs.push('改动时间：期望 ' + intended.changedAt + '，实际 ' + (atNow || '(空)'))
+  if (atNow !== intended.changedAt) diffs.push(t('改动时间：期望 {expected}，实际 {actual}', { expected: intended.changedAt, actual: (atNow || t('(空)')) }))
 
   if (intended.proxy) {
     const want = proxySummary(intended.proxy)
     const got = proxySummary(after[PROXY_KEY])
-    if (got.protocol !== want.protocol) diffs.push('代理协议：期望 ' + want.protocol + '，实际 ' + got.protocol)
-    if (got.host !== want.host) diffs.push('代理主机：期望 ' + want.host + '，实际 ' + got.host)
-    if (got.port !== want.port) diffs.push('代理端口：期望 ' + want.port + '，实际 ' + got.port)
+    if (got.protocol !== want.protocol) diffs.push(t('代理协议：期望 {expected}，实际 {actual}', { expected: want.protocol, actual: got.protocol }))
+    if (got.host !== want.host) diffs.push(t('代理主机：期望 {expected}，实际 {actual}', { expected: want.host, actual: got.host }))
+    if (got.port !== want.port) diffs.push(t('代理端口：期望 {expected}，实际 {actual}', { expected: want.port, actual: got.port }))
     if (Object.prototype.hasOwnProperty.call(intended.proxy, 'username') && got.username !== want.username) {
-      diffs.push('代理账号：与写回的期望不一致')
+      diffs.push(t('代理账号：与写回的期望不一致'))
     }
     if (Object.prototype.hasOwnProperty.call(intended.proxy, 'password') && got.hasPassword !== want.hasPassword) {
-      diffs.push('代理密码：期望' + (want.hasPassword ? '有' : '没有') + '，实际' + (got.hasPassword ? '有' : '没有'))
+      diffs.push(want.hasPassword ? t('代理密码：期望有，实际没有') : t('代理密码：期望没有，实际有'))
     }
   }
   return diffs

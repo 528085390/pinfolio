@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.js'
 /**
  * Pure function observation policy engine.
  *
@@ -440,26 +441,26 @@ function evalNode(cond: any, ctx: InternalContext): boolean {
 }
 
 function explainNode(cond: any, ctx: InternalContext): string {
-  if (cond === undefined || cond === null || cond === true) return '总是'
-  if (cond === false) return '从不'
-  if (typeof cond !== 'object' || Array.isArray(cond)) return '非法条件'
+  if (cond === undefined || cond === null || cond === true) return t('总是')
+  if (cond === false) return t('从不')
+  if (typeof cond !== 'object' || Array.isArray(cond)) return t('非法条件')
 
   const parts: string[] = []
   for (const key of Object.keys(cond)) {
     const value = cond[key]
     switch (key) {
       case 'all':
-        parts.push(Array.isArray(value) ? value.map((c) => explainNode(c, ctx)).join(' 且 ') : 'all 非法')
+        parts.push(Array.isArray(value) ? value.map((c) => explainNode(c, ctx)).join(t(' 且 ')) : t('all 非法'))
         break
       case 'any':
-        parts.push(Array.isArray(value) ? value.map((c) => explainNode(c, ctx)).join(' 或 ') : 'any 非法')
+        parts.push(Array.isArray(value) ? value.map((c) => explainNode(c, ctx)).join(t(' 或 ')) : t('any 非法'))
         break
       case 'not':
-        parts.push('非(' + explainNode(value, ctx) + ')')
+        parts.push(t('非({condition})', { condition: explainNode(value, ctx) }))
         break
       case 'selfStatus': {
         const sel = normalizeStatusSel(value)
-        parts.push('自身状态 ' + (sel === null ? '非法' : '= ' + sel.join('/')))
+        parts.push(t('自身状态 {status}', { status: sel === null ? t('非法') : '= ' + sel.join('/') }))
         break
       }
       case 'monitorStatus': {
@@ -468,40 +469,40 @@ function explainNode(cond: any, ctx: InternalContext): string {
           id !== null && ctx.depLabels.has(id) ? ctx.depLabels.get(id) : '#' + (id === null ? '?' : id)
         const sel = normalizeStatusSel(value && value.is)
         const actual = id !== null ? ctx.deps.get(id) : undefined
-        let line = '依赖 ' + label + ' = ' + (sel === null ? '非法' : sel.join('/'))
+        let line = t('依赖 {label} = {status}', { label: String(label), status: sel === null ? t('非法') : sel.join('/') })
         if (actual !== undefined && actual !== null) {
-          line += '（当前 ' + actual + (actual === 'MAINTENANCE' ? '，已跳过' : '') + '）'
+          line += actual === 'MAINTENANCE' ? t('（当前 {actual}，已跳过）', { actual }) : t('（当前 {actual}）', { actual })
         }
         parts.push(line)
         break
       }
       case 'selfDownCount':
-        parts.push('连续失败 ≥ ' + (value && value.gte) + ' 次')
+        parts.push(t('连续失败 ≥ {n} 次', { n: String(value && value.gte) }))
         break
       case 'selfPingMs':
-        parts.push('延迟 ≥ ' + (value && value.gte) + 'ms')
+        parts.push(t('延迟 ≥ {n}ms', { n: String(value && value.gte) }))
         break
       case 'time': {
         const days =
           value && value.days ? ' ' + (Array.isArray(value.days) ? value.days.join('/') : value.days) : ''
-        parts.push('时间窗 ' + (value && value.from) + '-' + (value && value.to) + days + ' 之外')
+        parts.push(t('时间窗 {from}-{to}{days} 之外', { from: String(value && value.from), to: String(value && value.to), days }))
         break
       }
       default:
-        parts.push(UNIMPLEMENTED_ATOMS.has(key) ? key + ' 未实现' : '未知条件 ' + key)
+        parts.push(UNIMPLEMENTED_ATOMS.has(key) ? t('{key} 未实现', { key }) : t('未知条件 {key}', { key }))
         break
     }
   }
-  return parts.join(' 且 ')
+  return parts.join(t(' 且 '))
 }
 
 export function explainPolicy(cond: any, ctx?: PolicyContext): string {
   try {
     const internalCtx = buildInternalContext(ctx)
     const s = explainNode(cond, internalCtx)
-    return s === '' ? '条件不成立' : s
+    return s === '' ? t('条件不成立') : s
   } catch {
-    return '条件不成立'
+    return t('条件不成立')
   }
 }
 

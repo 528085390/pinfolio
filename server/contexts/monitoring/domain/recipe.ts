@@ -16,9 +16,9 @@ export type ActionRecipe = {
 export type Rule = { id?: number; name?: string; steps?: any[]; disabledReason?: string }
 
 export const STEP_LABEL: Record<string, string> = {
-  'kuma-check': '让 Kuma 立刻探测一次',
-  http: '发一个 HTTP 请求',
-  command: '跑一条命令',
+  get 'kuma-check'() { return t('让 Kuma 立刻探测一次') },
+  get http() { return t('发一个 HTTP 请求') },
+  get command() { return t('跑一条命令') },
 }
 
 export const DEFAULT_TIMEOUT_S: Record<string, number> = { 'kuma-check': 25, http: 15, command: 30 }
@@ -38,7 +38,7 @@ export function normalizeSteps(steps: any[] | undefined): ActionStep[] {
       type: String(s.type),
       label: typeof s.label === 'string' && s.label
         ? s.label
-        : (STEP_LABEL[s.type] ? t(STEP_LABEL[s.type]) : t('步骤：{type}', { type: String(s.type) })),
+        : (STEP_LABEL[s.type] || t('步骤：{type}', { type: String(s.type) })),
       hint: typeof s.hint === 'string' ? s.hint : undefined,
     }))
 }
@@ -66,7 +66,7 @@ export function resolveFromRules(rules: Rule[], m: { id: number; name: string; t
 
   return {
     source: 'default',
-    steps: [{ type: 'kuma-check', label: t(STEP_LABEL['kuma-check']), hint: t('重启检查循环，探针会马上跑一次真实探测') }],
+    steps: [{ type: 'kuma-check', label: STEP_LABEL['kuma-check'], hint: t('重启检查循环，探针会马上跑一次真实探测') }],
     disabledReason: null,
   }
 }

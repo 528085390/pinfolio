@@ -1,3 +1,4 @@
+import { t } from '../../../../i18n.js'
 import net from 'node:net'
 import { performance } from 'node:perf_hooks'
 import { assertSocksProxy } from '../../domain/outbound.js'
@@ -18,7 +19,7 @@ export async function probePort(
 
   if (outbound.mode === 'proxy') {
     if (!outbound.proxy) {
-      return { status: 0, ping: null, msg: '出站模式为「代理」但还没有配置代理服务器' }
+      return { status: 0, ping: null, msg: t('出站模式为「代理」但还没有配置代理服务器') }
     }
 
     try {
@@ -26,7 +27,7 @@ export async function probePort(
       const socket = await createSocksSocket(proxy, monitor.hostname, monitor.port, timeoutMs, previewSignal)
       const ping = Math.round(performance.now() - startTime)
       socket.destroy()
-      return { status: 1, ping, msg: '[经代理] 连接成功' }
+      return { status: 1, ping, msg: t('[经代理] 连接成功') }
     } catch (err: any) {
       return { status: 0, ping: null, msg: err?.message || String(err) }
     }
@@ -50,7 +51,7 @@ export async function probePort(
 
     socket.on('connect', () => {
       const ping = Math.round(performance.now() - startTime)
-      finish({ status: 1, ping, msg: '连接成功' })
+      finish({ status: 1, ping, msg: t('连接成功') })
     })
 
     socket.on('timeout', () => {

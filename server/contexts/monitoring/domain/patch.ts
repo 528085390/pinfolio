@@ -2,8 +2,6 @@ import { t } from '../../../i18n.js'
 
 export const OUTBOUND_MODES = ['follow', 'direct', 'proxy'] as const
 
-export const OUTBOUND_MODE_ERROR = '出站模式只能是 follow / direct / proxy'
-
 export type PatchOk = { next: Record<string, any> }
 export type PatchFail = { error: string; status: 400 | 409 }
 export type PatchResult = PatchOk | PatchFail
@@ -88,10 +86,9 @@ export function buildMonitorPatch(
       const refs = policyNameRefs(beans).get(String(bean.name || '').trim())
       if (refs && refs.length) {
         return {
-          error: t(
-            '有策略按名字引用了「{name}」（观测项 #{refs}），改名会让策略失效。请先把那些策略改成按 id 引用或改掉名字。',
-            { name: String(bean.name), refs: refs.join('、#') },
-          ),
+          error: t('有策略按名字引用了「{name}」（观测项 #{refs}），改名会让策略失效。请先把那些策略改成按 id 引用或改掉名字。', {
+            name: String(bean.name), refs: refs.join('、#'),
+          }),
           status: 409,
         }
       }
@@ -145,7 +142,7 @@ export function buildMonitorPatch(
   if ('outboundMode' in body) {
     const mode = body.outboundMode
     if (typeof mode !== 'string' || !(OUTBOUND_MODES as readonly string[]).includes(mode as any)) {
-      return { error: t(OUTBOUND_MODE_ERROR), status: 400 }
+      return { error: t('出站模式只能是 follow / direct / proxy'), status: 400 }
     }
     next.outboundMode = mode
   }

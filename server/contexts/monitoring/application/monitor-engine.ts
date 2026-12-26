@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.js'
 import { redactSecrets } from '../../../secrets/crypto.js'
 import { resolveOutbound, validateOutboundForProbe } from '../domain/outbound.js'
 import { evaluatePolicy, extractPolicyMonitorDeps, type PolicyContext } from '../domain/policy.js'
@@ -263,7 +264,7 @@ export class MonitorEngine implements MonitorEnginePort {
       return {
         status: 0,
         ping: null,
-        msg: `读取全局出站配置失败，已阻止直连：${msg}`,
+        msg: t('读取全局出站配置失败，已阻止直连：{msg}', { msg }),
         outbound: { mode: 'unknown', result: 'blocked', version: null },
       }
     }

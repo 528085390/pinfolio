@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.js'
 import { createHash } from 'node:crypto'
 import type { OutboundConfig, ResolvedOutbound } from './types.js'
 
@@ -43,16 +44,16 @@ export function outboundConfigVersion(outbound: Pick<ResolvedOutbound, 'mode' | 
 export function assertSocksProxy(proxyUrl: string): string {
   const raw = String(proxyUrl ?? '').trim()
   if (!raw) {
-    throw new Error('出站模式为「代理」但还没有配置代理服务器，已阻止直连（请检查 设置 → 出站模式）')
+    throw new Error(t('出站模式为「代理」但还没有配置代理服务器，已阻止直连（请检查 设置 → 出站模式）'))
   }
   let protocol: string
   try {
     protocol = new URL(raw).protocol.replace(':', '').toLowerCase()
   } catch {
-    throw new Error('出站模式为「代理」但代理地址无效，已阻止直连（请检查 设置 → 出站模式）')
+    throw new Error(t('出站模式为「代理」但代理地址无效，已阻止直连（请检查 设置 → 出站模式）'))
   }
   if (protocol !== 'socks5' && protocol !== 'socks5h') {
-    throw new Error(`出站模式为「代理」但 ${protocol} 不支持 TCP / SSH 探针（仅支持 socks5 / socks5h），已阻止直连`)
+    throw new Error(t('出站模式为「代理」但 {protocol} 不支持 TCP / SSH 探针（仅支持 socks5 / socks5h），已阻止直连', { protocol }))
   }
   return raw
 }
@@ -76,7 +77,7 @@ export function validateOutboundForProbe(
       ok: false,
       mode: 'proxy',
       version,
-      error: '出站模式为「代理」但还没有配置代理服务器，已阻止直连（请检查 设置 → 出站模式）',
+      error: t('出站模式为「代理」但还没有配置代理服务器，已阻止直连（请检查 设置 → 出站模式）'),
     }
   }
   let protocol: string
@@ -87,7 +88,7 @@ export function validateOutboundForProbe(
       ok: false,
       mode: 'proxy',
       version,
-      error: '出站模式为「代理」但代理地址无效，已阻止直连（请检查 设置 → 出站模式）',
+      error: t('出站模式为「代理」但代理地址无效，已阻止直连（请检查 设置 → 出站模式）'),
     }
   }
   if (!PROTOCOLS.includes(protocol)) {
@@ -95,7 +96,7 @@ export function validateOutboundForProbe(
       ok: false,
       mode: 'proxy',
       version,
-      error: `出站模式为「代理」但不支持协议 ${protocol}（支持 socks5h / socks5 / http / https），已阻止直连`,
+      error: t('出站模式为「代理」但不支持协议 {protocol}（支持 socks5h / socks5 / http / https），已阻止直连', { protocol }),
     }
   }
   if (probeType !== 'http' && protocol !== 'socks5' && protocol !== 'socks5h') {
@@ -103,7 +104,7 @@ export function validateOutboundForProbe(
       ok: false,
       mode: 'proxy',
       version,
-      error: `出站模式为「代理」但 ${protocol} 不支持 TCP / SSH 探针（仅支持 socks5 / socks5h），已阻止直连`,
+      error: t('出站模式为「代理」但 {protocol} 不支持 TCP / SSH 探针（仅支持 socks5 / socks5h），已阻止直连', { protocol }),
     }
   }
   return { ok: true, mode: 'proxy', proxy: raw, version }
@@ -140,11 +141,11 @@ export function resolveOutbound(
 }
 
 /* ---- 错误文案：逐字照抄 spec §3.3 的设置页提示 ---- */
-const ERR_MODE = '出站模式只能是 direct 或 proxy'
-const ERR_PROTOCOL = '不支持该代理协议（支持 socks5h / socks5 / http / https）'
-const ERR_HOST = '代理主机格式不对（只填主机或 IP，不要带 http:// 或端口）'
-const ERR_PORT = '代理端口必须是 1–65535 的整数'
-const errInvalid = (field: string) => `代理不可用：配置无效（${field}），请检查 设置 → 出站模式`
+const errMode = () => t('出站模式只能是 direct 或 proxy')
+const errProtocol = () => t('不支持该代理协议（支持 socks5h / socks5 / http / https）')
+const errHost = () => t('代理主机格式不对（只填主机或 IP，不要带 http:// 或端口）')
+const errPort = () => t('代理端口必须是 1–65535 的整数')
+const errInvalid = (field: string) => t('代理不可用：配置无效（{field}），请检查 设置 → 出站模式', { field })
 
 const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//
 
@@ -153,33 +154,33 @@ const asRecord = (v: unknown): Record<string, unknown> | null =>
 
 export function validateOutboundBody(body: unknown): OutboundValidation {
   const b = asRecord(body)
-  if (!b) return { ok: false, error: ERR_MODE }
+  if (!b) return { ok: false, error: errMode() }
 
   if (b.mode === 'direct') return { ok: true, value: { mode: 'direct', proxy: null } }
-  if (b.mode !== 'proxy') return { ok: false, error: ERR_MODE }
+  if (b.mode !== 'proxy') return { ok: false, error: errMode() }
 
   const raw = asRecord(b.proxy)
-  if (!raw) return { ok: false, error: errInvalid('代理') }
+  if (!raw) return { ok: false, error: errInvalid(t('代理')) }
 
   const protocol = typeof raw.protocol === 'string' ? raw.protocol.trim().toLowerCase() : ''
-  if (!PROTOCOLS.includes(protocol)) return { ok: false, error: ERR_PROTOCOL }
+  if (!PROTOCOLS.includes(protocol)) return { ok: false, error: errProtocol() }
 
   const host = typeof raw.host === 'string' ? raw.host.trim() : ''
   if (!host || /\s/.test(host) || host.includes('/') || host.includes(':') || SCHEME.test(host)) {
-    return { ok: false, error: ERR_HOST }
+    return { ok: false, error: errHost() }
   }
 
   const port = raw.port
   if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) {
-    return { ok: false, error: ERR_PORT }
+    return { ok: false, error: errPort() }
   }
 
   if (raw.username !== undefined && raw.username !== null && typeof raw.username !== 'string') {
-    return { ok: false, error: errInvalid('账号') }
+    return { ok: false, error: errInvalid(t('账号')) }
   }
 
   if (raw.password !== undefined && raw.password !== null && typeof raw.password !== 'string') {
-    return { ok: false, error: errInvalid('密码') }
+    return { ok: false, error: errInvalid(t('密码')) }
   }
 
   const proxy: Omit<ProxyCfg, 'hasPassword' | 'username'> & { username?: string; password?: string } = {
