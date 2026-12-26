@@ -26,34 +26,34 @@ import type {
 export class AssetsUseCases {
   constructor(private readonly repo: AssetsRepository) {}
 
-  listAssets(filter: AssetFilter, rawLimit?: string | null, rawOffset?: string | null): PageResult<AssetView> {
+  async listAssets(filter: AssetFilter, rawLimit?: string | null, rawOffset?: string | null): Promise<PageResult<AssetView>> {
     const page = parsePageParams(rawLimit, rawOffset)
-    const { items, total } = this.repo.findPage(filter, page)
+    const { items, total } = await this.repo.findPage(filter, page)
     return toPageResult(items, total, page.offset)
   }
 
-  getAssetDetail(id: number): AssetDetailView {
-    const detail = this.repo.findDetailById(id)
+  async getAssetDetail(id: number): Promise<AssetDetailView> {
+    const detail = await this.repo.findDetailById(id)
     if (!detail) throw new NotFoundError(t('资产不存在'))
     return detail
   }
 
-  createAsset(input: Record<string, unknown>): AssetView {
+  async createAsset(input: Record<string, unknown>): Promise<AssetView> {
     const payload = normalizeAssetPayload(input)
     const tags = Array.isArray(input.tags) ? input.tags.map(String) : []
     return this.repo.create(payload, tags)
   }
 
-  updateAsset(id: number, input: Record<string, unknown>): AssetView {
-    const existing = this.repo.findRawForMerge(id)
+  async updateAsset(id: number, input: Record<string, unknown>): Promise<AssetView> {
+    const existing = await this.repo.findRawForMerge(id)
     if (!existing) throw new NotFoundError(t('资产不存在'))
     const payload = normalizeAssetPayload({ ...existing, ...input })
     const tags = Array.isArray(input.tags) ? input.tags.map(String) : undefined
     return this.repo.update(id, payload, tags)
   }
 
-  deleteAsset(id: number): void {
-    this.repo.remove(id)
+  async deleteAsset(id: number): Promise<void> {
+    await this.repo.remove(id)
   }
 }
 
@@ -61,24 +61,24 @@ export class AssetsUseCases {
 export class TagsUseCases {
   constructor(private readonly repo: TagsRepository) {}
 
-  listTags(): TagSummary[] {
+  async listTags(): Promise<TagSummary[]> {
     return this.repo.listSummaries()
   }
 
-  createTag(input: Record<string, unknown>): TagRecord {
+  async createTag(input: Record<string, unknown>): Promise<TagRecord> {
     const { name, color } = normalizeCreateTagInput(input)
-    if (this.repo.existsByName(name)) throw new ConflictError(t('标签已存在'))
+    if (await this.repo.existsByName(name)) throw new ConflictError(t('标签已存在'))
     return this.repo.create(name, color)
   }
 
-  updateTag(id: number, input: Record<string, unknown>): { changed: boolean; tag?: TagRecord } {
+  async updateTag(id: number, input: Record<string, unknown>): Promise<{ changed: boolean; tag?: TagRecord }> {
     const patch = normalizeUpdateTagInput(input)
     if (patch.name === undefined && patch.color === undefined) return { changed: false }
-    return { changed: true, tag: this.repo.update(id, patch) }
+    return { changed: true, tag: await this.repo.update(id, patch) }
   }
 
-  deleteTag(id: number): void {
-    this.repo.remove(id)
+  async deleteTag(id: number): Promise<void> {
+    await this.repo.remove(id)
   }
 }
 
@@ -86,17 +86,17 @@ export class TagsUseCases {
 export class FieldsUseCases {
   constructor(private readonly repo: FieldsRepository) {}
 
-  listFields(): FieldDefView[] {
+  async listFields(): Promise<FieldDefView[]> {
     return this.repo.listAll()
   }
 
-  createField(input: Record<string, unknown>): FieldDefView {
+  async createField(input: Record<string, unknown>): Promise<FieldDefView> {
     const cmd = normalizeCreateFieldInput(input)
-    if (this.repo.existsByKey(cmd.key)) throw new ConflictError(t('key 已存在'))
+    if (await this.repo.existsByKey(cmd.key)) throw new ConflictError(t('key 已存在'))
     return this.repo.create(cmd)
   }
 
-  updateField(id: number, input: Record<string, unknown>): { changed: boolean; field?: FieldDefView } {
+  async updateField(id: number, input: Record<string, unknown>): Promise<{ changed: boolean; field?: FieldDefView }> {
     const patch = normalizeUpdateFieldInput(input)
     if (
       patch.label === undefined &&
@@ -106,11 +106,11 @@ export class FieldsUseCases {
     ) {
       return { changed: false }
     }
-    return { changed: true, field: this.repo.update(id, patch) }
+    return { changed: true, field: await this.repo.update(id, patch) }
   }
 
-  deleteField(id: number): void {
-    this.repo.remove(id)
+  async deleteField(id: number): Promise<void> {
+    await this.repo.remove(id)
   }
 }
 
@@ -118,7 +118,7 @@ export class FieldsUseCases {
 export class ExpiryStatsUseCases {
   constructor(private readonly repo: ExpiryStatsRepository) {}
 
-  getSummary(now?: Date): ExpirySummary {
-    return summarizeExpiry(this.repo.listExpiringCandidates(), { now })
+  async getSummary(now?: Date): Promise<ExpirySummary> {
+    return summarizeExpiry(await this.repo.listExpiringCandidates(), { now })
   }
 }

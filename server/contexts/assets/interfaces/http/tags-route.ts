@@ -3,9 +3,9 @@ import { isDomainError } from '../../../../shared/domain/errors.js'
 import { mapDomainError } from '../../../../shared/interfaces/http-error.js'
 import type { TagsUseCases } from '../../application/assets-use-cases.js'
 
-function handle(c: Context, fn: () => Response): Response {
+async function handle(c: Context, fn: () => Promise<Response>): Promise<Response> {
   try {
-    return fn()
+    return await fn()
   } catch (err) {
     if (isDomainError(err)) return mapDomainError(c, err)
     throw err
@@ -15,24 +15,24 @@ function handle(c: Context, fn: () => Response): Response {
 export function createTagsRoute(useCases: TagsUseCases): Hono {
   const tagsRoute = new Hono()
 
-  tagsRoute.get('/', (c) => {
-    return c.json(useCases.listTags())
+  tagsRoute.get('/', async (c) => {
+    return c.json(await useCases.listTags())
   })
 
   tagsRoute.post('/', async (c) => {
     const b: Record<string, unknown> = await c.req.json().catch(() => ({}))
-    return handle(c, () => c.json(useCases.createTag(b), 201))
+    return handle(c, async () => c.json(await useCases.createTag(b), 201))
   })
 
   tagsRoute.patch('/:id', async (c) => {
     const b: Record<string, unknown> = await c.req.json().catch(() => ({}))
-    const res = useCases.updateTag(Number(c.req.param('id')), b)
+    const res = await useCases.updateTag(Number(c.req.param('id')), b)
     if (!res.changed) return c.json({ ok: true })
     return c.json(res.tag)
   })
 
-  tagsRoute.delete('/:id', (c) => {
-    useCases.deleteTag(Number(c.req.param('id')))
+  tagsRoute.delete('/:id', async (c) => {
+    await useCases.deleteTag(Number(c.req.param('id')))
     return c.json({ ok: true })
   })
 

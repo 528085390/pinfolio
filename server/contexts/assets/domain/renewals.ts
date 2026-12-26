@@ -68,15 +68,15 @@ export type Renewal = {
   requestId: string, createdAt: string
 }
 export interface RenewalStore {
-  transaction<T>(fn: () => T): T
-  candidates(): Candidate[]
-  history(id: number): Renewal[]
-  lookup(key: string): (Renewal & { hash: string }) | undefined
-  advance(id: number, due: string, next: string): string | undefined
-  insert(cmd: ReturnType<typeof command>, name: string, today: string, hash: string): number
-  clear(id: number, due: string): void
-  link(id: number, note: number): void
-  current(id: number): string | undefined
-  mark(id: number, due: string, today: string): boolean
-  snooze(id: number, due: string, until: string | null): void
+  transaction<T>(fn: () => Promise<T>): Promise<T>
+  candidates(): Promise<Candidate[]>
+  history(id: number): Promise<Renewal[]>
+  lookup(key: string): Promise<(Renewal & { hash: string }) | undefined>
+  advance(id: number, due: string, next: string): Promise<string | undefined>
+  insert(cmd: ReturnType<typeof command>, name: string, today: string, hash: string): Promise<number>
+  clear(id: number, due: string): Promise<void>
+  link(id: number, note: number): Promise<void>
+  current(id: number): Promise<string | undefined>
+  mark(id: number, due: string, today: string): Promise<boolean>
+  snooze(id: number, due: string, until: string | null): Promise<void>
 }

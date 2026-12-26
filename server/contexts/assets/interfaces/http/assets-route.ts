@@ -4,9 +4,9 @@ import { paginationHeaders } from '../../../../shared/domain/pagination.js'
 import { mapDomainError } from '../../../../shared/interfaces/http-error.js'
 import type { AssetsUseCases } from '../../application/assets-use-cases.js'
 
-function handle(c: Context, fn: () => Response): Response {
+async function handle(c: Context, fn: () => Promise<Response>): Promise<Response> {
   try {
-    return fn()
+    return await fn()
   } catch (err) {
     if (isDomainError(err)) return mapDomainError(c, err)
     throw err
@@ -16,8 +16,8 @@ function handle(c: Context, fn: () => Response): Response {
 export function createAssetsRoute(useCases: AssetsUseCases): Hono {
   const assetsRoute = new Hono()
 
-  assetsRoute.get('/', (c) => {
-    const page = useCases.listAssets(
+  assetsRoute.get('/', async (c) => {
+    const page = await useCases.listAssets(
       {
         q: (c.req.query('q') || '').trim(),
         kind: (c.req.query('kind') || '').trim(),
@@ -32,22 +32,22 @@ export function createAssetsRoute(useCases: AssetsUseCases): Hono {
     return c.json(page.items)
   })
 
-  assetsRoute.get('/:id', (c) => {
-    return handle(c, () => c.json(useCases.getAssetDetail(Number(c.req.param('id')))))
+  assetsRoute.get('/:id', async (c) => {
+    return handle(c, async () => c.json(await useCases.getAssetDetail(Number(c.req.param('id')))))
   })
 
   assetsRoute.post('/', async (c) => {
     const b: Record<string, unknown> = await c.req.json().catch(() => ({}))
-    return handle(c, () => c.json(useCases.createAsset(b), 201))
+    return handle(c, async () => c.json(await useCases.createAsset(b), 201))
   })
 
   assetsRoute.patch('/:id', async (c) => {
     const b: Record<string, unknown> = await c.req.json().catch(() => ({}))
-    return handle(c, () => c.json(useCases.updateAsset(Number(c.req.param('id')), b)))
+    return handle(c, async () => c.json(await useCases.updateAsset(Number(c.req.param('id')), b)))
   })
 
-  assetsRoute.delete('/:id', (c) => {
-    useCases.deleteAsset(Number(c.req.param('id')))
+  assetsRoute.delete('/:id', async (c) => {
+    await useCases.deleteAsset(Number(c.req.param('id')))
     return c.json({ ok: true })
   })
 

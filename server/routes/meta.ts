@@ -49,7 +49,7 @@ metaRoute.get('/search', (c) => {
 
 const expiryStats = new ExpiryStatsUseCases(new SqliteExpiryStatsRepository())
 
-metaRoute.get('/stats', (c) => {
+metaRoute.get('/stats', async (c) => {
   const notes = get<{ n: number }>('SELECT COUNT(*) AS n FROM notes WHERE archived = 0')!.n
   const archived = get<{ n: number }>('SELECT COUNT(*) AS n FROM notes WHERE archived = 1')!.n
   const notesDone = get<{ n: number }>('SELECT COUNT(*) AS n FROM notes WHERE archived = 0 AND done = 1')!.n
@@ -57,7 +57,7 @@ metaRoute.get('/stats', (c) => {
   const assets = get<{ n: number }>('SELECT COUNT(*) AS n FROM assets')!.n
   const active = get<{ n: number }>('SELECT COUNT(*) AS n FROM assets WHERE status = ?', 'active')!.n
   const value = get<{ v: number }>('SELECT COALESCE(SUM(price), 0) AS v FROM assets WHERE status <> ?', 'retired')!.v
-  const expiry = expiryStats.getSummary()
+  const expiry = await expiryStats.getSummary()
   return c.json({
     notes, archived, notesDone, notesPending, assets, active, totalValue: value,
     expiringSoon: expiry.expiringSoon,

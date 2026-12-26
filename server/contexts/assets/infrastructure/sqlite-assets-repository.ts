@@ -49,7 +49,7 @@ function existingToBody(r: AssetRow): Record<string, unknown> {
 
 /** SQLite 资产仓储适配器 */
 export class SqliteAssetsRepository implements AssetsRepository {
-  findPage(filter: AssetFilter, page: PageParams): { items: AssetView[]; total: number } {
+  async findPage(filter: AssetFilter, page: PageParams): Promise<{ items: AssetView[]; total: number }> {
     const where: string[] = []
     const params: any[] = []
     if (filter.kind) { where.push('a.kind = ?'); params.push(filter.kind) }
@@ -70,7 +70,7 @@ export class SqliteAssetsRepository implements AssetsRepository {
     return { items: hydrateAssets(rows) as AssetView[], total }
   }
 
-  findDetailById(id: number): AssetDetailView | null {
+  async findDetailById(id: number): Promise<AssetDetailView | null> {
     const row = get<AssetRow>('SELECT * FROM assets WHERE id = ?', id)
     if (!row) return null
     const asset = hydrateAssets([row])[0] as AssetView
@@ -78,12 +78,12 @@ export class SqliteAssetsRepository implements AssetsRepository {
     return { ...asset, linkedNotes: hydrateNotes(linked) }
   }
 
-  findRawForMerge(id: number): Record<string, unknown> | null {
+  async findRawForMerge(id: number): Promise<Record<string, unknown> | null> {
     const row = get<AssetRow>('SELECT * FROM assets WHERE id = ?', id)
     return row ? existingToBody(row) : null
   }
 
-  create(p: NormalizedAssetPayload, tags: string[]): AssetView {
+  async create(p: NormalizedAssetPayload, tags: string[]): Promise<AssetView> {
     const now = nowIso()
     const { id } = run(
       'INSERT INTO assets (name, kind, status, location, vendor, serial, price, currency, purchased_at, expires_at, url, notes, custom, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -93,7 +93,7 @@ export class SqliteAssetsRepository implements AssetsRepository {
     return hydrateAssets(all<AssetRow>('SELECT * FROM assets WHERE id = ?', id))[0] as AssetView
   }
 
-  update(id: number, p: NormalizedAssetPayload, tags?: string[]): AssetView {
+  async update(id: number, p: NormalizedAssetPayload, tags?: string[]): Promise<AssetView> {
     run(
       'UPDATE assets SET name=?, kind=?, status=?, location=?, vendor=?, serial=?, price=?, currency=?, purchased_at=?, expires_at=?, url=?, notes=?, custom=?, updated_at=? WHERE id=?',
       p.name, p.kind, p.status, p.location, p.vendor, p.serial, p.price, p.currency, p.purchased_at, p.expires_at, p.url, p.notes, p.custom, nowIso(), id,
@@ -102,14 +102,14 @@ export class SqliteAssetsRepository implements AssetsRepository {
     return hydrateAssets(all<AssetRow>('SELECT * FROM assets WHERE id = ?', id))[0] as AssetView
   }
 
-  remove(id: number): void {
+  async remove(id: number): Promise<void> {
     run('DELETE FROM assets WHERE id = ?', id)
   }
 }
 
 /** SQLite 标签仓储适配器 */
 export class SqliteTagsRepository implements TagsRepository {
-  listSummaries(): TagSummary[] {
+  async listSummaries(): Promise<TagSummary[]> {
     return all<TagSummary>([
       'SELECT t.id, t.name, t.color,',
       ' (SELECT COUNT(*) FROM note_tags WHERE tag_id = t.id) AS notes,',
@@ -118,16 +118,16 @@ export class SqliteTagsRepository implements TagsRepository {
     ].join('\n'))
   }
 
-  existsByName(name: string): boolean {
+  async existsByName(name: string): Promise<boolean> {
     return Boolean(get('SELECT id FROM tags WHERE name = ?', name))
   }
 
-  create(name: string, color: string): TagRecord {
+  async create(name: string, color: string): Promise<TagRecord> {
     const { id } = run('INSERT INTO tags (name, color) VALUES (?, ?)', name, color)
     return get<TagRecord>('SELECT * FROM tags WHERE id = ?', id)!
   }
 
-  update(id: number, patch: UpdateTagCommand): TagRecord | undefined {
+  async update(id: number, patch: UpdateTagCommand): Promise<TagRecord | undefined> {
     const sets: string[] = []
     const params: any[] = []
     if (patch.name !== undefined) { sets.push('name = ?'); params.push(patch.name) }
@@ -137,22 +137,22 @@ export class SqliteTagsRepository implements TagsRepository {
     return get<TagRecord>('SELECT * FROM tags WHERE id = ?', id)
   }
 
-  remove(id: number): void {
+  async remove(id: number): Promise<void> {
     run('DELETE FROM tags WHERE id = ?', id)
   }
 }
 
 /** SQLite 自定义字段仓储适配器 */
 export class SqliteFieldsRepository implements FieldsRepository {
-  listAll(): FieldDefView[] {
+  async listAll(): Promise<FieldDefView[]> {
     return all<any>('SELECT * FROM field_defs ORDER BY sort ASC, id ASC').map(parseFieldRow)
   }
 
-  existsByKey(key: string): boolean {
+  async existsByKey(key: string): Promise<boolean> {
     return Boolean(get('SELECT id FROM field_defs WHERE key = ?', key))
   }
 
-  create(cmd: CreateFieldCommand): FieldDefView {
+  async create(cmd: CreateFieldCommand): Promise<FieldDefView> {
     const maxSort = get<{ m: number }>('SELECT COALESCE(MAX(sort), 0) AS m FROM field_defs')!.m
     const { id } = run(
       'INSERT INTO field_defs (key, label, type, options, sort) VALUES (?,?,?,?,?)',
@@ -161,7 +161,7 @@ export class SqliteFieldsRepository implements FieldsRepository {
     return parseFieldRow(get('SELECT * FROM field_defs WHERE id = ?', id))
   }
 
-  update(id: number, patch: UpdateFieldCommand): FieldDefView | undefined {
+  async update(id: number, patch: UpdateFieldCommand): Promise<FieldDefView | undefined> {
     const sets: string[] = []
     const params: any[] = []
     if (patch.label !== undefined) { sets.push('label = ?'); params.push(patch.label) }
@@ -173,14 +173,14 @@ export class SqliteFieldsRepository implements FieldsRepository {
     return parseFieldRow(get('SELECT * FROM field_defs WHERE id = ?', id))
   }
 
-  remove(id: number): void {
+  async remove(id: number): Promise<void> {
     run('DELETE FROM field_defs WHERE id = ?', id)
   }
 }
 
 /** SQLite 到期统计只读仓储适配器 */
 export class SqliteExpiryStatsRepository implements ExpiryStatsRepository {
-  listExpiringCandidates(): ExpiringAssetCandidate[] {
+  async listExpiringCandidates(): Promise<ExpiringAssetCandidate[]> {
     return all<ExpiringAssetCandidate>(
       'SELECT id, name, kind, status, expires_at AS expiresAt FROM assets WHERE expires_at <> ? AND status <> ? ORDER BY expires_at, id',
       '', 'retired',
