@@ -62,13 +62,14 @@ test('PG17 F4 事件并发、游标、复盘与独立恢复', async t => {
       await assert.rejects(pool.query(`INSERT INTO incidents(monitor_id,kind,opened_at,last_at)
         VALUES ($1,'down',now(),now())`, [id]), { code: '23505' })
       await beat(2)
-      await pool.query("UPDATE heartbeats SET msg = $1 WHERE status=2", ['Ｆｕｌｌ\u200bＷｉｄｔｈ   signal'])
+      await pool.query("UPDATE heartbeats SET msg = $1 WHERE status=2", ['upstream refused: Ｆｕｌｌ\u200bＷｉｄｔｈ   signal at worker-7'])
       await beat(1)
       const detail: IncidentDetail = await send(path)
       assert.deepEqual(detail.timeline.map(e => e.event), ['opened', 'last', 'recovered'])
       assert.ok(!JSON.stringify(detail).includes('private signal'))
       for (const body of [{ msg: 'raw', content: 'example-f4-summary' }, { content: 'probe private signal' },
         { content: 'probe ｐｒｉ\u200bｖａｔｅ\nsignal' }, { content: 'fullwidth\tsignal' },
+        { content: 'worker-7' }, { content: '摘录 full\u200bwidth signal' }, { content: 'example.org/health' },
         { content: 'token=abc' }, { content: 'https://example.org' }, { content: pushToken }]) {
         const bad = await send(path + '/note', body, 400)
         assert.equal(bad.code, 'unsafe_draft')

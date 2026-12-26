@@ -93,7 +93,7 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 
 列表项含 id、monitorId、kind（down 或 missing）、state、openedAt、lastAt、occurrences、endedAt、endReason 和 noteId。结束原因见[事件语义](architecture.md#故障生命周期)。查询 `GET /api/incidents?state=open&limit=20` 后，下一次保留原筛选并附加上一页返回的 nextCursor 值。列表和时间线不提供探测消息、目标 URL 或令牌。
 
-编号和游标必须是无前导零的十进制正安全整数。参数或 JSON 错误返回 400，未认证 401，记录不存在 404，非 JSON 写入 415。额外字段、原始消息标记、网址、常见密钥和令牌模式及匹配留存心跳消息的草稿返回 400 和 `unsafe_draft`。错误不回显正文。便签写入或关联发生内部错误返回 500，事务回滚。
+编号和游标必须是无前导零的十进制正安全整数。参数或 JSON 错误返回 400，未认证 401，记录不存在 404，非 JSON 写入 415。正文在校验和保存前做 NFKC 规范化、去不可见字符和首尾空白，保留换行。与本项留存的心跳消息比对时，双方再折叠空白并转为小写。额外字段、原始消息标记、网址（含裸域名及主机路径）、疑似标签、常见密钥和令牌模式，以及匹配整条消息或特征片段的草稿返回 400 和 `unsafe_draft`。错误不回显正文。便签写入或关联发生内部错误返回 500，事务回滚。
 
 ## [邮件](../server/mail/routes.ts)
 
