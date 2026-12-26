@@ -23,6 +23,7 @@ RUN npm install -g pnpm@12.3.4
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --prod --frozen-lockfile && npm cache clean --force
 COPY --from=build /app/dist ./dist
+COPY --from=build /app/server/db/pg/migrations ./server/db/pg/migrations
 # /app 要给 node 用户可写：SNAPSHOT.md 写在应用根目录（写失败只打日志，但没必要天天刷警告）
 RUN mkdir -p /data && chown -R node:node /app /data
 USER node

@@ -25,9 +25,11 @@ export interface TransactionOptions {
   isolationLevel?: TransactionIsolationLevel
   /**
    * 顶层事务遇到瞬态并发冲突（如 serialization_failure / deadlock_detected）时的最大重试次数。
-   * 默认 0，避免包含非幂等外部副作用的事务被意外重放；调用方需显式开启。
+   * 默认 0（实现端应将其钳制在有界范围，如 0..10），避免包含非幂等外部副作用的事务被意外重放。
    */
   maxRetries?: number
+  /** 可选取消信号，用于在事务开始前或重试退避期间中止。 */
+  signal?: AbortSignal
 }
 
 export interface UnitOfWork {

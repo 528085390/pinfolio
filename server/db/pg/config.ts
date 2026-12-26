@@ -3,7 +3,7 @@
  * 严禁模块导入副作用；严禁在报错或日志中泄露明文密码或未脱敏的 DATABASE_URL。
  */
 
-export type PgSslMode = 'disable' | 'allow' | 'prefer' | 'require' | 'verify-ca' | 'verify-full'
+export type PgSslMode = 'disable' | 'require' | 'verify-ca' | 'verify-full' | 'no-verify'
 
 export interface PgConfig {
   readonly connectionString?: string
@@ -31,15 +31,23 @@ export const DEFAULT_PG_STATEMENT_TIMEOUT_MS = 15000
 const SENSITIVE_QUERY_KEYS = new Set(['password', 'pass', 'sslpassword', 'sslkey'])
 const VALID_SSL_MODES = new Set<PgSslMode>([
   'disable',
-  'allow',
-  'prefer',
   'require',
   'verify-ca',
   'verify-full',
+  'no-verify',
 ])
+const UNSUPPORTED_DOWNGRADE_SSL_MODES = new Set(['prefer', 'allow'])
+
+function redactLibpqKeyValues(input: string): string {
+  return input.replace(
+    /\b(password|pass|sslpassword|sslkey)\s*=\s*(?:'(?:\\'|[^'])*'|"(?:\\"|[^"])*"|[^\s&]+)/gi,
+    (_m, key: string) => `${key}=***`,
+  )
+}
 
 /**
  * 脱敏 PostgreSQL 连接字符串中的密码与敏感查询参数，用于安全日志与错误消息。
+ * 兼容标准 URI、含未编码 `@` 的畸形 URI（按最后一个 `@` 切分 authority）及 libpq `key=value` 格式。
  */
 export function redactDatabaseUrl(rawUrl: string): string {
   const input = String(rawUrl ?? '').trim()
@@ -56,10 +64,31 @@ export function redactDatabaseUrl(rawUrl: string): string {
     }
     return parsed.toString()
   } catch {
-    // 兜底正则脱敏，避免异常格式 URL 泄露 user:pass@host
-    return input
-      .replace(/(\/\/[^:/\s@]+:)([^@\s/]+)(@)/g, '$1***$3')
-      .replace(/([?&](?:password|pass|sslpassword|sslkey)=)([^&\s]+)/gi, '$1***')
+    let out = input
+    // 畸形 URI：按最后一个 '@' 切分 authority，防止密码中包含未编码 '@' 导致尾部泄露
+    const schemeIdx = out.indexOf('://')
+    if (schemeIdx !== -1) {
+      const restStart = schemeIdx + 3
+      const rest = out.slice(restStart)
+      const qIdx = rest.search(/[?#]/)
+      const slashIdx = rest.indexOf('/')
+      const authorityEnd = [qIdx, slashIdx]
+        .filter((i) => i !== -1)
+        .reduce((min, cur) => Math.min(min, cur), rest.length)
+      const authority = rest.slice(0, authorityEnd)
+      const lastAt = authority.lastIndexOf('@')
+      if (lastAt !== -1) {
+        const userInfo = authority.slice(0, lastAt)
+        const hostPart = authority.slice(lastAt + 1)
+        const colonIdx = userInfo.indexOf(':')
+        const redactedUserInfo = colonIdx !== -1 ? `${userInfo.slice(0, colonIdx)}:***` : userInfo
+        out = `${out.slice(0, restStart)}${redactedUserInfo}@${hostPart}${rest.slice(authorityEnd)}`
+      }
+    }
+    // 脱敏查询参数与 libpq key=value 格式
+    out = out.replace(/([?&](?:password|pass|sslpassword|sslkey)=)([^&\s#]+)/gi, '$1***')
+    out = redactLibpqKeyValues(out)
+    return out
   }
 }
 
@@ -80,19 +109,23 @@ function parsePositiveInt(
 
 function parseSslMode(raw: string | undefined): PgSslMode | undefined {
   if (!raw || raw.trim() === '') return undefined
-  const mode = raw.trim().toLowerCase() as PgSslMode
-  if (!VALID_SSL_MODES.has(mode)) {
+  const mode = raw.trim().toLowerCase()
+  if (UNSUPPORTED_DOWNGRADE_SSL_MODES.has(mode)) {
+    throw new Error(
+      `Unsupported PGSSLMODE "${mode}": node-postgres does not support silent TLS downgrade; use disable, no-verify, require, verify-ca, or verify-full`,
+    )
+  }
+  if (!VALID_SSL_MODES.has(mode as PgSslMode)) {
     throw new Error(`Invalid PGSSLMODE: unsupported mode "${mode}"`)
   }
-  return mode
+  return mode as PgSslMode
 }
 
 function sslConfigFromMode(mode: PgSslMode | undefined): false | { rejectUnauthorized: boolean } | undefined {
   if (!mode) return undefined
   if (mode === 'disable') return false
-  if (mode === 'require' || mode === 'prefer' || mode === 'allow') {
-    return { rejectUnauthorized: false }
-  }
+  if (mode === 'no-verify') return { rejectUnauthorized: false }
+  // require / verify-ca / verify-full 均默认校验服务端证书，避免静默跳过校验
   return { rejectUnauthorized: true }
 }
 

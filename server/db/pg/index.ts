@@ -18,7 +18,7 @@ export type {
   PgPoolStats,
 } from './pool.js'
 
-export { isRetryablePgError, PgUnitOfWork } from './uow.js'
+export { isRetryablePgError, MAX_PG_TX_RETRIES, PgUnitOfWork } from './uow.js'
 
 export {
   computeSqlChecksum,

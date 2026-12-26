@@ -10,6 +10,8 @@ export interface PgClientHandle extends QueryExecutor {
     sql: string,
     params?: readonly unknown[],
   ): Promise<QueryResult<T>>
+  /** 标记当前连接已破损或持有未知会话状态（如锁未释放），归还池时强制销毁。 */
+  markBroken?(err: Error): void
   release(err?: Error | boolean): void
 }
 
@@ -54,8 +56,19 @@ function toPoolConfig(config: PgConfig): PoolConfig {
   return poolConfig
 }
 
-function wrapClient(client: PgPoolClient): PgClientHandle {
-  return {
+function toError(err: unknown): Error {
+  return err instanceof Error ? err : new Error(String(err))
+}
+
+function wrapClient(client: PgPoolClient): {
+  handle: PgClientHandle
+  getBrokenError: () => Error | undefined
+  isReleased: () => boolean
+} {
+  let brokenErr: Error | undefined
+  let released = false
+
+  const handle: PgClientHandle = {
     async query<T = Record<string, unknown>>(
       sql: string,
       params?: readonly unknown[],
@@ -66,9 +79,20 @@ function wrapClient(client: PgPoolClient): PgClientHandle {
         rowCount: res.rowCount ?? null,
       }
     },
-    release(err?: Error | boolean): void {
-      client.release(err)
+    markBroken(err: Error): void {
+      if (!brokenErr) brokenErr = err
     },
+    release(err?: Error | boolean): void {
+      if (released) return
+      released = true
+      client.release(err ?? brokenErr)
+    },
+  }
+
+  return {
+    handle,
+    getBrokenError: () => brokenErr,
+    isReleased: () => released,
   }
 }
 
@@ -90,7 +114,13 @@ export function createPgPool(
     const code = (err as { code?: unknown }).code
     console.error('[pg-pool] idle client error', code ? `(${String(code)})` : '', safeMsg)
   })
-  pool.on('error', onError)
+  pool.on('error', (err: Error) => {
+    try {
+      onError(err)
+    } catch {
+      // 隔离 error 监听器自身抛错，避免演变为未捕获异常崩进程
+    }
+  })
 
   return {
     async query<T = Record<string, unknown>>(
@@ -106,15 +136,18 @@ export function createPgPool(
 
     async withClient<T>(fn: (client: PgClientHandle) => Promise<T>): Promise<T> {
       const rawClient = await pool.connect()
-      const handle = wrapClient(rawClient)
-      let releaseErr: Error | undefined
+      const { handle, getBrokenError, isReleased } = wrapClient(rawClient)
+      let thrownErr: Error | undefined
       try {
         return await fn(handle)
       } catch (err) {
-        if (err instanceof Error) releaseErr = err
+        thrownErr = toError(err)
         throw err
       } finally {
-        handle.release(releaseErr ? false : undefined)
+        if (!isReleased()) {
+          // 优先使用显式 markBroken 的错误，其次使用回调抛出的异常，触发 pg-pool 销毁异常连接
+          handle.release(getBrokenError() ?? thrownErr)
+        }
       }
     },
 

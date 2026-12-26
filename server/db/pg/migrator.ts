@@ -48,9 +48,9 @@ export interface MigratePgOptions {
   migrationsDir?: string
 }
 
-/** 计算跨平台一致的 SQL SHA-256 摘要（统一 CRLF -> LF）。 */
+/** 计算跨平台一致的 SQL SHA-256 摘要（统一 CRLF / CR -> LF）。 */
 export function computeSqlChecksum(sql: string): string {
-  const normalized = sql.replace(/\r\n/g, '\n')
+  const normalized = sql.replace(/\r\n?/g, '\n')
   return createHash('sha256').update(normalized, 'utf8').digest('hex')
 }
 
@@ -130,9 +130,12 @@ export async function migratePg(
   const files = loadMigrationFiles(migrationsDir)
 
   return pool.withClient(async (client) => {
-    await client.query('SELECT pg_advisory_lock(hashtext($1))', [PG_MIGRATION_LOCK_KEY])
+    let lockAcquired = false
     let primaryErr: unknown
     try {
+      await client.query('SELECT pg_advisory_lock(hashtext($1))', [PG_MIGRATION_LOCK_KEY])
+      lockAcquired = true
+
       await ensureSchemaMigrationsTable(client)
       const appliedRows = await readAppliedMigrations(client)
       const appliedMap = new Map(appliedRows.map((row) => [row.version, row.checksum]))
@@ -164,8 +167,8 @@ export async function migratePg(
         } catch (err) {
           try {
             await client.query('ROLLBACK')
-          } catch {
-            // 保留原始迁移异常
+          } catch (rollbackErr) {
+            client.markBroken?.(rollbackErr instanceof Error ? rollbackErr : new Error(String(rollbackErr)))
           }
           throw err
         }
@@ -181,10 +184,26 @@ export async function migratePg(
       primaryErr = err
       throw err
     } finally {
-      try {
-        await client.query('SELECT pg_advisory_unlock(hashtext($1))', [PG_MIGRATION_LOCK_KEY])
-      } catch (unlockErr) {
-        if (primaryErr === undefined) throw unlockErr
+      if (lockAcquired) {
+        let unlockErr: Error | undefined
+        try {
+          const res = await client.query<{ unlocked?: boolean }>(
+            'SELECT pg_advisory_unlock(hashtext($1)) AS unlocked',
+            [PG_MIGRATION_LOCK_KEY],
+          )
+          if (res.rows[0]?.unlocked !== true) {
+            unlockErr = new Error(
+              `Failed to release migration advisory lock "${PG_MIGRATION_LOCK_KEY}": unlocked=${String(res.rows[0]?.unlocked)}`,
+            )
+          }
+        } catch (err) {
+          unlockErr = err instanceof Error ? err : new Error(String(err))
+        }
+        if (unlockErr) {
+          // 无论是否存在 primaryErr，解锁失败都必须销毁连接，防止持锁连接回池造成死锁
+          client.markBroken?.(unlockErr)
+          if (primaryErr === undefined) throw unlockErr
+        }
       }
     }
   })

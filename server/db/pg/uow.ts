@@ -12,6 +12,7 @@ interface ActiveTxContext {
   readonly client: PgClientHandle
   readonly depth: number
   nextSavepointId: number
+  activeChildSavepoint: boolean
 }
 
 const ISOLATION_SQL: Record<TransactionIsolationLevel, string> = {
@@ -19,6 +20,9 @@ const ISOLATION_SQL: Record<TransactionIsolationLevel, string> = {
   'repeatable read': 'REPEATABLE READ',
   serializable: 'SERIALIZABLE',
 }
+
+/** 顶层事务瞬态并发冲突重试上限，防止误传 Infinity 或过大值导致重试风暴。 */
+export const MAX_PG_TX_RETRIES = 10
 
 /** PG 瞬态并发冲突错误码：40001 serialization_failure、40P01 deadlock_detected */
 const RETRYABLE_PG_CODES = new Set(['40001', '40P01'])
@@ -29,12 +33,47 @@ export function isRetryablePgError(err: unknown): boolean {
   return typeof code === 'string' && RETRYABLE_PG_CODES.has(code)
 }
 
+function toError(err: unknown): Error {
+  return err instanceof Error ? err : new Error(String(err))
+}
+
+function clampRetries(raw: number | undefined): number {
+  if (raw === undefined || !Number.isFinite(raw)) return 0
+  return Math.min(MAX_PG_TX_RETRIES, Math.max(0, Math.trunc(raw)))
+}
+
+function createAbortError(signal: AbortSignal): Error {
+  if (signal.reason instanceof Error) return signal.reason
+  if (signal.reason !== undefined) return new Error(String(signal.reason))
+  const err = new Error('Transaction aborted')
+  err.name = 'AbortError'
+  return err
+}
+
+function sleepWithJitter(attempt: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(createAbortError(signal))
+  const baseMs = Math.min(200, 10 * 2 ** attempt)
+  const delayMs = Math.max(1, Math.round(baseMs * (0.5 + Math.random() * 0.5)))
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, delayMs)
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(createAbortError(signal!))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 /**
  * 基于 AsyncLocalStorage 与 PostgreSQL 连接池的工作单元实现。
- * - 顶层事务：BEGIN [ISOLATION LEVEL ...] / COMMIT / ROLLBACK + 必然释放连接；
+ * - 顶层事务：BEGIN [ISOLATION LEVEL ...] / COMMIT / ROLLBACK + 异常/COMMIT失败/ROLLBACK失败必然销毁连接；
  * - 嵌套事务：自动降级为 SAVEPOINT sp_N / RELEASE SAVEPOINT / ROLLBACK TO SAVEPOINT，
- *   内层失败并被外层捕获时不会污染外层事务；
- * - 瞬态并发冲突（40001 / 40P01）：仅在顶层事务按 maxRetries（默认 0）做有界重试。
+ *   禁止同一上下文并发开启多个子保存点（避免 Promise.all 交错破坏 LIFO 语义）；
+ * - 瞬态并发冲突（40001 / 40P01）：仅在顶层事务按 maxRetries（默认 0，上限 10）做带抖动指数退避重试，
+ *   支持 AbortSignal 取消。
  */
 export class PgUnitOfWork implements UnitOfWork, QueryExecutor {
   private readonly storage = new AsyncLocalStorage<ActiveTxContext>()
@@ -66,12 +105,14 @@ export class PgUnitOfWork implements UnitOfWork, QueryExecutor {
       return this.runNestedSavepoint(active, fn)
     }
 
-    const maxRetries = Math.max(0, Math.trunc(opts.maxRetries ?? 0))
+    const maxRetries = clampRetries(opts.maxRetries)
+    const signal = opts.signal
     const beginSql = opts.isolationLevel
       ? `BEGIN ISOLATION LEVEL ${ISOLATION_SQL[opts.isolationLevel]}`
       : 'BEGIN'
 
     for (let attempt = 0; ; attempt++) {
+      if (signal?.aborted) throw createAbortError(signal)
       try {
         return await this.pool.withClient(async (client) => {
           await client.query(beginSql)
@@ -79,22 +120,34 @@ export class PgUnitOfWork implements UnitOfWork, QueryExecutor {
             client,
             depth: 1,
             nextSavepointId: 0,
+            activeChildSavepoint: false,
           }
+          let committed = false
           try {
             const result = await this.storage.run(ctx, () => fn(client))
-            await client.query('COMMIT')
+            try {
+              await client.query('COMMIT')
+              committed = true
+            } catch (commitErr) {
+              client.markBroken?.(toError(commitErr))
+              throw commitErr
+            }
             return result
           } catch (err) {
-            try {
-              await client.query('ROLLBACK')
-            } catch {
-              // 忽略回滚时的二次错误，保留原始业务/数据库异常
+            if (!committed) {
+              try {
+                await client.query('ROLLBACK')
+              } catch (rollbackErr) {
+                // ROLLBACK 失败说明连接状态已不可信，强制标记销毁，绝不归还池
+                client.markBroken?.(toError(rollbackErr))
+              }
             }
             throw err
           }
         })
       } catch (err) {
         if (attempt < maxRetries && isRetryablePgError(err)) {
+          await sleepWithJitter(attempt, signal)
           continue
         }
         throw err
@@ -106,28 +159,41 @@ export class PgUnitOfWork implements UnitOfWork, QueryExecutor {
     parent: ActiveTxContext,
     fn: (tx: QueryExecutor) => Promise<T>,
   ): Promise<T> {
+    if (parent.activeChildSavepoint) {
+      throw new Error('Concurrent nested transactions on the same UnitOfWork context are not supported')
+    }
+    parent.activeChildSavepoint = true
     const spIndex = ++parent.nextSavepointId
     const spName = `sp_${spIndex}`
-    await parent.client.query(`SAVEPOINT ${spName}`)
     const nestedCtx: ActiveTxContext = {
       client: parent.client,
       depth: parent.depth + 1,
       nextSavepointId: parent.nextSavepointId,
+      activeChildSavepoint: false,
     }
     try {
-      const result = await this.storage.run(nestedCtx, () => fn(parent.client))
-      await parent.client.query(`RELEASE SAVEPOINT ${spName}`)
-      return result
-    } catch (err) {
       try {
-        await parent.client.query(`ROLLBACK TO SAVEPOINT ${spName}`)
-        await parent.client.query(`RELEASE SAVEPOINT ${spName}`)
-      } catch {
-        // 保存点回滚失败时透传原始异常
+        await parent.client.query(`SAVEPOINT ${spName}`)
+      } catch (spCreateErr) {
+        parent.client.markBroken?.(toError(spCreateErr))
+        throw spCreateErr
       }
-      throw err
+      try {
+        const result = await this.storage.run(nestedCtx, () => fn(parent.client))
+        await parent.client.query(`RELEASE SAVEPOINT ${spName}`)
+        return result
+      } catch (err) {
+        try {
+          await parent.client.query(`ROLLBACK TO SAVEPOINT ${spName}`)
+          await parent.client.query(`RELEASE SAVEPOINT ${spName}`)
+        } catch (spErr) {
+          parent.client.markBroken?.(toError(spErr))
+        }
+        throw err
+      }
     } finally {
       parent.nextSavepointId = Math.max(parent.nextSavepointId, nestedCtx.nextSavepointId)
+      parent.activeChildSavepoint = false
     }
   }
 }
