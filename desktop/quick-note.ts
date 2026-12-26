@@ -1,5 +1,5 @@
 import type { BrowserWindow, BrowserWindowConstructorOptions } from 'electron'
-import type { openDrafts } from './drafts.js'
+import type { DraftQueue } from './drafts.js'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { getQuickNoteDataUrl } from './quick-note-html.js'
@@ -145,7 +145,7 @@ export function registerQuickNoteShortcut(
 }
 
 export interface QuickNoteWindowDeps {
-  drafts?: ReturnType<typeof openDrafts>
+  drafts?: DraftQueue
   BrowserWindow?: typeof BrowserWindow
   log?: (msg: string) => void
 }
@@ -177,10 +177,10 @@ export function createQuickNoteWindow(
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
   // 仅给浮窗本地顶层页面绑定 IPC，远程 Web 主窗口不能调用。
   function bind(name: string, run: (...args: any[]) => unknown) {
-    contents.ipc.handle('drafts:' + name, (event, ...args) => {
+    contents.ipc.handle('drafts:' + name, async (event, ...args) => {
       if (!drafts || event.senderFrame !== contents.mainFrame || contents.getURL() !== page) return null
       try {
-        return run(...args)
+        return await run(...args)
       } catch {
         return null
       }
@@ -188,8 +188,12 @@ export function createQuickNoteWindow(
   }
   bind('status', after => drafts?.status(after))
   bind('sync', () => { void drafts?.sync() })
-  bind('save', (input, replace) => {
-    drafts?.save(input, replace)
+  bind('removePending', async id => {
+    await drafts?.removePending(id)
+    return true
+  })
+  bind('save', async (input, replace) => {
+    await drafts?.save(input, replace)
     void drafts?.sync()
     return true
   })

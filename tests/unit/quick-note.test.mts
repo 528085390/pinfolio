@@ -145,6 +145,8 @@ test('getQuickNoteHtml：包含提交与关闭事件处理逻辑及重新聚焦'
   assert.ok(!html.includes('fetch('))
   assert.ok(html.includes('故障编号'))
   assert.ok(html.includes('待核对'))
+  assert.ok(html.includes('删除待发'))
+  assert.ok(html.includes('window.drafts.removePending'))
   assert.ok(html.includes('window.close()'), '支持 window.close() 关闭/隐藏浮窗')
   assert.ok(html.includes('草稿已存本地'))
   assert.ok(html.includes('extractTags'), '包含标签提取函数')
@@ -162,7 +164,7 @@ test('getQuickNoteDataUrl：返回合法的 data:text/html 地址', () => {
   assert.ok(dataUrl.includes(encodeURIComponent('随手记便签')))
 })
 
-test('createQuickNoteWindow：创建窗口、加载页面并挂载事件（仅本地页面可用草稿桥）', () => {
+test('createQuickNoteWindow：创建窗口、加载页面并挂载事件（仅本地页面可用草稿桥）', async () => {
   const events: Record<string, Function> = {}
   let loadedUrl = ''
   const handlers: Record<string, Function> = {}
@@ -209,10 +211,10 @@ test('createQuickNoteWindow：创建窗口、加载页面并挂载事件（仅�
 
   assert.ok(win)
   assert.ok(loadedUrl.startsWith('data:text/html;charset=utf-8,'))
-  assert.equal(handlers['drafts:status']({ senderFrame: frame }), 'private')
-  assert.equal(handlers['drafts:status']({ senderFrame: {} }), null)
+  assert.equal(await handlers['drafts:status']({ senderFrame: frame }), 'private')
+  assert.equal(await handlers['drafts:status']({ senderFrame: {} }), null)
   loadedUrl = 'https://example.org'
-  assert.equal(handlers['drafts:status']({ senderFrame: frame }), null)
+  assert.equal(await handlers['drafts:status']({ senderFrame: frame }), null)
   assert.equal(typeof events['close'], 'function')
   assert.equal(typeof events['blur'], 'function')
 

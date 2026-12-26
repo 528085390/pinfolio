@@ -3,9 +3,10 @@
 //
 //   node tools/desktop/smoke.mjs                        # 默认 release/win-unpacked/pinfolio.exe
 //   node tools/desktop/smoke.mjs --exe=<path>           # 指到别处的 pinfolio.exe
+//   node tools/desktop/smoke.mjs --drafts-only          # 仅跑本地断网草稿，可用 --electron=<path> 指定运行时
 //   node tools/desktop/smoke.mjs --keep                 # 跑完保留临时目录（排查用）
 //
-// 它针对「桌面端是核心网页端（7788）的客户端原生套壳」做双场景真实端到端验收：
+// 它针对「桌面端是核心网页端（7788）的客户端原生套壳」先验证源码浮窗的断网队列，再做安装包双场景验收：
 //   场景 1（在线连通）：
 //     - 启动打包好的 pinfolio.exe，userData 指向临时隔离目录，绝不碰用户真实 %APPDATA%\pinfolio；
 //     - 目标地址指向正在运行的网页端（默认 http://127.0.0.1:7788）；
@@ -20,9 +21,11 @@
 //     - 断言用户的真实数据（%APPDATA%\pinfolio 与 data/pinboard.db）零修改、零污染；
 //     - 断言当前工作目录与仓库根目录下未产生 %SystemDrive% 垃圾目录。
 
+import { createRequire } from 'node:module'
+import { build } from 'esbuild'
 import { spawn } from 'node:child_process'
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync,
+  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync,
 } from 'node:fs'
 import { rm as rmAsync } from 'node:fs/promises'
 import { connect, createServer } from 'node:net'
@@ -62,9 +65,15 @@ function fail(msg) {
 function parseArgs(argv) {
   let exe = DEFAULT_EXE
   let keep = false
+  let draftsOnly = false
+  let electron
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
-    if (a.startsWith('--exe=')) {
+    if (a === '--drafts-only') {
+      draftsOnly = true
+    } else if (a.startsWith('--electron=')) {
+      electron = resolve(a.slice('--electron='.length))
+    } else if (a.startsWith('--exe=')) {
       exe = a.slice('--exe='.length)
     } else if (a === '--exe') {
       const next = argv[++i]
@@ -73,11 +82,11 @@ function parseArgs(argv) {
     } else if (a === '--keep') {
       keep = true
     } else {
-      fail('不认识的参数：' + a + '（可用 --exe=<path> / --keep）')
+      fail('不认识的参数：' + a + '（可用 --exe=<path> / --keep / --drafts-only / --electron=<path>）')
     }
   }
   if (!exe) fail('--exe 指向了空路径')
-  return { exe: resolve(exe), keep }
+  return { exe: resolve(exe), keep, draftsOnly, electron }
 }
 
 function freePort() {
@@ -267,6 +276,34 @@ async function runScenario({ exe, env, label, cdpPort, userDataDir, logFile, isO
   }
 }
 
+async function runDrafts(tmpRoot, env, electron = createRequire(import.meta.url)('electron')) {
+  const profile = join(tmpRoot, 'user-drafts')
+  const entry = join(tmpRoot, 'dist-desktop', 'drafts-smoke.mjs')
+  mkdirSync(profile)
+  mkdirSync(join(tmpRoot, 'desktop'))
+  copyFileSync(join(ROOT, 'desktop/drafts-preload.cjs'), join(tmpRoot, 'desktop/drafts-preload.cjs'))
+  await build({
+    entryPoints: [join(ROOT, 'tools/desktop/drafts-smoke.mjs')],
+    bundle: true, platform: 'node', format: 'esm', external: ['electron'], outfile: entry,
+  })
+  await new Promise((resolve, reject) => {
+    const child = spawn(electron, ['--user-data-dir=' + profile, '--disable-background-networking', entry], {
+      cwd: tmpRoot, env: { ...env, PINFOLIO_SMOKE_PROFILE: profile }, stdio: 'inherit', windowsHide: true,
+    })
+    const timer = setTimeout(() => {
+      void killTree(child.pid)
+      reject(new SmokeError('断网草稿冒烟超时'))
+    }, 90_000)
+    child.once('error', err => { clearTimeout(timer); reject(err) })
+    child.once('exit', code => {
+      clearTimeout(timer)
+      if (code === 0 && existsSync(join(profile, 'drafts-smoke.ok'))) resolve()
+      else reject(new SmokeError('断网草稿冒烟失败，退出码 ' + code))
+    })
+  })
+  say('断网草稿通过：停服、保存、查看删除、重开队列、恢复后无重复')
+}
+
 async function main() {
   let args
   try {
@@ -276,15 +313,15 @@ async function main() {
     return 1
   }
 
-  if (!existsSync(args.exe)) {
+  if (!args.draftsOnly && !existsSync(args.exe)) {
     console.error('[smoke] 找不到打包产物：' + args.exe)
     console.error('[smoke] 请先运行 pnpm build:desktop 打包生成 release/win-unpacked/')
     return 1
   }
-  say('测试可执行程序: ' + args.exe)
+  if (!args.draftsOnly) say('测试可执行程序: ' + args.exe)
 
   const tmpRoot = mkdtempSync(join(tempBase(), 'pinfolio-desktop-smoke-'))
-  const appDataPinfolio = process.env.APPDATA ? join(process.env.APPDATA, 'pinfolio') : null
+  const appDataPinfolio = !args.draftsOnly && process.env.APPDATA ? join(process.env.APPDATA, 'pinfolio') : null
   const appDataBefore = appDataPinfolio ? dirStats(appDataPinfolio) : null
   const junkInRoot = join(ROOT, '%SystemDrive%')
   const junkInRootBefore = existsSync(junkInRoot)
@@ -298,6 +335,8 @@ async function main() {
   if (!baseEnv.TMP) baseEnv.TMP = baseEnv.TEMP
 
   try {
+    await runDrafts(tmpRoot, baseEnv, args.electron)
+    if (args.draftsOnly) return 0
     const port1 = await freePort()
     const userDir1 = join(tmpRoot, 'user-online')
     mkdirSync(userDir1, { recursive: true })

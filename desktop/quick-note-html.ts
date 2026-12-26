@@ -91,6 +91,11 @@ export function getQuickNoteHtml(_targetUrl: string): string {
     .controls button { cursor: pointer; }
     #incident { width: 90px; }
     #queue { margin-left: auto; }
+    dialog { width: 94%; border: 1px solid #393f45; background: #181b1e; color: inherit; border-radius: 8px; padding: 12px; }
+    dialog::backdrop { background: #0009; }
+    dialog textarea { height: 120px; margin-bottom: 6px; }
+    #pendingTitle { margin-right: auto; }
+    #removePending { color: #ffbc92; }
     #review, #discard { color: #ffbc92; }
     .tag-chip {
       font-size: 11px;
@@ -164,6 +169,7 @@ export function getQuickNoteHtml(_targetUrl: string): string {
       <select id="mode" aria-label="便签类型"><option value="note">普通便签</option><option value="review">故障复盘</option></select>
       <input id="incident" aria-label="故障编号" inputmode="numeric" placeholder="故障编号" hidden>
       <button id="queue" title="立即检测并同步">检测中</button>
+      <button id="pending" hidden>待发</button>
       <button id="review" hidden>待核对</button>
       <button id="later" hidden>稍后</button>
       <button id="discard" hidden>删除草稿</button>
@@ -182,6 +188,15 @@ export function getQuickNoteHtml(_targetUrl: string): string {
     </div>
   </div>
 
+  <dialog id="preview" aria-labelledby="pendingTitle">
+    <textarea readonly id="pendingText" aria-label="待发正文"></textarea>
+    <div class="controls">
+      <span id="pendingTitle"></span>
+      <button id="nextPending">下一条</button>
+      <button id="removePending">删除待发</button>
+      <button id="closePreview">关闭</button>
+    </div>
+  </dialog>
   <script>
     const noteInput = document.getElementById('noteInput');
     const tagPreview = document.getElementById('tagPreview');
@@ -221,6 +236,7 @@ export function getQuickNoteHtml(_targetUrl: string): string {
     });
 
     window.addEventListener('keydown', (e) => {
+      if (preview.open) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         window.close();
@@ -237,6 +253,39 @@ export function getQuickNoteHtml(_targetUrl: string): string {
     const mode = document.getElementById('mode');
     const incident = document.getElementById('incident');
     const queue = document.getElementById('queue');
+    const pending = document.getElementById('pending');
+    const preview = document.getElementById('preview');
+    const pendingText = document.getElementById('pendingText');
+    const pendingTitle = document.getElementById('pendingTitle');
+    const removePending = document.getElementById('removePending');
+    const nextPending = document.getElementById('nextPending');
+    let viewed = '';
+    async function showPending(cursor) {
+      const data = await window.drafts.status(cursor);
+      if (!data?.pending) {
+        preview.close();
+        return refresh();
+      }
+      const d = data.pending;
+      viewed = d.id;
+      pendingText.value = d.content;
+      pendingTitle.textContent = d.incident ? '待发复盘 #' + d.incident : '待发便签' + (d.pinned ? ' · 置顶' : '');
+      removePending.disabled = false;
+      if (!preview.open) preview.showModal();
+    }
+    pending.onclick = () => showPending('');
+    nextPending.onclick = () => showPending(viewed);
+    document.getElementById('closePreview').onclick = () => preview.close();
+    removePending.onclick = async () => {
+      if (!confirm('删除这条待发草稿？')) return;
+      removePending.disabled = nextPending.disabled = true;
+      const ok = await window.drafts.removePending(viewed).catch(() => false);
+      nextPending.disabled = false;
+      preview.close();
+      awaiting = false;
+      message(ok ? '待发草稿已删除' : '删除失败，请核对同步状态', ok ? 'success' : 'error');
+      await refresh();
+    };
     const review = document.getElementById('review');
     const later = document.getElementById('later');
     const discard = document.getElementById('discard');
@@ -264,13 +313,28 @@ export function getQuickNoteHtml(_targetUrl: string): string {
     }
 
     async function refresh() {
-      const data = await window.drafts.status(after).catch(() => null);
+      const previewId = preview.open ? viewed : '';
+      const data = await window.drafts.status(previewId || after).catch(() => null);
+      // 查询期间可能已切到下一条，旧结果不能关闭新预览或改变其删除权限。
+      if (previewId !== (preview.open ? viewed : '')) return;
       if (!data) {
         queue.textContent = '本地存储不可用';
         return;
       }
-      const labels = { unknown: '未检测', online: '在线', offline: '离线或服务异常', login: '请登录非演示实例', storage: '本地写入异常' };
-      queue.textContent = (data.busy ? '同步中' : labels[data.connection]) + ' · 本地 ' + data.count;
+      const labels = { limited: '限流等待', unknown: '未检测', online: '在线', offline: '离线或服务异常', login: '请登录非演示实例', storage: '本地写入异常' };
+      queue.textContent = (data.sending ? '发送中' : labels[data.connection]) + ' · 本地 ' + data.count;
+      pending.hidden = !data.pending || !!editing;
+      if (preview.open && data.sending === viewed) {
+        removePending.disabled = true;
+        pendingTitle.textContent = '发送中';
+      }
+      if (preview.open && data.sending !== viewed) {
+        if (!data.stillPending) preview.close();
+        else if (pendingTitle.textContent === '发送中') {
+          pendingTitle.textContent = '待发';
+          removePending.disabled = false;
+        }
+      }
       if (awaiting && !data.count && !editing && !noteInput.value) {
         awaiting = false;
         message('✓ 便签已同步', 'success');
@@ -294,7 +358,7 @@ export function getQuickNoteHtml(_targetUrl: string): string {
       noteInput.value = current.content;
       updateTagPreview();
       changeMode();
-      review.hidden = true;
+      pending.hidden = review.hidden = true;
       discard.hidden = later.hidden = false;
       message(reasons[current.state], 'error');
       saveBtn.textContent = '重新提交';

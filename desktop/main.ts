@@ -1,4 +1,4 @@
-import { openDrafts } from './drafts.js'
+import { openDrafts, type DraftQueue } from './drafts.js'
 import { app, safeStorage, session, BrowserWindow, globalShortcut, screen, shell } from 'electron'
 import { createQuickNoteWindow, registerQuickNoteShortcut } from './quick-note.js'
 import type { Tray, WebContents } from 'electron'
@@ -34,7 +34,7 @@ let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 /** 用户要求退出（托盘「退出」/ 系统关机）：close 事件据此决定「真关」还是「藏起来」 */
 let quitRequested = false
-let drafts: ReturnType<typeof openDrafts> | undefined
+let drafts: DraftQueue | undefined
 let quickNoteWindow: BrowserWindow | null = null
 
 /**
@@ -230,7 +230,7 @@ async function boot(): Promise<void> {
   await app.whenReady()
 
   try {
-    drafts = openDrafts(app.getPath('userData'), targetUrl, safeStorage,
+    drafts = await openDrafts(app.getPath('userData'), targetUrl, safeStorage,
       (url, init) => session.defaultSession.fetch(url, init))
     void drafts.sync()
     setInterval(() => void drafts?.sync(), 30_000).unref()
