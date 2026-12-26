@@ -312,3 +312,141 @@ test('PG17 R2-B 集成测试：notes CRUD/分页/多对多真源水合 + 共享�
     rmSync(uploadDir, { recursive: true, force: true })
   }
 })
+
+test('PG17 R2-B 加固：M1 S3 putObject 抛错时仍执行 best-effort deleteObject', async () => {
+  const uploadDir = mkdtempSync(join(tmpdir(), 'pinfolio-pg-m1-test-'))
+  const deletedKeys: string[] = []
+  const fakeDb = {
+    async query(sql: string) {
+      if (sql.includes('SUM(bytes)')) return { rows: [{ n: 0 }], rowCount: 1 }
+      if (sql.includes('INSERT INTO attachments')) return { rows: [{ id: 99 }], rowCount: 1 }
+      return { rows: [], rowCount: 1 }
+    },
+  }
+  const fakeUow = {
+    async withTransaction<T>(fn: () => Promise<T>): Promise<T> {
+      return fn()
+    },
+  }
+  try {
+    const store = new PgAttachmentsStore(fakeDb as any, fakeUow as any, {
+      uploadDir,
+      driver: 's3',
+      prefix: 'att/',
+      quotaBytes: () => 10 * 1024 * 1024,
+      s3Client: {
+        async putObject() {
+          throw new Error('s3 timeout mid-upload')
+        },
+        async deleteObject(key: string) {
+          deletedKeys.push(key)
+        },
+      },
+    })
+    await assert.rejects(
+      () => store.saveAttachmentStream({
+        stream: streamFromBytes(PNG_BYTES),
+        declaredBytes: PNG_BYTES.length,
+        name: 'timeout.png',
+      }),
+      /s3 timeout mid-upload/,
+    )
+    assert.deepEqual(deletedKeys, ['att/99.png'])
+    assert.deepEqual(pgUploadInflightStats(), { active: 0, reservedBytes: 0 })
+  } finally {
+    rmSync(uploadDir, { recursive: true, force: true })
+  }
+})
+
+test('PG17 R2-B 加固：M2 deleting 恢复与阶段 3 逐行隔离 + M3 object_key 路径穿越校验', async () => {
+  const uploadDir = mkdtempSync(join(tmpdir(), 'pinfolio-pg-m23-test-'))
+  const updatedStates: Array<{ id: number; state: string }> = []
+  const queries: string[] = []
+  const fakeDb = {
+    async query(sql: string, params?: unknown[]) {
+      queries.push(sql)
+      if (sql.includes('FOR UPDATE OF a SKIP LOCKED')) {
+        return {
+          rows: [
+            {
+              id: 10,
+              note_id: null,
+              kind: 'file',
+              mime: 'application/octet-stream',
+              ext: 'bin',
+              bytes: 10,
+              name: 'traversal',
+              storage: 'local',
+              object_key: '../../evil',
+              sha256: null,
+              state: 'deleting',
+              created_at: new Date(Date.now() - 48 * 3600_000).toISOString(),
+              orphaned_at: null,
+            },
+            {
+              id: 11,
+              note_id: null,
+              kind: 'file',
+              mime: 'application/octet-stream',
+              ext: 'bin',
+              bytes: 10,
+              name: 'fail-delete-sql',
+              storage: 'local',
+              object_key: '11.bin',
+              sha256: null,
+              state: 'deleting',
+              created_at: new Date(Date.now() - 48 * 3600_000).toISOString(),
+              orphaned_at: null,
+            },
+            {
+              id: 12,
+              note_id: null,
+              kind: 'file',
+              mime: 'application/octet-stream',
+              ext: 'bin',
+              bytes: 10,
+              name: 'ok',
+              storage: 'local',
+              object_key: '12.bin',
+              sha256: null,
+              state: 'deleting',
+              created_at: new Date(Date.now() - 48 * 3600_000).toISOString(),
+              orphaned_at: null,
+            },
+          ],
+          rowCount: 3,
+        }
+      }
+      if (sql.includes("DELETE FROM attachments WHERE id = $1 AND state = 'deleting'")) {
+        const id = Number(params?.[0])
+        if (id === 11) throw new Error('simulated row delete error')
+        return { rows: [], rowCount: 1 }
+      }
+      if (sql.includes("UPDATE attachments SET state = 'failed'")) {
+        updatedStates.push({ id: Number(params?.[0]), state: 'failed' })
+        return { rows: [], rowCount: 1 }
+      }
+      return { rows: [], rowCount: 1 }
+    },
+  }
+  const fakeUow = {
+    async withTransaction<T>(fn: () => Promise<T>): Promise<T> {
+      return fn()
+    },
+  }
+  try {
+    const store = new PgAttachmentsStore(fakeDb as any, fakeUow as any, {
+      uploadDir,
+      driver: 'local',
+    })
+    const report = await store.sweepPgAttachments({ now: Date.now() })
+    assert.ok(queries.some((q) => q.includes("a.state = 'deleting'")), '阶段 1 应包含 deleting 崩溃恢复')
+    assert.equal(report.claimed, 3)
+    assert.equal(report.deleted, 1)
+    assert.equal(report.failed, 2)
+    assert.deepEqual(report.failedIds, [10, 11])
+    assert.deepEqual(updatedStates, [{ id: 10, state: 'failed' }])
+  } finally {
+    rmSync(uploadDir, { recursive: true, force: true })
+  }
+})

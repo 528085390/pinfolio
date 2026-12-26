@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { open } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join, resolve, sep } from 'node:path'
 import { ConflictError } from '../../../shared/domain/errors.js'
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
 import { quotaBytes, storage } from '../../../storage/index.js'
@@ -168,6 +168,7 @@ function closeWriteStream(ws: ReturnType<typeof createWriteStream>): Promise<voi
     const onErr = (err: Error) => {
       if (settled) return
       settled = true
+      ws.off('error', onErr)
       reject(err)
     }
     const onDone = () => {
@@ -577,6 +578,8 @@ export class PgAttachmentsStore {
       let objectKey = ''
       if (driver === 's3') {
         objectKey = this.storageKey(insertedId, sniffed.ext)
+        // [M1] 进入 putObject 前记录 key，确保超时/中断抛错时 catch 也能执行 best-effort 清理
+        s3UploadedKey = objectKey
         const rs = createReadStream(tmp)
         rs.on('error', () => {
           /* 由 putObject / destroy 兜底 */
@@ -586,7 +589,6 @@ export class PgAttachmentsStore {
             contentLength: total,
             payloadHash: sha256,
           })
-          s3UploadedKey = objectKey
         } finally {
           await destroyStreamAndWait(rs)
         }
@@ -670,18 +672,36 @@ export class PgAttachmentsStore {
     }
   }
 
-  /** 默认删除真身实现（本地文件或 S3 对象）。 */
+  /** 默认删除真身实现（本地文件或 S3 对象），本地路径强制穿越校验 [M3]。 */
   private async defaultRemoveBlob(row: PgAttachmentRow): Promise<void> {
     if (row.storage === 's3') {
       if (!row.object_key) return
       await resolveS3Client(this.opts).deleteObject(row.object_key)
       return
     }
-    const target = row.object_key
-      ? join(resolveUploadDir(this.opts), row.object_key)
-      : this.attachmentPath(row)
-    if (existsSync(target)) {
-      rmSync(target, { force: true })
+    const uploadDir = resolveUploadDir(this.opts)
+    let target: string
+    if (row.object_key) {
+      if (
+        row.object_key.includes('..') ||
+        row.object_key.includes('/') ||
+        row.object_key.includes('\\') ||
+        row.object_key.includes('\0') ||
+        isAbsolute(row.object_key)
+      ) {
+        throw new Error(`非法的本地附件 object_key：${row.object_key}`)
+      }
+      target = join(uploadDir, row.object_key)
+    } else {
+      target = this.attachmentPath(row)
+    }
+    const baseDir = resolve(uploadDir)
+    const resolvedTarget = resolve(target)
+    if (!resolvedTarget.startsWith(baseDir + sep)) {
+      throw new Error(`附件删除路径越界：${resolvedTarget}`)
+    }
+    if (existsSync(resolvedTarget)) {
+      rmSync(resolvedTarget, { force: true })
     }
   }
 
@@ -728,6 +748,14 @@ export class PgAttachmentsStore {
              AND a.created_at <= $2
              AND NOT EXISTS (SELECT 1 FROM note_attachments na WHERE na.attachment_id = a.id)
            )
+           OR (
+             a.state = 'deleting'
+             AND (
+               (a.orphaned_at IS NOT NULL AND a.orphaned_at <= $1)
+               OR a.created_at <= $2
+             )
+             AND NOT EXISTS (SELECT 1 FROM note_attachments na WHERE na.attachment_id = a.id)
+           )
          )
          ORDER BY a.id ASC
          LIMIT $3
@@ -757,16 +785,24 @@ export class PgAttachmentsStore {
         ok = false
       }
       if (ok) {
-        await this.db.query(
-          `DELETE FROM attachments WHERE id = $1 AND state = 'deleting'`,
-          [row.id],
-        )
-        deleted++
+        try {
+          await this.db.query(
+            `DELETE FROM attachments WHERE id = $1 AND state = 'deleting'`,
+            [row.id],
+          )
+          deleted++
+        } catch {
+          failedIds.push(row.id)
+        }
       } else {
-        await this.db.query(
-          `UPDATE attachments SET state = 'failed' WHERE id = $1 AND state = 'deleting'`,
-          [row.id],
-        )
+        try {
+          await this.db.query(
+            `UPDATE attachments SET state = 'failed' WHERE id = $1 AND state = 'deleting'`,
+            [row.id],
+          )
+        } catch {
+          // 保持 failedIds 计数并继续收尾其余行
+        }
         failedIds.push(row.id)
       }
     }
