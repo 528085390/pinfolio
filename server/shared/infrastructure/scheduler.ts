@@ -7,6 +7,9 @@ import type {
   SchedulerStopResult,
   TaskScheduler,
 } from '../domain/scheduler.js'
+import { logger as defaultLogger, sanitizeString, type Logger } from './logger.js'
+
+export const CONSECUTIVE_FAILURE_ALERT_THRESHOLD = 3
 
 interface JobEntry {
   readonly def: BackgroundJobDefinition
@@ -18,6 +21,8 @@ interface JobEntry {
   intervalTimer: ReturnType<typeof setInterval> | null
   lastStartedAt: string | null
   lastFinishedAt: string | null
+  lastSuccessAt: string | null
+  lastDurationMs: number | null
   lastError: string | null
   consecutiveFailures: number
   runCount: number
@@ -28,6 +33,7 @@ export interface SchedulerOptions {
   readonly store?: BackgroundJobsStore
   readonly onError?: (jobName: string, err: unknown) => void
   readonly nowIso?: () => string
+  readonly logger?: Logger
 }
 
 /**
@@ -43,6 +49,7 @@ export class Scheduler implements TaskScheduler {
   private readonly store?: BackgroundJobsStore
   private readonly onError?: (jobName: string, err: unknown) => void
   private readonly nowIso: () => string
+  private readonly log: Logger
   private started = false
   private stopping = false
 
@@ -50,6 +57,7 @@ export class Scheduler implements TaskScheduler {
     this.store = opts.store
     this.onError = opts.onError
     this.nowIso = opts.nowIso ?? (() => new Date().toISOString())
+    this.log = (opts.logger ?? defaultLogger).child('scheduler')
   }
 
   register(job: BackgroundJobDefinition): void {
@@ -71,6 +79,8 @@ export class Scheduler implements TaskScheduler {
       intervalTimer: null,
       lastStartedAt: null,
       lastFinishedAt: null,
+      lastSuccessAt: null,
+      lastDurationMs: null,
       lastError: null,
       consecutiveFailures: 0,
       runCount: 0,
@@ -131,6 +141,8 @@ export class Scheduler implements TaskScheduler {
         consecutiveFailures: entry.consecutiveFailures,
         runCount: entry.runCount,
         skippedCount: entry.skippedCount,
+        lastSuccessAt: entry.lastSuccessAt,
+        lastDurationMs: entry.lastDurationMs,
       },
     }
     return Promise.resolve()
@@ -148,7 +160,10 @@ export class Scheduler implements TaskScheduler {
         // 忽略错误回调自身抛出的异常
       }
     } else {
-      console.warn(`[scheduler] job=${jobName} error:`, err instanceof Error ? err.message : String(err))
+      this.log.warn('job.error', {
+        job: jobName,
+        error: err instanceof Error ? err.message : String(err),
+      })
     }
   }
 
@@ -167,17 +182,45 @@ export class Scheduler implements TaskScheduler {
     entry.abortController = controller
 
     let runPromise: Promise<void> | null = null
+    const startedMs = Date.now()
     runPromise = (async () => {
       await this.persistBestEffort(entry)
       try {
         await entry.def.run(controller.signal)
+        const finishedIso = this.nowIso()
+        const durationMs = Date.now() - startedMs
         entry.status = 'succeeded'
         entry.lastError = null
         entry.consecutiveFailures = 0
+        entry.lastSuccessAt = finishedIso
+        entry.lastDurationMs = durationMs
+        this.log.info('job.completed', {
+          job: entry.def.name,
+          durationMs,
+          result: 'ok',
+        })
       } catch (err) {
         entry.status = 'failed'
         entry.consecutiveFailures += 1
-        entry.lastError = err instanceof Error ? err.message : String(err)
+        entry.lastError = sanitizeString(err instanceof Error ? err.message : String(err))
+        const durationMs = Date.now() - startedMs
+        entry.lastDurationMs = durationMs
+        this.log.warn('job.failed', {
+          job: entry.def.name,
+          durationMs,
+          consecutiveFailures: entry.consecutiveFailures,
+          error: entry.lastError,
+          result: 'error',
+        })
+        if (entry.consecutiveFailures >= CONSECUTIVE_FAILURE_ALERT_THRESHOLD) {
+          this.log.error('job.consecutive_failures', {
+            job: entry.def.name,
+            durationMs,
+            consecutiveFailures: entry.consecutiveFailures,
+            error: entry.lastError,
+            result: 'alert',
+          })
+        }
         this.reportError(entry.def.name, err)
       } finally {
         entry.running = false
@@ -263,6 +306,8 @@ export class Scheduler implements TaskScheduler {
       intervalMs: e.def.intervalMs,
       lastStartedAt: e.lastStartedAt,
       lastFinishedAt: e.lastFinishedAt,
+      lastSuccessAt: e.lastSuccessAt,
+      lastDurationMs: e.lastDurationMs,
       lastError: e.lastError,
       consecutiveFailures: e.consecutiveFailures,
       runCount: e.runCount,

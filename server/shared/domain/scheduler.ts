@@ -19,6 +19,8 @@ export interface BackgroundJobSnapshot {
   readonly intervalMs: number
   readonly lastStartedAt: string | null
   readonly lastFinishedAt: string | null
+  readonly lastSuccessAt?: string | null
+  readonly lastDurationMs?: number | null
   readonly lastError: string | null
   readonly consecutiveFailures: number
   readonly runCount: number
@@ -32,6 +34,8 @@ export interface BackgroundJobRecord {
   readonly leaseExpiresAt?: string | null
   readonly lastStartedAt: string | null
   readonly lastFinishedAt: string | null
+  readonly lastSuccessAt?: string | null
+  readonly lastDurationMs?: number | null
   readonly lastError: string | null
   readonly meta: Record<string, unknown>
 }
