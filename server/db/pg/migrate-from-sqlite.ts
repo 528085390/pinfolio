@@ -47,6 +47,8 @@ const monitoringTables = [
   { version: 12, table: 'push_watch', filter: validMonitor, columns: 'monitor_id, grace_s, armed_at, last_received_at, missing_since, notified_at' },
   { version: 13, table: 'incidents', filter: validIncident, columns: 'id, monitor_id, kind, opened_at, last_at, occurrences, ended_at, end_reason, note_id' },
   { version: 13, table: 'incident_cursor', filter: validMonitor, columns: 'monitor_id, heartbeat_id' },
+  { version: 14, table: 'notification_channels', filter: '1=1', columns: 'id, kind, enabled, events, target, gap, retries, timeout' },
+  { version: 14, table: 'notification_deliveries', filter: '1=1', columns: 'id, channel_id, event, monitor_id, dedup, status, attempts, due, started, last_error' },
 ]
 
 const ALL_TRUNCATE_TABLES = [
@@ -480,7 +482,7 @@ function sanitizeServicesJsonFks(
 }
 
 /**
- * 离线 SQLite v10 至 v13→ PostgreSQL 17 全量迁库引擎。
+ * 离线 SQLite v10 至 v14→ PostgreSQL 17 全量迁库引擎。
  * - 严格只读打开源 SQLite（非空 WAL 自动在隔离临时副本打开）；
  * - 按 rowid 游标分批读取，在同一事务内写入，避免 193 MB 大库 OOM；
  * - 全量外键孤儿过滤与可空悬空外键置 NULL 诊断。
@@ -688,7 +690,7 @@ export async function migrateSqliteToPg(
         log(`[migrate] metrics.json 已关系化入库: hosts=${metricsHostsCount}`)
       }
 
-      // 动态校准全部 12 张 IDENTITY 表序列（兼容自定义 search_path schema 与默认 public）
+      // 动态校准全部 14 张 IDENTITY 表序列（兼容自定义 search_path schema 与默认 public）
       const sequencesCalibrated: string[] = []
       for (const tbl of PG_IDENTITY_TABLES) {
         await tx.query(

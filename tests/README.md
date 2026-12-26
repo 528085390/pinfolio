@@ -47,6 +47,7 @@ For the [restore drill tests](unit/pg-restore-drill.test.mts), set `PG_BIN_DIR` 
 
 - `pnpm test:e2e` 默认 core + monitor，`--only=ci` 是 core 加主机影响抽屉、空观测场景。`--only=services` 已按当前服务台账 UI 重写，在 CI 中作为独立步骤运行。具体名单只维护在 [CORE 与 SUITES](run.mjs)。
 - `node tests/run.mjs --only=monitor` 使用 runner 自建的临时实例，不设置 E2E_BASE。预置回环 HTTP、Push、策略引用和心跳样例，配方、快照和删除前备份都在临时目录。抽屉写操作拒绝使用外部实例。禁止重启退役 Kuma 或对真实配置运行旧出站用例。
+- 通知渠道的 [浏览器测试](e2e-notifications.mjs) 随 core 和 ci 运行。只在无渠道的测试模式实例执行，关闭投递任务。单独验证可设 `E2E_ONLY=e2e-notifications` 后运行 `node tests/run.mjs --only=ci`。[传输测试](unit/notifications.test.mts) 用回环替身检查 HTTP 和 SMTP，[PG17 测试](unit/pg-f4-incidents.test.mts) 核对故障事件、投递、迁库与独立恢复。
 - F5 用 [双库契约测试](unit/f5-search.test.mts) 验证 SQLite 和 PG17，显式用 `PG_BIN_DIR` 指向 17.x 二进制目录。CI 组覆盖面板、便签、资产、观测、故障、邮件定位和语言切换，服务跳转用 `--only=services`。
 - `pnpm test:mail` 选择 mail 组，先在 [fakeimap](fakeimap/package.json) 目录运行 `npm ci`。默认由 runner 自建隔离实例。若自备已设测试密码的隔离实例，须将 `MAIL_E2E_BASE` 和 `E2E_BASE` 设为该实例同一地址，`PINBOARD_TOKEN` 设为该隔离实例签发的令牌，`PINBOARD_PASSWORD` 仅用测试值。两个地址不一致时 runner 拒绝运行。IMAP 替身只监听回环地址。
 

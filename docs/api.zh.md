@@ -80,7 +80,7 @@ console.log(await response.json())
 
 独立创建和试测使用 JSON。传 `type`（`http`、`port`、`push`）、`name`（1–120 字，试测可省略）、可选 `group`（最长 120 字）和 `interval`（20–86400 秒，默认 60）。HTTP 传无登录凭据的 `url`，端口传 `hostname` 和 `port`（1–65535）。主动项支持 `retryInterval`（1–3600 秒，默认 5）、`outboundMode`（默认 follow，可选 direct、proxy）。代理来自设置。同名创建（含并发请求）返回 409。HTTP 试测和常规探测都只访问第一跳，3xx 按异常返回。目标或代理违反[地址策略](deploy.zh.md#探针目标白名单)时，试测返回 `outbound.result=blocked`，常规心跳记录对应出口结果。试测含排队最长 8 秒，每进程每滚动 60 秒最多 10 次，超额 429 并带 Retry-After。出站读取失败或协议不支持时阻断探测。
 
-Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60。创建和轮换响应禁止缓存。列表与详情的 `pushWatch` 含 enabled、graceS、state、armedAt、lastReceivedAt、nextDeadlineAt、missingSince、notifiedAt。先判断 enabled，关闭时无截止时间。启用后 state 可为 waiting_first、ok、missing、paused。暂停清除本轮状态，恢复重新计时。UP 和 DOWN 都刷新截止时间并清除断报。断报在 summary.down 中只计一次，保留最后实报状态。notifiedAt 记录本轮首次标记断报的时间，仅供站内展示，不发送站外通知。请让反代对 Push 路径关闭访问日志或遮盖令牌。
+Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60。创建和轮换响应禁止缓存。列表与详情的 `pushWatch` 含 enabled、graceS、state、armedAt、lastReceivedAt、nextDeadlineAt、missingSince、notifiedAt。先判断 enabled，关闭时无截止时间。启用后 state 可为 waiting_first、ok、missing、paused。暂停清除本轮状态，恢复重新计时。UP 和 DOWN 都刷新截止时间并清除断报。断报在 summary.down 中只计一次，保留最后实报状态。notifiedAt 记录本轮首次标记断报的时间，与站外投递状态无关。请让反代对 Push 路径关闭访问日志或遮盖令牌。
 
 ## 故障记录与复盘
 
@@ -179,3 +179,21 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 - `scopes` 默认为表中前四组。指定时须为非空、不重复的合法组名数组。只有显式包含 `mail` 才查本地邮件。搜索不访问 IMAP、正文、密码、自定义字段或原始日志，不改本地或远端已读状态。
 - `limit` 为每组 1–50 的整数，默认 5。`nextCursor` 为 null 表示本组结束。续页时保持查询词不变，只传该组，例如 `{"q":"东京","scopes":["mail"],"cursor":"<该组上次返回的 nextCursor>"}`。游标不透明，排序键按字节比较文本，翻页不冻结数据快照。
 - 非法 JSON、未知字段、类型或范围错误、游标与查询或组不匹配返回 400。未登录返回 401，超出体积限制返回 413，媒体类型不符返回 415。见[类型定义](../shared/search.ts)。
+
+## 通知渠道
+
+前缀 `/api`。单用户实例的登录会话或 API 令牌可管理本实例全部渠道，Push 令牌无此权限。写入用 application/json，最大 32 KiB。成功返回 200，未认证 401，参数或目标无效 400，渠道不存在、类型不符或停用时试发返回 404，超限 413。响应不包含目标和凭据。
+
+| 方法 | 路径 | 行为 |
+| --- | --- | --- |
+| GET | `/notifications` | 返回渠道数组，每项为 id 和下述配置字段，不含 target |
+| POST | `/notifications` | 新建并返回渠道，必须提供 target |
+| PUT | `/notifications/:id` | 全量更新并返回渠道。类型固定，省略 target 保留原目标 |
+| PATCH | `/notifications/:id` | 仅接受布尔字段 enabled，返回渠道 |
+| DELETE | `/notifications/:id` | 删除渠道及所属记录，返回 true |
+| POST | `/notifications/:id/test` | 请求体为 `{}`，在已启用渠道排入一条 test，返回投递记录 |
+| GET | `/notifications/deliveries` | 返回 `{items,nextCursor}`，按 id 倒序，limit 默认 20、上限 100。下一页传 cursor，仅取更小的 id，末页 nextCursor 为 null |
+
+渠道字段包括 kind（webhook 或 email）、enabled（布尔）、events（down、recovered、missing、reported 的非空无重复数组）、gap（同渠道最短间隔 0–86400 秒）、timeout（每次 1–30 秒）、retries（首次失败后重试 0–5 次）。数字均为整数。Webhook 的 target 仅含 url（HTTP 或 HTTPS，最长 4096 字符，禁止用户信息与片段）。邮件 target 必须同时提供 host、user、password、from、to，每项 1–512 字符，收发各一个地址。Webhook 直连公网，内网仅允许实例环境变量 `PINFOLIO_PROBE_ALLOWLIST` 显式授权的目标，不能从 API 设置。邮件仅直连公网 IPv4，使用 TLS 465。
+
+投递记录含 id、channelId、event、monitorId（测试为 null）、attempts、status（pending、sending、sent、failed）、started（最近开始时间或 null）、due（重试或租约截止时间，无则为 0）和 lastError（null、timeout 或 delivery_failed）。时间为 Unix 毫秒。Webhook POST JSON 与邮件正文只有 event、monitorId、key。Webhook 同时发送 `Idempotency-Key`，接收方应按来源实例和 key 去重。只认 2xx，拒绝跟随重定向。

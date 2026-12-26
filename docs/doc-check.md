@@ -89,6 +89,7 @@ container_map = {
     "bundle.assets.assetsRoute": ("server/contexts/assets/interfaces/http/assets-route.ts", "assetsRoute"),
     "bundle.assets.tagsRoute": ("server/contexts/assets/interfaces/http/tags-route.ts", "tagsRoute"),
     "bundle.assets.fieldsRoute": ("server/contexts/assets/interfaces/http/fields-route.ts", "fieldsRoute"),
+    "bundle.monitoring.notificationsRoute": ("server/contexts/monitoring/interfaces/http/notifications-route.ts", "app"),
     "bundle.monitoring.incidentsRoute": ("server/contexts/monitoring/interfaces/http/incidents-route.ts", "app"),
     "bundle.monitoring.monitorsRoute": ("server/contexts/monitoring/interfaces/http/monitors-route.ts", "app"),
     "bundle.monitoring.pushRoute": ("server/contexts/monitoring/interfaces/http/push-route.ts", "app"),

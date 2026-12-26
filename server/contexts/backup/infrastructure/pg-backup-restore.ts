@@ -144,7 +144,12 @@ function serializePgParam(value: unknown): unknown {
   return value
 }
 
-/** 原有恢复入口在读取归档前即拒绝活跃目录。 */
+/**
+ * 独立 PG17 备份恢复验证器，读取归档前拒绝活跃目录。
+ * 1. 严格校验 manifest.json 与全部成员 SHA-256（任何不符立即中止，绝不触碰目标库）；
+ * 2. 在单事务内按拓扑顺序恢复全部 31 张业务表并校准全部 14 张 IDENTITY 序列；
+ * 3. 可选将本地 uploads/ 与兼容配置文件解包到独立目录。
+ */
 export async function restorePgBackup(
   opts: RestorePgBackupOptions,
 ): Promise<RestorePgBackupReport> {
@@ -226,6 +231,13 @@ async function readPgBackup(opts: Pick<RestorePgBackupOptions, 'file'>) {
       !Array.isArray(snapshot.tables.push_watch)) {
     report.errors.push('PG snapshot is missing push_watch')
     return failure
+  }
+
+  if (snapshot.schemaMigrations?.some(m => m.version === '0004_notifications')) {
+    for (const table of ['notification_channels', 'notification_deliveries']) {
+      if (!Array.isArray(snapshot.tables[table])) report.errors.push('PG snapshot is missing ' + table)
+    }
+    if (report.errors.length) return failure
   }
 
   const hasIncidents = snapshot.schemaMigrations?.some(m => m.version === '0003_incidents')

@@ -378,7 +378,9 @@ BEGIN
     'public.mail_accounts',
     'public.service_deployments',
     'public.service_revisions',
-    'public.incidents'
+    'public.incidents',
+    'public.notification_channels',
+    'public.notification_deliveries'
   ]
   LOOP
     EXECUTE format(
@@ -395,7 +397,7 @@ BEGIN
 END $$;
 ```
 
-上述动态 `DO` 块覆盖应用 0003 后全部 12 张带 `IDENTITY` 主键的表，迁库完成后必须执行一次。
+上述动态 `DO` 块覆盖应用 0004 后全部 14 张带 `IDENTITY` 主键的表，迁库完成后必须执行一次。
 
 ## 迁库前孤儿行诊断 SQL
 
@@ -417,7 +419,7 @@ SELECT 'mail_local_read' AS tbl, COUNT(*) AS orphans FROM mail_local_read WHERE 
 
 ## R4-A 落地工具与验证清单（阶段 21）
 
-- **离线迁库引擎与 CLI**：[migrate-from-sqlite.ts](../server/db/pg/migrate-from-sqlite.ts) + [tools/migrate-sqlite-to-pg.ts](../tools/migrate-sqlite-to-pg.ts)（从环境变量 `DATABASE_URL` 读取目标连接串，严格只读打开源 SQLite，兼容 v10 至 v13，跳过外键孤儿行并输出诊断，批量拓扑迁入 21 表 + `services.json`/`metrics.json` + 12 张 `IDENTITY` 序列 `current_schema()` 动态校准）。
+- **离线迁库引擎与 CLI**：[migrate-from-sqlite.ts](../server/db/pg/migrate-from-sqlite.ts) + [tools/migrate-sqlite-to-pg.ts](../tools/migrate-sqlite-to-pg.ts)（从环境变量 `DATABASE_URL` 读取目标连接串，严格只读打开源 SQLite，兼容 v10 至 v14，跳过外键孤儿行并输出诊断，批量拓扑迁入 21 表 + `services.json`/`metrics.json` + 14 张 `IDENTITY` 序列 `current_schema()` 动态校准）。
 - **统一跨引擎零差异对账**：[verify-migration.ts](../server/db/pg/verify-migration.ts)（唯一真源，`tests/helpers/migration-verifier.mts` 直接复用导出）实现 `extractPgDigest` 与 `compareMigrationDigests`。
 - **PG17 备份恢复与 WAL 归档模板**：[pg-backup-collect.ts](../server/contexts/backup/infrastructure/pg-backup-collect.ts)、[pg-backup-restore.ts](../server/contexts/backup/infrastructure/pg-backup-restore.ts) 与 `deploy/pg17/`。
 - **PG17 全栈组合根与端到端闭环**：[pg-container.ts](../server/bootstrap/pg-container.ts)（含只读 `GET /api/ready` 探针与优雅排空停机）、[server/app.ts](../server/app.ts) 按 `DATABASE_URL` 选择 PG17 启动（无配置时默认保持 SQLite 零回退），以及端到端黄金实测 [pg-r4a-e2e-migration.test.mts](../tests/unit/pg-r4a-e2e-migration.test.mts)。
@@ -426,7 +428,7 @@ SELECT 'mail_local_read' AS tbl, COUNT(*) AS orphans FROM mail_local_read WHERE 
 
 在已校验的 0001 之后追加 [0002_push_watch.sql](../server/db/pg/migrations/0002_push_watch.sql)。SQLite 测试路径追加 v12。两者均不回填历史 Push 项。原 v11 跨引擎对账仍按 21 表基线执行。
 
-`push_watch.monitor_id` 为 BIGINT 主键并级联引用 monitors，`grace_s` 为 0–86400 秒整数，默认 60。四个时间列均为 TIMESTAMPTZ，只有 armed_at 必填。截止为 armed_at 和 last_received_at 中较晚者加 interval 与 grace_s。扫描时严格超过截止才同时写 missing_since 和 notified_at，重复扫描保留首个时间。notified_at 表示观测台首次标记本轮断报的时刻，系统不发送站外通知。部分索引 idx_push_watch_missing 仅含断报行。重新启用或恢复时清空上一轮实报和断报标记。逻辑恢复顺序见[备份说明](backup-restore.zh.md)。
+`push_watch.monitor_id` 为 BIGINT 主键并级联引用 monitors，`grace_s` 为 0–86400 秒整数，默认 60。四个时间列均为 TIMESTAMPTZ，只有 armed_at 必填。截止为 armed_at 和 last_received_at 中较晚者加 interval 与 grace_s。扫描时严格超过截止才同时写 missing_since 和 notified_at，重复扫描保留首个时间。notified_at 表示观测台首次标记本轮断报的时刻，站外投递状态另存。部分索引 idx_push_watch_missing 仅含断报行。重新启用或恢复时清空上一轮实报和断报标记。逻辑恢复顺序见[备份说明](backup-restore.zh.md)。
 
 邮件缓存写入前移除文本和 JSON 字符串中的 NUL，避免 PostgreSQL 拒收。heartbeats 按 id，host_metrics 按 (host, ts)，mail_messages 和 mail_bodies 按 (account_id, folder, uid) 升序游标导出，保留 BIGINT 原始精度。
 
@@ -436,4 +438,10 @@ SELECT 'mail_local_read' AS tbl, COUNT(*) AS orphans FROM mail_local_read WHERE 
 
 incident_cursor.monitor_id 是级联引用 monitors 的主键，heartbeat_id 为已消费的最大 BIGINT 编号，不引用会被清理的心跳。使用 (monitor_id, id) 索引增量读取。SQLite v13 使用整数和文本时间。离线导入在原 v11 对账范围之外单独迁入 v12 的 push_watch 和 v13 的两张新表。旧源库按每项已有心跳上界初始化。目标库 DDL 迁移完成后，清空目标、各表分批写入与配置导入共用一个数据事务。缺失观测项时跳过监视行、游标和未结束故障，保留已结束历史。已清理心跳不影响游标。悬空 note_id 置空。预检与实际导入按相同条件统计跳过和置空数量。额外核验这些表及[恢复拓扑](backup-restore.zh.md)。
 
-Migration 0003 adds separate open-incident uniqueness per monitor and kind, plus a durable per-monitor cursor. Import the additional SQLite v12/v13 tables separately from the v11 digest and calibrate all twelve identity sequences.
+Migration 0003 adds separate open-incident uniqueness per monitor and kind, plus a durable per-monitor cursor. Import the additional SQLite v12/v13 tables separately from the v11 digest and calibrate the twelve identity sequences present at 0003.
+
+## 0004 通知渠道与投递
+
+[PG17 增量迁移](../server/db/pg/migrations/0004_notifications.sql) 和 [SQLite v14](../server/schema/notifications.ts) 追加 notification_channels（kind、enabled、events、target 密文、gap、retries、timeout）和 notification_deliveries（channel_id 级联引用渠道、event、monitor_id、dedup、status、attempts、due、started、last_error）。主键分别使用 BIGINT IDENTITY 和整数自增。时间按 Unix 毫秒存储，渠道与 dedup 联合唯一，按渠道索引队列与最近尝试。先迁故障和游标，再迁渠道和记录，避免导入时触发历史投递。v13 及更早源库的通知表初始为空。
+
+Migration 0004 adds encrypted destinations and a transactional delivery queue. Import both SQLite v14 tables after incidents and recalibrate all fourteen identity sequences.

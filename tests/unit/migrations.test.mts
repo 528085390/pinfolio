@@ -249,7 +249,7 @@ test('v13 从旧心跳上界开始，重复升级保留游标与历史', () => {
   migrate(db, MIGRATIONS.slice(0, 12))
   db.exec(`INSERT INTO monitors(name,type,created_at,updated_at) VALUES ('old','push','a','a');
     INSERT INTO heartbeats(monitor_id,status,time) VALUES (1,0,'a')`)
-  assert.equal(migrate(db), 13)
+  assert.equal(migrate(db), 14)
   const open = "INSERT INTO incidents(monitor_id,kind,opened_at,last_at) VALUES (1,'down','a','a')"
   db.exec(open)
   assert.throws(() => db.exec(open), /UNIQUE/)

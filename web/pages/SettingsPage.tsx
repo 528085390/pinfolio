@@ -1,9 +1,10 @@
-import { Activity, Database, Globe, Network, Palette, ShieldCheck, SlidersHorizontal } from 'lucide-react'
+import { Bell, Activity, Database, Globe, Network, Palette, ShieldCheck, SlidersHorizontal } from 'lucide-react'
 import type { FieldDef, Stats, Tag } from '../lib/api'
 import type { RefractPref, StylePref, ThemePref } from '../lib/theme-prefs'
 import { t } from '../lib/i18n'
 import { AppearanceCard } from './settings/AppearanceCard'
 import { DataCard } from './settings/DataCard'
+import { NotificationsCard } from './settings/NotificationsCard'
 import { OutboundCard } from './settings/OutboundCard'
 import { SecurityCard } from './settings/SecurityCard'
 import { SystemStatusCard } from './settings/SystemStatusCard'
@@ -38,6 +39,7 @@ export function SettingsPage({ tags, fields, stats, refreshMeta, theme, setTheme
         <a className="set-nav-link" href="#sec-schema"><SlidersHorizontal size={13} /> {t('字段与标签')}</a>
         <a className="set-nav-link" href="#sec-data"><Database size={13} /> {t('数据导出')}</a>
         <a className="set-nav-link is-sensitive" href="#sec-security"><ShieldCheck size={13} /> {t('安全与令牌')}</a>
+        <a className="set-nav-link is-sensitive" href="#sec-notifications"><Bell size={13} /> {t('通知渠道')}</a>
         <a className="set-nav-link is-sensitive" href="#sec-outbound"><Network size={13} /> {t('出站代理')}</a>
         <a className="set-nav-link" href="#sec-tunnel"><Globe size={13} /> {t('公网访问')}</a>
         <a className="set-nav-link" href="#sec-system"><Activity size={13} /> {t('系统运行状态')}</a>
@@ -69,6 +71,10 @@ export function SettingsPage({ tags, fields, stats, refreshMeta, theme, setTheme
 
       <section id="sec-security" className="set-anchor">
         <SecurityCard />
+      </section>
+
+      <section id="sec-notifications" className="set-anchor">
+        <NotificationsCard />
       </section>
 
       <section id="sec-outbound" className="set-anchor">

@@ -98,7 +98,7 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
         assert.equal(cmp.summary.tablesMatched, 21)
         assert.equal(pgDigest.secrets.failedCount, 0)
 
-        // 校验全部 12 张 IDENTITY 表序列已校准（插入新行 id > max_old_id，零 23505）
+        // 校验全部 14 张 IDENTITY 表序列已校准（插入新行 id > max_old_id，零 23505）
         const seqChecks: Array<{ tbl: string; sql: string; params: unknown[] }> = [
           { tbl: 'tags', sql: 'INSERT INTO tags (name, color) VALUES ($1, $2) RETURNING id', params: ['r4a-seq-tag', '#123456'] },
           { tbl: 'field_defs', sql: 'INSERT INTO field_defs (key, label) VALUES ($1, $2) RETURNING id', params: ['r4a_seq_field', 'Seq Field'] },
@@ -109,6 +109,8 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
           { tbl: 'monitors', sql: "INSERT INTO monitors (name, type, created_at, updated_at) VALUES ($1, 'http', NOW(), NOW()) RETURNING id", params: ['r4a-seq-mon'] },
           { tbl: 'heartbeats', sql: "INSERT INTO heartbeats (monitor_id, status, time) VALUES (1, 1, NOW()) RETURNING id", params: [] },
           { tbl: 'incidents', sql: "INSERT INTO incidents(monitor_id,kind,opened_at,last_at) VALUES (1,'down',NOW(),NOW()) RETURNING id", params: [] },
+          { tbl: 'notification_channels', sql: "INSERT INTO notification_channels(kind,enabled,events,target,gap,retries,timeout) VALUES ('webhook',0,',down,','sealed',30,3,10) RETURNING id", params: [] },
+          { tbl: 'notification_deliveries', sql: "INSERT INTO notification_deliveries(channel_id,event,dedup) SELECT MAX(id),'test','seq' FROM notification_channels RETURNING id", params: [] },
           { tbl: 'mail_accounts', sql: "INSERT INTO mail_accounts (host, username, created_at, updated_at) VALUES ('imap.seq.test', 'seq', NOW(), NOW()) RETURNING id", params: [] },
           { tbl: 'service_deployments', sql: "INSERT INTO service_deployments (server_id, service_id, path) VALUES ('node-b', 'batch-job', '/opt/seq-test') RETURNING id", params: [] },
           { tbl: 'service_revisions', sql: "INSERT INTO service_revisions (version, snapshot, sha256, source) VALUES (999, '{}'::jsonb, '0000', 'api') RETURNING id", params: [] },

@@ -130,8 +130,8 @@ test("startServer 起两个实例：不挂双份定时器，close 之后全停",
     const a = await startServer({ port: 0, hostname: "127.0.0.1" })
     t.after(() => a.close())
     const afterFirst = ids()
-    // 指标轮询、公网探活、附件清扫、邮件同步、Push 断报扫描各一条。
-    assert.equal(intervals().length, 5)
+    // 指标轮询、公网探活、附件清扫、邮件同步、Push 断报扫描、通知投递各一条。
+    assert.equal(intervals().length, 6)
 
     const b = await startServer({ port: 0, hostname: "127.0.0.1" })
     t.after(() => b.close())

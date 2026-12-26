@@ -23,7 +23,7 @@
 
 [创建校验](../server/contexts/monitoring/domain/standalone.ts) 仅接受独立 HTTP、端口、Push。试测共用 MonitorEngine 的出口解析、协议白名单、并发控制与探针，不经过写心跳路径。读取出站配置失败时阻断。试测从排队起共用 8 秒预算，超时移出队列并取消在途探针。试测和常规探测共用[目标策略](../server/contexts/monitoring/infrastructure/probe-target.ts)。每次检查全部 DNS 结果，选择首个已验证 IP 直连或交由代理拨号。代理自身也固定 IP。HTTP 保留原始 Host 与 TLS 域名，不跟随重定向。HTTP 指标采集、配方 HTTP 步骤与公网映射探活共用[直连检查](../server/contexts/monitoring/infrastructure/outbound-dispatcher.ts)，出口范围见[部署说明](deploy.zh.md#探针目标白名单)。PG 创建时按修剪后的名称获取事务级咨询锁，下一条语句在 READ COMMITTED 下查重。SQLite 顶层用 BEGIN IMMEDIATE 在查重前取得写锁。请求日志以路由模板替换 Push 路径，明文仅用于签发与令牌校验。
 
-[断报任务](../server/contexts/monitoring/application/push-watch-job.ts) 在两个组合根注册到 Scheduler，随应用停止。仓储在事务内创建监视行、同步暂停或恢复状态，接收 Push 时再次验证当前令牌和启用状态，并在同一事务写心跳与更新实报时间。扫描仅条件更新未标记的超期行，持久化首次断报时间。列表和详情通过左连接读取[断报摘要](../server/contexts/monitoring/domain/push-watch.ts)，不改写历史执行结果。服务端汇总与页面筛选共用[当前状态分类](../shared/monitor-status.ts)。断报提醒仅通过站内提示条展示。
+[断报任务](../server/contexts/monitoring/application/push-watch-job.ts) 在两个组合根注册到 Scheduler，随应用停止。仓储在事务内创建监视行、同步暂停或恢复状态，接收 Push 时再次验证当前令牌和启用状态，并在同一事务写心跳与更新实报时间。扫描仅条件更新未标记的超期行，持久化首次断报时间。列表和详情通过左连接读取[断报摘要](../server/contexts/monitoring/domain/push-watch.ts)，不改写历史执行结果。服务端汇总与页面筛选共用[当前状态分类](../shared/monitor-status.ts)。站内提示条独立于可选通知渠道。
 
 ## 故障生命周期
 
@@ -43,3 +43,11 @@ Both runtimes consume committed beats in ID order and reconcile gaps through the
 [命令面板](../web/components/CommandPalette.tsx) 使用 [useSearch](../web/components/command-palette/useSearch.ts) 防抖 170 ms。切词、切范围、关闭都会使旧请求失效。续页合并须匹配当前组及游标。App 负责页面跳转，邮件定位只初始化选择，不调用写本地已读的列表点击处理器。样式复用主题变量，文案走共享词典。
 
 The [search adapter](../server/contexts/search/infrastructure/sql-index.ts) uses bounded keyset pages on both engines. PostgreSQL reads the services table and SQLite uses the existing JSON ledger. No schema change is required. The palette debounces input, discards stale responses and keeps each cursor independent. Mail selection initializes the reader directly, bypassing the list action that writes local read state.
+
+## 通知投递
+
+monitoring 内部通过两库的故障表触发器，在开单和以 recovered、reported 结束时按订阅写入同一事务。按渠道与事件键唯一，重复更新次数不入队。测试记录单独生成 UUID。两套组合根注册 [notification-delivery](../server/contexts/monitoring/application/notifications.ts)，每 5 秒运行，每轮最多串行处理 20 条。测试模式不启动调度。按渠道先进先出，前一条退避时同渠道后续消息等待。首次重试至少等 30 秒，以后逐次翻倍，同时遵守渠道间隔。
+
+[仓储](../server/contexts/monitoring/infrastructure/notification-store.ts) 条件更新领取，租约 60 秒，按尝试序号确认，网络请求不占用数据库事务。外部已收、进程未确认时可能重投。保存与每次投递重新执行 `resolveProbeHost`，校验所有 DNS 结果。Webhook 使用 `withProbeResponse` 固定连接地址并禁止跟随跳转。内网只允许显式白名单，云平台元数据地址禁止放行。SMTP 仅直连公网 IPv4，用现有 mailparser 锁定的 nodemailer 独立建立 TLS 连接。两者不走探针代理，均不接触 IMAP。
+
+Both runtimes enqueue incident transitions transactionally. A leased scheduler job retries with exponential backoff. Receivers should deduplicate by source and event key after interrupted delivery. The SMTP adapter is isolated from read-only mail.

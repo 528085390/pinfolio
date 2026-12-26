@@ -2,6 +2,11 @@ import { withProbeResponse } from '../contexts/monitoring/infrastructure/outboun
 import { Search } from '../contexts/search/application/search.js'
 import { SqlSearchIndex } from '../contexts/search/infrastructure/sql-index.js'
 import { createSearchRoute } from '../contexts/search/interfaces/http/search-route.js'
+import { Notifications } from '../contexts/monitoring/application/notifications.js'
+import { SqlNotifications } from '../contexts/monitoring/infrastructure/notification-store.js'
+import { NotificationTransport } from '../contexts/monitoring/infrastructure/notification-transport.js'
+import { createNotificationsRoute } from '../contexts/monitoring/interfaces/http/notifications-route.js'
+import { pgParams } from '../contexts/monitoring/infrastructure/incident-statements.js'
 import { Incidents } from '../contexts/monitoring/application/incidents.js'
 import { createIncidentsRoute } from '../contexts/monitoring/interfaces/http/incidents-route.js'
 import { PgIncidents } from '../contexts/monitoring/infrastructure/pg-incidents.js'
@@ -682,6 +687,12 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
   // 统一后台调度器（接管 background_jobs 租约与优雅排空）
   const jobsStore = new PgBackgroundJobsStore(pool)
   const scheduler = new Scheduler({ store: jobsStore })
+  const notifications = new Notifications(
+    new SqlNotifications(async (sql, args) => (await uow.query(pgParams(sql), args)).rows),
+    new NotificationTransport(getKey),
+  )
+  const notificationsRoute = createNotificationsRoute(notifications)
+  scheduler.register(notifications.job())
   scheduler.register(pushWatchJob(monitorStore, () => monitorStore.reconcileIncidents()))
 
   scheduler.register({
@@ -935,6 +946,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
       engine: monitorEngine,
       monitorsUseCases,
       outboundUseCases,
+      notificationsRoute,
       incidentsRoute,
       monitorsRoute,
       pushRoute,

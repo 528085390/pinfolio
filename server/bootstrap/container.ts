@@ -1,6 +1,11 @@
 import { Search } from '../contexts/search/application/search.js'
 import { SqlSearchIndex } from '../contexts/search/infrastructure/sql-index.js'
 import { createSearchRoute } from '../contexts/search/interfaces/http/search-route.js'
+import { Notifications } from '../contexts/monitoring/application/notifications.js'
+import { SqlNotifications } from '../contexts/monitoring/infrastructure/notification-store.js'
+import { NotificationTransport } from '../contexts/monitoring/infrastructure/notification-transport.js'
+import { createNotificationsRoute } from '../contexts/monitoring/interfaces/http/notifications-route.js'
+import { loadKey } from '../secrets/key.js'
 import { Incidents } from '../contexts/monitoring/application/incidents.js'
 import { createIncidentsRoute } from '../contexts/monitoring/interfaces/http/incidents-route.js'
 import { SqliteIncidents } from '../contexts/monitoring/infrastructure/sqlite-incidents.js'
@@ -166,6 +171,12 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
     },
   })
   const scheduler = new Scheduler()
+  const notifications = new Notifications(
+    new SqlNotifications(async (sql, args) => db.prepare(sql).all(...args)),
+    new NotificationTransport(() => loadKey(dataDir)),
+  )
+  const notificationsRoute = createNotificationsRoute(notifications)
+  scheduler.register(notifications.job())
   scheduler.register(pushWatchJob(monitorStore, () => monitorStore.reconcileIncidents()))
   const incidentsRoute = createIncidentsRoute(new Incidents(new SqliteIncidents(db,
     content => notesRepo.createSync({ content, assetId: null, pinned: 0, done: 0, archived: 0 }).id)))
@@ -262,6 +273,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
       engine: monitorEngine,
       monitorsUseCases,
       outboundUseCases,
+      notificationsRoute,
       incidentsRoute,
       monitorsRoute,
       pushRoute,

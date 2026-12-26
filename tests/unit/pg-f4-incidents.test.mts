@@ -1,4 +1,8 @@
 import { localPgOnly } from './pg-availability.mts'
+import { Notifications } from '../../server/contexts/monitoring/application/notifications.js'
+import { SqlNotifications } from '../../server/contexts/monitoring/infrastructure/notification-store.js'
+import { pgParams } from '../../server/contexts/monitoring/infrastructure/incident-statements.js'
+import { isEncrypted } from '../../server/secrets/crypto.js'
 import test from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import { migrate } from '../../server/migrations.js'
@@ -25,9 +29,9 @@ test('PG17 F4 事件并发、游标、复盘与独立恢复', localPgOnly, async
     const version = (await pool.query('SHOW server_version')).rows[0].server_version
     t.diagnostic('PostgreSQL ' + version)
     assert.match(String(version), /^17[.]/)
-    assert.equal((await migratePg(pool)).applied.at(-1), '0003_incidents')
+    assert.deepEqual((await migratePg(pool)).applied.slice(2), ['0003_incidents', '0004_notifications'])
     assert.equal((await migratePg(pool)).applied.length, 0)
-    const container = await createPgAppContainer({ pool, dataDir, testMode: true, ownsPool: false })
+    const container = await createPgAppContainer({ pool, dataDir, secretKey: Buffer.alloc(32, 7), testMode: true, ownsPool: false })
     try {
       const app = createPgHonoApp(container)
       let cookie = ''
@@ -41,9 +45,28 @@ test('PG17 F4 事件并发、游标、复盘与独立恢复', localPgOnly, async
         return await response.json() as any
       }
       const setup = await req('auth/setup', { password: 'test-only-local-f4' })
+      await send('notifications', undefined, 401)
+      await send('notifications', {}, 401)
+      await send('notifications/deliveries', undefined, 401)
       await send('incidents', undefined, 401)
       await send('incidents/1/note', { content: 'test' }, 401)
       cookie = setup.headers.get('set-cookie')!.split(';')[0]
+      const cfg = { kind: 'webhook', events: ['down','missing','reported','recovered'],
+        enabled: true, gap: 0, timeout: 5, retries: 1 }
+      for (const url of ['ftp://8.8.8.8', 'http://127.1', 'http://169.254.169.254', 'http://[::1]', 'http://10.1.1.1']) {
+        await send('notifications', { ...cfg, target: { url } }, 400)
+      }
+      const channel = await send('notifications', { ...cfg, target: { url: 'https://8.8.8.8/private-token' } })
+      assert.deepEqual(channel, { ...cfg, id: 1 })
+      assert.ok(isEncrypted(String((await pool.query('SELECT target FROM notification_channels')).rows[0].target)))
+      await send('notifications/1', { enabled: 'false' }, 400, 'PATCH')
+      await send('notifications/1', { junk: 'x'.repeat(33000) }, 413, 'PATCH')
+      await send('notifications/deliveries?limit=101', undefined, 400)
+      await send('notifications/deliveries?cursor=1&cursor=2', undefined, 400)
+      await send('notifications/1', { enabled: false }, 200, 'PATCH')
+      await send('notifications/1/test', {}, 404)
+      await send('notifications/1', cfg, 200, 'PUT')
+      assert.deepEqual(await send('notifications'), [channel])
       const { store, engine } = container.monitoring
       const { monitor: { id }, pushToken } = await send('monitors', { type: 'push', name: 'batch' }, 201)
       const list = (state = 'all'): Promise<IncidentPage> => send('incidents?state=' + state)
@@ -120,12 +143,37 @@ test('PG17 F4 事件并发、游标、复盘与独立恢复', localPgOnly, async
         await send('incidents' + bad, undefined, 400)
       }
       await send('incidents/9000', undefined, 404)
+      const deliveries = await send('notifications/deliveries')
+      assert.deepEqual(deliveries.items.map((i: any) => i.event).reverse(),
+        ['down','recovered','down','down','missing','reported','down'])
+      assert.equal((await send('notifications/deliveries?limit=1')).items.length, 1)
+      assert.ok(!JSON.stringify(deliveries).includes('private'))
+      let now = Date.now()
+      const queue = new SqlNotifications(async (sql, args) => (await pool.query(pgParams(sql), args)).rows)
+      const keys: string[] = []
+      const job = new Notifications(queue, {
+        async seal() { throw Error() },
+        async send(task) { keys.push(task.message.key); throw Error('private') },
+      }, () => now).job()
+      const run = () => job.run(new AbortController().signal)
+      await Promise.all([run(), run(), run()])
+      assert.equal(keys.length, 1)
+      now += 29999
+      await run()
+      assert.equal(keys.length, 1)
+      now++
+      await run()
+      assert.equal(keys[0], keys[1])
+      assert.equal(keys.length, 3)
+      const failed = (await send('notifications/deliveries')).items.at(-1)
+      assert.equal(failed.status, 'failed')
+      assert.equal(failed.lastError, 'delivery_failed')
       const backup = await collectPgBackup({ pool, dataDir, outputDir: dataDir, date: new Date(), instanceId: 'test' })
       await withTestPgSchema(config, async dest => {
         const result = await restorePgBackup({ pool: dest, file: backup.file })
         assert.ok(result.ok)
         assert.ok(result.sequencesCalibrated.includes('incidents'))
-        for (const table of ['incidents', 'incident_cursor']) {
+        for (const table of ['incidents', 'incident_cursor', 'notification_channels', 'notification_deliveries']) {
           const sql = 'SELECT to_jsonb(t) AS row FROM ' + table + ' t ORDER BY 1'
           assert.deepEqual((await dest.query(sql)).rows, (await pool.query(sql)).rows)
           assert.ok(result.tableCounts[table])
@@ -158,7 +206,7 @@ test('PG17 F4 事件并发、游标、复盘与独立恢复', localPgOnly, async
   }))
 })
 
-test('SQLite v13 迁入 PG17 保留复盘回链、监视行和消费游标', localPgOnly, async t => {
+test('SQLite v14 迁入 PG17 保留复盘、监视行、消费游标与投递队列', localPgOnly, async t => {
   const dataDir = mkdtempSync(join(tmpdir(), 'pinfolio-f4-sqlite-'))
   t.after(() => rmSync(dataDir, { recursive: true, force: true }))
   const sqlitePath = join(dataDir, 'fixture.db')
@@ -166,6 +214,8 @@ test('SQLite v13 迁入 PG17 保留复盘回链、监视行和消费游标', loc
   try {
     migrate(db)
     db.exec(`PRAGMA foreign_keys=OFF;
+      INSERT INTO notification_channels(kind,enabled,events,target,gap,retries,timeout)
+        VALUES ('webhook',1,',missing,','sealed',30,3,10);
       INSERT INTO monitors(name,type,created_at,updated_at) VALUES('job','push',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
       INSERT INTO notes(content,created_at,updated_at) VALUES('summary',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
       INSERT INTO push_watch(monitor_id,armed_at) VALUES(1,CURRENT_TIMESTAMP);
@@ -189,7 +239,7 @@ test('SQLite v13 迁入 PG17 保留复盘回链、监视行和消费游标', loc
     assert.equal(dry.orphans.totalSkipped, 3)
     assert.equal(dry.orphans.totalNullified, 1)
     await migratePg(pool)
-    // 末表失败时，清空操作和所有已插入的批次必须一起撤销。
+    // 游标表失败时，清空操作和所有已插入的批次必须一起撤销。
     await pool.query("INSERT INTO notes(content,created_at,updated_at) VALUES('before',now(),now())")
     await pool.query('ALTER TABLE incident_cursor ADD CONSTRAINT reject_cursor CHECK (heartbeat_id <> 48)')
     await assert.rejects(migrateSqliteToPg({ ...options, truncateTarget: true }), { code: '23514' })
@@ -201,6 +251,10 @@ test('SQLite v13 迁入 PG17 保留复盘回链、监视行和消费游标', loc
     const report = await migrateSqliteToPg({ ...options, truncateTarget: true })
     assert.deepEqual(report.orphans, dry.orphans)
     assert.deepEqual(report.tableCounts, dry.tableCounts)
+    assert.equal(report.tableCounts.notification_channels, 1)
+    assert.equal(report.tableCounts.notification_deliveries, 1)
+    assert.deepEqual((await pool.query('SELECT dedup,status FROM notification_deliveries')).rows,
+      [{ dedup: '72:missing', status: 'pending' }])
     assert.equal(report.tableCounts.incidents, 3)
     assert.equal(report.tableCounts.incident_cursor, 1)
     assert.deepEqual((await pool.query('SELECT end_reason,note_id FROM incidents WHERE monitor_id=999')).rows,

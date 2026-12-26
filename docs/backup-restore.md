@@ -8,6 +8,8 @@ For **PostgreSQL 17** (`0.6.0` / R4-A), logical snapshots (`pg-snapshot.json`) a
 
 Incident history and per-monitor cursors are included in SQLite backups and PostgreSQL logical snapshots. Archives declaring 0003 must contain both tables before restore may truncate any target data. Legacy snapshots start at the highest restored heartbeat ID per monitor. Check note links and open incidents after restore.
 
+Archives declaring 0004 require both channel and delivery tables. Restore incidents before channels, then deliveries. Keep the original encryption key and isolate outbound traffic until queued deliveries have been reviewed. See [restore precautions](backup-restore.zh.md#通知渠道恢复).
+
 ## PG17 restore drill
 
 Run the [drill](../tools/restore-drill.ts) locally from a matching source checkout with Node 24 and frozen dependencies. Use a trusted read-only copy of a completed production archive and compare its SHA-256 with an independent record. Keep production credentials, connection settings and data volumes off the drill host.
