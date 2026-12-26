@@ -124,23 +124,34 @@ export async function withTestPgSchema<T>(
   }
 
   const adminPool = createPgPool({ ...baseConfig, max: 2 }, { onError: () => {} })
-  await adminPool.query(`CREATE SCHEMA "${schemaName}"`)
-
-  const scopedPool = createPgPool(
-    {
-      ...baseConfig,
-      max: Math.min(baseConfig.max, 5),
-      options: `-c search_path=${schemaName},public`,
-    },
-    { onError: () => {} },
-  )
-
+  let schemaCreated = false
+  let scopedPool: PgPoolHandle | undefined
   try {
+    await adminPool.query(`CREATE SCHEMA "${schemaName}"`)
+    schemaCreated = true
+
+    scopedPool = createPgPool(
+      {
+        ...baseConfig,
+        max: Math.min(baseConfig.max, 5),
+        options: `-c search_path=${schemaName},public`,
+      },
+      { onError: () => {} },
+    )
+
     return await fn(scopedPool, schemaName)
   } finally {
-    await scopedPool.close()
+    if (scopedPool) {
+      try {
+        await scopedPool.close()
+      } catch {
+        // 确保 scopedPool.close() 异常不阻塞 schema 清理与 adminPool 关闭
+      }
+    }
     try {
-      await adminPool.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+      if (schemaCreated) {
+        await adminPool.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)
+      }
     } finally {
       await adminPool.close()
     }

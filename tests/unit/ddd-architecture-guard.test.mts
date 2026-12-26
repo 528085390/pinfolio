@@ -78,7 +78,8 @@ function checkPureFile(file: string, ownerContext: string | null): string[] {
       FORBIDDEN_PACKAGES.has(spec) ||
       spec.startsWith('hono/') ||
       spec.startsWith('node:fs/') ||
-      spec.startsWith('pg/')
+      spec.startsWith('pg/') ||
+      spec.startsWith('pg-pool/')
     ) {
       errors.push(`${rel}: forbidden package import "${spec}"`)
       continue
