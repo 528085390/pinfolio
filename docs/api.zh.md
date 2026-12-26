@@ -59,7 +59,11 @@ console.log(await response.json())
 
 | 方法 | 路径 | 行为 |
 | --- | --- | --- |
-| GET | `/monitors` | 列表。新建入口为登记主机时选配模板，此处无 POST |
+| GET | `/monitors` | 列表。每项带只读 `pushWatch`，详情同样返回 |
+| POST | `/monitors` | 登录后独立创建 HTTP、端口或 Push，201 返回 `{ok,monitor,pushToken?}` |
+| POST | `/monitors/preview` | 登录后仅试测 HTTP 或端口，返回 `{ok,status,ping,msg,outbound}`，不写观测项或心跳 |
+| PUT | `/monitors/:id/watch` | Push 专用。传 `{enabled,graceS?}`，开启或重新保存从当前时刻计时，关闭删除监视行。其他类型返回 400 |
+| POST | `/monitors/:id/rotate-token` | 同 push-token，旧令牌立即失效，新明文仅本次在 `token` 返回 |
 | GET | `/monitors/meta` | 兼容元数据，其中 url 为固定值，不用于发现实际监听地址 |
 | GET/PATCH/DELETE | `/monitors/:id` | 详情、编辑（含 `retryInterval` 1–3600s 与 `showMsg` 持久化生效）、删除。删除传 confirm 查询参数，值为观测项名称 |
 | POST | `/monitors/:id/pause` | 暂停 |
@@ -67,11 +71,15 @@ console.log(await response.json())
 | POST | `/monitors/:id/check` | 执行立即检查配方 |
 | POST | `/monitors/:id/beat` | 同 check 处理器 |
 | POST | `/monitors/:id/push-token` | 为 Push 监控项轮换并仅在响应中返回一次新明文上报令牌，库内只存 `sha256:` 哈希 |
-| GET/POST | `/push/:token` | 无需会话，按上报标识查找（拒绝 `sha256:` 前缀字符串，避免把哈希当令牌），接收 status、msg、ping，查询参数优先于 JSON |
+| GET/POST | `/push/:token` | 无需会话，按上报标识查找（拒绝 `sha256:` 前缀字符串，避免把哈希当令牌），接收 status、msg、ping，JSON 已给字段优先于查询参数 |
 | GET/POST | `/outbound` | 读取脱敏设置或写入全局直连、代理配置 |
 | POST | `/outbound/recheck` | 刷新调度，返回 queued，要求 JSON 类型 |
 | GET/POST | `/tunnel` | 读取状态，或设置 publicUrl 并探活 |
 | POST | `/tunnel/check` | 立即探活 |
+
+独立创建和试测使用 JSON。传 `type`（`http`、`port`、`push`）、`name`（1–120 字，试测可省略）、可选 `group`（最长 120 字）和 `interval`（20–86400 秒，默认 60）。HTTP 传无登录凭据的 `url`，端口传 `hostname` 和 `port`（1–65535）。主动项支持 `retryInterval`（1–3600 秒，默认 5）、`outboundMode`（默认 follow，可选 direct、proxy）。代理来自设置。试测最长 8 秒，每进程每滚动 60 秒最多 10 次，超额 429 并带 Retry-After。出站读取失败或协议不支持时阻断探测。
+
+Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60。创建和轮换响应禁止缓存。列表与详情的 `pushWatch` 含 enabled、graceS、state、armedAt、lastReceivedAt、nextDeadlineAt、missingSince、notifiedAt。先判断 enabled，关闭时无截止时间。启用后 state 可为 waiting_first、ok、missing、paused。暂停清除本轮状态，恢复重新计时。UP 和 DOWN 都刷新截止时间并清除断报。请让反代对 Push 路径关闭访问日志或遮盖令牌。
 
 ## [邮件](../server/mail/routes.ts)
 

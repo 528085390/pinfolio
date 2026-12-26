@@ -18,3 +18,9 @@
 | 数据保护 | 快照只供阅读。流式打包与边车清单、安全 tar 成员路径校验（拒 `\0`/`.`/`..`/穿越）与恢复台账强校验集中于 backup 上下文；新增外部数据源要说明如何单独备份 | [收集器](../server/contexts/backup/infrastructure/collect.ts)、[恢复](../server/contexts/backup/infrastructure/restore.ts)、[备份手册](backup-restore.zh.md) |
 
 历史文件中的「别改成 X」保留原始原因。遇到冲突，先核对本表对应实现与 [仓库红线](../AGENTS.md)，并在改动中补齐仍适用的约束。
+
+## 观测项与断报边界
+
+[创建校验](../server/contexts/monitoring/domain/standalone.ts) 仅接受独立 HTTP、端口、Push。试测共用 MonitorEngine 的出口解析、协议白名单、并发控制与探针，不经过写心跳路径。读取出站配置失败时阻断。请求日志以路由模板替换 Push 路径，明文仅用于签发与令牌校验。
+
+[断报任务](../server/contexts/monitoring/application/push-watch-job.ts) 在两个组合根注册到 Scheduler，随应用停止。仓储在事务内创建监视行、同步暂停或恢复状态，接收 Push 时再次验证当前令牌和启用状态，并在同一事务写心跳与更新实报时间。扫描仅条件更新未标记的超期行，持久化首次断报时间。列表和详情通过左连接读取[断报摘要](../server/contexts/monitoring/domain/push-watch.ts)，不改写历史执行结果。
