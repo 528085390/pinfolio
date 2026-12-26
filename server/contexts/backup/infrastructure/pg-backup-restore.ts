@@ -1,0 +1,255 @@
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve, sep } from 'node:path'
+import { gunzipSync } from 'node:zlib'
+import { migratePg } from '../../../db/pg/migrator.js'
+import type { PgPoolHandle } from '../../../db/pg/pool.js'
+import { PG_IDENTITY_TABLES } from '../../../db/pg/verify-migration.js'
+import { parseManifest, safeMember, type Manifest, type ManifestExternal } from '../domain/core.js'
+import {
+  PG_BACKUP_TABLES,
+  PG_SNAPSHOT_FORMAT,
+  PG_SNAPSHOT_MEMBER,
+  type PgSnapshotPayload,
+} from './pg-backup-collect.js'
+import { readTar } from './tar.js'
+
+export interface RestorePgBackupOptions {
+  /** 待恢复的 tar.gz 备份包路径 */
+  file: string
+  /** 目标 PostgreSQL 17 连接池（建议指向独立空库/空 Schema） */
+  pool: PgPoolHandle
+  /** 可选：将本地附件与 JSON 配置解包到此独立目录 */
+  targetDir?: string
+  /** 保护：禁止误解包到当前活跃数据目录 */
+  currentDataDir?: string
+  /** 恢复前是否清空目标业务表（默认 true） */
+  truncateTarget?: boolean
+  /** 恢复前是否先执行 migratePg（默认 true） */
+  runMigrations?: boolean
+  /** 批量插入大小（默认 200） */
+  batchSize?: number
+}
+
+export interface RestorePgBackupReport {
+  ok: boolean
+  createdAt: string | null
+  instanceId: string | null
+  tableCounts: Record<string, number>
+  sequencesCalibrated: string[]
+  restoredFiles: string[]
+  external: ManifestExternal | null
+  warnings: string[]
+  errors: string[]
+}
+
+const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex')
+
+function norm(p: string): string {
+  const abs = resolve(p)
+  return process.platform === 'win32' ? abs.toLowerCase() : abs
+}
+
+function insideDir(base: string, candidate: string): boolean {
+  const b = norm(base)
+  const c = norm(candidate)
+  return c !== b && c.startsWith(b + sep)
+}
+
+function serializePgParam(value: unknown): unknown {
+  if (value === null || value === undefined) return null
+  if (typeof value === 'object' && !(value instanceof Date) && !Buffer.isBuffer(value)) {
+    return JSON.stringify(value)
+  }
+  return value
+}
+
+/**
+ * 独立 PG17 备份恢复验证器：
+ * 1. 严格校验 manifest.json 与全部成员 SHA-256（任何不符立即中止，绝不触碰目标库）；
+ * 2. 在单事务内按拓扑顺序恢复全部 26 张业务表并校准全部 11 张 IDENTITY 序列；
+ * 3. 可选将本地 uploads/ 与兼容配置文件解包到独立目录。
+ */
+export async function restorePgBackup(
+  opts: RestorePgBackupOptions,
+): Promise<RestorePgBackupReport> {
+  const truncateTarget = opts.truncateTarget ?? true
+  const runMigrations = opts.runMigrations ?? true
+  const batchSize = Math.max(1, Math.min(opts.batchSize ?? 200, 1000))
+
+  if (opts.targetDir && opts.currentDataDir && norm(opts.targetDir) === norm(opts.currentDataDir)) {
+    throw new Error(`拒绝恢复到当前活跃数据目录 ${opts.targetDir}；请指定独立的空目录`)
+  }
+
+  const report: RestorePgBackupReport = {
+    ok: false,
+    createdAt: null,
+    instanceId: null,
+    tableCounts: {},
+    sequencesCalibrated: [],
+    restoredFiles: [],
+    external: null,
+    warnings: [],
+    errors: [],
+  }
+
+  if (!existsSync(opts.file)) {
+    report.errors.push(`备份包不存在：${opts.file}`)
+    return report
+  }
+
+  // 若存在边车 .manifest.json，仅作信息参考，仍以包内 manifest.json 为准
+  let entries
+  try {
+    entries = readTar(gunzipSync(readFileSync(opts.file)))
+  } catch (err) {
+    report.errors.push(`读取备份包失败：${err instanceof Error ? err.message : String(err)}`)
+    return report
+  }
+
+  const manifestEntry = entries.find((e) => e.name === 'manifest.json')
+  if (!manifestEntry) {
+    report.errors.push('备份包缺少 manifest.json，已中止恢复')
+    return report
+  }
+
+  let manifest: Manifest
+  try {
+    manifest = parseManifest(manifestEntry.data.toString('utf8'))
+    report.createdAt = manifest.createdAt ?? null
+    report.instanceId = manifest.instanceId ?? null
+    report.external = manifest.external ?? null
+  } catch (err) {
+    report.errors.push(`manifest.json 解析失败：${err instanceof Error ? err.message : String(err)}`)
+    return report
+  }
+
+  // 逐成员 SHA-256 与路径安全校验
+  const expected = new Map(manifest.members.map((m) => [String(m.name), m]))
+  const verifiedEntries = new Map<string, Buffer>()
+  for (const entry of entries) {
+    if (entry.name === 'manifest.json') continue
+    if (!safeMember(entry.name)) {
+      report.errors.push(`拒绝非法成员路径：${entry.name}`)
+      continue
+    }
+    const meta = expected.get(entry.name)
+    if (!meta) {
+      report.errors.push(`拒绝未列入清单的成员：${entry.name}`)
+      continue
+    }
+    if (meta.size !== entry.data.length || meta.sha256 !== sha256(entry.data)) {
+      report.errors.push(`成员 SHA-256 或大小校验失败：${entry.name}`)
+      continue
+    }
+    verifiedEntries.set(entry.name, entry.data)
+  }
+  if (report.errors.length > 0) return report
+
+  const snapshotBuf = verifiedEntries.get(PG_SNAPSHOT_MEMBER)
+  if (!snapshotBuf) {
+    report.errors.push(`备份包缺少 ${PG_SNAPSHOT_MEMBER}，无法执行 PG17 恢复`)
+    return report
+  }
+
+  let snapshot: PgSnapshotPayload
+  try {
+    snapshot = JSON.parse(snapshotBuf.toString('utf8')) as PgSnapshotPayload
+  } catch (err) {
+    report.errors.push(`${PG_SNAPSHOT_MEMBER} JSON 解析失败：${err instanceof Error ? err.message : String(err)}`)
+    return report
+  }
+  if (snapshot.format !== PG_SNAPSHOT_FORMAT || !snapshot.tables || typeof snapshot.tables !== 'object') {
+    report.errors.push(`不支持的 PG 快照格式：${String(snapshot.format)}`)
+    return report
+  }
+
+  if (runMigrations) {
+    await migratePg(opts.pool)
+  }
+
+  // 单事务原子恢复全部 26 张业务表 + 序列校准
+  await opts.pool.withClient(async (client) => {
+    await client.query('BEGIN')
+    try {
+      if (truncateTarget) {
+        const rev = [...PG_BACKUP_TABLES].reverse().join(', ')
+        await client.query(`TRUNCATE TABLE ${rev} CASCADE`)
+      }
+
+      for (const tbl of PG_BACKUP_TABLES) {
+        const rows = snapshot.tables[tbl] ?? []
+        report.tableCounts[tbl] = rows.length
+        if (rows.length === 0) continue
+
+        // 按第一行的列集合执行批量插入
+        const cols = Object.keys(rows[0]!)
+        for (let offset = 0; offset < rows.length; offset += batchSize) {
+          const slice = rows.slice(offset, offset + batchSize)
+          const placeholders: string[] = []
+          const params: unknown[] = []
+          let pIdx = 1
+          for (const row of slice) {
+            const rp: string[] = []
+            for (const col of cols) {
+              rp.push(`$${pIdx++}`)
+              params.push(serializePgParam(row[col]))
+            }
+            placeholders.push(`(${rp.join(', ')})`)
+          }
+          await client.query(
+            `INSERT INTO ${tbl} (${cols.join(', ')}) VALUES ${placeholders.join(', ')}`,
+            params,
+          )
+        }
+      }
+
+      for (const tbl of PG_IDENTITY_TABLES) {
+        await client.query(
+          `SELECT setval(
+             pg_get_serial_sequence(current_schema() || '.' || $1, 'id'),
+             GREATEST(COALESCE((SELECT MAX(id) FROM ${tbl}), 0), 1),
+             (SELECT COUNT(*) > 0 FROM ${tbl})
+           )`,
+          [tbl],
+        )
+        report.sequencesCalibrated.push(tbl)
+      }
+
+      await client.query('COMMIT')
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK')
+      } catch (rbErr) {
+        client.markBroken?.(rbErr instanceof Error ? rbErr : new Error(String(rbErr)))
+      }
+      throw err
+    }
+  })
+
+  // 可选：解包本地附件与配置文件到独立目标目录
+  if (opts.targetDir) {
+    const target = resolve(opts.targetDir)
+    mkdirSync(target, { recursive: true })
+    for (const [name, data] of verifiedEntries.entries()) {
+      if (name === PG_SNAPSHOT_MEMBER) continue
+      const dest = resolve(target, name)
+      if (!insideDir(target, dest)) {
+        report.errors.push(`拒绝解包越界路径：${name}`)
+        continue
+      }
+      mkdirSync(dirname(dest), { recursive: true })
+      writeFileSync(dest, data)
+      report.restoredFiles.push(name)
+    }
+  }
+
+  if (report.external?.objects?.length) {
+    report.warnings.push(
+      `${report.external.objects.length} 个 S3 对象存储附件未随逻辑包恢复，请同步核对外部桶对象`,
+    )
+  }
+
+  report.ok = report.errors.length === 0
+  return report
+}
