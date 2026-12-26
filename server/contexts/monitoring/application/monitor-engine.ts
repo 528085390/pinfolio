@@ -108,17 +108,25 @@ export class MonitorEngine implements MonitorEnginePort {
     schedule(5000)
   }
 
-  async start(): Promise<void> {
+  start(): void | Promise<void> {
     this.schedulePruning()
     if (this.running) return
     this.running = true
 
-    const monitors = await this.store.getAllMonitors(true)
-    for (const monitor of monitors) {
-      if (monitor.type === 'push') continue
-      const initialDelayMs = Math.floor(Math.random() * 4000) + 1000
-      this.scheduleNext(monitor.id, initialDelayMs)
+    const scheduleAll = (monitors: MonitorRow[]) => {
+      if (!this.running) return
+      for (const monitor of monitors) {
+        if (monitor.type === 'push') continue
+        const initialDelayMs = Math.floor(Math.random() * 4000) + 1000
+        this.scheduleNext(monitor.id, initialDelayMs)
+      }
     }
+
+    const res = this.store.getAllMonitors(true)
+    if (res instanceof Promise) {
+      return res.then(scheduleAll)
+    }
+    scheduleAll(res)
   }
 
   stop(): void {
@@ -134,28 +142,36 @@ export class MonitorEngine implements MonitorEnginePort {
     this.retryCounters.clear()
   }
 
-  async refreshSchedule(): Promise<void> {
+  refreshSchedule(): void | Promise<void> {
     if (!this.running) return
 
-    const monitors = await this.store.getAllMonitors(false)
-    const activeMap = new Map<number, MonitorRow>()
+    const apply = (monitors: MonitorRow[]) => {
+      if (!this.running) return
+      const activeMap = new Map<number, MonitorRow>()
 
-    for (const m of monitors) {
-      if (m.active && m.type !== 'push') {
-        activeMap.set(m.id, m)
-        if (!this.scheduleTimers.has(m.id)) {
-          this.scheduleNext(m.id, 1000)
+      for (const m of monitors) {
+        if (m.active && m.type !== 'push') {
+          activeMap.set(m.id, m)
+          if (!this.scheduleTimers.has(m.id)) {
+            this.scheduleNext(m.id, 1000)
+          }
+        }
+      }
+
+      for (const [id, timer] of this.scheduleTimers.entries()) {
+        if (!activeMap.has(id)) {
+          clearTimeout(timer)
+          this.scheduleTimers.delete(id)
+          this.retryCounters.delete(id)
         }
       }
     }
 
-    for (const [id, timer] of this.scheduleTimers.entries()) {
-      if (!activeMap.has(id)) {
-        clearTimeout(timer)
-        this.scheduleTimers.delete(id)
-        this.retryCounters.delete(id)
-      }
+    const res = this.store.getAllMonitors(false)
+    if (res instanceof Promise) {
+      return res.then(apply)
     }
+    apply(res)
   }
 
   cancelSchedule(monitorId: number): void {
@@ -167,10 +183,16 @@ export class MonitorEngine implements MonitorEnginePort {
     }
   }
 
-  async scheduleMonitor(monitorId: number, delayMs = 1000): Promise<void> {
-    const monitor = await this.store.getMonitorById(monitorId)
-    if (!monitor || !monitor.active || monitor.type === 'push') return
-    this.scheduleNext(monitorId, delayMs)
+  scheduleMonitor(monitorId: number, delayMs = 1000): void | Promise<void> {
+    const apply = (monitor: MonitorRow | null) => {
+      if (!monitor || !monitor.active || monitor.type === 'push') return
+      this.scheduleNext(monitorId, delayMs)
+    }
+    const res = this.store.getMonitorById(monitorId)
+    if (res instanceof Promise) {
+      return res.then(apply)
+    }
+    apply(res)
   }
 
   private scheduleNext(monitorId: number, delayMs: number): void {

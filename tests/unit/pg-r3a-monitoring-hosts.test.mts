@@ -105,7 +105,7 @@ test('PG17 R3-A 集成测试：monitoring/hosts 异步化与 PG17 仓储 + 出�
           metadata: {
             loadLinks: () => [],
             loadQuick: () => [],
-            resolveAction: () => ({ label: 'Check', steps: [] }),
+            resolveAction: () => ({ label: 'Check', steps: [], source: 'default', disabledReason: null }),
             runRecipe: async () => ({ ok: true, steps: [] }),
           },
           backup: backupAdapter,
