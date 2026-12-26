@@ -63,9 +63,14 @@ async function contract(t: TestContext, app: Hono, read: (sql: string) => Promis
     body: JSON.stringify(body),
   })
   const setup = await post({ password: 'test-only-search-f5' }, '/api/auth/setup')
-  assert.equal((await post({ q: '跨组' })).status, 401)
+  function expectError(res: Response, status: number) {
+    assert.equal(res.status, status)
+    assert.equal(res.headers.get('cache-control'), 'no-store', String(status))
+  }
+  expectError(await post({ q: '跨组' }), 401)
   cookie = setup.headers.get('set-cookie')!.split(';')[0]
-  assert.equal((await post({}, path, 'text/plain')).status, 415)
+  expectError(await post({}, path, 'text/plain'), 415)
+  expectError(await post({ q: 'x'.repeat(32 * 1024) }), 413)
   const search = async (body: unknown) => {
     const res = await post(body)
     assert.equal(res.status, 200)
@@ -78,7 +83,7 @@ async function contract(t: TestContext, app: Hono, read: (sql: string) => Promis
     ...[0, 51, null, 1.2, '2', -1].map(limit => ({ q: 'q', limit })),
     ...[[], 'mail', ['all'], ['notes', 'notes'], [null]].map(scopes => ({ q: 'q', scopes })),
     { q: 'a', extra: true }, { q: 'a', cursor: 'bad' }, { q: 'a', cursor: null }]) {
-    assert.equal((await post(invalid)).status, 400)
+    expectError(await post(invalid), 400)
   }
   const q = '跨组'
   assert.deepEqual((await search({ q })).map(g => g.scope), [...defaultScopes])

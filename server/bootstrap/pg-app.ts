@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { compress } from 'hono/compress'
 import { serve, type ServerType } from '@hono/node-server'
 import { isHttps } from '../contexts/identity/interfaces/http/auth-middleware.js'
+import { searchNoStore } from '../contexts/search/interfaces/http/search-route.js'
 import { createPgPool, resolvePgConfig } from '../db/pg/index.js'
 import { pickLocale, withLocale } from '../i18n.js'
 import { loadKey } from '../secrets/key.js'
@@ -59,6 +60,7 @@ export function createPgHonoApp(pgContainer: PgAppContainer): Hono {
     await withLocale(locale, () => next())
   })
 
+  api.use('/search/query', searchNoStore)
   api.use('*', pgContainer.identity.authMiddleware)
 
   api.route('/auth', pgContainer.identity.route)

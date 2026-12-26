@@ -15,6 +15,7 @@ import { startAttachmentSweep } from './attachments/store.js'
 import { startBackupScheduler } from './backup/schedule.js'
 import { bootstrapPassword } from './contexts/identity/infrastructure/bootstrap.js'
 import { isHttps } from './contexts/identity/interfaces/http/auth-middleware.js'
+import { searchNoStore } from './contexts/search/interfaces/http/search-route.js'
 import { migrateKumaDb } from './contexts/monitoring/infrastructure/kuma-migrate.js'
 import { clearDesktopSession, ensureDesktopSession } from './desktop-session.js'
 import { pickLocale, withLocale } from './i18n.js'
@@ -120,6 +121,7 @@ function buildHonoApp(bundle: RouteBundle, opts: { scheduleSnapshots?: boolean }
     await withLocale(locale, () => next())
   })
 
+  api.use('/search/query', searchNoStore)
   api.use('*', bundle.identity.authMiddleware)
 
   if (opts.scheduleSnapshots) {

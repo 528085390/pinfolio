@@ -1,12 +1,20 @@
-import { Hono } from 'hono'
+import { Hono, type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { t } from '../../../../i18n.js'
 import type { Search } from '../../application/search.js'
 
+// 两个组合根均在鉴权前挂载，覆盖鉴权和请求体限制提前返回的响应。
+export const searchNoStore: MiddlewareHandler = async (c, next) => {
+  await next()
+  c.header('Cache-Control', 'no-store')
+}
+
 export function createSearchRoute(search: Search) {
   const app = new Hono()
-  app.post('/query', bodyLimit({ maxSize: 32 * 1024 }), async c => {
-    c.header('Cache-Control', 'no-store')
+  app.post('/query', bodyLimit({
+    maxSize: 32 * 1024,
+    onError: c => c.json({ error: t('搜索请求过大') }, 413),
+  }), async c => {
     if (c.req.header('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       return c.json({ error: t('写操作必须用 application/json') }, 415)
     }

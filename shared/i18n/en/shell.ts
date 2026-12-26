@@ -81,6 +81,7 @@ export const shell: Dict = {
 
   // 命令面板
   '搜索便签、资产，或执行命令…': 'Search notes, assets, or run a command…',
+  '搜索请求过大': 'Search request too large',
   '搜索参数无效': 'Invalid search parameters',
   '搜索便签、资产、服务、观测或执行命令…': 'Search notes, assets, services, monitors or run a command…',
   '账号 #{account} · {folder} · UID {uid}': 'Account #{account} · {folder} · UID {uid}',
