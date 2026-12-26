@@ -147,7 +147,7 @@ function toPgValue(
   }
 }
 
-function openSqliteSafely(
+export function openSqliteSafely(
   sqlitePath: string,
   log: (msg: string) => void,
 ): { db: DatabaseSync; walDetected: boolean; cleanup(): void } {

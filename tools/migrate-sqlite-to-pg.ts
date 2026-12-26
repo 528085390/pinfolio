@@ -1,8 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { createPgPool, redactDatabaseUrl, resolvePgConfig } from '../server/db/pg/index.js'
-import { migrateSqliteToPg } from '../server/db/pg/migrate-from-sqlite.js'
+import { migrateSqliteToPg, openSqliteSafely } from '../server/db/pg/migrate-from-sqlite.js'
 import { compareMigrationDigests, extractPgDigest } from '../server/db/pg/verify-migration.js'
 import { deriveKey } from '../server/secrets/crypto.js'
 import { extractSqliteV11Digest } from '../tests/helpers/migration-verifier.mts'
@@ -68,9 +67,17 @@ async function main(): Promise<void> {
 
     if (!skipVerify && secretKey) {
       console.log('[verify] 开始跨引擎零差异对账...')
-      const sqlite = new DatabaseSync(sqlitePath, { readOnly: true })
+      const hasCleaning = result.orphans.totalSkipped > 0 || result.orphans.totalNullified > 0
+      if (hasCleaning) {
+        console.log(
+          `[verify] 已按清洗口径对账（跳过孤儿行 ${result.orphans.totalSkipped} 条，置空悬空 FK ${result.orphans.totalNullified} 处）`,
+        )
+      }
+      const opened = openSqliteSafely(sqlitePath, (msg) => console.log(msg))
       try {
-        const sqliteDigest = extractSqliteV11Digest(sqlite, dataDir, secretKey)
+        const sqliteDigest = extractSqliteV11Digest(opened.db, dataDir, secretKey, {
+          sanitized: hasCleaning,
+        })
         const pgDigest = await extractPgDigest(pool, dataDir, secretKey)
         const cmp = compareMigrationDigests(sqliteDigest, pgDigest)
         console.log(
@@ -83,7 +90,7 @@ async function main(): Promise<void> {
         }
         console.log('[verify] 全部 21 张表行数 / 最大 ID / SHA-256 摘要 / 外键 / 密文 / 附件 100% 零差异！')
       } finally {
-        sqlite.close()
+        opened.cleanup()
       }
     } else if (!skipVerify && !secretKey) {
       console.warn('[verify] 未提供 secret.key / PINBOARD_SECRET，跳过密文可解密性校验')

@@ -34,6 +34,61 @@ export {
   type TableDigest,
 } from '../../server/db/pg/verify-migration.js'
 
+export interface ExtractSqliteDigestOptions {
+  /** 为 true 时使用与 migrateSqliteToPg 一致的孤儿过滤与悬空可空 FK 置 NULL 口径（用于含历史脏数据的生产迁库 CLI 对账）。 */
+  sanitized?: boolean
+}
+
+function sanitizedSelectSql(table: string, orderBy: string): string {
+  switch (table) {
+    case 'mail_messages':
+    case 'mail_bodies':
+    case 'mail_sync_state':
+    case 'mail_local_read':
+      return `SELECT * FROM ${table} WHERE account_id IN (SELECT id FROM mail_accounts) ORDER BY ${orderBy}`
+    case 'note_attachments':
+      return `SELECT na.* FROM note_attachments na
+              WHERE EXISTS (SELECT 1 FROM notes n WHERE n.id = na.note_id)
+                AND EXISTS (SELECT 1 FROM attachments a WHERE a.id = na.attachment_id)
+              ORDER BY ${orderBy}`
+    case 'note_tags':
+      return `SELECT nt.* FROM note_tags nt
+              WHERE EXISTS (SELECT 1 FROM notes n WHERE n.id = nt.note_id)
+                AND EXISTS (SELECT 1 FROM tags tg WHERE tg.id = nt.tag_id)
+              ORDER BY ${orderBy}`
+    case 'asset_tags':
+      return `SELECT at.* FROM asset_tags at
+              WHERE EXISTS (SELECT 1 FROM assets a WHERE a.id = at.asset_id)
+                AND EXISTS (SELECT 1 FROM tags tg WHERE tg.id = at.tag_id)
+              ORDER BY ${orderBy}`
+    case 'heartbeats':
+      return `SELECT * FROM heartbeats WHERE monitor_id IN (SELECT id FROM monitors) ORDER BY ${orderBy}`
+    case 'renewal_reminders':
+      return `SELECT * FROM renewal_reminders WHERE asset_id IN (SELECT id FROM assets) ORDER BY ${orderBy}`
+    case 'notes':
+      return `SELECT id, content, pinned, archived, done,
+                     CASE WHEN asset_id IN (SELECT id FROM assets) THEN asset_id ELSE NULL END AS asset_id,
+                     created_at, updated_at
+              FROM notes ORDER BY ${orderBy}`
+    case 'attachments':
+      return `SELECT id,
+                     CASE WHEN note_id IN (SELECT id FROM notes) THEN note_id ELSE NULL END AS note_id,
+                     kind, mime, ext, bytes, name, storage, object_key, sha256, created_at, orphaned_at
+              FROM attachments ORDER BY ${orderBy}`
+    case 'asset_renewals':
+      return `SELECT id,
+                     CASE WHEN asset_id IN (SELECT id FROM assets) THEN asset_id ELSE NULL END AS asset_id,
+                     asset_name, old_due, new_due, amount_minor, currency, paid_at,
+                     CASE WHEN note_id IN (SELECT id FROM notes) THEN note_id ELSE NULL END AS note_id,
+                     request_id, created_at, request_hash
+              FROM asset_renewals ORDER BY ${orderBy}`
+    case 'settings':
+      return `SELECT * FROM settings WHERE key NOT IN ('metrics.base', 'services.monitorLabels') ORDER BY ${orderBy}`
+    default:
+      return `SELECT * FROM ${table} ORDER BY ${orderBy}`
+  }
+}
+
 /**
  * 从 SQLite v11 实例提取确定性对账摘要（供 R4 迁库工具与 PG17 侧 extractPgDigest 逐项零差异比对）。
  */
@@ -41,7 +96,9 @@ export function extractSqliteV11Digest(
   db: DatabaseSync,
   dataDir: string,
   secretKey: Buffer,
+  opts: ExtractSqliteDigestOptions = {},
 ): DatabaseDigest {
+  const sanitized = opts.sanitized === true
   const tables: Record<string, TableDigest> = {}
 
   for (const table of ALL_SQLITE_V11_TABLES) {
@@ -50,13 +107,25 @@ export function extractSqliteV11Digest(
       table === 'settings'
         ? "WHERE key NOT IN ('metrics.base', 'services.monitorLabels')"
         : ''
-    const rows = db
-      .prepare(`SELECT * FROM ${table} ${whereClause} ORDER BY ${meta.orderBy}`)
-      .all() as Array<Record<string, unknown>>
+    const sql = sanitized
+      ? sanitizedSelectSql(table, meta.orderBy)
+      : `SELECT * FROM ${table} ${whereClause} ORDER BY ${meta.orderBy}`
+    const rows = db.prepare(sql).all() as Array<Record<string, unknown>>
     let maxId: number | null = null
     if (meta.idCol) {
-      const m = db.prepare(`SELECT MAX(${meta.idCol}) AS m FROM ${table}`).get() as { m?: number | null }
-      maxId = m?.m === null || m?.m === undefined ? null : Number(m.m)
+      if (sanitized) {
+        let maxVal: number | null = null
+        for (const r of rows) {
+          const v = r[meta.idCol]
+          if (v === null || v === undefined) continue
+          const num = Number(v)
+          if (maxVal === null || num > maxVal) maxVal = num
+        }
+        maxId = maxVal
+      } else {
+        const m = db.prepare(`SELECT MAX(${meta.idCol}) AS m FROM ${table}`).get() as { m?: number | null }
+        maxId = m?.m === null || m?.m === undefined ? null : Number(m.m)
+      }
     }
     tables[table] = {
       table,
