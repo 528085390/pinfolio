@@ -73,14 +73,26 @@ const cells = strip.locator('i')
 const boxesOf = async () => { const out = []; for (let i = 0; i < n; i++) out.push(await cells.nth(i).boundingBox()); return out }
 // 先把鼠标挪到角落、等动画回位，再按「这一段自己现在的盒子」去点：
 // 悬停会让那一段变宽、把邻居挤走，用悬停前算好的坐标去点会点到别人身上
-const park = async () => { await page.mouse.move(4, 4); await page.waitForTimeout(280) }
+const waitForStrip = async () => {
+  await strip.evaluate(async el => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    await Promise.allSettled(el.getAnimations({ subtree: true })
+      .filter(animation => animation instanceof CSSTransition).map(animation => animation.finished))
+  })
+}
+const park = async () => {
+  await page.mouse.move(4, 4)
+  await strip.locator('i.hot').waitFor({ state: 'detached' })
+  await waitForStrip()
+}
 const hoverCell = async (i) => { const b = await cells.nth(i).boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2) }
 
 // —— 悬停的那一段要稍微变大、把左右邻居挤开 ——
 await park()
 const w0 = await boxesOf()
 await hoverCell(3)
-await page.waitForTimeout(280)
+await strip.locator('i.hot:nth-child(4)').waitFor()
+await waitForStrip()
 const w1 = await boxesOf()
 ok(w1[3].width > w0[3].width * 1.5, '悬停的那一段变宽了（' + w0[3].width.toFixed(1) + ' → ' + w1[3].width.toFixed(1) + 'px）')
 ok(w1[3].height > w0[3].height + 0.5, '悬停的那一段也变高了一点（' + w0[3].height.toFixed(1) + ' → ' + w1[3].height.toFixed(1) + 'px）')

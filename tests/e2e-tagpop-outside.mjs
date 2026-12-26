@@ -113,11 +113,16 @@ for (const h of [720, 560, 460, 380]) {
   scrollInfo = await page.evaluate(() => { const c = document.querySelector('.content'); return { sh: c.scrollHeight, ch: c.clientHeight } })
   if (scrollInfo.sh > scrollInfo.ch + 20) break
 }
-await openPop()
-const scrollable = scrollInfo && scrollInfo.sh > scrollInfo.ch + 20
-await page.evaluate(() => { const c = document.querySelector('.content'); c.scrollTop = 120 })
-await page.waitForTimeout(300)
-ok('滚页面 .content → 弹层收起', scrollable && !(await isOpen()), JSON.stringify(scrollInfo))
+const opened = await openPop()
+// 按钮可能已被浏览器滚进视口，不能假定起点是 0。向有空间的一端滚动。
+const moved = await page.locator('.content').evaluate(c => {
+  const start = c.scrollTop
+  const max = c.scrollHeight - c.clientHeight
+  c.scrollTop = start > max / 2 ? 0 : max
+  return Math.abs(c.scrollTop - start) > 0
+})
+await page.locator('.tag-pop').waitFor({ state: 'detached', timeout: 3000 })
+ok('滚页面 .content → 弹层收起', opened && moved && !(await isOpen()), JSON.stringify(scrollInfo))
 
 // 11. 收起后没有残留：再打开仍然正常
 await page.setViewportSize({ width: 1280, height: 720 })
