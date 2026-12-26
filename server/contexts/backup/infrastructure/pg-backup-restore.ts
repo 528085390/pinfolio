@@ -197,6 +197,14 @@ export async function restorePgBackup(
     return report
   }
 
+  const hasIncidents = snapshot.schemaMigrations?.some(m => m.version === '0003_incidents')
+  if (hasIncidents) {
+    for (const table of ['incidents', 'incident_cursor']) {
+      if (!Array.isArray(snapshot.tables[table])) report.errors.push('PG snapshot is missing ' + table)
+    }
+    if (report.errors.length) return report
+  }
+
   if (runMigrations) {
     await migratePg(opts.pool)
   }
@@ -235,6 +243,12 @@ export async function restorePgBackup(
             params,
           )
         }
+      }
+
+      if (!hasIncidents) {
+        await client.query(`INSERT INTO incident_cursor(monitor_id, heartbeat_id)
+          SELECT monitor_id, MAX(id) FROM heartbeats GROUP BY monitor_id
+          ON CONFLICT (monitor_id) DO NOTHING`)
       }
 
       for (const tbl of PG_IDENTITY_TABLES) {

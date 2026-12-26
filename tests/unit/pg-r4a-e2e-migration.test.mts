@@ -54,7 +54,7 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
   try {
     await runWithRealPg(async (baseConfig) => {
       // ==================================================================
-      // Part A: 固定 GOLDEN_NOW_ISO 确定性迁库与 100% 零差异对账 + 全 11 表序列校准
+      // Part A: 固定 GOLDEN_NOW_ISO 确定性迁库与 100% 零差异对账 + 全 12 表序列校准
       // ==================================================================
       await withTestPgSchema(baseConfig, async (pool) => {
         const dry = await migrateSqliteToPg({
@@ -97,7 +97,7 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
         assert.equal(cmp.summary.tablesMatched, 21)
         assert.equal(pgDigest.secrets.failedCount, 0)
 
-        // 校验全部 11 张 IDENTITY 表序列已校准（插入新行 id > max_old_id，零 23505）
+        // 校验全部 12 张 IDENTITY 表序列已校准（插入新行 id > max_old_id，零 23505）
         const seqChecks: Array<{ tbl: string; sql: string; params: unknown[] }> = [
           { tbl: 'tags', sql: 'INSERT INTO tags (name, color) VALUES ($1, $2) RETURNING id', params: ['r4a-seq-tag', '#123456'] },
           { tbl: 'field_defs', sql: 'INSERT INTO field_defs (key, label) VALUES ($1, $2) RETURNING id', params: ['r4a_seq_field', 'Seq Field'] },
@@ -107,6 +107,7 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
           { tbl: 'asset_renewals', sql: "INSERT INTO asset_renewals (asset_name, old_due, new_due, paid_at, request_id, created_at) VALUES ('seq', '2026-01-01', '2027-01-01', '2026-01-01', 'r4a-seq-req', NOW()) RETURNING id", params: [] },
           { tbl: 'monitors', sql: "INSERT INTO monitors (name, type, created_at, updated_at) VALUES ($1, 'http', NOW(), NOW()) RETURNING id", params: ['r4a-seq-mon'] },
           { tbl: 'heartbeats', sql: "INSERT INTO heartbeats (monitor_id, status, time) VALUES (1, 1, NOW()) RETURNING id", params: [] },
+          { tbl: 'incidents', sql: "INSERT INTO incidents(monitor_id,kind,opened_at,last_at) VALUES (1,'down',NOW(),NOW()) RETURNING id", params: [] },
           { tbl: 'mail_accounts', sql: "INSERT INTO mail_accounts (host, username, created_at, updated_at) VALUES ('imap.seq.test', 'seq', NOW(), NOW()) RETURNING id", params: [] },
           { tbl: 'service_deployments', sql: "INSERT INTO service_deployments (server_id, service_id, path) VALUES ('node-b', 'batch-job', '/opt/seq-test') RETURNING id", params: [] },
           { tbl: 'service_revisions', sql: "INSERT INTO service_revisions (version, snapshot, sha256, source) VALUES (999, '{}'::jsonb, '0000', 'api') RETURNING id", params: [] },

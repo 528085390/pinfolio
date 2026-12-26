@@ -39,7 +39,15 @@ export const MIGRATION_TOPOLOGICAL_ORDER: readonly SqliteV11Table[] = [
   'host_metrics',
 ] as const
 
+// 保持 v11 摘要契约不变，追加表单独按显式列迁入。
+const monitoringTables = [
+  { version: 12, table: 'push_watch', columns: 'monitor_id, grace_s, armed_at, last_received_at, missing_since, notified_at' },
+  { version: 13, table: 'incidents', columns: 'id, monitor_id, kind, opened_at, last_at, occurrences, ended_at, end_reason, note_id' },
+  { version: 13, table: 'incident_cursor', columns: 'monitor_id, heartbeat_id' },
+]
+
 const ALL_TRUNCATE_TABLES = [
+  ...monitoringTables.map(t => t.table),
   'service_deployments',
   'service_revisions',
   'service_servers',
@@ -494,6 +502,11 @@ export async function migrateSqliteToPg(
       tableCounts[table] = Number(r?.n ?? 0)
     }
 
+    const extra = monitoringTables.filter(t => userVersion >= t.version)
+    for (const { table } of extra) {
+      tableCounts[table] = Number(sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()?.n)
+    }
+
     if (opts.dryRun) {
       log(`[dry-run] user_version=${userVersion}, tables=${MIGRATION_TOPOLOGICAL_ORDER.length}, orphans=${orphans.totalSkipped}, nullified=${orphans.totalNullified}`)
       return {
@@ -517,7 +530,7 @@ export async function migrateSqliteToPg(
       log('[migrate] 按级联清空目标 PG 业务表...')
       await pool.query(`TRUNCATE TABLE ${ALL_TRUNCATE_TABLES.join(', ')} CASCADE`)
     } else {
-      for (const table of MIGRATION_TOPOLOGICAL_ORDER) {
+      for (const table of [...MIGRATION_TOPOLOGICAL_ORDER, ...monitoringTables.map(t => t.table)]) {
         const res = await pool.query<{ n: string | number }>(`SELECT COUNT(*) AS n FROM ${table}`)
         const count = Number(res.rows[0]?.n ?? 0)
         if (count > 0) {
@@ -571,6 +584,21 @@ export async function migrateSqliteToPg(
       }
       tableCounts[table] = insertedTotal
       log(`[migrate] ${table}: ${insertedTotal} 行`)
+    }
+
+    for (const { table, columns } of extra) {
+      const query = sqlite.prepare(`SELECT ${columns} FROM ${table} ORDER BY rowid`)
+      const fields = columns.split(', ')
+      await uow.withTransaction(async tx => {
+        for (const row of query.iterate()) {
+          await tx.query(`INSERT INTO ${table} (${columns}) VALUES (${fields.map((_, i) => '$' + (i + 1))})`,
+            fields.map(field => row[field]))
+        }
+      })
+    }
+    if (userVersion < 13) {
+      await pool.query(`INSERT INTO incident_cursor(monitor_id, heartbeat_id)
+        SELECT monitor_id, MAX(id) FROM heartbeats GROUP BY monitor_id`)
     }
 
     // 决策 A：services.json 关系化入库（自动将悬空 assetId / monitorId 置 NULL）
@@ -631,7 +659,7 @@ export async function migrateSqliteToPg(
       log(`[migrate] metrics.json 已关系化入库: hosts=${metricsHostsCount}`)
     }
 
-    // 动态校准全部 11 张 IDENTITY 表序列（兼容自定义 search_path schema 与默认 public）
+    // 动态校准全部 12 张 IDENTITY 表序列（兼容自定义 search_path schema 与默认 public）
     const sequencesCalibrated: string[] = []
     for (const tbl of PG_IDENTITY_TABLES) {
       await pool.query(

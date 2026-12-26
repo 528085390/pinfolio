@@ -5,6 +5,7 @@ import { attachmentIdsIn } from './attachments/core.js'
 import { CORE_SCHEMA } from './schema/core.js'
 import { MAIL_CACHE_SCHEMA, MAIL_SCHEMA } from './schema/mail.js'
 import { METRICS_SCHEMA } from './schema/metrics.js'
+import { INCIDENT_SCHEMA } from './schema/incidents.js'
 import { MONITOR_SCHEMA, PUSH_WATCH_SCHEMA } from './schema/monitor.js'
 import { PRESET_TAGS } from './tags.js'
 import { t } from './i18n.js'
@@ -215,6 +216,7 @@ export const MIGRATIONS: Migration[] = [
   { version: 10, up: v10 },
   { version: 11, up: v11 },
   { version: 12, up: v12 },
+  { version: 13, up: db => db.exec(INCIDENT_SCHEMA) },
 ]
 
 export type MigrateOptions = {
