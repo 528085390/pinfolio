@@ -7,9 +7,9 @@ export type IncidentEvent =
   | { kind?: IncidentKind; at: string; end: IncidentEnd }
 
 // 只取序号、状态和时间。故障历史不复制消息、目标地址或凭据。
-export interface IncidentBeat { id: number; status: number; time: string | Date }
+export interface IncidentBeat { id: number | string; status: number; time: string | Date }
 
-export function* incidentEvents(active: boolean, beats: IncidentBeat[], missing: string | Date | null,
+export function* incidentEvents(active: boolean, beats: readonly IncidentBeat[], missing: string | Date | null,
   change?: WatchChange): Generator<IncidentEvent> {
   if (active) {
     for (const beat of beats) {

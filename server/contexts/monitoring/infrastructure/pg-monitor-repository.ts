@@ -177,8 +177,8 @@ export class PgMonitorRepository implements MonitorRepository {
     if (!monitor) return
     const watch = (await tx.query<{ missing_since: Date | null }>(
       'SELECT missing_since FROM push_watch WHERE monitor_id = $1 FOR UPDATE', [id])).rows[0]
-    const rows = (await tx.query<IncidentBeat>(pgParams(pendingBeats), [id, id])).rows
-    const beats = rows.map(row => ({ ...row, id: Number(row.id) }))
+    // BIGINT 游标以驱动原始值回写，避免超大 ID 的精度损失。
+    const beats = (await tx.query<IncidentBeat>(pgParams(pendingBeats), [id, id])).rows
     for (const [sql, args] of projectIncidents(id, monitor.active, beats, watch?.missing_since ?? null, change)) {
       await tx.query(pgParams(sql), args)
     }

@@ -21,7 +21,7 @@ export function pgParams(sql: string) {
 
 type Statement = [string, (string | number)[]]
 
-export function* projectIncidents(id: number, active: boolean, beats: IncidentBeat[],
+export function* projectIncidents(id: number, active: boolean, beats: readonly IncidentBeat[],
   missing: string | Date | null, change?: WatchChange): Generator<Statement> {
   for (const event of incidentEvents(active, beats, missing, change)) {
     if (event.end) {
