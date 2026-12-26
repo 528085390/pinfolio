@@ -85,4 +85,5 @@ export const notes: Dict = {
   '移除': 'Remove',
   '未命名': 'Unnamed',
   '网络错误': 'Network error',
+  '复制正文': 'Copy note text',
 }

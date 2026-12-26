@@ -1,3 +1,8 @@
+import { t } from './i18n'
+
+const attachmentAttr = new RegExp(String.raw`(\s(?:src|href)=["'])\/api\/attachments\/`, 'g')
+const hrefAttr = new RegExp(String.raw`href=["']([^"']*)["']`)
+
 // 便签图片的前端纯逻辑：挑文件、按光标插入、把 /api/attachments/ 换成部署前缀、给 <img> 补懒加载。
 // 全是纯函数，单测在 tests/unit/images.test.mts。
 
@@ -70,7 +75,7 @@ export function imageMarkdown(id: number, alt = ''): string {
 export function rewriteAttachmentUrls(html: string, apiBase: string): string {
   const base = String(apiBase || '').replace(/\/$/, '')
   if (!base) return String(html)
-  return String(html).replace(/(\s(?:src|href)=["'])\/api\/attachments\//g, '$1' + base + '/attachments/')
+  return String(html).replace(attachmentAttr, '$1' + base + '/attachments/')
 }
 
 /** 给 <img> 补 loading="lazy" / decoding="async"：一屏十几张图时别一次性全下 */
@@ -85,7 +90,7 @@ export function addImageAttrs(html: string): string {
 
 /** 普通文件的 Markdown（与 server/attachments/core.ts 的 fileMarkdown 一致） */
 export function fileMarkdown(id: number, name = ''): string {
-  const label = String(name || '').replace(/[[\]\r\n]/g, '').trim() || '附件-' + id
+  const label = String(name || '').replace(/[[\]\r\n]/g, '').trim() || t('附件') + '-' + id
   return '[' + label + '](/api/attachments/' + id + ')'
 }
 
@@ -134,8 +139,8 @@ function escapeHtml(s: string): string {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
 }
 
 /**
@@ -149,14 +154,14 @@ export function enhanceAttachments(html: string, metas: AttachmentMeta[] | null 
   const byId = new Map<number, AttachmentMeta>()
   for (const m of metas) if (m && Number.isSafeInteger(m.id)) byId.set(m.id, m)
   return src.replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/g, (all, attrs: string) => {
-    const m = /href=["']([^"']*)["']/.exec(attrs)
+    const m = hrefAttr.exec(attrs)
     if (!m) return all
     const id = attachmentIdInUrl(m[1])
     if (id === null) return all
     const meta = byId.get(id)
     if (!meta) return all
     const href = m[1]
-    const label = escapeHtml(meta.name || '附件')
+    const label = escapeHtml(meta.name || t('附件'))
     if (meta.kind === 'video') return '<video class="attach-video" controls preload="metadata" src="' + href + '"></video>'
     if (meta.kind === 'audio') return '<audio class="attach-audio" controls preload="metadata" src="' + href + '"></audio>'
     if (meta.kind === 'image') return '<img src="' + href + '" alt="' + label + '" loading="lazy" decoding="async">'

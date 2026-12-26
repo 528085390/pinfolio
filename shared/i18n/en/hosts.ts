@@ -161,4 +161,13 @@ export const hosts: Dict = {
   '<地址>': '<address>',
   '这台机没装 SSH 时，也可以在本地直接跑': 'If that machine has no SSH set up, you can also run this locally',
   '。': '.',
+  'IP 或域名，显示在卡片抬头': 'IP address or domain shown in the card header',
+  'Oracle · 东京': 'Oracle · Tokyo',
+  '到期日': 'Expiration date',
+  '可选，显示在卡片底部': 'Optional, shown at the bottom of the card',
+  '用来识别厂商和区域，例如「Oracle · 东京 · 1C1G」': 'Identifies the provider and region, e.g. Oracle · Tokyo · 1C1G',
+  '留空就用主机 id': 'Leave blank to use the host ID',
+  '空格分隔，卡片上的服务异常提示来自它们；例如 nginx app-api': 'Separate services with spaces, e.g. nginx app-api. The card shows alerts for these services.',
+  '编辑 {name}': 'Edit {name}',
+  '编辑主机': 'Edit host',
 }

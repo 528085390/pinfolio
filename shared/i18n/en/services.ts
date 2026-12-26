@@ -206,4 +206,9 @@ export const services: Dict = {
   '卡面说明': 'Card summary',
   '部署位置': 'Deployment target',
   '运行与入口': 'Runtime & endpoint',
+  'OPENAI · 号池网关': 'OPENAI · Account pool gateway',
+  '账号池 · 管理端': 'Account pool · Admin',
+  '签到台': 'Check-in',
+  '续火花': 'Streaks',
+  '心跳': 'Heartbeat',
 }

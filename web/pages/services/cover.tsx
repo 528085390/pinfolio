@@ -1,3 +1,4 @@
+import { t } from '../../lib/i18n'
 import type { CSSProperties } from 'react'
 import type { ServiceRec } from '../../lib/api'
 import { KIND_LABEL } from './model'
@@ -93,14 +94,15 @@ const asset = (p: string) => `${import.meta.env.BASE_URL || '/'}${p}?v=${COVER_V
 const KIND_HUE: Record<string, number> = { project: 18, service: 198, site: 268, script: 152, task: 10 }
 
 /** 23 台服务，一台一套 */
-const CASES: Record<string, [string, string, Motif, number, number, Anchor, string[]]> = {
+type CoverText = string | (() => string)
+const CASES: Record<string, [CoverText, CoverText, Motif, number, number, Anchor, string[]]> = {
   // id          字标             小标签                   场景          主色  辅色  重心      注脚
-  wbapi: ['wb2api', 'OPENAI · 号池网关', 'funnel', 26, 44, 'right', ['/v1 · 7863', 'pool → gateway']],
-  manager: ['WorkBuddy', '账号池 · 管理端', 'accountgrid', 214, 220, 'center', ['7864', 'accounts']],
+  wbapi: ['wb2api', () => t('OPENAI · 号池网关'), 'funnel', 26, 44, 'right', ['/v1 · 7863', 'pool → gateway']],
+  manager: ['WorkBuddy', () => t('账号池 · 管理端'), 'accountgrid', 214, 220, 'center', ['7864', 'accounts']],
   pinboard: ['pinfolio', 'NOTES · ASSETS', 'notes', 26, 12, 'br', ['7798', 'notes · assets']],
-  yb: ['签到台', 'DAILY CHECK-IN', 'calendar', 44, 30, 'right', ['8787', 'daily']],
-  douyin: ['续火花', 'STREAK PANEL', 'flame', 348, 20, 'center', ['8765', 'streak']],
-  streak: ['心跳', 'HEARTBEAT PUSH', 'ecg', 6, 26, 'full', ['cron', 'daily 08:30']],
+  yb: [() => t('签到台'), 'DAILY CHECK-IN', 'calendar', 44, 30, 'right', ['8787', 'daily']],
+  douyin: [() => t('续火花'), 'STREAK PANEL', 'flame', 348, 20, 'center', ['8765', 'streak']],
+  streak: [() => t('心跳'), 'HEARTBEAT PUSH', 'ecg', 6, 26, 'full', ['cron', 'daily 08:30']],
   singbox: ['sing-box', 'REALITY · HY2', 'orbit', 196, 210, 'br', ['443 tcp/udp', 'os · ox']],
   xray: ['Xray', 'VLESS · REALITY', 'prism', 268, 292, 'left', ['443', 'oj · aws']],
   hysteria: ['Hysteria2', 'UDP 443 · QUIC', 'comets', 178, 196, 'full', ['443/udp', 'aws']],
@@ -125,10 +127,12 @@ const FALLBACK: [string, string, Motif, number, number, Anchor, string[]] = ['',
 export function coverSpecOf(svc: ServiceRec): CoverSpec {
   const row = CASES[svc.id] ?? FALLBACK
   const name = svc.name.trim()
-  const word = row[0] || (name.length > 14 ? name.slice(0, 13) + '…' : name)
+  const title = typeof row[0] === 'function' ? row[0]() : row[0]
+  const tag = typeof row[1] === 'function' ? row[1]() : row[1]
+  const word = title || (name.length > 14 ? name.slice(0, 13) + '…' : name)
   return {
     word,
-    tag: row[1] || KIND_LABEL[svc.kind] || '',
+    tag: tag || KIND_LABEL[svc.kind] || '',
     motif: row[2],
     hue: row[3] || KIND_HUE[svc.kind] || 30,
     hue2: row[4] || (KIND_HUE[svc.kind] ?? 30) + 18,

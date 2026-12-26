@@ -6,10 +6,10 @@ import { useOutbound } from '../../pages/settings/useOutbound'
 import { t } from '../../lib/i18n'
 
 // 三选一的按钮文案（R3：这三条键在 shared/i18n/en/settings.ts 里早就有，别再写一份）
-const PIN_LABEL: Record<OutboundPin, string> = {
-  follow: '跟随全局',
-  direct: '钉：直连',
-  proxy: '钉：代理',
+const PIN_LABEL: Record<OutboundPin, () => string> = {
+  follow: () => t('跟随全局'),
+  direct: () => t('钉：直连'),
+  proxy: () => t('钉：代理'),
 }
 
 /** 基本信息：名字、介绍、检查频率（含常用档位）、出站模式，以及只读的类型 / 目标 / 分组 / 策略。 */
@@ -91,7 +91,7 @@ export function BasicSection({ form, setForm, m, linkedAssets, onOpenAsset }: {
                 className={'monitor-chip-btn' + (form.outboundMode === pin ? ' on' : '')}
                 onClick={() => setForm({ ...form, outboundMode: pin })}
               >
-                {t(PIN_LABEL[pin])}
+                {PIN_LABEL[pin]()}
               </button>
             ))}
           </div>
