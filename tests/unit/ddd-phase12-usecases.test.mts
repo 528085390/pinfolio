@@ -70,7 +70,7 @@ test('monitoring 领域：buildMonitorPatch L1 严格整数与布尔校验', () 
   }
 })
 
-test('monitoring 用例：OutboundUseCases 校验、加密、回读与刷新调度', () => {
+test('monitoring 用例：OutboundUseCases 校验、加密、回读与刷新调度', async () => {
   const settings: Record<string, any> = {}
   let refreshed = 0
   let snapshotCalled = 0
@@ -92,10 +92,10 @@ test('monitoring 用例：OutboundUseCases 校验、加密、回读与刷新调�
     scheduleSnapshot: () => { snapshotCalled++ },
   })
 
-  const bad = uc.updateOutbound({ mode: 'proxy', proxy: { protocol: 'ftp', host: '127.0.0.1', port: 1080 } })
+  const bad = await uc.updateOutbound({ mode: 'proxy', proxy: { protocol: 'ftp', host: '127.0.0.1', port: 1080 } })
   assert.equal(bad.ok, false)
 
-  const ok = uc.updateOutbound({
+  const ok = await uc.updateOutbound({
     mode: 'proxy',
     proxy: { protocol: 'socks5h', host: '127.0.0.1', port: 10808, username: 'u', password: 'secret' },
   })

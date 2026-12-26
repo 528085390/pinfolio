@@ -7,9 +7,9 @@ import { isJsonContentType } from './monitors-route.js'
 export function createOutboundRouteFromUseCases(useCases: OutboundUseCases): Hono {
   const app = new Hono()
 
-  app.get('/', (c) => {
+  app.get('/', async (c) => {
     try {
-      return c.json(useCases.getOutbound())
+      return c.json(await useCases.getOutbound())
     } catch (e: any) {
       return c.json({ error: redactSecrets(e?.message || e) }, 500)
     }
@@ -26,7 +26,7 @@ export function createOutboundRouteFromUseCases(useCases: OutboundUseCases): Hon
       return c.json({ error: t('请求体不是合法 JSON') }, 400)
     }
     try {
-      const result = useCases.updateOutbound(body)
+      const result = await useCases.updateOutbound(body)
       if (!result.ok) return c.json({ error: result.error }, result.status)
       return c.json(result.data)
     } catch (e: any) {
@@ -34,12 +34,12 @@ export function createOutboundRouteFromUseCases(useCases: OutboundUseCases): Hon
     }
   })
 
-  app.post('/recheck', (c) => {
+  app.post('/recheck', async (c) => {
     if (!isJsonContentType(c.req.header('content-type'))) {
       return c.json({ error: t('写操作必须用 application/json') }, 415)
     }
     try {
-      return c.json(useCases.recheck())
+      return c.json(await useCases.recheck())
     } catch (e: any) {
       return c.json({ error: redactSecrets(e?.message || e) }, 500)
     }

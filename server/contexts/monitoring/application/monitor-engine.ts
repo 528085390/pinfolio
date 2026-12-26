@@ -1,13 +1,13 @@
 import { redactSecrets } from '../../../secrets/crypto.js'
 import { resolveOutbound, validateOutboundForProbe } from '../domain/outbound.js'
 import { evaluatePolicy, extractPolicyMonitorDeps, type PolicyContext } from '../domain/policy.js'
-import type { MonitorEnginePort, MonitorProbePort, MonitorRepository } from '../domain/repositories.js'
+import type { MaybePromise, MonitorEnginePort, MonitorProbePort, MonitorRepository } from '../domain/repositories.js'
 import type { HeartbeatRow, MonitorRow, OutboundConfig, ProbeResult } from '../domain/types.js'
 
 export interface MonitorEngineOptions {
   store: MonitorRepository
   probe: MonitorProbePort
-  getGlobalOutbound?: () => OutboundConfig
+  getGlobalOutbound?: () => MaybePromise<OutboundConfig>
   onBeat?: (monitorId: number, beat: HeartbeatRow) => void
   maxConcurrency?: number
 }
@@ -33,7 +33,7 @@ export function getGlobalEngine(): MonitorEnginePort | null {
 export class MonitorEngine implements MonitorEnginePort {
   private store: MonitorRepository
   private probePort: MonitorProbePort
-  private getGlobalOutbound: () => OutboundConfig
+  private getGlobalOutbound: () => MaybePromise<OutboundConfig>
   private onBeat?: (monitorId: number, beat: HeartbeatRow) => void
   private maxConcurrency: number
 
@@ -91,9 +91,9 @@ export class MonitorEngine implements MonitorEnginePort {
     if (this.pruneTimer) return
 
     const schedule = (delayMs: number) => {
-      this.pruneTimer = setTimeout(() => {
+      this.pruneTimer = setTimeout(async () => {
         try {
-          const deleted = this.store.pruneHeartbeats(7)
+          const deleted = await this.store.pruneHeartbeats(7)
           if (deleted > 0) {
             console.log(`[MonitorEngine] Pruned ${deleted} expired heartbeats (>7 days)`)
           }
@@ -108,12 +108,12 @@ export class MonitorEngine implements MonitorEnginePort {
     schedule(5000)
   }
 
-  start(): void {
+  async start(): Promise<void> {
     this.schedulePruning()
     if (this.running) return
     this.running = true
 
-    const monitors = this.store.getAllMonitors(true)
+    const monitors = await this.store.getAllMonitors(true)
     for (const monitor of monitors) {
       if (monitor.type === 'push') continue
       const initialDelayMs = Math.floor(Math.random() * 4000) + 1000
@@ -134,10 +134,10 @@ export class MonitorEngine implements MonitorEnginePort {
     this.retryCounters.clear()
   }
 
-  refreshSchedule(): void {
+  async refreshSchedule(): Promise<void> {
     if (!this.running) return
 
-    const monitors = this.store.getAllMonitors(false)
+    const monitors = await this.store.getAllMonitors(false)
     const activeMap = new Map<number, MonitorRow>()
 
     for (const m of monitors) {
@@ -167,8 +167,8 @@ export class MonitorEngine implements MonitorEnginePort {
     }
   }
 
-  scheduleMonitor(monitorId: number, delayMs = 1000): void {
-    const monitor = this.store.getMonitorById(monitorId)
+  async scheduleMonitor(monitorId: number, delayMs = 1000): Promise<void> {
+    const monitor = await this.store.getMonitorById(monitorId)
     if (!monitor || !monitor.active || monitor.type === 'push') return
     this.scheduleNext(monitorId, delayMs)
   }
@@ -186,7 +186,20 @@ export class MonitorEngine implements MonitorEnginePort {
   }
 
   private async executeProbe(monitor: MonitorRow): Promise<ProbeResult> {
-    const globalOutbound = this.getGlobalOutbound()
+    let globalOutbound: OutboundConfig
+    try {
+      globalOutbound = await this.getGlobalOutbound()
+    } catch (err) {
+      // P0 安全红线：严禁读取全局出站配置异常时静默降级为 direct！
+      const msg = redactSecrets(err instanceof Error ? err.message : String(err))
+      console.error(`[MonitorEngine] 读取全局出站配置失败，已阻止 #${monitor.id} 探测:`, msg)
+      return {
+        status: 0,
+        ping: null,
+        msg: `读取全局出站配置失败，已阻止直连：${msg}`,
+        outbound: { mode: 'unknown', result: 'blocked', version: null },
+      }
+    }
     const outbound = resolveOutbound(monitor.outbound_mode, globalOutbound)
     const check = validateOutboundForProbe(
       outbound,
@@ -213,7 +226,7 @@ export class MonitorEngine implements MonitorEnginePort {
   }
 
   async probeNow(monitorId: number): Promise<ProbeResult> {
-    const monitor = this.store.getMonitorById(monitorId)
+    const monitor = await this.store.getMonitorById(monitorId)
     if (!monitor) {
       return {
         status: 0,
@@ -224,7 +237,7 @@ export class MonitorEngine implements MonitorEnginePort {
 
     const result = await this.runWithConcurrencyLimit(() => this.executeProbe(monitor))
 
-    const prevBeat = this.store.getLatestHeartbeat(monitorId)
+    const prevBeat = await this.store.getLatestHeartbeat(monitorId)
     const downCount =
       result.status === 1
         ? 0
@@ -243,7 +256,7 @@ export class MonitorEngine implements MonitorEnginePort {
       ...outboundFields(result),
     }
 
-    const beatId = this.store.recordHeartbeat(beat)
+    const beatId = await this.store.recordHeartbeat(beat)
     this.notifyBeat(monitorId, { id: beatId, ...beat })
 
     return result
@@ -251,13 +264,13 @@ export class MonitorEngine implements MonitorEnginePort {
 
   private async executeSingleProbe(monitorId: number): Promise<void> {
     try {
-      const monitor = this.store.getMonitorById(monitorId)
+      const monitor = await this.store.getMonitorById(monitorId)
       if (!monitor || !monitor.active) {
         this.cancelSchedule(monitorId)
         return
       }
 
-      const prevBeat = this.store.getLatestHeartbeat(monitorId)
+      const prevBeat = await this.store.getLatestHeartbeat(monitorId)
       const monitorsStatus: Record<number, number> = {}
       const deps = extractPolicyMonitorDeps(monitor.policy_json)
 
@@ -265,12 +278,12 @@ export class MonitorEngine implements MonitorEnginePort {
         const depIds = new Set(deps.ids.filter((id) => id !== monitorId))
         if (deps.names.length > 0) {
           const wantedNames = new Set(deps.names)
-          for (const m of this.store.getAllMonitors(false)) {
+          for (const m of await this.store.getAllMonitors(false)) {
             if (m.id !== monitorId && wantedNames.has(m.name)) depIds.add(m.id)
           }
         }
         if (depIds.size > 0) {
-          const latestMap = this.store.getLatestHeartbeats([...depIds])
+          const latestMap = await this.store.getLatestHeartbeats([...depIds])
           for (const [id, hb] of latestMap.entries()) monitorsStatus[id] = hb.status
         }
       }
@@ -296,10 +309,10 @@ export class MonitorEngine implements MonitorEnginePort {
           down_count: prevBeat?.down_count ?? 0,
           ...outboundFields(),
         }
-        const beatId = this.store.recordHeartbeat(beat)
+        const beatId = await this.store.recordHeartbeat(beat)
         this.notifyBeat(monitorId, { id: beatId, ...beat })
 
-        const current = this.store.getMonitorById(monitorId)
+        const current = await this.store.getMonitorById(monitorId)
         if (this.running && current?.active) {
           this.scheduleNext(monitorId, policyEval.interval * 1000)
         }
@@ -321,10 +334,10 @@ export class MonitorEngine implements MonitorEnginePort {
           down_count: 0,
           ...outboundFields(result),
         }
-        const beatId = this.store.recordHeartbeat(beat)
+        const beatId = await this.store.recordHeartbeat(beat)
         this.notifyBeat(monitorId, { id: beatId, ...beat })
 
-        const current = this.store.getMonitorById(monitorId)
+        const current = await this.store.getMonitorById(monitorId)
         if (this.running && current?.active) {
           this.scheduleNext(monitorId, policyEval.interval * 1000)
         }
@@ -348,10 +361,10 @@ export class MonitorEngine implements MonitorEnginePort {
             down_count: downCount,
             ...outboundFields(result),
           }
-          const beatId = this.store.recordHeartbeat(beat)
+          const beatId = await this.store.recordHeartbeat(beat)
           this.notifyBeat(monitorId, { id: beatId, ...beat })
 
-          const current = this.store.getMonitorById(monitorId)
+          const current = await this.store.getMonitorById(monitorId)
           if (this.running && current?.active) {
             const rawRetrySec = Number(current.retry_interval)
             const retrySec = Number.isFinite(rawRetrySec) && rawRetrySec > 0
@@ -371,10 +384,10 @@ export class MonitorEngine implements MonitorEnginePort {
             down_count: downCount,
             ...outboundFields(result),
           }
-          const beatId = this.store.recordHeartbeat(beat)
+          const beatId = await this.store.recordHeartbeat(beat)
           this.notifyBeat(monitorId, { id: beatId, ...beat })
 
-          const current = this.store.getMonitorById(monitorId)
+          const current = await this.store.getMonitorById(monitorId)
           if (this.running && current?.active) {
             this.scheduleNext(monitorId, policyEval.interval * 1000)
           }
@@ -382,7 +395,7 @@ export class MonitorEngine implements MonitorEnginePort {
       }
     } catch (err) {
       console.error(`[MonitorEngine] Error executing probe for #${monitorId}:`, err)
-      const current = this.store.getMonitorById(monitorId)
+      const current = await this.store.getMonitorById(monitorId)
       if (this.running && current?.active) {
         this.scheduleNext(monitorId, (current.interval || 60) * 1000)
       }

@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono'
 import type { MonitorsUseCases } from '../../application/monitoring-use-cases.js'
-import { PUSH_MAX_BODY_BYTES, PUSH_MIN_INTERVAL_MS } from '../../domain/push.js'
+import { PUSH_MAX_BODY_BYTES, PUSH_MIN_INTERVAL_MS, isPushTokenWellFormed } from '../../domain/push.js'
 
 export interface PushRouteClockOptions {
   now?: () => number
@@ -17,6 +17,15 @@ export function createPushRouteFromUseCases(
 
   const pushHandler = async (c: Context) => {
     const token = String(c.req.param('token') || '').trim()
+    // 阶段 12 Low 修补：在读取/缓冲请求体之前先执行格式校验与令牌预检，非法令牌立即 404 拒绝
+    if (!isPushTokenWellFormed(token)) {
+      return c.json({ ok: false, msg: 'Monitor not found' }, 404)
+    }
+    const precheck = await useCases.findPushMonitorByToken(token)
+    if (!precheck) {
+      return c.json({ ok: false, msg: 'Monitor not found' }, 404)
+    }
+
     let msgParam: unknown
     let statusParam: unknown
     let pingParam: unknown
@@ -47,7 +56,7 @@ export function createPushRouteFromUseCases(
     if (statusParam === undefined) statusParam = c.req.query('status')
     if (pingParam === undefined) pingParam = c.req.query('ping')
 
-    const result = useCases.recordPushHeartbeat({
+    const result = await useCases.recordPushHeartbeat({
       token,
       msg: msgParam,
       status: statusParam,

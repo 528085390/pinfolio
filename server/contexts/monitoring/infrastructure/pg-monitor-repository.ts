@@ -1,0 +1,515 @@
+import { encryptText, isEncrypted } from '../../../secrets/crypto.js'
+import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
+import { generatePushToken, hashPushToken, matchPushToken } from '../domain/push.js'
+import type { MonitorBackupPort, MonitorRepository } from '../domain/repositories.js'
+import type { HeartbeatRow, MonitorRow, MonitorType, OutboundMode } from '../domain/types.js'
+
+function toIso(value: unknown): string {
+  if (value instanceof Date) return value.toISOString()
+  return String(value ?? '')
+}
+
+function sealIfNeeded(val: string | null | undefined, key?: Buffer): string | null {
+  if (val === null || val === undefined) return null
+  const s = String(val)
+  if (!s || !key || isEncrypted(s)) return s
+  return encryptText(s, key)
+}
+
+function parsePolicyJson(value: unknown): string | null {
+  if (value === null || value === undefined) return null
+  if (typeof value === 'string') return value
+  return JSON.stringify(value)
+}
+
+function mapMonitorRow(row: any): MonitorRow {
+  return {
+    id: Number(row.id),
+    name: String(row.name ?? ''),
+    type: String(row.type ?? 'http') as MonitorType,
+    group_name: String(row.group_name ?? ''),
+    active: row.active ? 1 : 0,
+    interval: Number(row.interval),
+    timeout: Number(row.timeout),
+    maxretries: Number(row.maxretries),
+    retry_interval: row.retry_interval !== null && row.retry_interval !== undefined ? Number(row.retry_interval) : 5,
+    show_msg: row.show_msg ? 1 : 0,
+    url: row.url === null || row.url === undefined ? null : String(row.url),
+    keyword: row.keyword === null || row.keyword === undefined ? null : String(row.keyword),
+    invert_keyword: row.invert_keyword ? 1 : 0,
+    accepted_statuscodes: String(row.accepted_statuscodes ?? '200-299'),
+    hostname: row.hostname === null || row.hostname === undefined ? null : String(row.hostname),
+    port: row.port === null || row.port === undefined ? null : Number(row.port),
+    ssh_username: row.ssh_username === null || row.ssh_username === undefined ? null : String(row.ssh_username),
+    ssh_password: row.ssh_password === null || row.ssh_password === undefined ? null : String(row.ssh_password),
+    ssh_private_key: row.ssh_private_key === null || row.ssh_private_key === undefined ? null : String(row.ssh_private_key),
+    ssh_passphrase: row.ssh_passphrase === null || row.ssh_passphrase === undefined ? null : String(row.ssh_passphrase),
+    ssh_auth_method: row.ssh_auth_method === null || row.ssh_auth_method === undefined ? null : String(row.ssh_auth_method),
+    ssh_command: row.ssh_command === null || row.ssh_command === undefined ? null : String(row.ssh_command),
+    push_token: row.push_token === null || row.push_token === undefined ? null : String(row.push_token),
+    outbound_mode: (row.outbound_mode ?? null) as OutboundMode,
+    policy_json: parsePolicyJson(row.policy_json),
+    description: String(row.description ?? ''),
+    created_at: toIso(row.created_at),
+    updated_at: toIso(row.updated_at),
+  }
+}
+
+function mapHeartbeatRow(row: any): HeartbeatRow {
+  return {
+    id: Number(row.id),
+    monitor_id: Number(row.monitor_id),
+    status: Number(row.status),
+    ping: row.ping === null || row.ping === undefined ? null : Number(row.ping),
+    msg: String(row.msg ?? ''),
+    time: toIso(row.time),
+    duration: Number(row.duration ?? 0),
+    down_count: Number(row.down_count ?? 0),
+    outbound_mode: row.outbound_mode ?? null,
+    outbound_result: row.outbound_result ?? null,
+    outbound_version: row.outbound_version ?? null,
+  }
+}
+
+function normalizePolicyParam(value: unknown): string | null {
+  if (value === null || value === undefined || value === '') return null
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return null
+    try {
+      return JSON.stringify(JSON.parse(trimmed))
+    } catch {
+      return JSON.stringify(trimmed)
+    }
+  }
+  return JSON.stringify(value)
+}
+
+function clampRetryInterval(raw: unknown): number {
+  const n = raw !== undefined && raw !== null ? Number(raw) : 5
+  return Number.isFinite(n) && n > 0 ? Math.min(3600, Math.max(1, Math.round(n))) : 5
+}
+
+/**
+ * PostgreSQL 17 观测仓储适配器。
+ * - 所有 SQL 参数化，事务内查询统一经注入的 QueryExecutor 执行；
+ * - getLatestHeartbeats 使用单条 DISTINCT ON (monitor_id)；
+ * - getRecentHeartbeatsBatch 使用单条 CROSS JOIN LATERAL 命中 idx_heartbeats_monitor_time_id 索引早停；
+ * - deleteMonitor 依赖 ON DELETE CASCADE 原子清理心跳，不再触发 SQLite VACUUM INTO。
+ */
+export class PgMonitorRepository implements MonitorRepository {
+  constructor(
+    private readonly db: QueryExecutor,
+    private readonly uow: UnitOfWork,
+    private secretKey?: Buffer,
+  ) {}
+
+  setSecretKey(key: Buffer): void {
+    this.secretKey = key
+  }
+
+  async getAllMonitors(activeOnly = false): Promise<MonitorRow[]> {
+    const sql = activeOnly
+      ? 'SELECT * FROM monitors WHERE active = TRUE ORDER BY id ASC'
+      : 'SELECT * FROM monitors ORDER BY id ASC'
+    const res = await this.db.query<any>(sql)
+    return res.rows.map(mapMonitorRow)
+  }
+
+  async getMonitorById(id: number): Promise<MonitorRow | null> {
+    const res = await this.db.query<any>('SELECT * FROM monitors WHERE id = $1', [id])
+    return res.rows[0] ? mapMonitorRow(res.rows[0]) : null
+  }
+
+  /**
+   * 仅按独立 Push 令牌查（恒定时间比对，拒绝 sha256: 明文冒充）。
+   */
+  async getMonitorByPushToken(token: string): Promise<MonitorRow | null> {
+    if (!token || token.length > 256 || /^sha256:/i.test(token)) return null
+    const res = await this.db.query<any>(
+      "SELECT * FROM monitors WHERE type = 'push' AND push_token IS NOT NULL ORDER BY id ASC",
+    )
+    for (const row of res.rows) {
+      if (matchPushToken(token, String(row.push_token))) {
+        return mapMonitorRow(row)
+      }
+    }
+    return null
+  }
+
+  /** 轮换 Push 令牌：明文只返回一次，库里仅存 sha256 哈希。 */
+  async rotatePushToken(id: number): Promise<string | null> {
+    const monitor = await this.getMonitorById(id)
+    if (!monitor || monitor.type !== 'push') return null
+    const token = generatePushToken()
+    await this.updateMonitor(id, { push_token: hashPushToken(token) })
+    return token
+  }
+
+  async getMonitorsByGroup(groupName: string): Promise<MonitorRow[]> {
+    const res = await this.db.query<any>(
+      'SELECT * FROM monitors WHERE group_name = $1 ORDER BY id ASC',
+      [groupName],
+    )
+    return res.rows.map(mapMonitorRow)
+  }
+
+  async insertMonitor(m: Partial<MonitorRow>): Promise<number> {
+    const now = new Date().toISOString()
+    const name = m.name ?? ''
+    const type = m.type ?? 'http'
+    const group_name = m.group_name ?? ''
+    const active = m.active !== undefined ? Boolean(m.active) : true
+    const interval = m.interval !== undefined ? Number(m.interval) : 60
+    const timeout = m.timeout !== undefined ? Number(m.timeout) : 20
+    const maxretries = m.maxretries !== undefined ? Number(m.maxretries) : 1
+    const retry_interval = clampRetryInterval(m.retry_interval)
+    const show_msg = Boolean(m.show_msg)
+    const url = m.url ?? null
+    const keyword = m.keyword ?? null
+    const invert_keyword = Boolean(m.invert_keyword)
+    const accepted_statuscodes = m.accepted_statuscodes ?? '200-299'
+    const hostname = m.hostname ?? null
+    const port = m.port !== undefined && m.port !== null ? Number(m.port) : null
+    const ssh_username = m.ssh_username ?? null
+    const ssh_password = sealIfNeeded(m.ssh_password, this.secretKey)
+    const ssh_private_key = sealIfNeeded(m.ssh_private_key, this.secretKey)
+    const ssh_passphrase = sealIfNeeded(m.ssh_passphrase, this.secretKey)
+    const ssh_auth_method = m.ssh_auth_method ?? (ssh_password ? 'password' : 'privateKey')
+    const ssh_command = m.ssh_command ?? null
+    const push_token = m.push_token ?? null
+    const outbound_mode = m.outbound_mode ?? null
+    const policy_json = normalizePolicyParam(m.policy_json)
+    const description = m.description ?? ''
+    const created_at = m.created_at ?? now
+    const updated_at = m.updated_at ?? now
+
+    if (m.id !== undefined && m.id !== null) {
+      await this.db.query(
+        `INSERT INTO monitors (
+          id, name, type, group_name, active, interval, timeout, maxretries,
+          retry_interval, show_msg,
+          url, keyword, invert_keyword, accepted_statuscodes, hostname, port,
+          ssh_username, ssh_password, ssh_private_key, ssh_passphrase,
+          ssh_auth_method, ssh_command, push_token, outbound_mode,
+          policy_json, description, created_at, updated_at
+        ) VALUES (
+          $1, $2, $3, $4, $5, $6, $7, $8,
+          $9, $10,
+          $11, $12, $13, $14, $15, $16,
+          $17, $18, $19, $20,
+          $21, $22, $23, $24,
+          $25::jsonb, $26, $27, $28
+        )`,
+        [
+          Number(m.id),
+          name,
+          type,
+          group_name,
+          active,
+          interval,
+          timeout,
+          maxretries,
+          retry_interval,
+          show_msg,
+          url,
+          keyword,
+          invert_keyword,
+          accepted_statuscodes,
+          hostname,
+          port,
+          ssh_username,
+          ssh_password,
+          ssh_private_key,
+          ssh_passphrase,
+          ssh_auth_method,
+          ssh_command,
+          push_token,
+          outbound_mode,
+          policy_json,
+          description,
+          created_at,
+          updated_at,
+        ],
+      )
+      return Number(m.id)
+    }
+
+    const res = await this.db.query<{ id: string | number }>(
+      `INSERT INTO monitors (
+        name, type, group_name, active, interval, timeout, maxretries,
+        retry_interval, show_msg,
+        url, keyword, invert_keyword, accepted_statuscodes, hostname, port,
+        ssh_username, ssh_password, ssh_private_key, ssh_passphrase,
+        ssh_auth_method, ssh_command, push_token, outbound_mode,
+        policy_json, description, created_at, updated_at
+      ) VALUES (
+        $1, $2, $3, $4, $5, $6, $7,
+        $8, $9,
+        $10, $11, $12, $13, $14, $15,
+        $16, $17, $18, $19,
+        $20, $21, $22, $23,
+        $24::jsonb, $25, $26, $27
+      )
+      RETURNING id`,
+      [
+        name,
+        type,
+        group_name,
+        active,
+        interval,
+        timeout,
+        maxretries,
+        retry_interval,
+        show_msg,
+        url,
+        keyword,
+        invert_keyword,
+        accepted_statuscodes,
+        hostname,
+        port,
+        ssh_username,
+        ssh_password,
+        ssh_private_key,
+        ssh_passphrase,
+        ssh_auth_method,
+        ssh_command,
+        push_token,
+        outbound_mode,
+        policy_json,
+        description,
+        created_at,
+        updated_at,
+      ],
+    )
+    return Number(res.rows[0].id)
+  }
+
+  async updateMonitor(id: number, patch: Partial<MonitorRow>): Promise<boolean> {
+    const sets: string[] = []
+    const values: unknown[] = []
+    let idx = 1
+
+    const validKeys: (keyof MonitorRow)[] = [
+      'name',
+      'type',
+      'group_name',
+      'active',
+      'interval',
+      'timeout',
+      'maxretries',
+      'retry_interval',
+      'show_msg',
+      'url',
+      'keyword',
+      'invert_keyword',
+      'accepted_statuscodes',
+      'hostname',
+      'port',
+      'ssh_username',
+      'ssh_password',
+      'ssh_private_key',
+      'ssh_passphrase',
+      'ssh_auth_method',
+      'ssh_command',
+      'push_token',
+      'outbound_mode',
+      'policy_json',
+      'description',
+    ]
+
+    for (const key of validKeys) {
+      if (!(key in patch) || patch[key] === undefined) continue
+      if (key === 'active' || key === 'show_msg' || key === 'invert_keyword') {
+        sets.push(`${key} = $${idx++}`)
+        values.push(Boolean(patch[key]))
+      } else if (key === 'retry_interval') {
+        sets.push(`${key} = $${idx++}`)
+        values.push(clampRetryInterval(patch[key]))
+      } else if (key === 'policy_json') {
+        sets.push(`${key} = $${idx++}::jsonb`)
+        values.push(normalizePolicyParam(patch[key]))
+      } else if (key === 'ssh_password' || key === 'ssh_private_key' || key === 'ssh_passphrase') {
+        sets.push(`${key} = $${idx++}`)
+        values.push(sealIfNeeded(patch[key] as string | null, this.secretKey))
+      } else {
+        sets.push(`${key} = $${idx++}`)
+        values.push(patch[key] ?? null)
+      }
+    }
+
+    sets.push(`updated_at = $${idx++}`)
+    values.push(patch.updated_at ?? new Date().toISOString())
+    values.push(id)
+
+    const res = await this.db.query(
+      `UPDATE monitors SET ${sets.join(', ')} WHERE id = $${idx}`,
+      values,
+    )
+    return (res.rowCount ?? 0) > 0
+  }
+
+  /** 原子删除观测项（ON DELETE CASCADE 自动清理 heartbeats，无全库 VACUUM INTO）。 */
+  async deleteMonitor(id: number): Promise<boolean> {
+    return this.uow.withTransaction(async () => {
+      const res = await this.db.query('DELETE FROM monitors WHERE id = $1', [id])
+      return (res.rowCount ?? 0) > 0
+    })
+  }
+
+  async deleteMonitorsByGroup(groupName: string): Promise<number> {
+    return this.uow.withTransaction(async () => {
+      const res = await this.db.query('DELETE FROM monitors WHERE group_name = $1', [groupName])
+      return res.rowCount ?? 0
+    })
+  }
+
+  async recordHeartbeat(beat: Omit<HeartbeatRow, 'id'>): Promise<number> {
+    const res = await this.db.query<{ id: string | number }>(
+      `INSERT INTO heartbeats (
+         monitor_id, status, ping, msg, time, duration, down_count,
+         outbound_mode, outbound_result, outbound_version
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       RETURNING id`,
+      [
+        beat.monitor_id,
+        beat.status,
+        beat.ping !== undefined ? beat.ping : null,
+        beat.msg ?? '',
+        beat.time ?? new Date().toISOString(),
+        beat.duration ?? 0,
+        beat.down_count ?? 0,
+        beat.outbound_mode ?? null,
+        beat.outbound_result ?? null,
+        beat.outbound_version ?? null,
+      ],
+    )
+    return Number(res.rows[0].id)
+  }
+
+  async getRecentHeartbeats(monitorId: number, limit = 100): Promise<HeartbeatRow[]> {
+    if (limit <= 0) return []
+    const res = await this.db.query<any>(
+      `SELECT * FROM heartbeats
+       WHERE monitor_id = $1
+       ORDER BY time DESC, id DESC
+       LIMIT $2`,
+      [monitorId, limit],
+    )
+    return res.rows.map(mapHeartbeatRow)
+  }
+
+  async getLatestHeartbeat(monitorId: number): Promise<HeartbeatRow | null> {
+    const res = await this.db.query<any>(
+      `SELECT * FROM heartbeats
+       WHERE monitor_id = $1
+       ORDER BY time DESC, id DESC
+       LIMIT 1`,
+      [monitorId],
+    )
+    return res.rows[0] ? mapHeartbeatRow(res.rows[0]) : null
+  }
+
+  /** 单条 DISTINCT ON (monitor_id) 批量读取最新心跳，避免 N+1 往返。 */
+  async getLatestHeartbeats(monitorIds?: number[]): Promise<Map<number, HeartbeatRow>> {
+    const out = new Map<number, HeartbeatRow>()
+    if (monitorIds !== undefined) {
+      const unique = [...new Set(monitorIds)]
+      if (unique.length === 0) return out
+      const res = await this.db.query<any>(
+        `SELECT DISTINCT ON (monitor_id) *
+         FROM heartbeats
+         WHERE monitor_id = ANY($1::bigint[])
+         ORDER BY monitor_id ASC, time DESC, id DESC`,
+        [unique],
+      )
+      for (const row of res.rows) {
+        const hb = mapHeartbeatRow(row)
+        out.set(hb.monitor_id, hb)
+      }
+      return out
+    }
+    const res = await this.db.query<any>(
+      `SELECT DISTINCT ON (monitor_id) *
+       FROM heartbeats
+       ORDER BY monitor_id ASC, time DESC, id DESC`,
+    )
+    for (const row of res.rows) {
+      const hb = mapHeartbeatRow(row)
+      out.set(hb.monitor_id, hb)
+    }
+    return out
+  }
+
+  /**
+   * 单条 CROSS JOIN LATERAL 批量读取每个监控最近 limit 条心跳（按 time DESC, id DESC 排序）。
+   * 精准命中 idx_heartbeats_monitor_time_id (monitor_id, time DESC, id DESC) 索引早停。
+   */
+  async getRecentHeartbeatsBatch(monitorIds: number[], limit = 100): Promise<Map<number, HeartbeatRow[]>> {
+    const out = new Map<number, HeartbeatRow[]>()
+    if (monitorIds.length === 0 || limit <= 0) return out
+    const unique = [...new Set(monitorIds)]
+    for (const id of unique) out.set(id, [])
+
+    const res = await this.db.query<any>(
+      `SELECT h.*
+       FROM unnest($1::bigint[]) AS m(id)
+       CROSS JOIN LATERAL (
+         SELECT *
+         FROM heartbeats
+         WHERE monitor_id = m.id
+         ORDER BY time DESC, id DESC
+         LIMIT $2
+       ) h
+       ORDER BY h.monitor_id ASC, h.time DESC, h.id DESC`,
+      [unique, limit],
+    )
+    for (const row of res.rows) {
+      const hb = mapHeartbeatRow(row)
+      const bucket = out.get(hb.monitor_id)
+      if (bucket) bucket.push(hb)
+      else out.set(hb.monitor_id, [hb])
+    }
+    return out
+  }
+
+  /** 单条聚合查询统计 cutoffIso 之后各监控 24h 可用率（排除维护 status=3）。 */
+  async getUptime24h(cutoffIso: string): Promise<Map<number, { total: number; up: number; pct: number }>> {
+    const out = new Map<number, { total: number; up: number; pct: number }>()
+    const res = await this.db.query<{ monitor_id: string | number; total: string | number; up_count: string | number }>(
+      `SELECT monitor_id,
+              COUNT(*) AS total,
+              SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END) AS up_count
+       FROM heartbeats
+       WHERE time >= $1 AND status IN (0, 1, 2)
+       GROUP BY monitor_id`,
+      [cutoffIso],
+    )
+    for (const r of res.rows) {
+      const total = Number(r.total)
+      const up = Number(r.up_count)
+      if (total > 0) {
+        out.set(Number(r.monitor_id), { total, up, pct: up / total })
+      }
+    }
+    return out
+  }
+
+  /** 参数化清理过期心跳（默认保留 7 天）。 */
+  async pruneHeartbeats(keepDays = 7): Promise<number> {
+    const cutoff = new Date(Date.now() - keepDays * 86400 * 1000).toISOString()
+    const res = await this.db.query('DELETE FROM heartbeats WHERE time < $1', [cutoff])
+    return res.rowCount ?? 0
+  }
+}
+
+/** PostgreSQL 模式下删除观测项不再全库 VACUUM INTO，依赖 ON DELETE CASCADE 与 PG PITR/备份。 */
+export class PgMonitorBackupAdapter implements MonitorBackupPort {
+  backupBeforeDelete(): null {
+    return null
+  }
+
+  refreshSnapshot(_store: MonitorRepository): void {
+    // PG 模式真源在数据库内，无需异步覆盖本地 Markdown 快照文件
+  }
+}

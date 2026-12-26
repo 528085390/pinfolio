@@ -36,22 +36,22 @@ export class MonitorsUseCases {
 
   constructor(private readonly deps: MonitorsUseCasesDeps) {}
 
-  listMonitorsPayload() {
+  async listMonitorsPayload() {
     return buildMonitorsPayload(this.deps.store, { metadata: this.deps.metadata })
   }
 
-  getMonitorDetail(id: number) {
+  async getMonitorDetail(id: number) {
     if (!Number.isInteger(id) || id <= 0) {
       throw new ValidationError(t('观测项 id 不合法'))
     }
-    const monitor = this.deps.store.getMonitorById(id)
+    const monitor = await this.deps.store.getMonitorById(id)
     if (!monitor) throw new NotFoundError(t('观测项不存在'))
 
-    const all = this.deps.store.getAllMonitors()
+    const all = await this.deps.store.getAllMonitors()
     const names: Record<string, string> = {}
     for (const m of all) names[String(m.id)] = m.name
 
-    const rawBeatsDesc = this.deps.store.getRecentHeartbeats(id, BEAT_WINDOW)
+    const rawBeatsDesc = await this.deps.store.getRecentHeartbeats(id, BEAT_WINDOW)
     const beats = [...rawBeatsDesc].reverse().map(mapBeat)
     const latest = beats.length ? beats[beats.length - 1] : null
 
@@ -64,14 +64,14 @@ export class MonitorsUseCases {
     }
   }
 
-  patchMonitor(id: number, body: Record<string, unknown>) {
+  async patchMonitor(id: number, body: Record<string, unknown>) {
     if (!Number.isInteger(id) || id <= 0) {
       throw new ValidationError(t('观测项 id 不合法'))
     }
-    const monitor = this.deps.store.getMonitorById(id)
+    const monitor = await this.deps.store.getMonitorById(id)
     if (!monitor) throw new NotFoundError(t('观测项不存在'))
 
-    const all = this.deps.store.getAllMonitors()
+    const all = await this.deps.store.getAllMonitors()
     const allMap: Record<string, any> = {}
     const names: Record<string, string> = {}
     for (const m of all) {
@@ -86,7 +86,7 @@ export class MonitorsUseCases {
     }
 
     const next = built.next
-    this.deps.store.updateMonitor(id, {
+    await this.deps.store.updateMonitor(id, {
       name: next.name,
       description: next.description,
       interval: next.interval,
@@ -99,47 +99,47 @@ export class MonitorsUseCases {
     })
 
     if (names[String(id)]) names[String(id)] = String(next.name || '')
-    this.deps.engine.refreshSchedule()
+    await this.deps.engine.refreshSchedule()
     this.deps.backup.refreshSnapshot(this.deps.store)
 
-    const updated = this.deps.store.getMonitorById(id)
+    const updated = await this.deps.store.getMonitorById(id)
     return {
       ok: true,
       monitor: { ...toView({ ...updated, outboundMode: updated?.outbound_mode }, names), group: next.group_name || monitor.group_name },
     }
   }
 
-  pauseMonitor(id: number) {
+  async pauseMonitor(id: number) {
     if (!Number.isInteger(id) || id <= 0) {
       throw new ValidationError(t('观测项 id 不合法'))
     }
-    const monitor = this.deps.store.getMonitorById(id)
+    const monitor = await this.deps.store.getMonitorById(id)
     if (!monitor) throw new NotFoundError(t('观测项不存在'))
 
-    this.deps.store.updateMonitor(id, { active: 0 })
+    await this.deps.store.updateMonitor(id, { active: 0 })
     this.deps.engine.cancelSchedule(id)
     this.deps.backup.refreshSnapshot(this.deps.store)
     return { ok: true, active: false }
   }
 
-  resumeMonitor(id: number) {
+  async resumeMonitor(id: number) {
     if (!Number.isInteger(id) || id <= 0) {
       throw new ValidationError(t('观测项 id 不合法'))
     }
-    const monitor = this.deps.store.getMonitorById(id)
+    const monitor = await this.deps.store.getMonitorById(id)
     if (!monitor) throw new NotFoundError(t('观测项不存在'))
 
-    this.deps.store.updateMonitor(id, { active: 1 })
-    this.deps.engine.scheduleMonitor(id)
+    await this.deps.store.updateMonitor(id, { active: 1 })
+    await this.deps.engine.scheduleMonitor(id)
     this.deps.backup.refreshSnapshot(this.deps.store)
     return { ok: true, active: true }
   }
 
-  deleteMonitor(id: number, confirmRaw: string) {
+  async deleteMonitor(id: number, confirmRaw: string) {
     if (!Number.isInteger(id) || id <= 0) {
       throw new ValidationError(t('观测项 id 不合法'))
     }
-    const monitor = this.deps.store.getMonitorById(id)
+    const monitor = await this.deps.store.getMonitorById(id)
     if (!monitor) throw new NotFoundError(t('观测项不存在'))
 
     const confirm = String(confirmRaw || '').trim()
@@ -148,22 +148,22 @@ export class MonitorsUseCases {
       throw new ValidationError(t('要删除必须把观测项名字原样输对（当前是「{name}」）', { name }))
     }
 
-    const backup = this.deps.backup.backupBeforeDelete()
-    this.deps.store.deleteMonitor(id)
+    const backup = await this.deps.backup.backupBeforeDelete()
+    await this.deps.store.deleteMonitor(id)
     this.deps.engine.cancelSchedule(id)
     this.deps.backup.refreshSnapshot(this.deps.store)
     return { ok: true, backup }
   }
 
-  rotatePushToken(id: number) {
+  async rotatePushToken(id: number) {
     if (!Number.isInteger(id) || id <= 0) {
       throw new ValidationError(t('观测项 id 不合法'))
     }
-    const monitor = this.deps.store.getMonitorById(id)
+    const monitor = await this.deps.store.getMonitorById(id)
     if (!monitor || monitor.type !== 'push') {
       throw new NotFoundError(t('Push 观测项不存在'))
     }
-    const token = this.deps.store.rotatePushToken(id)
+    const token = await this.deps.store.rotatePushToken(id)
     if (!token) throw new NotFoundError(t('Push 观测项不存在'))
     return { ok: true, monitorId: id, token }
   }
@@ -172,7 +172,7 @@ export class MonitorsUseCases {
     if (!Number.isInteger(id) || id <= 0) {
       throw new ValidationError(t('观测项 id 不合法'))
     }
-    const monitor = this.deps.store.getMonitorById(id)
+    const monitor = await this.deps.store.getMonitorById(id)
     if (!monitor) throw new NotFoundError(t('观测项不存在'))
 
     if (!monitor.active) {
@@ -187,7 +187,7 @@ export class MonitorsUseCases {
     const run = await this.deps.metadata.runRecipe(id, recipe, this.deps.engine)
     this.deps.backup.refreshSnapshot(this.deps.store)
 
-    const last = this.deps.store.getLatestHeartbeat(id)
+    const last = await this.deps.store.getLatestHeartbeat(id)
     return {
       ok: run.ok,
       steps: run.steps,
@@ -195,7 +195,16 @@ export class MonitorsUseCases {
     }
   }
 
-  recordPushHeartbeat(input: {
+  /** Push 请求体读取前预检：格式校验 + 恒定时间令牌查库（拒绝 sha256: 明文冒充）。 */
+  async findPushMonitorByToken(tokenRaw: string) {
+    const token = String(tokenRaw || '').trim()
+    if (!isPushTokenWellFormed(token)) return null
+    const monitor = await this.deps.store.getMonitorByPushToken(token)
+    if (!monitor || monitor.type !== 'push') return null
+    return monitor
+  }
+
+  async recordPushHeartbeat(input: {
     token: string
     msg?: unknown
     status?: unknown
@@ -203,14 +212,9 @@ export class MonitorsUseCases {
     rawText?: string
     nowMs?: number
     minIntervalMs?: number
-  }): PushWriteResult {
-    const token = String(input.token || '').trim()
-    if (!isPushTokenWellFormed(token)) {
-      return { ok: false, httpStatus: 404, msg: 'Monitor not found' }
-    }
-
-    const monitor = this.deps.store.getMonitorByPushToken(token)
-    if (!monitor || monitor.type !== 'push') {
+  }): Promise<PushWriteResult> {
+    const monitor = await this.findPushMonitorByToken(input.token)
+    if (!monitor) {
       return { ok: false, httpStatus: 404, msg: 'Monitor not found' }
     }
     if (!monitor.active) {
@@ -234,7 +238,7 @@ export class MonitorsUseCases {
       return { ok: false, httpStatus: parsed.httpStatus, msg: parsed.msg }
     }
 
-    const prevBeat = this.deps.store.getLatestHeartbeat(monitor.id)
+    const prevBeat = await this.deps.store.getLatestHeartbeat(monitor.id)
     const downCount =
       parsed.status === 1
         ? 0
@@ -252,7 +256,7 @@ export class MonitorsUseCases {
       down_count: downCount,
     }
 
-    const beatId = this.deps.store.recordHeartbeat(beat)
+    const beatId = await this.deps.store.recordHeartbeat(beat)
     pruneRateMap(this.lastAccepted, current, minIntervalMs)
     this.lastAccepted.set(monitor.id, current)
     this.deps.engine.notifyBeat(monitor.id, { id: beatId, ...beat })

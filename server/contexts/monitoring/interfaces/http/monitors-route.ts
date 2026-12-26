@@ -15,9 +15,9 @@ export function kumaErrorStatus(e: any): 404 | 502 {
   return 502
 }
 
-function handle<T>(c: Context, fn: () => T): T | Response {
+async function handle<T>(c: Context, fn: () => Promise<T> | T): Promise<T | Response> {
   try {
-    return fn()
+    return await fn()
   } catch (err) {
     if (isDomainError(err)) return mapDomainError(c, err)
     throw err
@@ -27,9 +27,9 @@ function handle<T>(c: Context, fn: () => T): T | Response {
 export function createMonitorsRouteFromUseCases(useCases: MonitorsUseCases): Hono {
   const app = new Hono()
 
-  app.get('/', (c) => {
+  app.get('/', async (c) => {
     try {
-      return c.json(useCases.listMonitorsPayload())
+      return c.json(await useCases.listMonitorsPayload())
     } catch (e: any) {
       return c.json({ error: t('读取观测项失败：{msg}', { msg: String(e?.message || e) }) }, 500)
     }
@@ -43,9 +43,9 @@ export function createMonitorsRouteFromUseCases(useCases: MonitorsUseCases): Hon
     })
   })
 
-  app.get('/:id', (c) => {
+  app.get('/:id', async (c) => {
     const id = Number(c.req.param('id'))
-    return handle(c, () => c.json(useCases.getMonitorDetail(id)))
+    return handle(c, async () => c.json(await useCases.getMonitorDetail(id)))
   })
 
   app.patch('/:id', async (c) => {
@@ -67,44 +67,44 @@ export function createMonitorsRouteFromUseCases(useCases: MonitorsUseCases): Hon
       return c.json({ error: t('请求体不是合法 JSON') }, 400)
     }
 
-    return handle(c, () => c.json(useCases.patchMonitor(id, body)))
+    return handle(c, async () => c.json(await useCases.patchMonitor(id, body)))
   })
 
-  app.post('/:id/pause', (c) => {
+  app.post('/:id/pause', async (c) => {
     const id = Number(c.req.param('id'))
     const ct = c.req.header('content-type')
     if (ct && !isJsonContentType(ct)) {
       return c.json({ error: t('写操作必须用 application/json') }, 415)
     }
-    return handle(c, () => c.json(useCases.pauseMonitor(id)))
+    return handle(c, async () => c.json(await useCases.pauseMonitor(id)))
   })
 
-  app.post('/:id/resume', (c) => {
+  app.post('/:id/resume', async (c) => {
     const id = Number(c.req.param('id'))
     const ct = c.req.header('content-type')
     if (ct && !isJsonContentType(ct)) {
       return c.json({ error: t('写操作必须用 application/json') }, 415)
     }
-    return handle(c, () => c.json(useCases.resumeMonitor(id)))
+    return handle(c, async () => c.json(await useCases.resumeMonitor(id)))
   })
 
-  app.delete('/:id', (c) => {
+  app.delete('/:id', async (c) => {
     const id = Number(c.req.param('id'))
     const ct = c.req.header('content-type')
     if (ct && !isJsonContentType(ct)) {
       return c.json({ error: t('写操作必须用 application/json') }, 415)
     }
     const confirm = String(c.req.query('confirm') || '').trim()
-    return handle(c, () => c.json(useCases.deleteMonitor(id, confirm)))
+    return handle(c, async () => c.json(await useCases.deleteMonitor(id, confirm)))
   })
 
-  app.post('/:id/push-token', (c) => {
+  app.post('/:id/push-token', async (c) => {
     const id = Number(c.req.param('id'))
     const ct = c.req.header('content-type')
     if (ct && !isJsonContentType(ct)) {
       return c.json({ error: t('写操作必须用 application/json') }, 415)
     }
-    return handle(c, () => c.json(useCases.rotatePushToken(id)))
+    return handle(c, async () => c.json(await useCases.rotatePushToken(id)))
   })
 
   const checkHandler = async (c: Context) => {

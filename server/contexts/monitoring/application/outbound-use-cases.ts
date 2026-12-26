@@ -24,16 +24,16 @@ export type UpdateOutboundResult =
 export class OutboundUseCases {
   constructor(private readonly deps: OutboundUseCasesDeps) {}
 
-  getOutbound(): OutboundView {
-    return viewOf(this.deps.settingsRepo.readSettings())
+  async getOutbound(): Promise<OutboundView> {
+    return viewOf(await this.deps.settingsRepo.readSettings())
   }
 
-  updateOutbound(body: unknown): UpdateOutboundResult {
+  async updateOutbound(body: unknown): Promise<UpdateOutboundResult> {
     const validated = validateOutboundBody(body)
     if (!validated.ok) return { ok: false, status: 400, error: validated.error }
     const payload = validated.value
 
-    const before = this.deps.settingsRepo.readSettings()
+    const before = await this.deps.settingsRepo.readSettings()
     const changedAt = new Date().toISOString()
     const proxyWrite = payload.mode === 'proxy' && payload.proxy
       ? buildProxyWrite(before[PROXY_KEY], payload.proxy)
@@ -42,9 +42,9 @@ export class OutboundUseCases {
       proxyWrite.password = this.deps.encryptor.encryptIfNeeded(proxyWrite.password)
     }
 
-    this.deps.settingsRepo.saveSettings(payload.mode, changedAt, proxyWrite)
+    await this.deps.settingsRepo.saveSettings(payload.mode, changedAt, proxyWrite)
 
-    const after = this.deps.settingsRepo.readSettings()
+    const after = await this.deps.settingsRepo.readSettings()
     const diffs = diffWritten({ mode: payload.mode, changedAt, proxy: proxyWrite }, after)
     if (diffs.length) {
       return { ok: false, status: 500, error: t('设置没有按预期写回：') + diffs.join('；') }
@@ -53,18 +53,18 @@ export class OutboundUseCases {
     this.deps.scheduleSnapshot()
 
     try {
-      this.deps.getEngine()?.refreshSchedule()
+      await this.deps.getEngine()?.refreshSchedule()
     } catch (e: unknown) {
       this.deps.onRefreshError?.(e)
     }
 
-    const rechecking = this.deps.monitorRepo.getAllMonitors(true).length
+    const rechecking = (await this.deps.monitorRepo.getAllMonitors(true)).length
     return { ok: true, data: { ...viewOf(after), rechecking } }
   }
 
-  recheck(): { queued: number } {
-    this.deps.getEngine()?.refreshSchedule()
-    return { queued: this.deps.monitorRepo.getAllMonitors(true).length }
+  async recheck(): Promise<{ queued: number }> {
+    await this.deps.getEngine()?.refreshSchedule()
+    return { queued: (await this.deps.monitorRepo.getAllMonitors(true)).length }
   }
 }
 

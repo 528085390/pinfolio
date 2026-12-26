@@ -57,7 +57,10 @@ export function refreshMonitorSnapshot(store: MonitorRepository, delay = 1500): 
     snapshotTimer = null
     const target = process.env.MONITOR_SNAPSHOT || resolve(ROOT, 'SNAPSHOT-MONITORS.md')
     try {
-      writeMonitorSnapshot(target, store)
+      const res = writeMonitorSnapshot(target, store)
+      if (res instanceof Promise) {
+        void res.catch((e) => console.warn('[monitor-snapshot] 写入失败：', e))
+      }
     } catch (e) {
       console.warn('[monitor-snapshot] 写入失败：', e)
     }

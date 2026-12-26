@@ -203,12 +203,23 @@ export function writeMonitorSnapshot(
   snapshotPath: string,
   store: MonitorRepository,
   now?: Date
-): void {
-  const monitors = store.getAllMonitors()
+): void | Promise<void> {
+  const monitorsOrPromise = store.getAllMonitors()
+  if (monitorsOrPromise instanceof Promise) {
+    return (async () => {
+      const monitors = await monitorsOrPromise
+      const latestBeats = await store.getLatestHeartbeats(monitors.map((m) => m.id))
+      const markdown = renderMonitorSnapshot(monitors, latestBeats, now)
+      const dir = path.dirname(snapshotPath)
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(snapshotPath, markdown, 'utf8')
+    })()
+  }
+  const monitors = monitorsOrPromise
   const latestBeats = new Map<number, HeartbeatRow>()
   for (const m of monitors) {
     const hb = store.getLatestHeartbeat(m.id)
-    if (hb) latestBeats.set(m.id, hb)
+    if (hb && !(hb instanceof Promise)) latestBeats.set(m.id, hb)
   }
 
   const markdown = renderMonitorSnapshot(monitors, latestBeats, now)

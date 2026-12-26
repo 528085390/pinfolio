@@ -3,23 +3,25 @@ import type { QuickLink } from './quick.js'
 import type { ActionRecipe } from './recipe.js'
 import type { HeartbeatRow, MonitorRow, OutboundConfig, ProbeResult, ResolvedOutbound } from './types.js'
 
+export type MaybePromise<T> = T | Promise<T>
+
 export interface MonitorRepository {
-  getAllMonitors(activeOnly?: boolean): MonitorRow[]
-  getMonitorById(id: number): MonitorRow | null
-  getMonitorByPushToken(token: string): MonitorRow | null
-  rotatePushToken(id: number): string | null
-  getMonitorsByGroup(groupName: string): MonitorRow[]
-  insertMonitor(m: Partial<MonitorRow>): number
-  updateMonitor(id: number, patch: Partial<MonitorRow>): boolean
-  deleteMonitor(id: number): boolean
-  deleteMonitorsByGroup(groupName: string): number
-  recordHeartbeat(beat: Omit<HeartbeatRow, 'id'>): number
-  getRecentHeartbeats(monitorId: number, limit?: number): HeartbeatRow[]
-  getLatestHeartbeat(monitorId: number): HeartbeatRow | null
-  getLatestHeartbeats(monitorIds?: number[]): Map<number, HeartbeatRow>
-  getRecentHeartbeatsBatch(monitorIds: number[], limit?: number): Map<number, HeartbeatRow[]>
-  getUptime24h(cutoffIso: string): Map<number, { total: number; up: number; pct: number }>
-  pruneHeartbeats(keepDays?: number): number
+  getAllMonitors(activeOnly?: boolean): MaybePromise<MonitorRow[]>
+  getMonitorById(id: number): MaybePromise<MonitorRow | null>
+  getMonitorByPushToken(token: string): MaybePromise<MonitorRow | null>
+  rotatePushToken(id: number): MaybePromise<string | null>
+  getMonitorsByGroup(groupName: string): MaybePromise<MonitorRow[]>
+  insertMonitor(m: Partial<MonitorRow>): MaybePromise<number>
+  updateMonitor(id: number, patch: Partial<MonitorRow>): MaybePromise<boolean>
+  deleteMonitor(id: number): MaybePromise<boolean>
+  deleteMonitorsByGroup(groupName: string): MaybePromise<number>
+  recordHeartbeat(beat: Omit<HeartbeatRow, 'id'>): MaybePromise<number>
+  getRecentHeartbeats(monitorId: number, limit?: number): MaybePromise<HeartbeatRow[]>
+  getLatestHeartbeat(monitorId: number): MaybePromise<HeartbeatRow | null>
+  getLatestHeartbeats(monitorIds?: number[]): MaybePromise<Map<number, HeartbeatRow>>
+  getRecentHeartbeatsBatch(monitorIds: number[], limit?: number): MaybePromise<Map<number, HeartbeatRow[]>>
+  getUptime24h(cutoffIso: string): MaybePromise<Map<number, { total: number; up: number; pct: number }>>
+  pruneHeartbeats(keepDays?: number): MaybePromise<number>
 }
 
 export interface MonitorProbePort {
@@ -28,11 +30,11 @@ export interface MonitorProbePort {
 
 export interface MonitorEnginePort {
   isRunning(): boolean
-  start(): void
+  start(): void | Promise<void>
   stop(): void
-  refreshSchedule(): void
+  refreshSchedule(): void | Promise<void>
   cancelSchedule(monitorId: number): void
-  scheduleMonitor(monitorId: number, delayMs?: number): void
+  scheduleMonitor(monitorId: number, delayMs?: number): void | Promise<void>
   probeNow(monitorId: number): Promise<ProbeResult>
   notifyBeat(monitorId: number, beat: HeartbeatRow): void
 }
@@ -57,14 +59,14 @@ export interface MonitorMetadataPort {
 }
 
 export interface MonitorBackupPort {
-  backupBeforeDelete(): string | null
+  backupBeforeDelete(): MaybePromise<string | null>
   refreshSnapshot(store: MonitorRepository): void
 }
 
 export interface OutboundSettingsRepository {
-  readSettings(): Record<string, any>
-  saveSettings(mode: 'direct' | 'proxy', changedAt: string, proxyWrite?: Record<string, any>): void
-  getGlobalOutbound(): OutboundConfig
+  readSettings(): MaybePromise<Record<string, any>>
+  saveSettings(mode: 'direct' | 'proxy', changedAt: string, proxyWrite?: Record<string, any>): MaybePromise<void>
+  getGlobalOutbound(): MaybePromise<OutboundConfig>
 }
 
 export interface SecretEncryptorPort {

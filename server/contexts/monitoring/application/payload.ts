@@ -109,8 +109,10 @@ export type MonitorsPayload = {
   error?: string
 }
 
-export function buildMonitorsPayload(
-  store: MonitorRepository,
+export function assembleMonitorsPayload(
+  allMonitors: MonitorRow[],
+  uptimeMap: Map<number, { total: number; up: number; pct: number }>,
+  recentBatch: Map<number, HeartbeatRow[]>,
   options: {
     base?: string
     slug?: string
@@ -121,16 +123,8 @@ export function buildMonitorsPayload(
     metadata?: Pick<MonitorMetadataPort, 'loadLinks' | 'loadQuick'>
   } = {},
 ): MonitorsPayload {
-  const allMonitors = store.getAllMonitors()
   const links = options.links ?? options.metadata?.loadLinks() ?? []
   const quick = options.quick ?? options.metadata?.loadQuick() ?? []
-
-  const cutoff = new Date(Date.now() - 24 * 3600 * 1000).toISOString()
-  const uptimeMap = store.getUptime24h(cutoff)
-  const recentBatch = store.getRecentHeartbeatsBatch(
-    allMonitors.map((m) => m.id),
-    BEAT_WINDOW,
-  )
 
   const grouped = new Map<string, MonitorRow[]>()
   for (const m of allMonitors) {
@@ -212,4 +206,26 @@ export function buildMonitorsPayload(
     groups,
     quick,
   }
+}
+
+export async function buildMonitorsPayload(
+  store: MonitorRepository,
+  options: {
+    base?: string
+    slug?: string
+    title?: string
+    now?: string
+    quick?: QuickLink[]
+    links?: LinkRule[]
+    metadata?: Pick<MonitorMetadataPort, 'loadLinks' | 'loadQuick'>
+  } = {},
+): Promise<MonitorsPayload> {
+  const allMonitors = await store.getAllMonitors()
+  const cutoff = new Date(Date.now() - 24 * 3600 * 1000).toISOString()
+  const uptimeMap = await store.getUptime24h(cutoff)
+  const recentBatch = await store.getRecentHeartbeatsBatch(
+    allMonitors.map((m) => m.id),
+    BEAT_WINDOW,
+  )
+  return assembleMonitorsPayload(allMonitors, uptimeMap, recentBatch, options)
 }
