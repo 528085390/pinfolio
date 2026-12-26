@@ -434,6 +434,6 @@ SELECT 'mail_local_read' AS tbl, COUNT(*) AS orphans FROM mail_local_read WHERE 
 
 [0003_incidents.sql](../server/db/pg/migrations/0003_incidents.sql) 追加 incidents 和 incident_cursor。incidents.id 为 BIGINT IDENTITY。monitor_id 保留原编号，删除观测项不会删除历史。kind 区分 down、missing。opened_at、last_at、ended_at 为 TIMESTAMPTZ，occurrences 为正整数。ended_at 和 end_reason 同时为空表示未结束。部分唯一索引约束此时的 (monitor_id, kind)。note_id 唯一引用 notes，删除便签时置空。
 
-incident_cursor.monitor_id 是级联引用 monitors 的主键，heartbeat_id 为已消费的最大 BIGINT 编号，不引用会被清理的心跳。使用 (monitor_id, id) 索引增量读取。SQLite v13 使用整数和文本时间。离线导入在原 v11 对账范围之外单独迁入 v12 的 push_watch 和 v13 的两张新表。旧源库按每项已有心跳上界初始化。额外核验这些表及[恢复拓扑](backup-restore.zh.md)。
+incident_cursor.monitor_id 是级联引用 monitors 的主键，heartbeat_id 为已消费的最大 BIGINT 编号，不引用会被清理的心跳。使用 (monitor_id, id) 索引增量读取。SQLite v13 使用整数和文本时间。离线导入在原 v11 对账范围之外单独迁入 v12 的 push_watch 和 v13 的两张新表。旧源库按每项已有心跳上界初始化。目标库 DDL 迁移完成后，清空目标、各表分批写入与配置导入共用一个数据事务。缺失观测项时跳过监视行、游标和未结束故障，保留已结束历史。已清理心跳不影响游标。悬空 note_id 置空。预检与实际导入按相同条件统计跳过和置空数量。额外核验这些表及[恢复拓扑](backup-restore.zh.md)。
 
 Migration 0003 adds separate open-incident uniqueness per monitor and kind, plus a durable per-monitor cursor. Import the additional SQLite v12/v13 tables separately from the v11 digest and calibrate all twelve identity sequences.

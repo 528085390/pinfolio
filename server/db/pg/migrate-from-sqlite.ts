@@ -40,10 +40,13 @@ export const MIGRATION_TOPOLOGICAL_ORDER: readonly SqliteV11Table[] = [
 ] as const
 
 // 保持 v11 摘要契约不变，追加表单独按显式列迁入。
+// 已结束故障可以属于已删除的观测项。游标引用的历史心跳也可能已按保留期清理。
+const validMonitor = 'monitor_id IN (SELECT id FROM monitors)'
+const validIncident = `(ended_at IS NOT NULL OR ${validMonitor})`
 const monitoringTables = [
-  { version: 12, table: 'push_watch', columns: 'monitor_id, grace_s, armed_at, last_received_at, missing_since, notified_at' },
-  { version: 13, table: 'incidents', columns: 'id, monitor_id, kind, opened_at, last_at, occurrences, ended_at, end_reason, note_id' },
-  { version: 13, table: 'incident_cursor', columns: 'monitor_id, heartbeat_id' },
+  { version: 12, table: 'push_watch', filter: validMonitor, columns: 'monitor_id, grace_s, armed_at, last_received_at, missing_since, notified_at' },
+  { version: 13, table: 'incidents', filter: validIncident, columns: 'id, monitor_id, kind, opened_at, last_at, occurrences, ended_at, end_reason, note_id' },
+  { version: 13, table: 'incident_cursor', filter: validMonitor, columns: 'monitor_id, heartbeat_id' },
 ]
 
 const ALL_TRUNCATE_TABLES = [
@@ -64,6 +67,10 @@ export interface OrphanDiagnostics {
   note_attachments: number
   note_tags: number
   asset_tags: number
+  push_watch: number
+  incidents: number
+  incident_cursor: number
+  incidents_note_id_nullified: number
   heartbeats: number
   renewal_reminders: number
   notes_asset_id_nullified: number
@@ -226,7 +233,7 @@ export function openSqliteSafely(
   }
 }
 
-function scanOrphans(db: DatabaseSync): OrphanDiagnostics {
+function scanOrphans(db: DatabaseSync, version: number): OrphanDiagnostics {
   const count = (sql: string) => Number((db.prepare(sql).get() as { n?: number } | undefined)?.n ?? 0)
   const mail_messages = count(
     'SELECT COUNT(*) AS n FROM mail_messages WHERE account_id NOT IN (SELECT id FROM mail_accounts)',
@@ -258,6 +265,15 @@ function scanOrphans(db: DatabaseSync): OrphanDiagnostics {
   const heartbeats = count(
     'SELECT COUNT(*) AS n FROM heartbeats WHERE monitor_id NOT IN (SELECT id FROM monitors)',
   )
+  const push_watch = version >= 12
+    ? count(`SELECT COUNT(*) AS n FROM push_watch WHERE NOT (${validMonitor})`) : 0
+  const incident_cursor = version >= 13
+    ? count(`SELECT COUNT(*) AS n FROM incident_cursor WHERE NOT (${validMonitor})`) : 0
+  const incidents = version >= 13
+    ? count(`SELECT COUNT(*) AS n FROM incidents WHERE NOT ${validIncident}`) : 0
+  const incidents_note_id_nullified = version >= 13
+    ? count(`SELECT COUNT(*) AS n FROM incidents WHERE ${validIncident}
+        AND note_id IS NOT NULL AND note_id NOT IN (SELECT id FROM notes)`) : 0
   const renewal_reminders = count(
     'SELECT COUNT(*) AS n FROM renewal_reminders WHERE asset_id NOT IN (SELECT id FROM assets)',
   )
@@ -283,6 +299,10 @@ function scanOrphans(db: DatabaseSync): OrphanDiagnostics {
     note_tags,
     asset_tags,
     heartbeats,
+    push_watch,
+    incident_cursor,
+    incidents,
+    incidents_note_id_nullified,
     renewal_reminders,
     notes_asset_id_nullified,
     attachments_note_id_nullified,
@@ -298,8 +318,12 @@ function scanOrphans(db: DatabaseSync): OrphanDiagnostics {
       note_tags +
       asset_tags +
       heartbeats +
+      push_watch +
+      incident_cursor +
+      incidents +
       renewal_reminders,
     totalNullified:
+      incidents_note_id_nullified +
       notes_asset_id_nullified +
       attachments_note_id_nullified +
       asset_renewals_asset_id_nullified +
@@ -458,7 +482,7 @@ function sanitizeServicesJsonFks(
 /**
  * 离线 SQLite v10 至 v13→ PostgreSQL 17 全量迁库引擎。
  * - 严格只读打开源 SQLite（非空 WAL 自动在隔离临时副本打开）；
- * - 按 rowid 游标分批读取与短事务写入，避免 193 MB 大库 OOM；
+ * - 按 rowid 游标分批读取，在同一事务内写入，避免 193 MB 大库 OOM；
  * - 全量外键孤儿过滤与可空悬空外键置 NULL 诊断。
  */
 export async function migrateSqliteToPg(
@@ -488,7 +512,7 @@ export async function migrateSqliteToPg(
       warnings.push('源 SQLite user_version=10（兼容模式）；建议先升级到 v11 以获得完整字段语义')
     }
 
-    const orphans = scanOrphans(sqlite)
+    const orphans = scanOrphans(sqlite, userVersion)
     if (orphans.totalSkipped > 0) {
       warnings.push(`检测到 ${orphans.totalSkipped} 条外键孤儿行，迁入时将安全跳过`)
     }
@@ -503,12 +527,12 @@ export async function migrateSqliteToPg(
     }
 
     const extra = monitoringTables.filter(t => userVersion >= t.version)
-    for (const { table } of extra) {
-      tableCounts[table] = Number(sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()?.n)
+    for (const { table, filter } of extra) {
+      tableCounts[table] = Number(sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${filter}`).get()?.n)
     }
 
     if (opts.dryRun) {
-      log(`[dry-run] user_version=${userVersion}, tables=${MIGRATION_TOPOLOGICAL_ORDER.length}, orphans=${orphans.totalSkipped}, nullified=${orphans.totalNullified}`)
+      log(`[dry-run] user_version=${userVersion}, tables=${Object.keys(tableCounts).length}, orphans=${orphans.totalSkipped}, nullified=${orphans.totalNullified}`)
       return {
         dryRun: true,
         userVersion,
@@ -526,176 +550,178 @@ export async function migrateSqliteToPg(
     await migratePg(pool)
     const uow = new PgUnitOfWork(pool)
 
-    if (opts.truncateTarget) {
-      log('[migrate] 按级联清空目标 PG 业务表...')
-      await pool.query(`TRUNCATE TABLE ${ALL_TRUNCATE_TABLES.join(', ')} CASCADE`)
-    } else {
-      for (const table of [...MIGRATION_TOPOLOGICAL_ORDER, ...monitoringTables.map(t => t.table)]) {
-        const res = await pool.query<{ n: string | number }>(`SELECT COUNT(*) AS n FROM ${table}`)
-        const count = Number(res.rows[0]?.n ?? 0)
-        if (count > 0) {
-          throw new Error(
-            `目标 PG 表 ${table} 非空（${count} 行）。请使用空库，或显式传入 truncateTarget=true 清空后迁入`,
-          )
+    // DDL 由迁移器独立管理。数据清空、各批次导入与配置仓储共享一个工作单元。
+    return await uow.withTransaction(async tx => {
+      if (opts.truncateTarget) {
+        log('[migrate] 按级联清空目标 PG 业务表...')
+        await tx.query(`TRUNCATE TABLE ${ALL_TRUNCATE_TABLES.join(', ')} CASCADE`)
+      } else {
+        for (const table of [...MIGRATION_TOPOLOGICAL_ORDER, ...monitoringTables.map(t => t.table)]) {
+          const res = await tx.query<{ n: string | number }>(`SELECT COUNT(*) AS n FROM ${table}`)
+          const count = Number(res.rows[0]?.n ?? 0)
+          if (count > 0) {
+            throw new Error(
+              `目标 PG 表 ${table} 非空（${count} 行）。请使用空库，或显式传入 truncateTarget=true 清空后迁入`,
+            )
+          }
         }
       }
-    }
 
-    // 游标分页拓扑迁入 21 张核心业务表
-    let strippedNulFields = 0
-    for (const table of MIGRATION_TOPOLOGICAL_ORDER) {
-      const colTypes = TABLE_COLUMN_TYPES[table]
-      const baseCols = Object.keys(colTypes)
-      const insertCols = table === 'attachments' ? [...baseCols, 'state'] : baseCols
-      const cursorStmt = sqlite.prepare(validRowsCursorSql(table, baseCols))
+      // 游标分页拓扑迁入 21 张核心业务表
+      let strippedNulFields = 0
+      for (const table of MIGRATION_TOPOLOGICAL_ORDER) {
+        const colTypes = TABLE_COLUMN_TYPES[table]
+        const baseCols = Object.keys(colTypes)
+        const insertCols = table === 'attachments' ? [...baseCols, 'state'] : baseCols
+        const cursorStmt = sqlite.prepare(validRowsCursorSql(table, baseCols))
 
-      let lastRowid = 0
-      let insertedTotal = 0
-      for (;;) {
-        const slice = cursorStmt.all(lastRowid, batchSize) as Array<Record<string, unknown>>
-        if (slice.length === 0) break
-        lastRowid = Number(slice[slice.length - 1]!.__pg_rowid)
+        let lastRowid = 0
+        let insertedTotal = 0
+        for (;;) {
+          const slice = cursorStmt.all(lastRowid, batchSize) as Array<Record<string, unknown>>
+          if (slice.length === 0) break
+          lastRowid = Number(slice[slice.length - 1]!.__pg_rowid)
 
-        const placeholders: string[] = []
-        const params: unknown[] = []
-        let pIdx = 1
+          const placeholders: string[] = []
+          const params: unknown[] = []
+          let pIdx = 1
 
-        for (const row of slice) {
-          const rowPlaceholders: string[] = []
-          for (const col of baseCols) {
-            rowPlaceholders.push(`$${pIdx++}`)
-            params.push(toPgValue(table, col, row[col], colTypes[col], () => {
-              strippedNulFields += 1
-            }))
+          for (const row of slice) {
+            const rowPlaceholders: string[] = []
+            for (const col of baseCols) {
+              rowPlaceholders.push(`$${pIdx++}`)
+              params.push(toPgValue(table, col, row[col], colTypes[col], () => {
+                strippedNulFields += 1
+              }))
+            }
+            if (table === 'attachments') {
+              rowPlaceholders.push(`$${pIdx++}`)
+              params.push('ready')
+            }
+            placeholders.push(`(${rowPlaceholders.join(', ')})`)
           }
-          if (table === 'attachments') {
-            rowPlaceholders.push(`$${pIdx++}`)
-            params.push('ready')
-          }
-          placeholders.push(`(${rowPlaceholders.join(', ')})`)
-        }
 
-        const sql = `INSERT INTO ${table} (${insertCols.join(', ')}) VALUES ${placeholders.join(', ')}`
-        await uow.withTransaction(async (tx) => {
+          const sql = `INSERT INTO ${table} (${insertCols.join(', ')}) VALUES ${placeholders.join(', ')}`
           await tx.query(sql, params)
+          insertedTotal += slice.length
+          if (slice.length < batchSize) break
+        }
+        tableCounts[table] = insertedTotal
+        log(`[migrate] ${table}: ${insertedTotal} 行`)
+      }
+
+      for (const { table, columns, filter } of extra) {
+        const fields = columns.split(', ')
+        const select = fields.map(field => field === 'note_id'
+          ? 'CASE WHEN note_id IN (SELECT id FROM notes) THEN note_id END AS note_id'
+          : field)
+        const query = sqlite.prepare(`SELECT rowid AS cursor_id, ${select.join(', ')} FROM ${table}
+          WHERE rowid > ? AND ${filter} ORDER BY rowid LIMIT ?`)
+        let cursor = 0
+        for (;;) {
+          const rows = query.all(cursor, batchSize)
+          if (!rows.length) break
+          const params: unknown[] = []
+          const values = rows.map(row => '(' + fields.map(field => '$' + params.push(row[field])).join(',') + ')')
+          await tx.query(`INSERT INTO ${table} (${columns}) VALUES ${values.join(',')}`, params)
+          cursor = Number(rows.at(-1)!.cursor_id)
+        }
+      }
+      if (userVersion < 13) {
+        await tx.query(`INSERT INTO incident_cursor(monitor_id, heartbeat_id)
+          SELECT monitor_id, MAX(id) FROM heartbeats GROUP BY monitor_id`)
+      }
+
+      // 决策 A：services.json 关系化入库（自动将悬空 assetId / monitorId 置 NULL）
+      let servicesImported = false
+      let servicesDiagnostics: ServicesMigrationDiagnostics | undefined
+      const servicesPath = join(opts.dataDir, 'services.json')
+      if (existsSync(servicesPath)) {
+        const rawServices = readFileSync(servicesPath, 'utf8')
+        const assetIdRes = await tx.query<{ id: string | number }>('SELECT id FROM assets')
+        const monitorIdRes = await tx.query<{ id: string | number }>('SELECT id FROM monitors')
+        const validAssetIds = new Set(assetIdRes.rows.map((r) => Number(r.id)))
+        const validMonitorIds = new Set(monitorIdRes.rows.map((r) => Number(r.id)))
+        const { sanitizedJson, nullifiedFks } = sanitizeServicesJsonFks(
+          rawServices,
+          validAssetIds,
+          validMonitorIds,
+        )
+        orphans.services_fk_nullified = nullifiedFks
+        orphans.totalNullified += nullifiedFks
+        if (nullifiedFks > 0) {
+          warnings.push(`services.json 检测到 ${nullifiedFks} 处悬空 assetId/monitorId，已安全置 NULL`)
+        }
+
+        const servicesRepo = new PgServicesRepository(uow, uow)
+        const res = await servicesRepo.importLedgerJson(sanitizedJson, {
+          source: 'import',
+          note: 'sqlite-to-pg-migration',
         })
-        insertedTotal += slice.length
-        if (slice.length < batchSize) break
-      }
-      tableCounts[table] = insertedTotal
-      log(`[migrate] ${table}: ${insertedTotal} 行`)
-    }
-
-    for (const { table, columns } of extra) {
-      const query = sqlite.prepare(`SELECT rowid AS cursor_id, ${columns} FROM ${table}
-        WHERE rowid > ? ORDER BY rowid LIMIT ?`)
-      const fields = columns.split(', ')
-      let cursor = 0
-      for (;;) {
-        const rows = query.all(cursor, batchSize)
-        if (!rows.length) break
-        const params: unknown[] = []
-        const values = rows.map(row => '(' + fields.map(field => '$' + params.push(row[field])).join(',') + ')')
-        await pool.query(`INSERT INTO ${table} (${columns}) VALUES ${values.join(',')}`, params)
-        cursor = Number(rows.at(-1)!.cursor_id)
-      }
-    }
-    if (userVersion < 13) {
-      await pool.query(`INSERT INTO incident_cursor(monitor_id, heartbeat_id)
-        SELECT monitor_id, MAX(id) FROM heartbeats GROUP BY monitor_id`)
-    }
-
-    // 决策 A：services.json 关系化入库（自动将悬空 assetId / monitorId 置 NULL）
-    let servicesImported = false
-    let servicesDiagnostics: ServicesMigrationDiagnostics | undefined
-    const servicesPath = join(opts.dataDir, 'services.json')
-    if (existsSync(servicesPath)) {
-      const rawServices = readFileSync(servicesPath, 'utf8')
-      const [assetIdRes, monitorIdRes] = await Promise.all([
-        pool.query<{ id: string | number }>('SELECT id FROM assets'),
-        pool.query<{ id: string | number }>('SELECT id FROM monitors'),
-      ])
-      const validAssetIds = new Set(assetIdRes.rows.map((r) => Number(r.id)))
-      const validMonitorIds = new Set(monitorIdRes.rows.map((r) => Number(r.id)))
-      const { sanitizedJson, nullifiedFks } = sanitizeServicesJsonFks(
-        rawServices,
-        validAssetIds,
-        validMonitorIds,
-      )
-      orphans.services_fk_nullified = nullifiedFks
-      orphans.totalNullified += nullifiedFks
-      if (nullifiedFks > 0) {
-        warnings.push(`services.json 检测到 ${nullifiedFks} 处悬空 assetId/monitorId，已安全置 NULL`)
+        servicesImported = true
+        servicesDiagnostics = {
+          keptServers: res.diagnostics.keptServers,
+          keptServices: res.diagnostics.keptServices,
+          keptDeploys: res.diagnostics.keptDeploys,
+          nullifiedFks,
+          warnings: [...res.diagnostics.warnings],
+        }
+        log(
+          `[migrate] services.json 已关系化入库: servers=${servicesDiagnostics.keptServers}, services=${servicesDiagnostics.keptServices}, deploys=${servicesDiagnostics.keptDeploys}, nullifiedFks=${nullifiedFks}`,
+        )
       }
 
-      const servicesRepo = new PgServicesRepository(uow, uow)
-      const res = await servicesRepo.importLedgerJson(sanitizedJson, {
-        source: 'import',
-        note: 'sqlite-to-pg-migration',
-      })
-      servicesImported = true
-      servicesDiagnostics = {
-        keptServers: res.diagnostics.keptServers,
-        keptServices: res.diagnostics.keptServices,
-        keptDeploys: res.diagnostics.keptDeploys,
-        nullifiedFks,
-        warnings: [...res.diagnostics.warnings],
+      // 决策 A：metrics.json 关系化入库（host_configs + settings['metrics.base']）
+      let metricsImported = false
+      let metricsHostsCount: number | undefined
+      const metricsPath = join(opts.dataDir, 'metrics.json')
+      if (existsSync(metricsPath)) {
+        const rawMetrics = readFileSync(metricsPath, 'utf8')
+        const hostsConfigRepo = new PgHostsConfigRepository(
+          uow,
+          uow,
+          opts.secretKey ? () => opts.secretKey! : undefined,
+        )
+        const importedCfg = await hostsConfigRepo.importMetricsConfigJson(rawMetrics)
+        metricsImported = true
+        metricsHostsCount = importedCfg.hosts.length
+        log(`[migrate] metrics.json 已关系化入库: hosts=${metricsHostsCount}`)
       }
-      log(
-        `[migrate] services.json 已关系化入库: servers=${servicesDiagnostics.keptServers}, services=${servicesDiagnostics.keptServices}, deploys=${servicesDiagnostics.keptDeploys}, nullifiedFks=${nullifiedFks}`,
-      )
-    }
 
-    // 决策 A：metrics.json 关系化入库（host_configs + settings['metrics.base']）
-    let metricsImported = false
-    let metricsHostsCount: number | undefined
-    const metricsPath = join(opts.dataDir, 'metrics.json')
-    if (existsSync(metricsPath)) {
-      const rawMetrics = readFileSync(metricsPath, 'utf8')
-      const hostsConfigRepo = new PgHostsConfigRepository(
-        uow,
-        uow,
-        opts.secretKey ? () => opts.secretKey! : undefined,
-      )
-      const importedCfg = await hostsConfigRepo.importMetricsConfigJson(rawMetrics)
-      metricsImported = true
-      metricsHostsCount = importedCfg.hosts.length
-      log(`[migrate] metrics.json 已关系化入库: hosts=${metricsHostsCount}`)
-    }
+      // 动态校准全部 12 张 IDENTITY 表序列（兼容自定义 search_path schema 与默认 public）
+      const sequencesCalibrated: string[] = []
+      for (const tbl of PG_IDENTITY_TABLES) {
+        await tx.query(
+          `SELECT setval(
+             pg_get_serial_sequence(current_schema() || '.' || $1, 'id'),
+             GREATEST(COALESCE((SELECT MAX(id) FROM ${tbl}), 0), 1),
+             (SELECT COUNT(*) > 0 FROM ${tbl})
+           )`,
+          [tbl],
+        )
+        sequencesCalibrated.push(tbl)
+      }
+      log(`[migrate] 已校准 ${sequencesCalibrated.length} 张 IDENTITY 表序列`)
 
-    // 动态校准全部 12 张 IDENTITY 表序列（兼容自定义 search_path schema 与默认 public）
-    const sequencesCalibrated: string[] = []
-    for (const tbl of PG_IDENTITY_TABLES) {
-      await pool.query(
-        `SELECT setval(
-           pg_get_serial_sequence(current_schema() || '.' || $1, 'id'),
-           GREATEST(COALESCE((SELECT MAX(id) FROM ${tbl}), 0), 1),
-           (SELECT COUNT(*) > 0 FROM ${tbl})
-         )`,
-        [tbl],
-      )
-      sequencesCalibrated.push(tbl)
-    }
-    log(`[migrate] 已校准 ${sequencesCalibrated.length} 张 IDENTITY 表序列`)
+      if (strippedNulFields > 0) {
+        warnings.push(`已清理 ${strippedNulFields} 个字段中的 UTF-8 非法 NUL 字节 (0x00)（PG17 禁止 UTF-8 0x00）`)
+      }
 
-    if (strippedNulFields > 0) {
-      warnings.push(`已清理 ${strippedNulFields} 个字段中的 UTF-8 非法 NUL 字节 (0x00)（PG17 禁止 UTF-8 0x00）`)
-    }
-
-    return {
-      dryRun: false,
-      userVersion,
-      walDetected: opened.walDetected,
-      warnings,
-      orphans,
-      tableCounts,
-      sequencesCalibrated,
-      servicesImported,
-      servicesDiagnostics,
-      metricsImported,
-      metricsHostsCount,
-      strippedNulFields,
-    }
+      return {
+        dryRun: false,
+        userVersion,
+        walDetected: opened.walDetected,
+        warnings,
+        orphans,
+        tableCounts,
+        sequencesCalibrated,
+        servicesImported,
+        servicesDiagnostics,
+        metricsImported,
+        metricsHostsCount,
+        strippedNulFields,
+      }
+    })
   } finally {
     opened.cleanup()
   }

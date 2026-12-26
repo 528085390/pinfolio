@@ -149,21 +149,51 @@ test('SQLite v13 迁入 PG17 保留复盘回链、监视行和消费游标', asy
   const db = new DatabaseSync(sqlitePath)
   try {
     migrate(db)
-    db.exec(`INSERT INTO monitors(name,type,created_at,updated_at) VALUES('job','push',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+    db.exec(`PRAGMA foreign_keys=OFF;
+      INSERT INTO monitors(name,type,created_at,updated_at) VALUES('job','push',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
       INSERT INTO notes(content,created_at,updated_at) VALUES('summary',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
       INSERT INTO push_watch(monitor_id,armed_at) VALUES(1,CURRENT_TIMESTAMP);
       INSERT INTO incident_cursor(monitor_id,heartbeat_id) VALUES(1,48);
       INSERT INTO incidents(id,monitor_id,kind,opened_at,last_at,note_id)
-        VALUES(60,1,'down',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1),(72,1,'missing',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,NULL)`)
+        VALUES(60,1,'down',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1),(72,1,'missing',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,NULL);
+      INSERT INTO push_watch(monitor_id,armed_at) VALUES(999,CURRENT_TIMESTAMP);
+      INSERT INTO incident_cursor(monitor_id,heartbeat_id) VALUES(999,99);
+      INSERT INTO incidents(id,monitor_id,kind,opened_at,last_at,note_id)
+        VALUES(73,999,'down',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,999);
+      INSERT INTO incidents(id,monitor_id,kind,opened_at,last_at,note_id,ended_at,end_reason)
+        VALUES(74,999,'down',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,888,CURRENT_TIMESTAMP,'deleted')`)
   } finally { db.close() }
   await withTempPgCluster(config => withTestPgSchema(config, async pool => {
-    const report = await migrateSqliteToPg({ pool, dataDir, sqlitePath, batchSize: 1 })
-    assert.equal(report.tableCounts.incidents, 2)
+    const options = { pool, dataDir, sqlitePath, batchSize: 1 }
+    const dry = await migrateSqliteToPg({ ...options, dryRun: true })
+    assert.equal(dry.orphans.push_watch, 1)
+    assert.equal(dry.orphans.incident_cursor, 1)
+    assert.equal(dry.orphans.incidents, 1)
+    assert.equal(dry.orphans.incidents_note_id_nullified, 1)
+    assert.equal(dry.orphans.totalSkipped, 3)
+    assert.equal(dry.orphans.totalNullified, 1)
+    await migratePg(pool)
+    // 末表失败时，清空操作和所有已插入的批次必须一起撤销。
+    await pool.query("INSERT INTO notes(content,created_at,updated_at) VALUES('before',now(),now())")
+    await pool.query('ALTER TABLE incident_cursor ADD CONSTRAINT reject_cursor CHECK (heartbeat_id <> 48)')
+    await assert.rejects(migrateSqliteToPg({ ...options, truncateTarget: true }), { code: '23514' })
+    assert.deepEqual((await pool.query('SELECT content FROM notes')).rows, [{ content: 'before' }])
+    for (const table of ['monitors', 'incidents', 'push_watch', 'incident_cursor']) {
+      assert.equal((await pool.query(`SELECT 1 FROM ${table}`)).rows.length, 0)
+    }
+    await pool.query('ALTER TABLE incident_cursor DROP CONSTRAINT reject_cursor')
+    const report = await migrateSqliteToPg({ ...options, truncateTarget: true })
+    assert.deepEqual(report.orphans, dry.orphans)
+    assert.deepEqual(report.tableCounts, dry.tableCounts)
+    assert.equal(report.tableCounts.incidents, 3)
+    assert.equal(report.tableCounts.incident_cursor, 1)
+    assert.deepEqual((await pool.query('SELECT end_reason,note_id FROM incidents WHERE monitor_id=999')).rows,
+      [{ end_reason: 'deleted', note_id: null }])
     assert.equal(report.tableCounts.push_watch, 1)
     assert.equal(Number((await pool.query('SELECT heartbeat_id FROM incident_cursor')).rows[0].heartbeat_id), 48)
     assert.equal((await pool.query('SELECT content FROM notes n JOIN incidents i ON n.id=i.note_id')).rows[0].content, 'summary')
     const next = await pool.query(`INSERT INTO incidents(monitor_id,kind,opened_at,last_at)
       VALUES (2,'down',now(),now()) RETURNING id`)
-    assert.equal(Number(next.rows[0].id), 73)
+    assert.equal(Number(next.rows[0].id), 75)
   }))
 })
