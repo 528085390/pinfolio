@@ -35,3 +35,26 @@ export type {
   MigrationFile,
   PgSchemaStatus,
 } from './migrator.js'
+
+export {
+  ALL_SQLITE_V11_TABLES,
+  canonicalizeRow,
+  checkEncryptedField,
+  compareMigrationDigests,
+  extractPgDigest,
+  hashCanonicalRows,
+  PG_IDENTITY_TABLES,
+  TABLE_COLUMN_TYPES,
+  TABLE_META,
+} from './verify-migration.js'
+export type {
+  AttachmentConsistencyReport,
+  CanonicalColumnType,
+  DatabaseDigest,
+  ForeignKeyReport,
+  MigrationComparisonResult,
+  MigrationMismatch,
+  SecretDigestReport,
+  SqliteV11Table,
+  TableDigest,
+} from './verify-migration.js'
