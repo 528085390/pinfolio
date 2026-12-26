@@ -11,13 +11,19 @@ COPY tsconfig.json vite.config.ts ./
 COPY server ./server
 COPY web ./web
 COPY shared ./shared
+COPY tools ./tools
+COPY tests/helpers/migration-verifier.mts ./tests/helpers/migration-verifier.mts
 RUN pnpm build
 
 FROM node:24-bookworm-slim AS runtime
+ARG PINFOLIO_COMMIT=unknown
+ARG PINFOLIO_BUILD_TIME=unknown
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=7788 \
-    PINBOARD_DATA=/data
+    PINBOARD_DATA=/data \
+    PINFOLIO_COMMIT=${PINFOLIO_COMMIT} \
+    PINFOLIO_BUILD_TIME=${PINFOLIO_BUILD_TIME}
 WORKDIR /app
 RUN npm install -g pnpm@12.3.4
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./

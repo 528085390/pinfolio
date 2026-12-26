@@ -35,6 +35,50 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
       - run: pnpm build
+      - name: Verify bundled migrate CLI runs standalone
+        run: node dist/migrate-sqlite-to-pg.js --help
+
+  pg-integration:
+    name: postgresql 17 integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: pinfolio
+          POSTGRES_PASSWORD: pinfolio_ci_password
+          POSTGRES_DB: pinfolio_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pinfolio -d pinfolio_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://pinfolio:pinfolio_ci_password@127.0.0.1:5432/pinfolio_test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Run PG17 integration & stability suites
+        run: >-
+          node --import tsx --test --test-concurrency=1
+          tests/unit/pg-infrastructure.test.mts
+          tests/unit/pg-r2a-contexts.test.mts
+          tests/unit/pg-r2b-notes-attachments.test.mts
+          tests/unit/pg-r3a-monitoring-hosts.test.mts
+          tests/unit/pg-r3b-mail-scheduler.test.mts
+          tests/unit/pg-r4a-e2e-migration.test.mts
+          tests/unit/pg-r5-stability.test.mts
 
   e2e:
     name: e2e (ci group)

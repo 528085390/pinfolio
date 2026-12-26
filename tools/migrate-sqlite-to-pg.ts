@@ -12,7 +12,26 @@ function getArg(flag: string): string | undefined {
   return process.argv[idx + 1]
 }
 
+function printUsage(): void {
+  console.log([
+    'Usage: DATABASE_URL=postgres://... node dist/migrate-sqlite-to-pg.js [options]',
+    '',
+    'Options:',
+    '  --data-dir <path>    Source data directory (default: $PINBOARD_DATA or ./data)',
+    '  --sqlite <path>      Source SQLite database path (default: <data-dir>/pinboard.db)',
+    '  --secret-key <path>  Path to secret.key (default: <data-dir>/secret.key)',
+    '  --dry-run            Inspect source database without writing to PostgreSQL',
+    '  --truncate-target    Truncate target PostgreSQL tables before importing',
+    '  --no-verify          Skip post-migration zero-diff verification',
+    '  -h, --help           Show this help message and exit',
+  ].join('\n'))
+}
+
 async function main(): Promise<void> {
+  if (process.argv.includes('--help') || process.argv.includes('-h')) {
+    printUsage()
+    return
+  }
   const databaseUrl = process.env.DATABASE_URL?.trim()
   if (!databaseUrl) {
     console.error('[migrate] 缺少环境变量 DATABASE_URL（请勿通过命令行参数传递密码）')
