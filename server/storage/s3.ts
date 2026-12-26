@@ -1,3 +1,4 @@
+import { t } from '../i18n.js'
 // S3 兼容对象存储客户端（OCI Object Storage / Cloudflare R2 / MinIO 都走这里）。
 //
 // 只实现附件要用的四个动作：put / get（可带 Range）/ head / delete。
@@ -93,7 +94,7 @@ export function createS3Client(cfg: StorageConfig, timeoutMs: number = DEFAULT_T
     try { text = await res.text() } catch { /* ignore */ }
     const code = errorCodeFromXml(text)
     const msg = errorMessageFromXml(text)
-    throw new S3Error(res.status, code || 'S3Error', what + ' 失败：' + res.status + (code ? ' ' + code : '') + (msg ? ' ' + msg : ''))
+    throw new S3Error(res.status, code || 'S3Error', t('{what} 失败：{status}', { what, status: res.status }) + (code ? ' ' + code : '') + (msg ? ' ' + msg : ''))
   }
 
   return {
@@ -119,7 +120,7 @@ export function createS3Client(cfg: StorageConfig, timeoutMs: number = DEFAULT_T
       if (!isBytes) fetchInit.duplex = 'half'
       try {
         const res = await fetch(url, fetchInit as any)
-        if (!res.ok) await failed(res, '上传对象')
+        if (!res.ok) await failed(res, t('上传对象'))
         return { etag: String(res.headers.get('etag') ?? '') }
       } finally {
         // H3：非字节流在 fetch 失败或未消费时确保句柄被关闭
@@ -148,7 +149,7 @@ export function createS3Client(cfg: StorageConfig, timeoutMs: number = DEFAULT_T
       const ac = new AbortController()
       const timer = setTimeout(() => ac.abort(), timeoutMs)
       const res = await fetch(url, { method: 'GET', headers, signal: ac.signal }).finally(() => clearTimeout(timer))
-      if (!res.ok && res.status !== 206) await failed(res, '读取对象')
+      if (!res.ok && res.status !== 206) await failed(res, t('读取对象'))
       const h: Record<string, string> = {}
       res.headers.forEach((v, k) => { h[k.toLowerCase()] = v })
       return { status: res.status, headers: h, body: res.body as ReadableStream<Uint8Array> | null }
@@ -159,7 +160,7 @@ export function createS3Client(cfg: StorageConfig, timeoutMs: number = DEFAULT_T
       const headers = signedHeaders('HEAD', url, {}, EMPTY_SHA256, now)
       const res = await fetch(url, { method: 'HEAD', headers, signal: AbortSignal.timeout(timeoutMs) })
       if (res.status === 404) return null
-      if (!res.ok) await failed(res, '查询对象')
+      if (!res.ok) await failed(res, t('查询对象'))
       return {
         size: Number(res.headers.get('content-length') ?? 0),
         contentType: String(res.headers.get('content-type') ?? ''),
@@ -171,7 +172,7 @@ export function createS3Client(cfg: StorageConfig, timeoutMs: number = DEFAULT_T
       const headers = signedHeaders('DELETE', url, {}, EMPTY_SHA256, now)
       const res = await fetch(url, { method: 'DELETE', headers, signal: AbortSignal.timeout(timeoutMs) })
       // 已经不在了也算删成功：清扫要能反复跑
-      if (!res.ok && res.status !== 404) await failed(res, '删除对象')
+      if (!res.ok && res.status !== 404) await failed(res, t('删除对象'))
     },
   }
 }

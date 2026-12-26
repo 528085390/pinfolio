@@ -46,7 +46,7 @@ function saveOptsOf(body?: Record<string, unknown> | null, queryVal?: string | n
   if (raw === undefined || raw === null || raw === '') return undefined
   const n = typeof raw === 'number' ? raw : Number(String(raw).trim())
   if (!Number.isSafeInteger(n) || n < 0) {
-    throw new ValidationError('expectedVersion 必须是非负整数', { code: 'invalid', includeCode: true })
+    throw new ValidationError(t('expectedVersion 必须是非负整数'), { code: 'invalid', includeCode: true })
   }
   return { expectedVersion: n }
 }

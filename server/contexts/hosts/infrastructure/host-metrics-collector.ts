@@ -24,7 +24,7 @@ export function sshTargetOf(host: { id: string; address?: string }): string {
 }
 
 function shellQuote(v: string): string {
-  return "'" + String(v).replace(/'/g, "'\\''") + "'"
+  return "'" + String(v).replaceAll("'", "'\\''") + "'"
 }
 
 function readViaSsh(target: string, dir: string, id: string, refresh = false): Promise<string> {

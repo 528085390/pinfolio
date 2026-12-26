@@ -31,12 +31,14 @@ export function hmacSha256(key: string | Uint8Array, data: string): Buffer {
   return createHmac('sha256', key).update(data, 'utf8').digest()
 }
 
+const extraUriChars = new RegExp("[!'()*]", 'g')
+
 /**
  * RFC 3986 转义：encodeURIComponent 不转义 !'()* ，而这四个在 SigV4 的
  * canonical query 里必须转义（坑：少转一个字符，签名就整条不对，但报错只说 SignatureDoesNotMatch）。
  */
 export function uriEncode(s: string): string {
-  return encodeURIComponent(String(s)).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())
+  return encodeURIComponent(String(s)).replace(extraUriChars, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())
 }
 
 /** canonical URI：逐段转义、不二次编码（S3 的规矩：路径已经在 URL 里编好一次了） */

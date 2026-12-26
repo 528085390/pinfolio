@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.js'
 import { mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DATA_DIR } from '../../../db.js'
@@ -36,13 +37,13 @@ export class JsonServicesRepository implements ServicesLedgerRepository {
     try {
       raw = readFileSync(file, 'utf8')
     } catch (e: any) {
-      if (e?.code === 'ENOENT') return { status: 'missing', path: file, reason: '台账文件不存在' }
+      if (e?.code === 'ENOENT') return { status: 'missing', path: file, reason: t('台账文件不存在') }
       return { status: 'corrupted', path: file, reason: String(e?.message || e) }
     }
-    if (!raw.trim()) return { status: 'missing', path: file, reason: '台账文件为空' }
+    if (!raw.trim()) return { status: 'missing', path: file, reason: t('台账文件为空') }
     try {
       const parsed = JSON.parse(raw)
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('顶层不是 JSON 对象')
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(t('顶层不是 JSON 对象'))
       return { status: 'ok', path: file, raw, data: parseServices(parsed) }
     } catch (e: any) {
       return { status: 'corrupted', path: file, reason: String(e?.message || e) }

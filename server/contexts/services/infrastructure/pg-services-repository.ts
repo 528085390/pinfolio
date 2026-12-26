@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.js'
 import { createHash } from 'node:crypto'
 import { ConflictError, ValidationError } from '../../../shared/domain/errors.js'
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
@@ -210,7 +211,7 @@ export class PgServicesRepository implements ServicesLedgerRepository {
 
       if (opts.expectedVersion !== undefined && opts.expectedVersion !== currentVersion) {
         throw new ConflictError(
-          `服务台账版本冲突：期望 ${opts.expectedVersion}，当前 ${currentVersion}`,
+          t('服务台账版本冲突：期望 {expectedVersion}，当前 {currentVersion}', { expectedVersion: opts.expectedVersion, currentVersion }),
           { code: 'conflict', includeCode: true },
         )
       }
@@ -367,13 +368,13 @@ export class PgServicesRepository implements ServicesLedgerRepository {
     try {
       parsed = JSON.parse(rawJson)
     } catch (e: any) {
-      throw new ValidationError(`JSON 解析失败: ${e?.message ?? e}`, {
+      throw new ValidationError(t('JSON 解析失败: {reason}', { reason: String(e?.message ?? e) }), {
         code: 'invalid',
         includeCode: true,
       })
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new ValidationError('台账 JSON 顶层必须是对象', {
+      throw new ValidationError(t('台账 JSON 顶层必须是对象'), {
         code: 'invalid',
         includeCode: true,
       })

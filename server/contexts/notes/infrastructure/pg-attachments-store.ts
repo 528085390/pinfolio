@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { open } from 'node:fs/promises'
@@ -335,7 +336,7 @@ export async function syncNoteAttachmentsPgInTx(
     const info = stateById.get(id)
     if (!info) continue
     if (info.state !== 'ready') {
-      throw new ConflictError(`附件 ${id} 当前状态为 ${info.state}，禁止绑定`)
+      throw new ConflictError(t('附件 {id} 当前状态为 {state}，禁止绑定', { id, state: info.state }))
     }
     bindableIds.push(id)
   }
@@ -624,7 +625,7 @@ export class PgAttachmentsStore {
         [insertedId, sniffed.kind, sniffed.mime, sniffed.ext, total, driver, objectKey, sha256],
       )
       if (readyRes.rows.length === 0) {
-        throw new ConflictError(`附件 ${insertedId} 发布失败：状态已变更`)
+        throw new ConflictError(t('附件 {insertedId} 发布失败：状态已变更', { insertedId }))
       }
       return mapAttachmentRow(readyRes.rows[0])
     } catch (err) {
@@ -697,7 +698,7 @@ export class PgAttachmentsStore {
         row.object_key.includes('\0') ||
         isAbsolute(row.object_key)
       ) {
-        throw new Error(`非法的本地附件 object_key：${row.object_key}`)
+        throw new Error(t('非法的本地附件 object_key：{object_key}', { object_key: row.object_key }))
       }
       target = join(uploadDir, row.object_key)
     } else {
@@ -706,7 +707,7 @@ export class PgAttachmentsStore {
     const baseDir = resolve(uploadDir)
     const resolvedTarget = resolve(target)
     if (!resolvedTarget.startsWith(baseDir + sep)) {
-      throw new Error(`附件删除路径越界：${resolvedTarget}`)
+      throw new Error(t('附件删除路径越界：{resolvedTarget}', { resolvedTarget }))
     }
     if (existsSync(resolvedTarget)) {
       rmSync(resolvedTarget, { force: true })

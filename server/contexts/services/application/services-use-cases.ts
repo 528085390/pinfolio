@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.js'
 import { ValidationError } from '../../../shared/domain/errors.js'
 import {
   addDeploy,
@@ -86,7 +87,7 @@ export class ServicesUseCases {
 
   async importLedgerJson(rawJson: string, opts?: ServicesSaveOptions): Promise<ServicesImportResult> {
     if (!this.repo.importLedgerJson) {
-      throw new ValidationError('当前仓储不支持 JSON 导入', { code: 'invalid', includeCode: true })
+      throw new ValidationError(t('当前仓储不支持 JSON 导入'), { code: 'invalid', includeCode: true })
     }
     return this.repo.importLedgerJson(rawJson, opts)
   }

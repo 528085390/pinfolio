@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.js'
 import { encryptText, isEncrypted, readSecret } from '../../../secrets/crypto.js'
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
 import { parseHosts, type HostMeta, type MetricsConfig } from '../domain/hostmeta.js'
@@ -69,7 +70,7 @@ export class PgHostsConfigRepository implements HostsConfigRepository {
     if (!trimmed) return ''
     if (!isEncrypted(trimmed)) return trimmed
     if (!this.secretKeyLoader) {
-      throw new Error('metrics.base 已加密但未提供解密密钥')
+      throw new Error(t('metrics.base 已加密但未提供解密密钥'))
     }
     return readSecret(trimmed, this.secretKeyLoader())
   }
@@ -206,7 +207,7 @@ export class PgHostsConfigRepository implements HostsConfigRepository {
   async importMetricsConfigJson(raw: string): Promise<MetricsConfig> {
     const parsed = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('metrics.json 必须是 JSON 对象')
+      throw new Error(t('metrics.json 必须是 JSON 对象'))
     }
     const rawBase = typeof (parsed as any).base === 'string' ? (parsed as any).base.trim() : ''
     const rawHosts = Array.isArray((parsed as any).hosts) ? parseHosts((parsed as any).hosts) : []

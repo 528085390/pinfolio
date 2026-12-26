@@ -1,3 +1,4 @@
+import { t } from '../i18n.js'
 import { join } from 'node:path'
 import { DATA_DIR } from '../shared/infrastructure/paths.js'
 
@@ -18,7 +19,7 @@ export class AttachmentQuotaError extends Error {
   bytes: number
   quota: number
   constructor(bytes: number, quota: number) {
-    super('附件空间已满')
+    super(t('附件空间已满'))
     this.name = 'AttachmentQuotaError'
     this.bytes = bytes
     this.quota = quota
@@ -27,28 +28,28 @@ export class AttachmentQuotaError extends Error {
 
 export class AttachmentTooLargeError extends Error {
   constructor(maxBytes: number) {
-    super('文件太大，单个上限 ' + Math.round(maxBytes / (1024 * 1024)) + ' MB')
+    super(t('文件太大，单个上限 {mb} MB', { mb: Math.round(maxBytes / (1024 * 1024)) }))
     this.name = 'AttachmentTooLargeError'
   }
 }
 
 export class AttachmentEmptyError extends Error {
   constructor() {
-    super('空文件')
+    super(t('空文件'))
     this.name = 'AttachmentEmptyError'
   }
 }
 
 export class AttachmentUploadBusyError extends Error {
   constructor(limit: number) {
-    super('当前上传并发已达上限（' + limit + '），请稍后重试')
+    super(t('当前上传并发已达上限（{limit}），请稍后重试', { limit }))
     this.name = 'AttachmentUploadBusyError'
   }
 }
 
 export class AttachmentIdleTimeoutError extends Error {
   constructor() {
-    super('上传超时（长时间未收到数据）')
+    super(t('上传超时（长时间未收到数据）'))
     this.name = 'AttachmentIdleTimeoutError'
   }
 }
