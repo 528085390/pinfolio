@@ -1,0 +1,54 @@
+.renew {
+  margin: 14px 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--inner-highlight), var(--shadow-sm);
+  overflow: hidden;
+}
+.renew-toggle, .renew-pick {
+  background: transparent;
+  border: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  padding: 12px 16px;
+}
+.renew-toggle, .renew-tabs, .renew-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.renew-toggle { width: 100%; font-weight: 600; }
+.renew-toggle svg:first-child, .renew strong { color: var(--accent); }
+.renew-toggle svg:last-child { margin-left: auto; }
+.renew-toggle[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.renew-body { padding: 0 16px 16px; font-size: 14px; }
+.renew-tabs { flex-wrap: wrap; gap: 6px; padding-top: 8px; }
+.renew-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.renew-grid > *, .renew-pick { min-width: 0; overflow-wrap: anywhere; }
+.renew-list { max-height: min(52vh, 480px); overflow-y: auto; }
+.renew-row { padding-right: 10px; border-bottom: 1px solid var(--line); }
+.renew-row[data-active=true], .renew-row:hover, .renew-toggle:hover {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.renew-pick { flex: 1; }
+.renew strong { font-size: 13px; }
+.renew p, .renew small { color: var(--ink-2); line-height: 1.6; margin: 10px 0; }
+.renew small { display: block; margin: 3px 0 0; }
+.renew [role=alert] { color: var(--danger); }
+.renew-detail { background: var(--surface-2); border-radius: 12px; padding: 16px; }
+.renew-detail h3 { margin: 0; }
+.renew-detail form, .renew-money { display: grid; gap: 12px; }
+.renew-money { grid-template-columns: minmax(0, 2fr) minmax(90px, 1fr); }
+.renew-detail .field input, .renew-detail textarea {
+  width: 100%; padding: 9px; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--line-strong); border-radius: 8px; font: inherit;
+}
+@media (max-width: 800px) {
+  .renew-grid { grid-template-columns: minmax(0, 1fr); }
+  .renew-list { max-height: 32vh; }
+  .renew-body { padding: 0 10px 10px; }
+}

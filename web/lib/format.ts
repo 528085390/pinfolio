@@ -41,12 +41,10 @@ export function money(price: number | null | undefined, currency: string) {
   return sym + (Number.isInteger(n) ? n.toLocaleString(localeTag()) : n.toFixed(2))
 }
 
+import { daysFrom, shanghaiDay } from '../../shared/expiry'
+
 export function daysBetween(dateStr: string) {
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  const d = new Date(dateStr + 'T00:00:00')
-  if (isNaN(d.getTime())) return null
-  return Math.round((d.getTime() - today.getTime()) / 86400000)
+  return daysFrom(dateStr, shanghaiDay())
 }
 
 export function expiry(dateStr: string | null) {

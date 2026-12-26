@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Trash2 } from 'lucide-react'
 import { api, type Asset, type FieldDef, type Note, type Tag } from '../lib/api'
 import { Button } from './ui'
+import { RenewalHistory } from '../pages/assets/RenewalDesk'
 import { FormDrawer } from './FormDrawer'
 import { BasicFields } from './asset-drawer/BasicFields'
 import { LinkedNotes } from './asset-drawer/LinkedNotes'
@@ -153,6 +154,8 @@ export function AssetDrawer({ open, assetId, fields, tags, onClose, onSaved }: {
         tagsText={tagsText}
         setTagsText={setTagsText}
       />
+
+      {open && currentId !== null && <RenewalHistory key={currentId} id={currentId} />}
 
       <LinkedTelemetry
         form={form}

@@ -1,3 +1,4 @@
+import { RenewalDesk } from './assets/RenewalDesk'
 import { Plus, Package } from 'lucide-react'
 import type { FieldDef, Stats, Tag } from '../lib/api'
 import { Button, Empty, Spinner } from '../components/ui'
@@ -29,6 +30,8 @@ export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setO
         onSelectStatus={A.setStatus}
         onSelectExpiry={A.setExpiryFilter}
       />
+
+      <RenewalDesk onSaved={A.onSaved} onEdit={setOpenAssetId} />
 
       <AssetFilters
         kind={A.kind}

@@ -43,6 +43,7 @@ const CORE = [
   ['e2e-image', 'e2e-image.mjs'],
   ['e2e-files', 'e2e-files.mjs'],
   ['e2e-tagpop-outside', 'e2e-tagpop-outside.mjs'],
+  ['e2e-renewals', 'e2e-renewals.mjs'],
   ['e2e-i18n', 'e2e-i18n.mjs'],
   // e2e-services 已按当前服务台账 UI 重写，在 --only=services 与 CI 独立步骤中运行。
 ]
