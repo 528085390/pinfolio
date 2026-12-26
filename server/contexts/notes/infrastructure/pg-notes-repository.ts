@@ -59,44 +59,43 @@ export class PgNotesRepository implements NotesRepository {
       ),
     ]
 
-    const [tagRes, assetRes, attRes] = await Promise.all([
-      this.db.query<{
-        note_id: string | number
-        id: string | number
-        name: string
-        color: string
-      }>(
-        `SELECT nt.note_id, t.id, t.name, t.color
-         FROM note_tags nt
-         JOIN tags t ON t.id = nt.tag_id
-         WHERE nt.note_id = ANY($1::bigint[])
-         ORDER BY t.id ASC`,
-        [noteIds],
-      ),
-      assetIds.length > 0
-        ? this.db.query<{ id: string | number; name: string; kind: string }>(
-            'SELECT id, name, kind FROM assets WHERE id = ANY($1::bigint[])',
-            [assetIds],
-          )
-        : Promise.resolve({ rows: [] as Array<{ id: string | number; name: string; kind: string }> }),
-      // 唯一引用真源：note_attachments JOIN attachments（严格过滤 state = 'ready'）
-      this.db.query<{
-        note_id: string | number
-        id: string | number
-        kind: string
-        mime: string
-        name: string
-        bytes: string | number
-      }>(
-        `SELECT na.note_id, a.id, a.kind, a.mime, a.name, a.bytes
-         FROM note_attachments na
-         JOIN attachments a ON a.id = na.attachment_id
-         WHERE na.note_id = ANY($1::bigint[])
-           AND a.state = 'ready'
-         ORDER BY a.id ASC`,
-        [noteIds],
-      ),
-    ])
+    // 顺序执行查询：在 PgUnitOfWork 事务内 hydrate 共享同一 pg.Client，避免并发 client.query() 触发 pg@9 废弃告警
+    const tagRes = await this.db.query<{
+      note_id: string | number
+      id: string | number
+      name: string
+      color: string
+    }>(
+      `SELECT nt.note_id, t.id, t.name, t.color
+       FROM note_tags nt
+       JOIN tags t ON t.id = nt.tag_id
+       WHERE nt.note_id = ANY($1::bigint[])
+       ORDER BY t.id ASC`,
+      [noteIds],
+    )
+    const assetRes = assetIds.length > 0
+      ? await this.db.query<{ id: string | number; name: string; kind: string }>(
+          'SELECT id, name, kind FROM assets WHERE id = ANY($1::bigint[])',
+          [assetIds],
+        )
+      : { rows: [] as Array<{ id: string | number; name: string; kind: string }> }
+    // 唯一引用真源：note_attachments JOIN attachments（严格过滤 state = 'ready'）
+    const attRes = await this.db.query<{
+      note_id: string | number
+      id: string | number
+      kind: string
+      mime: string
+      name: string
+      bytes: string | number
+    }>(
+      `SELECT na.note_id, a.id, a.kind, a.mime, a.name, a.bytes
+       FROM note_attachments na
+       JOIN attachments a ON a.id = na.attachment_id
+       WHERE na.note_id = ANY($1::bigint[])
+         AND a.state = 'ready'
+       ORDER BY a.id ASC`,
+      [noteIds],
+    )
 
     const tagsByNote = new Map<number, NoteTagView[]>()
     for (const t of tagRes.rows) {

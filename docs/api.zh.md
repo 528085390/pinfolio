@@ -95,8 +95,10 @@ console.log(await response.json())
 | GET | `/hosts/:id/onboard` | 生成接入指令，响应可能含采集凭据 |
 | PATCH/DELETE | `/hosts/:id` | 更新、删除，删除时用 confirm 确认 id |
 | GET | `/services` | 返回 servers、services、deploys、monitors 和 file |
+| GET | `/services/export` | 导出 JSON 格式服务台账 |
+| POST | `/services/import` | 导入 JSON 格式服务台账，返回 `{ payload, diagnostics }`（可选查询参数 `expectedVersion`） |
 | GET | `/services/impact` | 登录后只读查询服务影响，参数和告警见下文 |
-| POST | `/services/servers` | 登记服务器 |
+| POST | `/services/servers` | 登记服务器（写操作均支持可选 `expectedVersion` 乐观锁，冲突返回 409） |
 | PATCH/DELETE | `/services/servers/:id` | 修改或删除服务器 |
 | POST | `/services/catalog` | 新建服务 |
 | PATCH/DELETE | `/services/catalog/:id` | 修改或删除服务 |

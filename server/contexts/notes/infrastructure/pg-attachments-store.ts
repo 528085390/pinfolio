@@ -784,13 +784,15 @@ export class PgAttachmentsStore {
    * 核对全部便签正文 attachmentIdsIn 与 note_attachments 是否一致，输出差异报告（不再暴力全表重建）。
    */
   async auditPgAttachments(): Promise<PgAttachmentAuditReport> {
-    const [notesRes, joinRes, attRes] = await Promise.all([
-      this.db.query<{ id: string | number; content: string }>('SELECT id, content FROM notes ORDER BY id ASC'),
-      this.db.query<{ note_id: string | number; attachment_id: string | number }>(
-        'SELECT note_id, attachment_id FROM note_attachments ORDER BY note_id ASC, attachment_id ASC',
-      ),
-      this.db.query<{ id: string | number; state: AttachmentState }>('SELECT id, state FROM attachments'),
-    ])
+    const notesRes = await this.db.query<{ id: string | number; content: string }>(
+      'SELECT id, content FROM notes ORDER BY id ASC',
+    )
+    const joinRes = await this.db.query<{ note_id: string | number; attachment_id: string | number }>(
+      'SELECT note_id, attachment_id FROM note_attachments ORDER BY note_id ASC, attachment_id ASC',
+    )
+    const attRes = await this.db.query<{ id: string | number; state: AttachmentState }>(
+      'SELECT id, state FROM attachments',
+    )
 
     const attState = new Map<number, AttachmentState>()
     for (const r of attRes.rows) attState.set(Number(r.id), r.state)
