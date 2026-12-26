@@ -67,7 +67,33 @@ export type ServicesData = {
   monitors: Record<string, string>
 }
 
-export type ServicesPayload = ServicesData & { file: string }
+export type ServicesPayload = ServicesData & { file: string; version?: number }
+
+export type ServicesRevisionSource = 'migration' | 'api' | 'import' | 'rollback'
+
+export type ServicesSaveOptions = {
+  expectedVersion?: number
+  source?: ServicesRevisionSource
+  note?: string
+}
+
+export type ServicesImportDiagnostics = {
+  rawServers: number
+  rawServices: number
+  rawDeploys: number
+  keptServers: number
+  keptServices: number
+  keptDeploys: number
+  droppedServers: number
+  droppedServices: number
+  droppedDeploys: number
+  warnings: string[]
+}
+
+export type ServicesImportResult = {
+  payload: ServicesPayload
+  diagnostics: ServicesImportDiagnostics
+}
 
 export type ServicesLedger =
   | { status: 'ok'; path: string; raw: string; data: ServicesData }

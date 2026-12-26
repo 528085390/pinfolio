@@ -21,7 +21,7 @@ function stamp(d = new Date()): string {
   )
 }
 
-/** JSON 文件台账仓储适配器（保留写前自动备份 10 份与原子 tmp + rename） */
+/** JSON 文件台账仓储适配器（保留写前自动备份 10 份与原子 tmp + rename；同步 *Sync 供兼容函数复用） */
 export class JsonServicesRepository implements ServicesLedgerRepository {
   private readonly file: string
   private readonly backupDir: string
@@ -31,7 +31,7 @@ export class JsonServicesRepository implements ServicesLedgerRepository {
     this.backupDir = join(dirname(file), 'services-backups')
   }
 
-  readLedger(file: string = this.file): ServicesLedger {
+  readLedgerSync(file: string = this.file): ServicesLedger {
     let raw: string
     try {
       raw = readFileSync(file, 'utf8')
@@ -49,13 +49,13 @@ export class JsonServicesRepository implements ServicesLedgerRepository {
     }
   }
 
-  load(): ServicesPayload {
-    const ledger = this.readLedger(this.file)
+  loadSync(): ServicesPayload {
+    const ledger = this.readLedgerSync(this.file)
     if (ledger.status === 'ok') return { ...ledger.data, file: this.file }
     return { servers: [], services: [], deploys: [], monitors: {}, file: this.file }
   }
 
-  save(data: ServicesData): ServicesPayload {
+  saveSync(data: ServicesData): ServicesPayload {
     mkdirSync(dirname(this.file), { recursive: true })
     try {
       const raw = readFileSync(this.file, 'utf8')
@@ -76,15 +76,34 @@ export class JsonServicesRepository implements ServicesLedgerRepository {
     const tmp = this.file + '.tmp'
     writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n', 'utf8')
     renameSync(tmp, this.file)
-    return this.load()
+    return this.loadSync()
   }
 
-  listBackups(): string[] {
+  listBackupsSync(): string[] {
     try {
       return readdirSync(this.backupDir).filter((n) => BACKUP_RE.test(n)).sort().reverse()
     } catch {
       return []
     }
+  }
+
+  async readLedger(file: string = this.file): Promise<ServicesLedger> { return this.readLedgerSync(file) }
+  async load(): Promise<ServicesPayload> { return this.loadSync() }
+  async save(data: ServicesData): Promise<ServicesPayload> { return this.saveSync(data) }
+  async listBackups(): Promise<string[]> { return this.listBackupsSync() }
+
+  async exportLedgerJson(): Promise<string> {
+    const data = this.loadSync()
+    return JSON.stringify(
+      {
+        servers: data.servers,
+        services: data.services,
+        deploys: data.deploys,
+        monitors: data.monitors,
+      },
+      null,
+      2,
+    ) + '\n'
   }
 
   private nextBackupPath(): string {
@@ -120,17 +139,17 @@ export class JsonServicesRepository implements ServicesLedgerRepository {
 const defaultRepo = new JsonServicesRepository(SERVICES_FILE)
 
 export function readServicesLedger(file: string = SERVICES_FILE): ServicesLedger {
-  return defaultRepo.readLedger(file)
+  return defaultRepo.readLedgerSync(file)
 }
 
 export function loadServices(): ServicesPayload {
-  return defaultRepo.load()
+  return defaultRepo.loadSync()
 }
 
 export function saveServices(data: ServicesData): ServicesPayload {
-  return defaultRepo.save(data)
+  return defaultRepo.saveSync(data)
 }
 
 export function listBackups(): string[] {
-  return defaultRepo.listBackups()
+  return defaultRepo.listBackupsSync()
 }

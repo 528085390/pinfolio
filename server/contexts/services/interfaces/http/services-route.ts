@@ -11,9 +11,9 @@ function isJsonContentType(ct?: string | null): boolean {
   return ct.toLowerCase().includes('application/json')
 }
 
-function handle<T>(c: Context, fn: () => T): Response {
+async function handle<T>(c: Context, fn: () => Promise<T>): Promise<Response> {
   try {
-    return c.json(fn())
+    return c.json(await fn())
   } catch (err) {
     if (isDomainError(err)) return mapDomainError(c, err, { includeCode: true })
     throw err
@@ -43,20 +43,22 @@ function param(c: Context, name: string): string {
 export function createServicesRoute(useCases: ServicesUseCases, impact?: QueryImpact): Hono {
   const servicesRoute = new Hono()
 
-  servicesRoute.get('/', (c) => c.json(useCases.getLedger()))
+  servicesRoute.get('/', async (c) => c.json(await useCases.getLedger()))
 
-  if (impact) servicesRoute.get('/impact', (c) => {
-    const kind = c.req.query('kind')
-    const rawId = c.req.query('id') ?? ''
-    const id = rawId.trim()
-    if ((kind === 'monitor' || kind === 'asset') && numericImpactId(rawId) === undefined) {
-      return c.json({ error: 'invalid_impact_query' }, 400)
-    }
-    if (!id || (kind !== 'host' && kind !== 'service' && kind !== 'monitor' && kind !== 'asset')) {
-      return c.json({ error: 'invalid_impact_query' }, 400)
-    }
-    return c.json(impact.execute({ kind, id }))
-  })
+  if (impact) {
+    servicesRoute.get('/impact', async (c) => {
+      const kind = c.req.query('kind')
+      const rawId = c.req.query('id') ?? ''
+      const id = rawId.trim()
+      if ((kind === 'monitor' || kind === 'asset') && numericImpactId(rawId) === undefined) {
+        return c.json({ error: 'invalid_impact_query' }, 400)
+      }
+      if (!id || (kind !== 'host' && kind !== 'service' && kind !== 'monitor' && kind !== 'asset')) {
+        return c.json({ error: 'invalid_impact_query' }, 400)
+      }
+      return c.json(await impact.execute({ kind, id }))
+    })
+  }
 
   servicesRoute.post('/servers', async (c) => {
     const body = await bodyOf(c)
@@ -70,7 +72,7 @@ export function createServicesRoute(useCases: ServicesUseCases, impact?: QueryIm
     return handle(c, () => useCases.patchServer(param(c, 'id'), body, body.monitorNames))
   })
 
-  servicesRoute.delete('/servers/:id', (c) => {
+  servicesRoute.delete('/servers/:id', async (c) => {
     const id = param(c, 'id')
     if (!confirmed(c, id)) return c.json({ error: t('要手输服务器 id（{id}）确认删除', { id }) }, 400)
     return handle(c, () => useCases.removeServer(id))
@@ -88,7 +90,7 @@ export function createServicesRoute(useCases: ServicesUseCases, impact?: QueryIm
     return handle(c, () => useCases.patchService(param(c, 'id'), body))
   })
 
-  servicesRoute.delete('/catalog/:id', (c) => {
+  servicesRoute.delete('/catalog/:id', async (c) => {
     const id = param(c, 'id')
     if (!confirmed(c, id)) return c.json({ error: t('要手输服务 id（{id}）确认删除', { id }) }, 400)
     return handle(c, () => useCases.removeService(id))
@@ -106,7 +108,7 @@ export function createServicesRoute(useCases: ServicesUseCases, impact?: QueryIm
     return handle(c, () => useCases.patchDeploy(param(c, 'key'), body, body.monitorNames))
   })
 
-  servicesRoute.delete('/deploys/:key', (c) => {
+  servicesRoute.delete('/deploys/:key', async (c) => {
     const key = param(c, 'key')
     if (!confirmed(c, key)) return c.json({ error: t('要手输部署（{key}）确认删除', { key }) }, 400)
     return handle(c, () => useCases.removeDeploy(key))

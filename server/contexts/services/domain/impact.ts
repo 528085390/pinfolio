@@ -12,7 +12,7 @@ export interface ImpactCache {
   assets: (Named & { hostId?: string; monitorIds?: number[] })[]
 }
 export interface ImpactReader {
-  readCache(now: number): ImpactCache
+  readCache(now: number): ImpactCache | Promise<ImpactCache>
 }
 
 type Issue = { code: string; location: string; ref?: string }

@@ -1,3 +1,4 @@
+import { ValidationError } from '../../../shared/domain/errors.js'
 import {
   addDeploy,
   addServer,
@@ -12,58 +13,93 @@ import {
   toServicesDomainError,
   type EditResult,
 } from '../domain/invariants.js'
-import type { ServicesPayload } from '../domain/model.js'
+import type { ServicesImportResult, ServicesPayload, ServicesSaveOptions } from '../domain/model.js'
 import type { ServicesLedgerRepository } from '../domain/repositories.js'
 
-/** 服务台账上下文用例服务（零 Hono / FS 依赖）。 */
+/** 服务台账上下文用例服务（零 Hono / FS / PG 依赖）。 */
 export class ServicesUseCases {
   constructor(private readonly repo: ServicesLedgerRepository) {}
 
-  getLedger(): ServicesPayload {
+  async getLedger(): Promise<ServicesPayload> {
     return this.repo.load()
   }
 
-  addServer(input: unknown, monitorNames?: unknown): ServicesPayload {
-    return this.apply(addServer(this.repo.load(), input), monitorNames)
+  async addServer(input: unknown, monitorNames?: unknown, opts?: ServicesSaveOptions): Promise<ServicesPayload> {
+    const current = await this.repo.load()
+    return this.apply(addServer(current, input), monitorNames, opts)
   }
 
-  patchServer(id: string, patch: unknown, monitorNames?: unknown): ServicesPayload {
-    return this.apply(patchServer(this.repo.load(), id, patch), monitorNames)
+  async patchServer(id: string, patch: unknown, monitorNames?: unknown, opts?: ServicesSaveOptions): Promise<ServicesPayload> {
+    const current = await this.repo.load()
+    return this.apply(patchServer(current, id, patch), monitorNames, opts)
   }
 
-  removeServer(id: string): ServicesPayload {
-    return this.apply(removeServer(this.repo.load(), id))
+  async removeServer(id: string, opts?: ServicesSaveOptions): Promise<ServicesPayload> {
+    const current = await this.repo.load()
+    return this.apply(removeServer(current, id), undefined, opts)
   }
 
-  addService(input: unknown): ServicesPayload {
-    return this.apply(addService(this.repo.load(), input))
+  async addService(input: unknown, opts?: ServicesSaveOptions): Promise<ServicesPayload> {
+    const current = await this.repo.load()
+    return this.apply(addService(current, input), undefined, opts)
   }
 
-  patchService(id: string, patch: unknown): ServicesPayload {
-    return this.apply(patchService(this.repo.load(), id, patch))
+  async patchService(id: string, patch: unknown, opts?: ServicesSaveOptions): Promise<ServicesPayload> {
+    const current = await this.repo.load()
+    return this.apply(patchService(current, id, patch), undefined, opts)
   }
 
-  removeService(id: string): ServicesPayload {
-    return this.apply(removeService(this.repo.load(), id))
+  async removeService(id: string, opts?: ServicesSaveOptions): Promise<ServicesPayload> {
+    const current = await this.repo.load()
+    return this.apply(removeService(current, id), undefined, opts)
   }
 
-  addDeploy(input: unknown, monitorNames?: unknown): ServicesPayload {
-    return this.apply(addDeploy(this.repo.load(), input), monitorNames)
+  async addDeploy(input: unknown, monitorNames?: unknown, opts?: ServicesSaveOptions): Promise<ServicesPayload> {
+    const current = await this.repo.load()
+    return this.apply(addDeploy(current, input), monitorNames, opts)
   }
 
-  patchDeploy(key: string, patch: unknown, monitorNames?: unknown): ServicesPayload {
-    return this.apply(patchDeploy(this.repo.load(), key, patch), monitorNames)
+  async patchDeploy(key: string, patch: unknown, monitorNames?: unknown, opts?: ServicesSaveOptions): Promise<ServicesPayload> {
+    const current = await this.repo.load()
+    return this.apply(patchDeploy(current, key, patch), monitorNames, opts)
   }
 
-  removeDeploy(key: string): ServicesPayload {
-    return this.apply(removeDeploy(this.repo.load(), key))
+  async removeDeploy(key: string, opts?: ServicesSaveOptions): Promise<ServicesPayload> {
+    const current = await this.repo.load()
+    return this.apply(removeDeploy(current, key), undefined, opts)
   }
 
-  private apply(result: EditResult, monitorNames?: unknown): ServicesPayload {
+  async exportLedgerJson(): Promise<string> {
+    if (this.repo.exportLedgerJson) return this.repo.exportLedgerJson()
+    const payload = await this.repo.load()
+    return JSON.stringify(
+      {
+        servers: payload.servers,
+        services: payload.services,
+        deploys: payload.deploys,
+        monitors: payload.monitors,
+      },
+      null,
+      2,
+    ) + '\n'
+  }
+
+  async importLedgerJson(rawJson: string, opts?: ServicesSaveOptions): Promise<ServicesImportResult> {
+    if (!this.repo.importLedgerJson) {
+      throw new ValidationError('当前仓储不支持 JSON 导入', { code: 'invalid', includeCode: true })
+    }
+    return this.repo.importLedgerJson(rawJson, opts)
+  }
+
+  private async apply(
+    result: EditResult,
+    monitorNames?: unknown,
+    opts?: ServicesSaveOptions,
+  ): Promise<ServicesPayload> {
     if (!result.ok) {
       throw toServicesDomainError(result.code, result.error)
     }
     const data = monitorNames === undefined ? result.data : mergeMonitorNames(result.data, monitorNames)
-    return this.repo.save(data)
+    return this.repo.save(data, opts)
   }
 }
