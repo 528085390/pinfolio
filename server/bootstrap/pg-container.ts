@@ -1,3 +1,6 @@
+import { Incidents } from '../contexts/monitoring/application/incidents.js'
+import { createIncidentsRoute } from '../contexts/monitoring/interfaces/http/incidents-route.js'
+import { PgIncidents } from '../contexts/monitoring/infrastructure/pg-incidents.js'
 import { pushWatchJob } from '../contexts/monitoring/application/push-watch-job.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs'
@@ -333,6 +336,8 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
       console.warn('[outbound] 切换后重探没启动：' + redactSecrets((e as Error)?.message || String(e)))
     },
   })
+  const incidentsRoute = createIncidentsRoute(new Incidents(new PgIncidents(uow,
+    async content => (await notesUseCases.createNote({ content })).id)))
   const monitorsRoute = createMonitorsRouteFromUseCases(monitorsUseCases)
   const pushRoute = createPushRouteFromUseCases(monitorsUseCases)
   const outboundRoute = createOutboundRouteFromUseCases(outboundUseCases)
@@ -925,6 +930,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
       engine: monitorEngine,
       monitorsUseCases,
       outboundUseCases,
+      incidentsRoute,
       monitorsRoute,
       pushRoute,
       outboundRoute,

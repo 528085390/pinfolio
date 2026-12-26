@@ -87,7 +87,7 @@ type RouteBundle = {
   metaRoute: Hono
   notes: { route: Hono }
   assets: { renewalsRoute: Hono; assetsRoute: Hono; tagsRoute: Hono; fieldsRoute: Hono }
-  monitoring: { monitorsRoute: Hono; pushRoute: Hono; outboundRoute: Hono }
+  monitoring: { incidentsRoute: Hono; monitorsRoute: Hono; pushRoute: Hono; outboundRoute: Hono }
   mail: { route: Hono }
   hosts: { route: Hono }
   services: { route: Hono }
@@ -135,6 +135,7 @@ function buildHonoApp(bundle: RouteBundle, opts: { scheduleSnapshots?: boolean }
   api.route('/assets', bundle.assets.assetsRoute)
   api.route('/tags', bundle.assets.tagsRoute)
   api.route('/fields', bundle.assets.fieldsRoute)
+  api.route('/incidents', bundle.monitoring.incidentsRoute)
   api.route('/monitors', bundle.monitoring.monitorsRoute)
   api.route('/push', bundle.monitoring.pushRoute)
   api.route('/outbound', bundle.monitoring.outboundRoute)

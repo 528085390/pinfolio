@@ -1,0 +1,136 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { gunzipSync, gzipSync } from 'node:zlib'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { withTempPgCluster, withTestPgSchema } from '../helpers/pg-test-harness.mts'
+import { migratePg } from '../../server/db/pg/index.js'
+import { createPgAppContainer } from '../../server/bootstrap/pg-container.js'
+import { createPgHonoApp } from '../../server/bootstrap/pg-app.js'
+import { collectPgBackup } from '../../server/contexts/backup/infrastructure/pg-backup-collect.js'
+import { restorePgBackup } from '../../server/contexts/backup/infrastructure/pg-backup-restore.js'
+import { readTar, createTar } from '../../server/contexts/backup/infrastructure/tar.js'
+
+test('PG17 F4 事件并发、游标、复盘与独立恢复', async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'pinfolio-f4-'))
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }))
+  await withTempPgCluster(config => withTestPgSchema(config, async pool => {
+    const version = (await pool.query('SHOW server_version')).rows[0].server_version
+    t.diagnostic('PostgreSQL ' + version)
+    assert.match(String(version), /^17[.]/)
+    assert.equal((await migratePg(pool)).applied.at(-1), '0003_incidents')
+    assert.equal((await migratePg(pool)).applied.length, 0)
+    const container = await createPgAppContainer({ pool, dataDir, testMode: true, ownsPool: false })
+    try {
+      const app = createPgHonoApp(container)
+      let cookie = ''
+      function req(path: string, body?: unknown, method = body ? 'POST' : 'GET') {
+        return app.request('/api/' + path, { method, body: body ? JSON.stringify(body) : undefined,
+          headers: { 'Content-Type': 'application/json', Cookie: cookie, 'Accept-Language': 'en' } })
+      }
+      async function send(path: string, body?: unknown, code = 200, method?: string) {
+        const response = await req(path, body, method)
+        assert.equal(response.status, code, path.split('/')[0])
+        return await response.json() as any
+      }
+      const setup = await req('auth/setup', { password: 'test-only-local-f4' })
+      await send('incidents', undefined, 401)
+      await send('incidents/1/note', { content: 'test' }, 401)
+      cookie = setup.headers.get('set-cookie')!.split(';')[0]
+      const { store, engine } = container.monitoring
+      const { monitor: { id }, pushToken } = await send('monitors', { type: 'push', name: 'batch' }, 201)
+      const list = (state = 'all') => send('incidents?state=' + state)
+      const beat = async (status: number) => {
+        const payload = { monitor_id: id, status, ping: null, msg: 'private signal', duration: 0, down_count: 1,
+          time: new Date().toISOString() }
+        const beatId = await store.recordHeartbeat(payload)
+        await engine.notifyBeat(id, { ...payload, id: beatId })
+      }
+      await beat(2)
+      assert.deepEqual((await list()).items, [])
+      await Promise.all(Array.from({ length: 6 }, () => beat(0)))
+      const first = await list('open')
+      assert.equal(first.items.length, 1)
+      assert.equal(first.items[0].occurrences, 6)
+      const path = 'incidents/' + first.items[0].id
+      await assert.rejects(pool.query(`INSERT INTO incidents(monitor_id,kind,opened_at,last_at)
+        VALUES ($1,'down',now(),now())`, [id]), { code: '23505' })
+      await beat(2)
+      await beat(1)
+      const detail = await send(path)
+      assert.deepEqual(detail.timeline.map(e => e.event), ['opened', 'last', 'recovered'])
+      assert.ok(!JSON.stringify(detail).includes('private signal'))
+      for (const body of [{ msg: 'raw', content: 'example-f4-summary' }, { content: 'probe private signal' },
+        { content: 'token=abc' }, { content: 'https://example.org' }, { content: pushToken }]) {
+        const bad = await send(path + '/note', body, 400)
+        assert.equal(bad.code, 'unsafe_draft')
+        assert.ok(!JSON.stringify(bad).includes(body.content))
+      }
+      const confirm = () => send(path + '/note', { content: 'restart worker' })
+      await pool.query('ALTER TABLE incidents ADD CONSTRAINT refuse_note CHECK(note_id IS NULL)')
+      await send(path + '/note', { content: 'rollback' }, 500)
+      assert.equal((await pool.query('SELECT * FROM notes')).rows.length, 0)
+      await pool.query('ALTER TABLE incidents DROP CONSTRAINT refuse_note')
+      const notes = await Promise.all([confirm(), confirm(), confirm()])
+      assert.equal(new Set(notes.map(n => n.noteId)).size, 1)
+      assert.equal((await pool.query('SELECT * FROM notes')).rows.length, 1)
+      assert.equal((await send(path)).note.content, 'restart worker')
+      await beat(0)
+      await beat(3)
+      await beat(0)
+      await pool.query("UPDATE push_watch SET armed_at = now() - interval '1 day'")
+      await container.scheduler.runNow('push-watch-scan')
+      await container.scheduler.runNow('push-watch-scan')
+      assert.deepEqual((await list('open')).items.map(i => i.kind), ['missing', 'down'])
+      await send('push/' + pushToken, { status: 'down' })
+      assert.equal((await list('open')).items[0].occurrences, 2)
+      await send('monitors/' + id + '/pause', {})
+      await send('monitors/' + id + '/resume', {})
+      await beat(0)
+      const page = await send('incidents?limit=2&monitorId=' + id)
+      const next = await send('incidents?cursor=' + page.nextCursor)
+      assert.deepEqual([...page.items, ...next.items], (await list()).items)
+      assert.equal(next.nextCursor, null)
+      for (const bad of ['?cursor=01', '?state=bogus', '?limit=101', '?monitorId=-1', '/1.5']) {
+        await send('incidents' + bad, undefined, 400)
+      }
+      await send('incidents/9000', undefined, 404)
+      const backup = await collectPgBackup({ pool, dataDir, outputDir: dataDir, date: new Date(), instanceId: 'test' })
+      await withTestPgSchema(config, async dest => {
+        const result = await restorePgBackup({ pool: dest, file: backup.file })
+        assert.ok(result.ok)
+        assert.ok(result.sequencesCalibrated.includes('incidents'))
+        for (const table of ['incidents', 'incident_cursor']) {
+          const sql = 'SELECT to_jsonb(t) AS row FROM ' + table + ' t ORDER BY 1'
+          assert.deepEqual((await dest.query(sql)).rows, (await pool.query(sql)).rows)
+          assert.ok(result.tableCounts[table])
+          const entries = readTar(gunzipSync(readFileSync(backup.file)))
+          const snapshot = entries.find(e => e.name === 'pg-snapshot.json')!
+          const data = JSON.parse(snapshot.data.toString())
+          delete data.tables[table]
+          snapshot.data = Buffer.from(JSON.stringify(data))
+          const manifest = entries.find(e => e.name === 'manifest.json')!
+          const meta = JSON.parse(manifest.data.toString())
+          const member = meta.members.find(m => m.name === snapshot.name)
+          member.sha256 = createHash('sha256').update(snapshot.data).digest('hex')
+          member.size = snapshot.data.length
+          manifest.data = Buffer.from(JSON.stringify(meta))
+          const file = join(dataDir, 'broken.tar.gz')
+          writeFileSync(file, gzipSync(createTar(entries)))
+          const bad = await restorePgBackup({ pool: dest, file })
+          assert.deepEqual(bad.errors, ['PG snapshot is missing ' + table])
+          assert.deepEqual((await dest.query(sql)).rows, (await pool.query(sql)).rows)
+        }
+      })
+      await send('monitors/' + id + '?confirm=batch', undefined, 200, 'DELETE')
+      assert.deepEqual((await list('open')).items, [])
+      assert.deepEqual((await list('closed')).items.map(i => i.endReason),
+        ['deleted', 'reported', 'paused', 'maintenance', 'recovered'])
+      assert.equal((await send(path)).noteId, notes[0].noteId)
+    } finally {
+      await container.close()
+    }
+  }))
+})

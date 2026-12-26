@@ -1,5 +1,4 @@
 export const INCIDENT_SCHEMA = `
--- 保留历史观测编号，删除观测项时只级联清理游标。
 CREATE TABLE IF NOT EXISTS incidents (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   monitor_id INTEGER NOT NULL,
@@ -22,7 +21,6 @@ CREATE TABLE IF NOT EXISTS incident_cursor (
 );
 CREATE INDEX IF NOT EXISTS idx_heartbeats_monitor_id ON heartbeats(monitor_id, id);
 
--- 从升级后的第一条新心跳开始，不重放旧历史。
 INSERT INTO incident_cursor(monitor_id, heartbeat_id)
 SELECT monitor_id, MAX(id) FROM heartbeats GROUP BY monitor_id
 ON CONFLICT (monitor_id) DO NOTHING;

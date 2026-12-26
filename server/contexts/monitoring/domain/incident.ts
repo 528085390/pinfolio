@@ -1,6 +1,7 @@
-export type IncidentEnd = 'recovered' | 'reported' | 'maintenance' | 'paused' | 'deleted' | 'reconfigured'
+import type { Incident, IncidentEnd, IncidentFilter, IncidentKind } from '../../../../shared/incidents.js'
+import type { MaybePromise } from './repositories.js'
 export type WatchChange = 'reported' | 'paused' | 'deleted' | 'reconfigured'
-export type IncidentKind = 'down' | 'missing'
+
 export type IncidentEvent =
   | { kind: IncidentKind; at: string; end?: undefined }
   | { kind?: IncidentKind; at: string; end: IncidentEnd }
@@ -23,4 +24,17 @@ export function* incidentEvents(active: boolean, beats: IncidentBeat[], missing:
     const kind = change === 'reported' || change === 'reconfigured' ? 'missing' : undefined
     yield { kind, at: new Date().toISOString(), end: change }
   }
+}
+
+export interface IncidentQuery {
+  state: IncidentFilter
+  monitorId?: number
+  cursor?: number
+  limit: number
+}
+
+export interface IncidentRepository {
+  list(query: IncidentQuery): MaybePromise<Incident[]>
+  detail(id: number): MaybePromise<(Incident & { content: string | null }) | null>
+  confirm(id: number, content: string): MaybePromise<number | null>
 }

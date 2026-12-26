@@ -49,6 +49,7 @@ export function shouldScheduleSnapshot(method: string, path: string, status: num
   if (!SNAPSHOT_WRITE_METHODS.has(method.toUpperCase())) return false
   const stripped = path.startsWith('/api/') ? path.slice(4) : path === '/api' ? '/' : path
   if (method.toUpperCase() === 'PUT' && /^\/assets\/[^/]+\/reminder\/?$/.test(stripped)) return false
+  if (method.toUpperCase() === 'POST' && /^\/incidents\/\d+\/note\/?$/.test(stripped)) return true
   if (stripped === '/seed') return true
   return SNAPSHOT_PREFIXES.some((p) => stripped === p || stripped.startsWith(p + '/'))
 }

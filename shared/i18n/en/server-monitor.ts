@@ -4,6 +4,11 @@
 import type { Dict } from '../core'
 
 export const serverMonitor: Dict = {
+  '故障记录操作失败': 'Could not process the incident',
+  '故障记录不存在': 'Incident not found',
+  '故障记录参数不合法': 'Invalid incident parameters',
+  '请删除原始消息、网址、密钥和令牌，仅保留复盘摘要。': 'Remove raw messages, URLs, keys and tokens. Keep only the review summary.',
+  '复盘正文须为 1 至 4000 个字符': 'Enter a review of 1 to 4000 characters',
   // 观测项写操作与读取（server/kuma/routes.ts）
   '读不到 Kuma：{msg}': 'Can’t read Kuma: {msg}',
   '读不到 Kuma 状态页：{msg}': 'Can’t read the Kuma status page: {msg}',

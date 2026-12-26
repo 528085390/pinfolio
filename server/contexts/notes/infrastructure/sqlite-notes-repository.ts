@@ -45,6 +45,10 @@ export class SqliteNotesRepository implements NotesRepository {
   }
 
   async create(cmd: CreateNoteCommand): Promise<NoteView> {
+    return this.createSync(cmd)
+  }
+
+  createSync(cmd: CreateNoteCommand): NoteView {
     const now = nowIso()
     const insert = () => {
       const { id } = run(

@@ -1,3 +1,6 @@
+import { Incidents } from '../contexts/monitoring/application/incidents.js'
+import { createIncidentsRoute } from '../contexts/monitoring/interfaces/http/incidents-route.js'
+import { SqliteIncidents } from '../contexts/monitoring/infrastructure/sqlite-incidents.js'
 import { pushWatchJob } from '../contexts/monitoring/application/push-watch-job.js'
 import { Scheduler } from '../shared/infrastructure/scheduler.js'
 import { createReadStream } from 'node:fs'
@@ -161,6 +164,8 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   })
   const scheduler = new Scheduler()
   scheduler.register(pushWatchJob(monitorStore, () => monitorStore.reconcileIncidents()))
+  const incidentsRoute = createIncidentsRoute(new Incidents(new SqliteIncidents(db,
+    content => notesRepo.createSync({ content, assetId: null, pinned: 0, done: 0, archived: 0 }).id)))
   const monitorsRoute = createMonitorsRouteFromUseCases(monitorsUseCases)
   const pushRoute = createPushRouteFromUseCases(monitorsUseCases)
   const outboundRoute = createOutboundRouteFromUseCases(outboundUseCases)
@@ -252,6 +257,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
       engine: monitorEngine,
       monitorsUseCases,
       outboundUseCases,
+      incidentsRoute,
       monitorsRoute,
       pushRoute,
       outboundRoute,

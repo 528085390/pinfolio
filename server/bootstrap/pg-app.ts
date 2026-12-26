@@ -68,6 +68,7 @@ export function createPgHonoApp(pgContainer: PgAppContainer): Hono {
   api.route('/assets', pgContainer.assets.assetsRoute)
   api.route('/tags', pgContainer.assets.tagsRoute)
   api.route('/fields', pgContainer.assets.fieldsRoute)
+  api.route('/incidents', pgContainer.monitoring.incidentsRoute)
   api.route('/monitors', pgContainer.monitoring.monitorsRoute)
   api.route('/push', pgContainer.monitoring.pushRoute)
   api.route('/outbound', pgContainer.monitoring.outboundRoute)
