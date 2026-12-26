@@ -193,7 +193,11 @@ export async function exportPgSnapshot(
       for (const tbl of PG_BACKUP_TABLES) {
         const keys = PAGED_TABLES[tbl]
         if (!keys) {
-          const res = await client.query<Record<string, unknown>>(`SELECT * FROM ${tbl}`)
+          // 保留 PG 微秒精度，避免恢复后首次断报和截止时刻被 JS Date 截短。
+          const columns = tbl === 'push_watch'
+            ? 'monitor_id, grace_s, armed_at::text, last_received_at::text, missing_since::text, notified_at::text'
+            : '*'
+          const res = await client.query<Record<string, unknown>>(`SELECT ${columns} FROM ${tbl}`)
           tables[tbl] = res.rows.map(normalizeJsonRow)
         } else {
           const collected: Array<Record<string, unknown>> = []

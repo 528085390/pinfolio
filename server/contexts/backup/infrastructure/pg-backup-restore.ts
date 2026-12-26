@@ -201,7 +201,7 @@ export async function restorePgBackup(
     await migratePg(opts.pool)
   }
 
-  // 单事务原子恢复全部 26 张业务表 + 序列校准
+  // 单事务原子恢复全部业务表 + 序列校准
   await opts.pool.withClient(async (client) => {
     await client.query('BEGIN')
     try {
