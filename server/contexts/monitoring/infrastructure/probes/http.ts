@@ -38,7 +38,8 @@ export function isStatusAccepted(status: number, acceptedCodesStr?: string | nul
 
 export async function probeHttp(
   monitor: MonitorRow,
-  outbound: ResolvedOutbound
+  outbound: ResolvedOutbound,
+  previewSignal?: AbortSignal,
 ): Promise<ProbeResult> {
   if (!monitor.url || !monitor.url.trim()) {
     return { status: 0, ping: null, msg: 'Missing URL' }
@@ -47,14 +48,23 @@ export async function probeHttp(
   const timeoutMs = (monitor.timeout && monitor.timeout > 0 ? monitor.timeout : 10) * 1000
   const startTime = performance.now()
 
+  let dispatcher: ReturnType<typeof getHttpDispatcher>
   try {
-    const dispatcher = getHttpDispatcher(outbound, timeoutMs)
-    const fetchOptions: any = { signal: AbortSignal.timeout(timeoutMs) }
+    const timeout = AbortSignal.timeout(Math.ceil(timeoutMs))
+    const signal = previewSignal ? AbortSignal.any([previewSignal, timeout]) : timeout
+    dispatcher = getHttpDispatcher(outbound, timeoutMs, previewSignal ? signal : undefined)
+    const fetchOptions: RequestInit & { dispatcher?: typeof dispatcher } = { signal }
+    // 试测只允许访问已校验的第一跳。常规任务继续使用 fetch 的默认重定向策略。
+    if (previewSignal) fetchOptions.redirect = 'manual'
     if (dispatcher) fetchOptions.dispatcher = dispatcher
 
     const res = await fetch(monitor.url, fetchOptions)
     const ping = Math.round(performance.now() - startTime)
 
+    if (previewSignal && res.status >= 300 && res.status < 400) {
+      await res.body?.cancel()
+      return { status: 0, ping, msg: String(res.status) }
+    }
     const accepted = isStatusAccepted(res.status, monitor.accepted_statuscodes)
     if (!accepted) {
       await res.body?.cancel()
@@ -86,5 +96,7 @@ export async function probeHttp(
       ping: null,
       msg: redactSecrets(err?.message || String(err)),
     }
+  } finally {
+    if (previewSignal && dispatcher) void dispatcher.destroy().catch(() => {})
   }
 }

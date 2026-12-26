@@ -6,7 +6,8 @@ import type { MonitorRow, ResolvedOutbound, ProbeResult } from '../../domain/typ
 
 export async function probePort(
   monitor: MonitorRow,
-  outbound: ResolvedOutbound
+  outbound: ResolvedOutbound,
+  previewSignal?: AbortSignal,
 ): Promise<ProbeResult> {
   if (!monitor.hostname || !monitor.hostname.trim() || !monitor.port) {
     return { status: 0, ping: null, msg: 'Missing hostname or port' }
@@ -22,7 +23,7 @@ export async function probePort(
 
     try {
       const proxy = assertSocksProxy(outbound.proxy)
-      const socket = await createSocksSocket(proxy, monitor.hostname, monitor.port, timeoutMs)
+      const socket = await createSocksSocket(proxy, monitor.hostname, monitor.port, timeoutMs, previewSignal)
       const ping = Math.round(performance.now() - startTime)
       socket.destroy()
       return { status: 1, ping, msg: '[经代理] 连接成功' }
@@ -37,6 +38,7 @@ export async function probePort(
       host: monitor.hostname!,
       port: monitor.port!,
       timeout: timeoutMs,
+      signal: previewSignal,
     })
 
     const finish = (result: ProbeResult) => {

@@ -30,7 +30,7 @@ export interface MonitorRepository {
 }
 
 export interface MonitorProbePort {
-  probe(monitor: MonitorRow, outbound: ResolvedOutbound): Promise<ProbeResult>
+  probe(monitor: MonitorRow, outbound: ResolvedOutbound, previewSignal?: AbortSignal): Promise<ProbeResult>
 }
 
 export interface MonitorEnginePort {

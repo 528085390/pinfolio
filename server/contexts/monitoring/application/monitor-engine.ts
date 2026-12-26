@@ -58,11 +58,23 @@ export class MonitorEngine implements MonitorEnginePort {
     return this.running
   }
 
-  private async runWithConcurrencyLimit<T>(fn: () => Promise<T>): Promise<T> {
+  private async runWithConcurrencyLimit<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     if (this.activeProbes < this.maxConcurrency && this.queue.length === 0) {
       this.activeProbes++
     } else {
-      await new Promise<void>((resolve) => this.queue.push(resolve))
+      await new Promise<void>((resolve, reject) => {
+        const enter = () => {
+          signal?.removeEventListener('abort', cancel)
+          resolve()
+        }
+        const cancel = () => {
+          const index = this.queue.indexOf(enter)
+          if (index >= 0) this.queue.splice(index, 1)
+          reject(signal?.reason)
+        }
+        this.queue.push(enter)
+        signal?.addEventListener('abort', cancel, { once: true })
+      })
     }
 
     try {
@@ -220,20 +232,27 @@ export class MonitorEngine implements MonitorEnginePort {
   // 复用真实出口解析和探针，绕开所有心跳、重试与通知路径。
   async preview(monitor: MonitorRow): Promise<ProbeResult> {
     const expires = Date.now() + 8000
-    let timer: ReturnType<typeof setTimeout> | undefined
+    const controller = new AbortController()
+    const signal = controller.signal
+    const timer = setTimeout(() => controller.abort(new Error('timeout')), 8000)
     try {
-      return await Promise.race([
-        this.runWithConcurrencyLimit(() => this.executeProbe(monitor, expires)),
-        new Promise<ProbeResult>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('timeout')), 8000)
-        }),
-      ])
+      return await this.runWithConcurrencyLimit(() => {
+        signal.throwIfAborted()
+        // 即使出站设置读取尚未返回，也按时释放并发槽。迟到的读取不能再启动探针。
+        return Promise.race([
+          this.executeProbe(monitor, { expires, signal }),
+          new Promise<never>((_, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+          }),
+        ])
+      }, signal)
     } finally {
       clearTimeout(timer)
     }
   }
 
-  private async executeProbe(monitor: MonitorRow, expires?: number): Promise<ProbeResult> {
+  private async executeProbe(monitor: MonitorRow, preview?: { expires: number; signal: AbortSignal }): Promise<ProbeResult> {
+    if (preview && (preview.signal.aborted || Date.now() >= preview.expires)) throw new Error('timeout')
     let globalOutbound: OutboundConfig
     try {
       globalOutbound = await this.getGlobalOutbound()
@@ -262,12 +281,13 @@ export class MonitorEngine implements MonitorEnginePort {
       }
     }
 
-    if (expires !== undefined) {
-      const remaining = (expires - Date.now()) / 1000
+    if (preview) {
+      preview.signal.throwIfAborted()
+      const remaining = (preview.expires - Date.now()) / 1000
       if (remaining <= 0) throw new Error('timeout')
       monitor = { ...monitor, timeout: Math.min(monitor.timeout, remaining) }
     }
-    const result = await this.probePort.probe(monitor, outbound)
+    const result = await this.probePort.probe(monitor, outbound, preview?.signal)
     return {
       ...result,
       outbound: {

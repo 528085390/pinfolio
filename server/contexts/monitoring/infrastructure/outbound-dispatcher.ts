@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import net from 'node:net'
 import tls from 'node:tls'
 import dns from 'node:dns'
@@ -13,7 +14,8 @@ export async function createSocksSocket(
   proxyUrl: string,
   targetHost: string,
   targetPort: number,
-  timeoutMs: number = 10000
+  timeoutMs: number = 10000,
+  signal?: AbortSignal,
 ): Promise<net.Socket> {
   const normalized = assertSocksProxy(proxyUrl)
   const url = new URL(normalized)
@@ -41,8 +43,17 @@ export async function createSocksSocket(
     destination = { host: address, port: targetPort }
   }
 
+  // SOCKS 握手期间也要能取消连接，试测自行持有传给库的 socket。
+  let transport: net.Socket | undefined
   try {
+    if (signal) {
+      signal.throwIfAborted()
+      transport = net.createConnection({ host: proxy.host, port, signal })
+      await once(transport, 'connect')
+      signal.throwIfAborted()
+    }
     const { socket } = await SocksClient.createConnection({
+      existing_socket: transport,
       proxy,
       destination,
       command: 'connect',
@@ -50,6 +61,7 @@ export async function createSocksSocket(
     })
     return socket
   } catch (e: any) {
+    transport?.destroy()
     const message = e?.message || String(e)
     if (e?.code === 'ETIMEDOUT' || /timed?\s*out/i.test(message)) {
       throw new Error(`代理不可用：${protocol} ${proxy.host}:${proxy.port} 连接超时（${timeoutMs}ms）`)
@@ -61,7 +73,7 @@ export async function createSocksSocket(
 /**
  * Get HTTP dispatcher (undici Agent or ProxyAgent) for native fetch based on resolved outbound.
  */
-export function getHttpDispatcher(outbound: ResolvedOutbound, timeoutMs = 15000): any {
+export function getHttpDispatcher(outbound: ResolvedOutbound, timeoutMs = 15000, signal?: AbortSignal) {
   if (outbound.mode !== 'proxy') {
     return undefined
   }
@@ -77,7 +89,7 @@ export function getHttpDispatcher(outbound: ResolvedOutbound, timeoutMs = 15000)
   }
   if (protocol === 'socks5:' || protocol === 'socks5h:') {
     const connector: any = (opts: any, cb: any) => {
-      createSocksSocket(raw, opts.hostname, parseInt(opts.port, 10) || (opts.protocol === 'https:' ? 443 : 80), Math.min(timeoutMs, 15000))
+      createSocksSocket(raw, opts.hostname, parseInt(opts.port, 10) || (opts.protocol === 'https:' ? 443 : 80), Math.min(timeoutMs, 15000), signal)
         .then((sock) => {
           if (opts.protocol === 'https:') {
             const tlsSocket = tls.connect({

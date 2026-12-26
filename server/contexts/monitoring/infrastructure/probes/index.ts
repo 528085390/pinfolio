@@ -5,9 +5,9 @@ import { probePort } from './port.js'
 import { probeSsh } from './ssh.js'
 
 export class DefaultMonitorProbeAdapter implements MonitorProbePort {
-  async probe(monitor: MonitorRow, outbound: ResolvedOutbound): Promise<ProbeResult> {
-    if (monitor.type === 'http') return probeHttp(monitor, outbound)
-    if (monitor.type === 'port') return probePort(monitor, outbound)
+  async probe(monitor: MonitorRow, outbound: ResolvedOutbound, previewSignal?: AbortSignal): Promise<ProbeResult> {
+    if (monitor.type === 'http') return probeHttp(monitor, outbound, previewSignal)
+    if (monitor.type === 'port') return probePort(monitor, outbound, previewSignal)
     if (monitor.type === 'ssh') return probeSsh(monitor, outbound)
     if (monitor.type === 'push') {
       return {
