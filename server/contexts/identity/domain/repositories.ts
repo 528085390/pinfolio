@@ -1,20 +1,21 @@
 import type { ApiTokenRow, CreatedApiToken, CreatedSession, SessionRow } from './session.js'
 
-/** 身份上下文仓储端口（Domain 层只定义契约，不感知 SQLite） */
+/** 身份上下文仓储端口（Domain 层只定义契约，不感知 SQLite / PostgreSQL） */
 export interface IdentityRepository {
-  getSetting(key: string): string | null
-  setSetting(key: string, value: string): void
-  deleteSetting(key: string): void
+  getSetting(key: string): Promise<string | null>
+  setSetting(key: string, value: string): Promise<void>
+  deleteSetting(key: string): Promise<void>
 
-  createSession(opts?: { ua?: string; ip?: string; now?: number; ttlMs?: number }): CreatedSession
-  findValidSession(token: string, now?: number): SessionRow | null
-  touchSession(id: string, now?: number, ttlMs?: number, ip?: string): boolean
-  deleteSession(id: string): void
-  deleteOtherSessions(keepId: string): void
-  listSessions(now?: number): SessionRow[]
+  createSession(opts?: { ua?: string; ip?: string; now?: number; ttlMs?: number }): Promise<CreatedSession>
+  findValidSession(token: string, now?: number): Promise<SessionRow | null>
+  touchSession(id: string, now?: number, ttlMs?: number, ip?: string): Promise<boolean>
+  deleteSession(id: string): Promise<void>
+  deleteOtherSessions(keepId: string): Promise<void>
+  deleteExpiredSessions(now?: number): Promise<number>
+  listSessions(now?: number): Promise<SessionRow[]>
 
-  createApiToken(name: string): CreatedApiToken
-  listApiTokens(): ApiTokenRow[]
-  deleteApiToken(id: string): void
-  findApiTokenByRawToken(rawToken: string): string | null
+  createApiToken(name: string): Promise<CreatedApiToken>
+  listApiTokens(): Promise<ApiTokenRow[]>
+  deleteApiToken(id: string): Promise<void>
+  findApiTokenByRawToken(rawToken: string): Promise<string | null>
 }

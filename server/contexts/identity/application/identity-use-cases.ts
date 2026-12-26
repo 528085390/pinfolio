@@ -4,11 +4,18 @@ import {
   UnauthorizedError,
   ValidationError,
 } from '../../../shared/domain/errors.js'
+import type { UnitOfWork } from '../../../shared/domain/unit-of-work.js'
 import { t } from '../../../i18n.js'
 import { LoginLimiter } from '../domain/limiter.js'
 import { assertPasswordPolicy, hashPassword, verifyPassword } from '../domain/password.js'
 import type { IdentityRepository } from '../domain/repositories.js'
-import { SESSION_TTL_MS, type ApiTokenRow, type CreatedApiToken, type CreatedSession, type SessionRow } from '../domain/session.js'
+import {
+  SESSION_TTL_MS,
+  type ApiTokenRow,
+  type CreatedApiToken,
+  type CreatedSession,
+  type SessionRow,
+} from '../domain/session.js'
 
 const PASSWORD_HASH_KEY = 'password_hash'
 
@@ -22,58 +29,68 @@ export type DeviceSessionView = SessionRow & { current: boolean }
 
 export type IdentityUseCasesDeps = {
   repo: IdentityRepository
+  uow?: UnitOfWork
   limiter?: LoginLimiter
   getDemoInfo?: () => unknown
 }
 
-/** 身份上下文用例服务：编排口令策略、限流、会话生命周期与 API 令牌管理（零 Hono / SQLite 依赖）。 */
+/** 身份上下文用例服务：编排口令策略、限流、会话生命周期与 API 令牌管理（零 Hono / SQLite / PG 依赖）。 */
 export class IdentityUseCases {
   private readonly repo: IdentityRepository
+  private readonly uow?: UnitOfWork
   private readonly limiter: LoginLimiter
   private readonly getDemoInfo: () => unknown
 
   constructor(deps: IdentityUseCasesDeps) {
     this.repo = deps.repo
+    this.uow = deps.uow
     this.limiter = deps.limiter ?? new LoginLimiter()
     this.getDemoInfo = deps.getDemoInfo ?? (() => null)
   }
 
-  getAuthState(sessionToken: string | undefined | null): AuthState {
-    const hasPassword = Boolean(this.repo.getSetting(PASSWORD_HASH_KEY))
-    const authed = sessionToken ? Boolean(this.repo.findValidSession(sessionToken)) : false
+  private async runInTx<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.uow) return this.uow.withTransaction(() => fn())
+    return fn()
+  }
+
+  async getAuthState(sessionToken: string | undefined | null): Promise<AuthState> {
+    const hasPassword = Boolean(await this.repo.getSetting(PASSWORD_HASH_KEY))
+    const authed = sessionToken ? Boolean(await this.repo.findValidSession(sessionToken)) : false
     return { setupRequired: !hasPassword, authed, demo: this.getDemoInfo() }
   }
 
-  findCurrentSession(sessionToken: string | undefined | null): SessionRow | null {
+  async findCurrentSession(sessionToken: string | undefined | null): Promise<SessionRow | null> {
     if (!sessionToken) return null
     return this.repo.findValidSession(sessionToken)
   }
 
-  bootstrapPassword(envPassword: string | undefined): boolean {
-    if (this.repo.getSetting(PASSWORD_HASH_KEY)) return false
+  async bootstrapPassword(envPassword: string | undefined): Promise<boolean> {
+    if (await this.repo.getSetting(PASSWORD_HASH_KEY)) return false
     if (!envPassword) return false
-    this.repo.setSetting(PASSWORD_HASH_KEY, hashPassword(envPassword))
+    await this.repo.setSetting(PASSWORD_HASH_KEY, hashPassword(envPassword))
     return true
   }
 
-  setupPassword(password: string, meta: { ua: string; ip: string }): CreatedSession {
-    if (this.repo.getSetting(PASSWORD_HASH_KEY)) {
-      throw new ConflictError('already initialized')
-    }
-    const raw = String(password ?? '')
-    assertPasswordPolicy(raw, t('密码至少 8 位'))
-    this.repo.setSetting(PASSWORD_HASH_KEY, hashPassword(raw))
-    return this.repo.createSession({ ua: meta.ua, ip: meta.ip })
+  async setupPassword(password: string, meta: { ua: string; ip: string }): Promise<CreatedSession> {
+    return this.runInTx(async () => {
+      if (await this.repo.getSetting(PASSWORD_HASH_KEY)) {
+        throw new ConflictError('already initialized')
+      }
+      const raw = String(password ?? '')
+      assertPasswordPolicy(raw, t('密码至少 8 位'))
+      await this.repo.setSetting(PASSWORD_HASH_KEY, hashPassword(raw))
+      return this.repo.createSession({ ua: meta.ua, ip: meta.ip })
+    })
   }
 
-  login(password: string, meta: { ua: string; ip: string }): CreatedSession {
+  async login(password: string, meta: { ua: string; ip: string }): Promise<CreatedSession> {
     const gate = this.limiter.check(meta.ip)
     if (!gate.allowed) {
       throw new TooManyRequestsError(t('尝试过于频繁，请稍后再试'), {
         retryAfterSeconds: gate.retryAfterMs / 1000,
       })
     }
-    const stored = this.repo.getSetting(PASSWORD_HASH_KEY)
+    const stored = await this.repo.getSetting(PASSWORD_HASH_KEY)
     if (!stored) {
       throw new ValidationError(t('尚未设置密码'))
     }
@@ -85,65 +102,72 @@ export class IdentityUseCases {
     return this.repo.createSession({ ua: meta.ua, ip: meta.ip })
   }
 
-  logout(sessionToken: string | undefined | null): void {
+  async logout(sessionToken: string | undefined | null): Promise<void> {
     if (!sessionToken) return
-    const s = this.repo.findValidSession(sessionToken)
-    if (s) this.repo.deleteSession(s.id)
+    const s = await this.repo.findValidSession(sessionToken)
+    if (s) await this.repo.deleteSession(s.id)
   }
 
-  changePassword(session: SessionRow | null, current: string, next: string): void {
+  async changePassword(session: SessionRow | null, current: string, next: string): Promise<void> {
     if (!session) throw new UnauthorizedError('unauthorized')
-    const stored = this.repo.getSetting(PASSWORD_HASH_KEY)
-    if (!stored || !verifyPassword(String(current ?? ''), stored)) {
-      throw new UnauthorizedError(t('当前密码不对'))
-    }
-    const nextPassword = String(next ?? '')
-    assertPasswordPolicy(nextPassword, t('新密码至少 8 位'))
-    this.repo.setSetting(PASSWORD_HASH_KEY, hashPassword(nextPassword))
-    this.repo.deleteOtherSessions(session.id)
+    await this.runInTx(async () => {
+      const stored = await this.repo.getSetting(PASSWORD_HASH_KEY)
+      if (!stored || !verifyPassword(String(current ?? ''), stored)) {
+        throw new UnauthorizedError(t('当前密码不对'))
+      }
+      const nextPassword = String(next ?? '')
+      assertPasswordPolicy(nextPassword, t('新密码至少 8 位'))
+      await this.repo.setSetting(PASSWORD_HASH_KEY, hashPassword(nextPassword))
+      await this.repo.deleteOtherSessions(session.id)
+    })
   }
 
-  listApiTokens(session: SessionRow | null): ApiTokenRow[] {
+  async cleanupExpiredSessions(now = Date.now()): Promise<number> {
+    return this.repo.deleteExpiredSessions(now)
+  }
+
+  async listApiTokens(session: SessionRow | null): Promise<ApiTokenRow[]> {
     if (!session) throw new UnauthorizedError('unauthorized')
     return this.repo.listApiTokens()
   }
 
-  createApiToken(session: SessionRow | null, rawName: string | undefined): CreatedApiToken {
+  async createApiToken(session: SessionRow | null, rawName: string | undefined): Promise<CreatedApiToken> {
     if (!session) throw new UnauthorizedError('unauthorized')
     const name = String(rawName ?? '').trim() || 'token'
     return this.repo.createApiToken(name)
   }
 
-  revokeApiToken(session: SessionRow | null, id: string): void {
+  async revokeApiToken(session: SessionRow | null, id: string): Promise<void> {
     if (!session) throw new UnauthorizedError('unauthorized')
-    this.repo.deleteApiToken(id)
+    await this.repo.deleteApiToken(id)
   }
 
-  listDevices(session: SessionRow | null): DeviceSessionView[] {
+  async listDevices(session: SessionRow | null): Promise<DeviceSessionView[]> {
     if (!session) throw new UnauthorizedError('unauthorized')
-    return this.repo.listSessions().map((s) => ({ ...s, current: s.id === session.id }))
+    const list = await this.repo.listSessions()
+    return list.map((s) => ({ ...s, current: s.id === session.id }))
   }
 
-  revokeDevice(session: SessionRow | null, id: string): void {
+  async revokeDevice(session: SessionRow | null, id: string): Promise<void> {
     if (!session) throw new UnauthorizedError('unauthorized')
-    this.repo.deleteSession(id)
+    await this.repo.deleteSession(id)
   }
 
-  revokeOtherDevices(session: SessionRow | null): void {
+  async revokeOtherDevices(session: SessionRow | null): Promise<void> {
     if (!session) throw new UnauthorizedError('unauthorized')
-    this.repo.deleteOtherSessions(session.id)
+    await this.repo.deleteOtherSessions(session.id)
   }
 
-  resolveBearerToken(rawToken: string): string | null {
+  async resolveBearerToken(rawToken: string): Promise<string | null> {
     const token = rawToken.trim()
     if (!token) return null
     return this.repo.findApiTokenByRawToken(token)
   }
 
-  resolveAndTouchSession(rawToken: string, ip: string, now = Date.now()): SessionRow | null {
-    const session = this.repo.findValidSession(rawToken, now)
+  async resolveAndTouchSession(rawToken: string, ip: string, now = Date.now()): Promise<SessionRow | null> {
+    const session = await this.repo.findValidSession(rawToken, now)
     if (!session) return null
-    this.repo.touchSession(session.id, now, SESSION_TTL_MS, ip)
+    await this.repo.touchSession(session.id, now, SESSION_TTL_MS, ip)
     return session
   }
 }

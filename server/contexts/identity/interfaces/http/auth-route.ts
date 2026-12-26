@@ -20,9 +20,9 @@ function setSessionCookie(c: Context, token: string): void {
   })
 }
 
-function runAuth<T>(c: Context, fn: () => T): T | Response {
+async function runAuth<T>(c: Context, fn: () => Promise<T>): Promise<T | Response> {
   try {
-    return fn()
+    return await fn()
   } catch (err) {
     if (isDomainError(err)) return mapDomainError(c, err)
     throw err
@@ -32,14 +32,14 @@ function runAuth<T>(c: Context, fn: () => T): T | Response {
 export function createAuthRoute(useCases: IdentityUseCases): Hono {
   const authRoute = new Hono()
 
-  authRoute.get('/state', (c) => {
-    return c.json(useCases.getAuthState(rawSessionToken(c)))
+  authRoute.get('/state', async (c) => {
+    return c.json(await useCases.getAuthState(rawSessionToken(c)))
   })
 
   authRoute.post('/setup', async (c) => {
     const body = await c.req.json().catch(() => ({})) as { password?: string }
-    return runAuth(c, () => {
-      const s = useCases.setupPassword(String(body.password ?? ''), {
+    return runAuth(c, async () => {
+      const s = await useCases.setupPassword(String(body.password ?? ''), {
         ua: c.req.header('user-agent') ?? '',
         ip: clientIp(c),
       })
@@ -50,8 +50,8 @@ export function createAuthRoute(useCases: IdentityUseCases): Hono {
 
   authRoute.post('/login', async (c) => {
     const body = await c.req.json().catch(() => ({})) as { password?: string }
-    return runAuth(c, () => {
-      const s = useCases.login(String(body.password ?? ''), {
+    return runAuth(c, async () => {
+      const s = await useCases.login(String(body.password ?? ''), {
         ua: c.req.header('user-agent') ?? '',
         ip: clientIp(c),
       })
@@ -60,63 +60,63 @@ export function createAuthRoute(useCases: IdentityUseCases): Hono {
     })
   })
 
-  authRoute.post('/logout', (c) => {
-    useCases.logout(getCookie(c, COOKIE_NAME))
+  authRoute.post('/logout', async (c) => {
+    await useCases.logout(getCookie(c, COOKIE_NAME))
     deleteCookie(c, COOKIE_NAME, { path: '/' })
     return c.json({ ok: true })
   })
 
   authRoute.post('/password', async (c) => {
     const body = await c.req.json().catch(() => ({})) as { current?: string; next?: string }
-    return runAuth(c, () => {
-      const me = useCases.findCurrentSession(rawSessionToken(c))
-      useCases.changePassword(me, String(body.current ?? ''), String(body.next ?? ''))
+    return runAuth(c, async () => {
+      const me = await useCases.findCurrentSession(rawSessionToken(c))
+      await useCases.changePassword(me, String(body.current ?? ''), String(body.next ?? ''))
       return c.json({ ok: true })
     })
   })
 
-  authRoute.get('/tokens', (c) => {
-    return runAuth(c, () => {
-      const me = useCases.findCurrentSession(rawSessionToken(c))
-      return c.json(useCases.listApiTokens(me))
+  authRoute.get('/tokens', async (c) => {
+    return runAuth(c, async () => {
+      const me = await useCases.findCurrentSession(rawSessionToken(c))
+      return c.json(await useCases.listApiTokens(me))
     })
   })
 
   authRoute.post('/tokens', async (c) => {
     const body = await c.req.json().catch(() => ({})) as { name?: string }
-    return runAuth(c, () => {
-      const me = useCases.findCurrentSession(rawSessionToken(c))
-      return c.json(useCases.createApiToken(me, body.name))
+    return runAuth(c, async () => {
+      const me = await useCases.findCurrentSession(rawSessionToken(c))
+      return c.json(await useCases.createApiToken(me, body.name))
     })
   })
 
-  authRoute.delete('/tokens/:id', (c) => {
-    return runAuth(c, () => {
-      const me = useCases.findCurrentSession(rawSessionToken(c))
-      useCases.revokeApiToken(me, c.req.param('id'))
+  authRoute.delete('/tokens/:id', async (c) => {
+    return runAuth(c, async () => {
+      const me = await useCases.findCurrentSession(rawSessionToken(c))
+      await useCases.revokeApiToken(me, c.req.param('id'))
       return c.json({ ok: true })
     })
   })
 
-  authRoute.get('/sessions', (c) => {
-    return runAuth(c, () => {
-      const me = useCases.findCurrentSession(rawSessionToken(c))
-      return c.json(useCases.listDevices(me))
+  authRoute.get('/sessions', async (c) => {
+    return runAuth(c, async () => {
+      const me = await useCases.findCurrentSession(rawSessionToken(c))
+      return c.json(await useCases.listDevices(me))
     })
   })
 
-  authRoute.delete('/sessions/:id', (c) => {
-    return runAuth(c, () => {
-      const me = useCases.findCurrentSession(rawSessionToken(c))
-      useCases.revokeDevice(me, c.req.param('id'))
+  authRoute.delete('/sessions/:id', async (c) => {
+    return runAuth(c, async () => {
+      const me = await useCases.findCurrentSession(rawSessionToken(c))
+      await useCases.revokeDevice(me, c.req.param('id'))
       return c.json({ ok: true })
     })
   })
 
-  authRoute.post('/sessions/revoke-others', (c) => {
-    return runAuth(c, () => {
-      const me = useCases.findCurrentSession(rawSessionToken(c))
-      useCases.revokeOtherDevices(me)
+  authRoute.post('/sessions/revoke-others', async (c) => {
+    return runAuth(c, async () => {
+      const me = await useCases.findCurrentSession(rawSessionToken(c))
+      await useCases.revokeOtherDevices(me)
       return c.json({ ok: true })
     })
   })

@@ -13,7 +13,7 @@ export function createAuthMiddleware(identity: IdentityUseCases): MiddlewareHand
     const bearer = c.req.header('authorization') ?? ''
     if (bearer.toLowerCase().startsWith('bearer ')) {
       const token = bearer.slice(7)
-      if (identity.resolveBearerToken(token)) {
+      if (await identity.resolveBearerToken(token)) {
         c.set('authKind', 'token')
         return next()
       }
@@ -32,7 +32,7 @@ export function createAuthMiddleware(identity: IdentityUseCases): MiddlewareHand
     }
 
     const token = parseCookies(c.req.header('cookie') ?? '')[COOKIE_NAME]
-    const session = token ? identity.resolveAndTouchSession(token, clientIp(c)) : null
+    const session = token ? await identity.resolveAndTouchSession(token, clientIp(c)) : null
     if (!session) return c.json({ error: 'unauthorized' }, 401)
 
     c.set('sessionId', session.id)
