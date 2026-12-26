@@ -67,6 +67,9 @@ test('PG17 F4 事件并发、游标、复盘与独立恢复', async t => {
       const detail: IncidentDetail = await send(path)
       assert.deepEqual(detail.timeline.map(e => e.event), ['opened', 'last', 'recovered'])
       assert.ok(!JSON.stringify(detail).includes('private signal'))
+      // 新一页都是无关心跳，旧页中的原文和片段仍应被拒绝。
+      await pool.query(`INSERT INTO heartbeats(monitor_id, status, time, msg)
+        SELECT $1, 2, now(), 'page filler' FROM generate_series(1, 512)`, [id])
       for (const body of [{ msg: 'raw', content: 'example-f4-summary' }, { content: 'probe private signal' },
         { content: 'probe ｐｒｉ\u200bｖａｔｅ\nsignal' }, { content: 'fullwidth\tsignal' },
         { content: 'worker-7' }, { content: '摘录 full\u200bwidth signal' }, { content: 'example.org/health' },
@@ -75,6 +78,7 @@ test('PG17 F4 事件并发、游标、复盘与独立恢复', async t => {
         assert.equal(bad.code, 'unsafe_draft')
         assert.ok(!JSON.stringify(bad).includes(body.content))
       }
+      await pool.query("DELETE FROM heartbeats WHERE monitor_id=$1 AND msg='page filler'", [id])
       const confirm = () => send(path + '/note', { content: '  ｒｅ\u200bstart worker  ' })
       await pool.query('ALTER TABLE incidents ADD CONSTRAINT refuse_note CHECK(note_id IS NULL)')
       await send(path + '/note', { content: 'rollback' }, 500)

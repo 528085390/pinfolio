@@ -1,4 +1,4 @@
-import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
+import type { QueryExecutor, QueryResult, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
 import type { IncidentQuery, IncidentRepository } from '../domain/incident.js'
 import { heartbeatGuard } from '../domain/review-draft.js'
 import { detailSql, incidentRow, listSql, pgParams } from './incident-statements.js'
@@ -25,7 +25,7 @@ export class PgIncidents implements IncidentRepository {
       // 分页覆盖全部留存消息，限制单次读入量。自增 ID 降序避免扫描期间追逐新写入。
       let before: string | null = null
       for (;;) {
-        const page = await tx.query<{ id: string; msg: string }>(`SELECT id, msg FROM heartbeats
+        const page: QueryResult<{ id: string; msg: string }> = await tx.query(`SELECT id, msg FROM heartbeats
           WHERE monitor_id=$1 AND msg <> '' AND ($2::bigint IS NULL OR id < $2)
           ORDER BY id DESC LIMIT 512`, [row.monitor_id, before])
         for (const msg of new Set(page.rows.map(r => r.msg))) check(msg)
