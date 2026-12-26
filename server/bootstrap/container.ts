@@ -116,7 +116,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   // 4. Assets (assets + tags + fields)
   const renewalsRoute = createRenewalsRoute(new Renewals(
     new SqliteRenewals(),
-    (assetId, content) => notesUseCases.createNote({ assetId, content }).id,
+    async (assetId, content) => (await notesUseCases.createNote({ assetId, content })).id,
     value => createHash('sha256').update(value).digest('hex'),
   ))
   const assetsUseCases = new AssetsUseCases(new SqliteAssetsRepository())

@@ -7,7 +7,7 @@ import { deleteNoteAndAttachments, syncNoteAttachmentsInTx } from './attachment-
 
 /** SQLite 便签仓储适配器（事务边界覆盖正文、标签与多对多附件关联）。 */
 export class SqliteNotesRepository implements NotesRepository {
-  findPage(filter: NoteFilter, page: PageParams): { items: NoteView[]; total: number } {
+  async findPage(filter: NoteFilter, page: PageParams): Promise<{ items: NoteView[]; total: number }> {
     const where: string[] = []
     const params: any[] = []
     const archived = filter.archived ?? '0'
@@ -38,13 +38,13 @@ export class SqliteNotesRepository implements NotesRepository {
     return { items: hydrateNotes(rows) as NoteView[], total }
   }
 
-  findById(id: number): NoteView | null {
+  async findById(id: number): Promise<NoteView | null> {
     const row = get<NoteRow>('SELECT * FROM notes WHERE id = ?', id)
     if (!row) return null
     return hydrateNotes([row])[0] as NoteView
   }
 
-  create(cmd: CreateNoteCommand): NoteView {
+  async create(cmd: CreateNoteCommand): Promise<NoteView> {
     const now = nowIso()
     const insert = () => {
       const { id } = run(
@@ -61,7 +61,7 @@ export class SqliteNotesRepository implements NotesRepository {
     return hydrateNotes(all<NoteRow>('SELECT * FROM notes WHERE id = ?', id))[0] as NoteView
   }
 
-  update(id: number, patch: UpdateNoteCommand): NoteView {
+  async update(id: number, patch: UpdateNoteCommand): Promise<NoteView> {
     const sets: string[] = []
     const params: any[] = []
     if (patch.content !== undefined) { sets.push('content = ?'); params.push(patch.content) }

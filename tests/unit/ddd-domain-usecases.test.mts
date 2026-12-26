@@ -177,12 +177,12 @@ test('notes: 纯内存仓储覆盖正文校验、空补丁跳过、A1 删除委�
   const store = new Map<number, NoteView>()
 
   const repo: NotesRepository = {
-    findPage: (_filter, page) => {
+    findPage: async (_filter, page) => {
       const all = [...store.values()]
       return { items: all.slice(page.offset, page.offset + page.limit), total: all.length }
     },
-    findById: (id) => store.get(id) ?? null,
-    create: (cmd) => {
+    findById: async (id) => store.get(id) ?? null,
+    create: async (cmd) => {
       const view: NoteView = {
         id: nextId++,
         content: cmd.content,
@@ -199,7 +199,7 @@ test('notes: 纯内存仓储覆盖正文校验、空补丁跳过、A1 删除委�
       store.set(view.id, view)
       return view
     },
-    update: (id, patch) => {
+    update: async (id, patch) => {
       updateCalls++
       const cur = store.get(id)!
       const next: NoteView = {
@@ -217,28 +217,28 @@ test('notes: 纯内存仓储覆盖正文校验、空补丁跳过、A1 删除委�
   }
 
   const uc = new NotesUseCases(repo)
-  assert.throws(() => uc.createNote({ content: '   ' }), ValidationError)
-  assert.throws(() => uc.getNote(999), NotFoundError)
+  await assert.rejects(() => uc.createNote({ content: '   ' }), ValidationError)
+  await assert.rejects(() => uc.getNote(999), NotFoundError)
 
-  const n = uc.createNote({ content: '记录 ![](/api/attachments/7) #运维 #待办' })
+  const n = await uc.createNote({ content: '记录 ![](/api/attachments/7) #运维 #待办' })
   assert.deepEqual(extractTags(n.content), ['运维', '待办'])
   assert.deepEqual(attachmentIdsIn(n.content), [7])
 
-  const unchanged = uc.updateNote(n.id, {})
+  const unchanged = await uc.updateNote(n.id, {})
   assert.equal(unchanged.id, n.id)
   assert.equal(updateCalls, 0)
 
-  const updated = uc.updateNote(n.id, { pinned: true })
+  const updated = await uc.updateNote(n.id, { pinned: true })
   assert.equal(updated.pinned, true)
   assert.equal(updateCalls, 1)
 
-  const page = uc.listNotes({}, '10', '0')
+  const page = await uc.listNotes({}, '10', '0')
   assert.equal(page.total, 1)
   assert.equal(page.hasMore, false)
 
   await uc.deleteNote(n.id)
   assert.equal(deletedId, n.id)
-  assert.throws(() => uc.getNote(n.id), NotFoundError)
+  await assert.rejects(() => uc.getNote(n.id), NotFoundError)
 })
 
 test('assets: 纯内存仓储覆盖字段/标签校验与全量到期分类', async () => {

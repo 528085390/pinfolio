@@ -4,9 +4,9 @@ import { paginationHeaders, parsePageParams } from '../../../../shared/domain/pa
 import { mapDomainError } from '../../../../shared/interfaces/http-error.js'
 import type { NotesUseCases } from '../../application/notes-use-cases.js'
 
-function handle(c: Context, fn: () => Response): Response {
+async function handle(c: Context, fn: () => Promise<Response>): Promise<Response> {
   try {
-    return fn()
+    return await fn()
   } catch (err) {
     if (isDomainError(err)) return mapDomainError(c, err)
     throw err
@@ -16,7 +16,7 @@ function handle(c: Context, fn: () => Response): Response {
 export function createNotesRoute(useCases: NotesUseCases): Hono {
   const notesRoute = new Hono()
 
-  notesRoute.get('/', (c) => {
+  notesRoute.get('/', async (c) => {
     const assetIdRaw = c.req.query('assetId')
     const limitRaw = c.req.query('limit')
     const offsetRaw = c.req.query('offset')
@@ -33,7 +33,7 @@ export function createNotesRoute(useCases: NotesUseCases): Hono {
       assetId = parsed
     }
 
-    const page = useCases.listNotes(
+    const page = await useCases.listNotes(
       {
         q: (c.req.query('q') || '').trim(),
         tag: (c.req.query('tag') || '').trim(),
@@ -51,17 +51,17 @@ export function createNotesRoute(useCases: NotesUseCases): Hono {
   })
 
   notesRoute.get('/:id', (c) => {
-    return handle(c, () => c.json(useCases.getNote(Number(c.req.param('id')))))
+    return handle(c, async () => c.json(await useCases.getNote(Number(c.req.param('id')))))
   })
 
   notesRoute.post('/', async (c) => {
     const b: Record<string, unknown> = await c.req.json().catch(() => ({}))
-    return handle(c, () => c.json(useCases.createNote(b), 201))
+    return handle(c, async () => c.json(await useCases.createNote(b), 201))
   })
 
   notesRoute.patch('/:id', async (c) => {
     const b: Record<string, unknown> = await c.req.json().catch(() => ({}))
-    return handle(c, () => c.json(useCases.updateNote(Number(c.req.param('id')), b)))
+    return handle(c, async () => c.json(await useCases.updateNote(Number(c.req.param('id')), b)))
   })
 
   notesRoute.delete('/:id', async (c) => {

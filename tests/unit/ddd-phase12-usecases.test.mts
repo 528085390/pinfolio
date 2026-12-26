@@ -24,13 +24,13 @@ import type { DestState } from '../../server/contexts/backup/domain/repositories
 test('nit: notes-route 对非空非法 assetId 返回空页与 X-Total-Count: 0，不放宽返回全部便签', async () => {
   let queried = false
   const fakeRepo: NotesRepository = {
-    findPage: () => {
+    findPage: async () => {
       queried = true
       return { items: [{ id: 1, content: 'should not leak' } as any], total: 1 }
     },
-    findById: () => null,
-    create: (cmd) => ({ id: 1, ...cmd } as any),
-    update: () => ({} as any),
+    findById: async () => null,
+    create: async (cmd) => ({ id: 1, ...cmd } as any),
+    update: async () => ({} as any),
     deleteWithAttachments: async () => {},
   }
   const app = createNotesRoute(new NotesUseCases(fakeRepo))

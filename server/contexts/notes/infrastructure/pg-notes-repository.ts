@@ -1,0 +1,322 @@
+import type { PageParams } from '../../../shared/domain/pagination.js'
+import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
+import type {
+  CreateNoteCommand,
+  NoteAssetRef,
+  NoteAttachmentRef,
+  NoteFilter,
+  NoteTagView,
+  NoteView,
+  UpdateNoteCommand,
+} from '../domain/note.js'
+import type { NotesRepository } from '../domain/repositories.js'
+import { extractTags, tagColor } from '../domain/tags.js'
+import {
+  syncNoteAttachmentsPgInTx,
+  unbindNoteAttachmentsPgInTx,
+} from './pg-attachments-store.js'
+
+type RawNoteRow = {
+  id: string | number
+  content: string
+  pinned: boolean
+  archived: boolean
+  done: boolean
+  asset_id: string | number | null
+  created_at: Date | string
+  updated_at: Date | string
+}
+
+function toIso(value: unknown): string {
+  if (value instanceof Date) return value.toISOString()
+  return String(value)
+}
+
+function toBool(value: number | undefined): boolean {
+  return value === 1
+}
+
+/**
+ * PostgreSQL 17 便签仓储适配器。
+ * - 所有 SQL 均通过注入的 QueryExecutor（PgUnitOfWork）执行，跨表写入经 UnitOfWork.withTransaction 原子提交；
+ * - 附件水合以 note_attachments 为唯一引用真源（过滤 state = 'ready'），不依赖旧 attachments.note_id；
+ * - 便签删除仅解绑 note_attachments，无剩余引用的附件置 orphaned_at 进入 7 天宽限期，绝不立即删真身。
+ */
+export class PgNotesRepository implements NotesRepository {
+  constructor(
+    private readonly db: QueryExecutor,
+    private readonly uow: UnitOfWork,
+  ) {}
+
+  private async hydrate(rows: RawNoteRow[]): Promise<NoteView[]> {
+    if (rows.length === 0) return []
+    const noteIds = rows.map((r) => Number(r.id))
+    const assetIds = [
+      ...new Set(
+        rows
+          .map((r) => (r.asset_id === null || r.asset_id === undefined ? null : Number(r.asset_id)))
+          .filter((x): x is number => x !== null && Number.isFinite(x)),
+      ),
+    ]
+
+    const [tagRes, assetRes, attRes] = await Promise.all([
+      this.db.query<{
+        note_id: string | number
+        id: string | number
+        name: string
+        color: string
+      }>(
+        `SELECT nt.note_id, t.id, t.name, t.color
+         FROM note_tags nt
+         JOIN tags t ON t.id = nt.tag_id
+         WHERE nt.note_id = ANY($1::bigint[])
+         ORDER BY t.id ASC`,
+        [noteIds],
+      ),
+      assetIds.length > 0
+        ? this.db.query<{ id: string | number; name: string; kind: string }>(
+            'SELECT id, name, kind FROM assets WHERE id = ANY($1::bigint[])',
+            [assetIds],
+          )
+        : Promise.resolve({ rows: [] as Array<{ id: string | number; name: string; kind: string }> }),
+      // 唯一引用真源：note_attachments JOIN attachments（严格过滤 state = 'ready'）
+      this.db.query<{
+        note_id: string | number
+        id: string | number
+        kind: string
+        mime: string
+        name: string
+        bytes: string | number
+      }>(
+        `SELECT na.note_id, a.id, a.kind, a.mime, a.name, a.bytes
+         FROM note_attachments na
+         JOIN attachments a ON a.id = na.attachment_id
+         WHERE na.note_id = ANY($1::bigint[])
+           AND a.state = 'ready'
+         ORDER BY a.id ASC`,
+        [noteIds],
+      ),
+    ])
+
+    const tagsByNote = new Map<number, NoteTagView[]>()
+    for (const t of tagRes.rows) {
+      const nid = Number(t.note_id)
+      const arr = tagsByNote.get(nid) ?? []
+      arr.push({ id: Number(t.id), name: String(t.name), color: String(t.color) })
+      tagsByNote.set(nid, arr)
+    }
+
+    const assetMap = new Map<number, NoteAssetRef>()
+    for (const a of assetRes.rows) {
+      const aid = Number(a.id)
+      assetMap.set(aid, { id: aid, name: String(a.name), kind: String(a.kind) })
+    }
+
+    const attByNote = new Map<number, NoteAttachmentRef[]>()
+    for (const a of attRes.rows) {
+      const nid = Number(a.note_id)
+      const arr = attByNote.get(nid) ?? []
+      arr.push({
+        id: Number(a.id),
+        kind: String(a.kind),
+        mime: String(a.mime),
+        name: String(a.name ?? ''),
+        bytes: Number(a.bytes),
+      })
+      attByNote.set(nid, arr)
+    }
+
+    return rows.map((r) => {
+      const id = Number(r.id)
+      const assetId = r.asset_id === null || r.asset_id === undefined ? null : Number(r.asset_id)
+      return {
+        id,
+        content: String(r.content),
+        pinned: Boolean(r.pinned),
+        archived: Boolean(r.archived),
+        done: Boolean(r.done),
+        assetId,
+        createdAt: toIso(r.created_at),
+        updatedAt: toIso(r.updated_at),
+        tags: tagsByNote.get(id) ?? [],
+        asset: assetId !== null ? (assetMap.get(assetId) ?? null) : null,
+        attachments: attByNote.get(id) ?? [],
+      }
+    })
+  }
+
+  private async syncTagsInTx(noteId: number, content: string): Promise<void> {
+    const names = extractTags(content)
+    await this.db.query('DELETE FROM note_tags WHERE note_id = $1', [noteId])
+    if (names.length === 0) return
+
+    for (const name of names) {
+      await this.db.query(
+        `INSERT INTO tags (name, color)
+         VALUES ($1, $2)
+         ON CONFLICT (name) DO NOTHING`,
+        [name, tagColor(name)],
+      )
+    }
+
+    const tagRes = await this.db.query<{ id: string | number }>(
+      'SELECT id FROM tags WHERE name = ANY($1::text[])',
+      [names],
+    )
+    for (const row of tagRes.rows) {
+      await this.db.query(
+        `INSERT INTO note_tags (note_id, tag_id)
+         VALUES ($1, $2)
+         ON CONFLICT (note_id, tag_id) DO NOTHING`,
+        [noteId, Number(row.id)],
+      )
+    }
+  }
+
+  async findPage(filter: NoteFilter, page: PageParams): Promise<{ items: NoteView[]; total: number }> {
+    const where: string[] = []
+    const params: unknown[] = []
+    const push = (val: unknown): string => {
+      params.push(val)
+      return `$${params.length}`
+    }
+
+    const archived = filter.archived ?? '0'
+    if (archived !== 'all') {
+      where.push(`n.archived = ${push(archived === '1')}`)
+    }
+    if (filter.pinned === '1') where.push('n.pinned = TRUE')
+    if (filter.done === '1') where.push('n.done = TRUE')
+    if (filter.done === '0') where.push('n.done = FALSE')
+    if (filter.q) {
+      where.push(`n.content ILIKE ${push(`%${filter.q}%`)}`)
+    }
+    if (filter.tag) {
+      where.push(
+        `EXISTS (SELECT 1 FROM note_tags nt JOIN tags t ON t.id = nt.tag_id WHERE nt.note_id = n.id AND t.name = ${push(filter.tag)})`,
+      )
+    }
+    if (filter.assetId !== undefined && filter.assetId !== null && Number.isFinite(filter.assetId)) {
+      where.push(`n.asset_id = ${push(filter.assetId)}`)
+    }
+
+    const whereSql = where.length > 0 ? ' WHERE ' + where.join(' AND ') : ''
+    const countRes = await this.db.query<{ n: string | number }>(
+      `SELECT COUNT(*) AS n FROM notes n${whereSql}`,
+      params,
+    )
+    const total = Number(countRes.rows[0]?.n ?? 0)
+
+    const limitPh = push(page.limit)
+    const offsetPh = push(page.offset)
+    const rowsRes = await this.db.query<RawNoteRow>(
+      `SELECT id, content, pinned, archived, done, asset_id, created_at, updated_at
+       FROM notes n${whereSql}
+       ORDER BY n.pinned DESC, n.done ASC, n.created_at DESC, n.id DESC
+       LIMIT ${limitPh} OFFSET ${offsetPh}`,
+      params,
+    )
+    return { items: await this.hydrate(rowsRes.rows), total }
+  }
+
+  async findById(id: number): Promise<NoteView | null> {
+    const res = await this.db.query<RawNoteRow>(
+      `SELECT id, content, pinned, archived, done, asset_id, created_at, updated_at
+       FROM notes
+       WHERE id = $1`,
+      [id],
+    )
+    if (res.rows.length === 0) return null
+    return (await this.hydrate(res.rows))[0]
+  }
+
+  async create(cmd: CreateNoteCommand): Promise<NoteView> {
+    return this.uow.withTransaction(async () => {
+      const now = new Date().toISOString()
+      const res = await this.db.query<RawNoteRow>(
+        `INSERT INTO notes (content, pinned, archived, done, asset_id, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $6)
+         RETURNING id, content, pinned, archived, done, asset_id, created_at, updated_at`,
+        [
+          cmd.content,
+          toBool(cmd.pinned),
+          toBool(cmd.archived),
+          toBool(cmd.done),
+          cmd.assetId,
+          now,
+        ],
+      )
+      const row = res.rows[0]
+      const id = Number(row.id)
+      await this.syncTagsInTx(id, cmd.content)
+      await syncNoteAttachmentsPgInTx(this.db, id, cmd.content, now)
+      return (await this.hydrate([row]))[0]
+    })
+  }
+
+  async update(id: number, patch: UpdateNoteCommand): Promise<NoteView> {
+    return this.uow.withTransaction(async () => {
+      const sets: string[] = []
+      const params: unknown[] = []
+      const push = (val: unknown): string => {
+        params.push(val)
+        return `$${params.length}`
+      }
+      if (patch.content !== undefined) sets.push(`content = ${push(patch.content)}`)
+      if (patch.pinned !== undefined) sets.push(`pinned = ${push(toBool(patch.pinned))}`)
+      if (patch.archived !== undefined) sets.push(`archived = ${push(toBool(patch.archived))}`)
+      if (patch.done !== undefined) sets.push(`done = ${push(toBool(patch.done))}`)
+      if (patch.assetId !== undefined) sets.push(`asset_id = ${push(patch.assetId)}`)
+      const now = new Date().toISOString()
+      sets.push(`updated_at = ${push(now)}`)
+      const idPh = push(id)
+
+      const res = await this.db.query<RawNoteRow>(
+        `UPDATE notes
+         SET ${sets.join(', ')}
+         WHERE id = ${idPh}
+         RETURNING id, content, pinned, archived, done, asset_id, created_at, updated_at`,
+        params,
+      )
+      const row = res.rows[0]
+      if (!row) throw new Error(`Note ${id} not found`)
+      if (patch.content !== undefined) {
+        await this.syncTagsInTx(id, String(row.content))
+        await syncNoteAttachmentsPgInTx(this.db, id, String(row.content), now)
+      }
+      return (await this.hydrate([row]))[0]
+    })
+  }
+
+  async batchUpdate(ids: number[], patch: { pinned?: boolean; archived?: boolean; done?: boolean }): Promise<number> {
+    const cleanIds = [...new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0))]
+    if (cleanIds.length === 0) return 0
+    return this.uow.withTransaction(async () => {
+      const sets: string[] = []
+      const params: unknown[] = []
+      const push = (val: unknown): string => {
+        params.push(val)
+        return `$${params.length}`
+      }
+      if (patch.pinned !== undefined) sets.push(`pinned = ${push(patch.pinned)}`)
+      if (patch.archived !== undefined) sets.push(`archived = ${push(patch.archived)}`)
+      if (patch.done !== undefined) sets.push(`done = ${push(patch.done)}`)
+      if (sets.length === 0) return 0
+      sets.push(`updated_at = ${push(new Date().toISOString())}`)
+      const idsPh = push(cleanIds)
+      const res = await this.db.query(
+        `UPDATE notes SET ${sets.join(', ')} WHERE id = ANY(${idsPh}::bigint[])`,
+        params,
+      )
+      return res.rowCount ?? 0
+    })
+  }
+
+  async deleteWithAttachments(id: number): Promise<void> {
+    await this.uow.withTransaction(async () => {
+      const now = new Date().toISOString()
+      await unbindNoteAttachmentsPgInTx(this.db, id, now)
+      await this.db.query('DELETE FROM notes WHERE id = $1', [id])
+    })
+  }
+}
