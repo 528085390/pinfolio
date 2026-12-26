@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { createPgHonoApp } from '../../server/bootstrap/pg-app.js'
@@ -318,11 +320,96 @@ test('P1-1 回归：孤儿 mail_messages、悬空可空 FK 与 services.json 脏
         )
         assert.equal(renCheck.rows[0]?.asset_id, null)
         assert.equal(renCheck.rows[0]?.note_id, null)
+
+        // 清洗口径对账：含历史脏外键的源库启用 sanitized:true 后 21 表零差异通过
+        const sanitizedDigest = extractSqliteV11Digest(fixture.db, fixture.dir, fixture.secretKey, {
+          sanitized: true,
+        })
+        const pgDigest = await extractPgDigest(pool, fixture.dir, fixture.secretKey)
+        const cmp = compareMigrationDigests(sanitizedDigest, pgDigest)
+        assert.equal(cmp.ok, true, `sanitized 口径对账差异: ${JSON.stringify(cmp.mismatches, null, 2)}`)
       })
     })
   } finally {
     fixture.close()
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('P1-2 硬守卫：pg-app.ts 静态传递导入闭包零 SQLite + 干净子进程不生成 pinboard.db', () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+  const serverDir = join(root, 'server')
+  const entry = join(serverDir, 'bootstrap', 'pg-app.ts')
+  const IMPORT_RE =
+    /(?:^|\n)\s*(?:import|export)\s+(?:type\s+)?(?:[^'";]+?\s+from\s+)?['"]([^'"]+)['"]/g
+
+  const visited = new Set<string>()
+  const violations: string[] = []
+  const queue = [entry]
+
+  while (queue.length > 0) {
+    const file = queue.pop()!
+    if (visited.has(file)) continue
+    visited.add(file)
+    const src = readFileSync(file, 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/(^|[^:])\/\/.*$/gm, '$1')
+    const rel = relative(root, file).replace(/\\/g, '/')
+
+    for (const m of src.matchAll(IMPORT_RE)) {
+      const spec = m[1]
+      if (!spec) continue
+      if (spec === 'node:sqlite' || spec === 'sqlite') {
+        violations.push(`${rel} -> ${spec}`)
+        continue
+      }
+      if (!spec.startsWith('.')) continue
+      const baseTarget = resolve(dirname(file), spec.replace(/\.js$/, '.ts'))
+      const candidate = existsSync(baseTarget)
+        ? baseTarget
+        : existsSync(baseTarget.replace(/\.ts$/, '/index.ts'))
+          ? baseTarget.replace(/\.ts$/, '/index.ts')
+          : null
+      if (!candidate) continue
+      const targetRel = relative(serverDir, candidate).replace(/\\/g, '/')
+      if (targetRel === 'db.ts') {
+        violations.push(`${rel} -> server/db.ts`)
+        continue
+      }
+      if (candidate.startsWith(serverDir) && !visited.has(candidate)) {
+        queue.push(candidate)
+      }
+    }
+  }
+
+  assert.deepEqual(
+    violations,
+    [],
+    `pg-app.ts 静态传递导入闭包仍依赖 SQLite：\n${violations.join('\n')}`,
+  )
+  assert.ok(visited.size > 10, `闭包扫描文件数异常过小: ${visited.size}`)
+
+  // 真实干净子进程验证：动态 import pg-app.ts 绝不在 PINBOARD_DATA 下生成 pinboard.db
+  const freshDataDir = mkdtempSync(join(tmpdir(), 'pinfolio-r4a-subproc-'))
+  try {
+    execFileSync(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        '-e',
+        "import('./server/bootstrap/pg-app.ts').then(() => process.exit(0))",
+      ],
+      {
+        cwd: root,
+        env: { ...process.env, PINBOARD_DATA: freshDataDir },
+        stdio: 'pipe',
+      },
+    )
+    assert.equal(existsSync(join(freshDataDir, 'pinboard.db')), false, '干净子进程导入 pg-app.ts 不应创建 pinboard.db')
+    assert.equal(existsSync(join(freshDataDir, 'pinboard.db-wal')), false)
+  } finally {
+    rmSync(freshDataDir, { recursive: true, force: true })
   }
 })
 
