@@ -193,6 +193,15 @@ try {
     ok('第一页没有目标仍按账号、文件夹、UID 只读定位', path() === '/mail' &&
       message.get('account') === '7' && message.get('folder') === folder && message.get('uid') === '301' &&
       mailCalls.every(c => c.method === 'GET'))
+    const folderSelect = page.locator('.mail-folder select')
+    await folderSelect.locator('option[value="INBOX"]').waitFor({ state: 'attached' })
+    ok('同步列表缺失目标文件夹时仍显示当前定位', await folderSelect.inputValue() === folder)
+    const inbox = page.waitForResponse(r => r.url().includes('/api/mail/messages?') &&
+      new URL(r.url()).searchParams.get('folder') === 'INBOX')
+    await folderSelect.selectOption('INBOX')
+    await inbox
+    ok('切回收件箱后移除搜索补入的文件夹', await folderSelect.inputValue() === 'INBOX' &&
+      await folderSelect.locator('option').count() === 1)
     page.off('request', record)
     await page.unroute('**/api/mail/**')
     await page.unroute('**/api/search/query')

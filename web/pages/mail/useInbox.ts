@@ -240,7 +240,7 @@ export function useInbox(target?: MailTarget) {
 
   return {
     accounts, accountsLoaded, accountFilter, setAccountFilter, folder, setFolder,
-    folders: target && accountFilter === target.accountId && !folders.some(f => f.path === target.folder)
+    folders: target && accountFilter === target.accountId && folder === target.folder && !folders.some(f => f.path === target.folder)
       ? [...folders, { path: target.folder, name: target.folder, delimiter: '/', specialUse: null }] : folders,
     items, total, unseen, hasMore, offset, loading, refreshing, listError, fetchedAt, syncing, progress,
     q, setQ, unreadOnly, setUnreadOnly, sel, open, close, visible,
