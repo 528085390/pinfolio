@@ -181,28 +181,34 @@ export async function exportPgSnapshot(
       const migRes = await client.query<{ version: string; checksum: string; applied_at: string | Date }>(
         'SELECT version, checksum, applied_at FROM schema_migrations ORDER BY version ASC',
       )
-      const PAGED_TABLES: Readonly<Record<string, string>> = {
-        heartbeats: 'id ASC',
-        mail_messages: 'account_id ASC, folder ASC, uid ASC',
-        mail_bodies: 'account_id ASC, folder ASC, uid ASC',
-        host_metrics: 'host ASC, ts ASC',
+      const PAGED_TABLES: Partial<Record<PgBackupTable, string[]>> = {
+        heartbeats: ['id'],
+        mail_messages: ['account_id', 'folder', 'uid'],
+        mail_bodies: ['account_id', 'folder', 'uid'],
+        host_metrics: ['host', 'ts'],
       }
       const PAGE_SIZE = 1000
       const tables: Record<string, Array<Record<string, unknown>>> = {}
       for (const tbl of PG_BACKUP_TABLES) {
-        const orderBy = PAGED_TABLES[tbl]
-        if (!orderBy) {
+        const keys = PAGED_TABLES[tbl]
+        if (!keys) {
           const res = await client.query<Record<string, unknown>>(`SELECT * FROM ${tbl}`)
           tables[tbl] = res.rows.map(normalizeJsonRow)
         } else {
           const collected: Array<Record<string, unknown>> = []
-          for (let offset = 0; ; offset += PAGE_SIZE) {
+          // 游标取自驱动原始行，BIGINT 不经 Number 转换。
+          const columns = keys.join(', ')
+          const params = keys.map((_, i) => '$' + (i + 2)).join(', ')
+          let cursor: unknown[] = []
+          for (;;) {
+            const where = cursor.length ? ` WHERE (${columns}) > (${params})` : ''
             const res = await client.query<Record<string, unknown>>(
-              `SELECT * FROM ${tbl} ORDER BY ${orderBy} LIMIT $1 OFFSET $2`,
-              [PAGE_SIZE, offset],
+              `SELECT * FROM ${tbl}${where} ORDER BY ${columns} LIMIT $1`,
+              [PAGE_SIZE, ...cursor],
             )
             for (const row of res.rows) collected.push(normalizeJsonRow(row))
             if (res.rows.length < PAGE_SIZE) break
+            cursor = keys.map((key) => res.rows[res.rows.length - 1][key])
           }
           tables[tbl] = collected
         }

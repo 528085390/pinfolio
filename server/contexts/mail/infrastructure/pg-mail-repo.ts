@@ -2,6 +2,11 @@ import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-w
 import type { MailMessageRepository } from '../domain/repositories.js'
 import type { Addr, MailAttachment, MailMessage, MailRow, SyncStateRow, UidFlag } from '../domain/types.js'
 
+// PG 的 text 与 jsonb 都拒收 NUL；先清洗字符串再序列化，保留字面量反斜线。
+const clean = (value: string) => value.replaceAll('\0', '')
+const mailJson = (value: unknown) =>
+  JSON.stringify(value, (_, v) => typeof v === 'string' ? clean(v) : v)
+
 function toIsoOrNull(value: unknown): string | null {
   if (value === null || value === undefined) return null
   if (value instanceof Date) return value.toISOString()
@@ -194,13 +199,13 @@ export class PgMailRepo implements MailMessageRepository {
         acct,
         folder,
         toBigIntParam(r.uid),
-        r.subject,
-        r.from?.name ?? '',
-        r.from?.address ?? '',
-        JSON.stringify(r.to ?? []),
-        r.date,
+        clean(r.subject),
+        clean(r.from?.name ?? ''),
+        clean(r.from?.address ?? ''),
+        mailJson(r.to ?? []),
+        r.date == null ? null : clean(r.date),
         toBigIntParam(ts),
-        r.snippet,
+        clean(r.snippet),
         Boolean(r.unread),
         Boolean(r.flagged),
         toBigIntParam(Math.max(0, Number(r.size ?? 0))),
@@ -337,20 +342,21 @@ export class PgMailRepo implements MailMessageRepository {
   }
 
   async putBody(message: MailMessage): Promise<void> {
+    const text = clean(message.text)
     await this.db.query(UPSERT_BODY_SQL, [
       toBigIntParam(message.accountId),
       message.folder,
       toBigIntParam(message.uid),
-      message.subject,
-      JSON.stringify(message.from),
-      JSON.stringify(message.to ?? []),
-      JSON.stringify(message.cc ?? []),
-      message.date,
-      message.messageId,
-      message.text,
-      message.html,
-      JSON.stringify(message.attachments ?? []),
-      toBigIntParam(Buffer.byteLength(message.text || '', 'utf8')),
+      clean(message.subject),
+      mailJson(message.from),
+      mailJson(message.to ?? []),
+      mailJson(message.cc ?? []),
+      message.date == null ? null : clean(message.date),
+      message.messageId == null ? null : clean(message.messageId),
+      text,
+      message.html == null ? null : clean(message.html),
+      mailJson(message.attachments ?? []),
+      toBigIntParam(Buffer.byteLength(text, 'utf8')),
       this.nowIso(),
     ])
   }
