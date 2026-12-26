@@ -35,7 +35,7 @@ import { isTestMode } from './test-mode.js'
 import { startTunnelProbe } from './tunnel.js'
 
 /**
- * 服务组装：通过统一组合根（server/bootstrap/container.ts）装配全部 8 个限界上下文，
+ * 服务组装：通过统一组合根（server/bootstrap/container.ts）装配全部 9 个限界上下文，
  * 并把 Hono 应用（壳 + /api）、后台定时器和 HTTP 监听打包成 startServer()。
  */
 
