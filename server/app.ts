@@ -24,9 +24,9 @@ import { tunnelRoute } from './routes/tunnel.js'
 import { loadKey } from './secrets/key.js'
 import { migrateSecrets } from './secrets/migrate.js'
 import { handleAppError } from './shared/interfaces/http-error.js'
+import { getSetting } from './auth/store.js'
 import { createHttpLoggerMiddleware } from './shared/interfaces/http-logger.js'
 import { createSystemRoute } from './shared/interfaces/system-route.js'
-import { instanceId } from './tunnel.js'
 import { cancelSnapshot, scheduleSnapshot, writeSnapshot } from './snapshot.js'
 import { shouldScheduleSnapshot } from './snapshot/target.js'
 import { mountStatic } from './static.js'
@@ -162,7 +162,7 @@ function buildHonoApp(bundle: RouteBundle, opts: { scheduleSnapshots?: boolean }
 export function createApp(): Hono {
   const systemRoute = createSystemRoute({
     database: 'sqlite',
-    getInstanceId: () => instanceId(db),
+    getInstanceId: () => getSetting(db, 'tunnel.instance_id') ?? 'unknown',
     getSchemaVersion: () => {
       const row = db.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined
       return row?.user_version ?? null
