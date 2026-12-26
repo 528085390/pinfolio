@@ -30,6 +30,7 @@
 两个组合根都把 MonitorEngine.onBeat 和已有 push-watch-scan 接到 monitoring 上下文。心跳提交后等待回调。每项按心跳 ID 顺序消费，PG 在写心跳前锁定观测行，消费时按观测行、监视行顺序加锁。SQLite 用同步写事务。每次消费在同一事务中执行[状态变更](../server/contexts/monitoring/infrastructure/incident-statements.ts)和推进游标。回调失败时，下一次实报或扫描会补处理仍在保留期内的心跳。暂停、删除和重设规则先在事务内处理剩余事件。
 
 - 2 只推进游标。0 首次打开 down，此后更新次数和最近时间。1 以 recovered 关闭 down。3、暂停、删除分别以 maintenance、paused、deleted 结束未关闭记录。恢复观测本身不会生成恢复事件。
+- PG 断报扫描与心跳投影都先锁 monitors 再更新 push_watch。扫描按 ID 升序跳过已锁行，拿锁后复核超期条件，被跳过的观测项留待下一轮。
 - 首次扫描超期以 missing_since 打开 missing。重复扫描不累计次数。下次合法实报以 reported 结束断报，即使收到 DOWN。关闭或重新配置提醒以 reconfigured 结束断报。断报不写假心跳。两类故障可并存，不改变卡片汇总口径。
 - [复盘用例](../server/contexts/monitoring/application/incidents.ts)通过组合根注入便签写入操作。PG 锁住故障行，便签仓储通过同一 UnitOfWork 使用保存点。SQLite 在 BEGIN IMMEDIATE 内同步写入。写便签和设置 note_id 一起提交或回滚。正文使用普通便签权限，敏感信息检测仅作为提交保护，无法识别所有任意文本中的秘密。
 

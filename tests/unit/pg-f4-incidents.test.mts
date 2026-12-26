@@ -88,6 +88,17 @@ test('PG17 F4 事件并发、游标、复盘与独立恢复', async t => {
       await beat(3)
       await beat(0)
       await pool.query("UPDATE push_watch SET armed_at = now() - interval '1 day'")
+      await pool.withClient(async client => {
+        await client.query('BEGIN')
+        try {
+          await client.query('SELECT id FROM monitors WHERE id = $1 FOR UPDATE', [id])
+          assert.equal(await store.scanMissing(), 0)
+        } finally {
+          await client.query('ROLLBACK')
+        }
+      })
+      const scans = await Promise.all([store.scanMissing(), store.scanMissing()])
+      assert.deepEqual(scans.sort(), [0, 1])
       await container.scheduler.runNow('push-watch-scan')
       await container.scheduler.runNow('push-watch-scan')
       assert.deepEqual((await list('open')).items.map(i => i.kind), ['missing', 'down'])

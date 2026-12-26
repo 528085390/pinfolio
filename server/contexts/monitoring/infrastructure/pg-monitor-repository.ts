@@ -236,13 +236,21 @@ export class PgMonitorRepository implements MonitorRepository {
   }
 
   async scanMissing() {
-    const res = await this.db.query(`UPDATE push_watch w SET missing_since = now(), notified_at = now()
-      FROM monitors m WHERE m.id = w.monitor_id AND m.active AND m.type = 'push'
-      AND w.missing_since IS NULL
+    const due = `m.active AND m.type = 'push' AND w.missing_since IS NULL
       AND now() > GREATEST(w.armed_at, COALESCE(w.last_received_at, w.armed_at))
-        + make_interval(secs => m.interval + w.grace_s)
-      RETURNING w.monitor_id`)
-    return res.rows.length
+        + make_interval(secs => m.interval + w.grace_s)`
+    return this.uow.withTransaction(async tx => {
+      // 与 project 一样先锁观测项。跳过其他实例正在处理的行，下一轮再扫。
+      const candidates = await tx.query<{ id: string }>(`SELECT m.id FROM monitors m
+        JOIN push_watch w ON m.id = w.monitor_id WHERE ${due}
+        ORDER BY m.id FOR UPDATE OF m SKIP LOCKED`)
+      if (!candidates.rows.length) return 0
+      // 在拿锁后的新快照中复核截止时间，避免覆盖刚刚收到的实报。
+      const res = await tx.query(`UPDATE push_watch w SET missing_since = now(), notified_at = now()
+        FROM monitors m WHERE m.id = w.monitor_id AND m.id = ANY($1::bigint[]) AND ${due}
+        RETURNING w.monitor_id`, [candidates.rows.map(row => row.id)])
+      return res.rows.length
+    }, { isolationLevel: 'read committed' })
   }
 
   async insertMonitor(m: Partial<MonitorRow>): Promise<number> {
