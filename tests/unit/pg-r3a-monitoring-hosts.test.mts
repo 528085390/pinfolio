@@ -14,6 +14,8 @@ import { toView } from '../../server/contexts/monitoring/domain/redact.js'
 import { PgMonitorBackupAdapter, PgMonitorRepository } from '../../server/contexts/monitoring/infrastructure/pg-monitor-repository.js'
 import { PgOutboundRepository } from '../../server/contexts/monitoring/infrastructure/pg-outbound-repository.js'
 import { createPushRouteFromUseCases } from '../../server/contexts/monitoring/interfaces/http/push-route.js'
+import { HostsUseCases } from '../../server/contexts/hosts/application/hosts-use-cases.js'
+import { HostMonitorBridgeAdapter } from '../../server/contexts/hosts/infrastructure/host-monitor-bridge.js'
 import { PgHostsConfigRepository } from '../../server/contexts/hosts/infrastructure/pg-hosts-config-repository.js'
 import { PgHostsRepository } from '../../server/contexts/hosts/infrastructure/pg-hosts-repository.js'
 import { PgAttachmentsStore } from '../../server/contexts/notes/infrastructure/pg-attachments-store.js'
@@ -113,30 +115,52 @@ test('PG17 R3-A 集成测试：monitoring/hosts 异步化与 PG17 仓储 + 出�
         const pushApp = createPushRouteFromUseCases(monitorsUc)
 
         let bodyRead = false
-        const unbufferedStream = new ReadableStream<Uint8Array>({
-          start(controller) {
-            bodyRead = true
-            controller.enqueue(new TextEncoder().encode(JSON.stringify({ msg: 'should not read' })))
-            controller.close()
+        const unbufferedStream = new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              bodyRead = true
+              controller.enqueue(new TextEncoder().encode(JSON.stringify({ msg: 'should not read' })))
+              controller.close()
+            },
           },
-        })
-        const badPushRes = await pushApp.request('/bad', {
+          { highWaterMark: 0 },
+        )
+        const badReq = new Request('http://localhost/bad', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: unbufferedStream,
           // @ts-expect-error undici duplex required for ReadableStream body
           duplex: 'half',
         })
+        const badPushRes = await pushApp.request(badReq)
         assert.equal(badPushRes.status, 404)
+        assert.equal(badReq.bodyUsed, false, '非法 Push 令牌 404 时 bodyUsed 必须为 false')
+        assert.equal(bodyRead, false, '非法 Push 令牌 404 时不得拉取请求体')
+
         // 对于不存在但格式合法的令牌，也在读取请求体前直接 404
+        let missingBodyRead = false
+        const missingStream = new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              missingBodyRead = true
+              controller.enqueue(new TextEncoder().encode(JSON.stringify({ msg: 'ignored' })))
+              controller.close()
+            },
+          },
+          { highWaterMark: 0 },
+        )
         const validMissingToken = 'pb_nonexistent_token_1234567890'
-        const missingRes = await pushApp.request(`/${validMissingToken}`, {
+        const missingReq = new Request(`http://localhost/${validMissingToken}`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ msg: 'ignored' }),
+          body: missingStream,
+          // @ts-expect-error undici duplex required for ReadableStream body
+          duplex: 'half',
         })
+        const missingRes = await pushApp.request(missingReq)
         assert.equal(missingRes.status, 404)
-        void bodyRead
+        assert.equal(missingReq.bodyUsed, false, '不存在但格式合法的令牌 404 时 bodyUsed 必须为 false')
+        assert.equal(missingBodyRead, false, '不存在但格式合法的令牌 404 时也不得拉取请求体')
 
         // 合法 Push 心跳成功写入
         const okPushRes = await pushApp.request(`/${rotatedToken}?msg=backup-ok&ping=42`, { method: 'GET' })
@@ -213,25 +237,32 @@ test('PG17 R3-A 集成测试：monitoring/hosts 异步化与 PG17 仓储 + 出�
         assert.deepEqual(batchMap.get(sshId)?.map((b) => b.msg), ['ssh-5', 'ssh-4', 'ssh-3'])
         assert.deepEqual(batchMap.get(emptyId), [])
 
-        // EXPLAIN 验证 LATERAL 查询命中 idx_heartbeats_monitor_time_id 索引
-        const explainText = await uow.withTransaction(async () => {
-          await uow.query('SET LOCAL enable_seqscan = off')
-          const planRes = await uow.query<{ 'QUERY PLAN': string }>(
-            `EXPLAIN SELECT h.*
-             FROM unnest($1::bigint[]) AS m(id)
-             CROSS JOIN LATERAL (
-               SELECT *
-               FROM heartbeats
-               WHERE monitor_id = m.id
-               ORDER BY time DESC, id DESC
-               LIMIT $2
-             ) h
-             ORDER BY h.monitor_id ASC, h.time DESC, h.id DESC`,
-            [[sshId, pausedId, emptyId], 40],
-          )
-          return planRes.rows.map((r) => r['QUERY PLAN']).join('\n')
-        })
-        assert.match(explainText, /idx_heartbeats_monitor_time_id/, `应命中复合索引，实际计划:\n${explainText}`)
+        // 插入足够多心跳数据（>= 1200 条）并 ANALYZE，验证默认优化器配置（不关 enable_seqscan）自然命中复合索引
+        await pool.query(
+          `INSERT INTO heartbeats (monitor_id, status, ping, msg, time, duration, down_count)
+           SELECT $1, 1, 10, 'bulk-' || g, NOW() - (g || ' minutes')::interval, 10, 0
+           FROM generate_series(100, 1300) AS g`,
+          [emptyId],
+        )
+        await pool.query('ANALYZE heartbeats')
+        const explainRes = await pool.query<{ 'QUERY PLAN': string }>(
+          `EXPLAIN SELECT h.*
+           FROM unnest($1::bigint[]) AS m(id)
+           CROSS JOIN LATERAL (
+             SELECT *
+             FROM heartbeats
+             WHERE monitor_id = m.id
+             ORDER BY time DESC, id DESC
+             LIMIT $2
+           ) h
+           ORDER BY h.monitor_id ASC, h.time DESC, h.id DESC`,
+          [[sshId, pausedId, emptyId], 40],
+        )
+        const explainText = explainRes.rows.map((r) => r['QUERY PLAN']).join('\n')
+        assert.match(explainText, /idx_heartbeats_monitor_time_id/, `默认优化器应自然命中复合索引，实际计划:\n${explainText}`)
+
+        // 清理 bulk 数据，避免影响下面 24h 可用率断言
+        await pool.query(`DELETE FROM heartbeats WHERE monitor_id = $1 AND msg LIKE 'bulk-%'`, [emptyId])
 
         const payload = await buildMonitorsPayload(monitorRepo, { links: [], quick: [] })
         const byName = new Map(payload.groups.flatMap((g) => g.monitors).map((m) => [m.name, m]))
@@ -307,10 +338,15 @@ test('PG17 R3-A 集成测试：monitoring/hosts 异步化与 PG17 仓储 + 出�
         assert.equal(Number(remainBeats.rows[0].n), 0)
 
         // ==================================================================
-        // 4. hosts: host_configs 入库 CRUD + 加密 + JSON 往返 + 同事务原子回滚
+        // 4. hosts: HostsUseCases.createHost 主路径单事务原子写 + 加密 + JSON 往返
         // ==================================================================
         const hostsConfigRepo = new PgHostsConfigRepository(uow, uow, () => secretKey)
         const hostsRepo = new PgHostsRepository(uow)
+        const noopRulesRepo = { load: () => [], save: (r: any[]) => r }
+        const noopCollector = {
+          pollAll: async () => ({ at: Date.now(), ok: 0, failed: [] }),
+          lastPoll: () => ({ at: 0, ok: 0, failed: [] }),
+        }
 
         await hostsConfigRepo.saveBase('http://metrics.internal:9100/data')
         const rawBaseRow = await pool.query<{ value: string }>(
@@ -318,36 +354,51 @@ test('PG17 R3-A 集成测试：monitoring/hosts 异步化与 PG17 仓储 + 出�
         )
         assert.equal(isEncrypted(rawBaseRow.rows[0].value), true, 'metrics.base 必须 enc:v1: 加密落库')
 
-        // 成功路径：主机 + 关联监控在同一事务原子提交
-        const atomicOk = await hostsConfigRepo.saveHostWithMonitors(
-          { id: 'os', label: 'Tokyo OS', note: 'prod', address: '10.1.0.2', units: ['pinfolio.service'] },
-          async () => {
-            const mid = await monitorRepo.insertMonitor({
-              name: 'os-http',
-              type: 'http',
-              group_name: 'Tokyo OS',
-              url: 'http://10.1.0.2:7788',
-            })
-            return [mid]
-          },
-        )
-        assert.equal(atomicOk.monitorIds.length, 1)
+        // 成功路径：经由 HostsUseCases.createHost 真实应用用例入口同事务落库
+        const pgBridgeOk = new HostMonitorBridgeAdapter(monitorRepo, () => null, noopRulesRepo, { autoRollback: true })
+        const hostsUcOk = new HostsUseCases({
+          config: hostsConfigRepo,
+          samples: hostsRepo,
+          serviceRules: noopRulesRepo,
+          collector: noopCollector,
+          monitors: pgBridgeOk,
+        })
+        const createOk = await hostsUcOk.createHost({
+          id: 'os',
+          label: 'Tokyo OS',
+          note: 'prod',
+          address: '10.1.0.2',
+          http: { url: 'http://10.1.0.2:7788', keyword: '' },
+        })
+        assert.equal(createOk.ok, true)
         const cfgAfterOk = await hostsConfigRepo.getConfig()
         assert.equal(cfgAfterOk.base, 'http://metrics.internal:9100/data/')
         assert.equal(cfgAfterOk.hosts.length, 1)
-        assert.deepEqual(cfgAfterOk.hosts[0].monitors, atomicOk.monitorIds)
+        assert.equal(cfgAfterOk.hosts[0].monitors?.length, 1)
 
-        // 失败路径：关联监控写入抛错 -> host_configs 一并原子回滚（零半成功！）
-        await assert.rejects(
-          () => hostsConfigRepo.saveHostWithMonitors(
-            { id: 'rollback-host', label: 'Rollback Host', note: '', address: '10.1.0.9' },
-            async () => {
-              await monitorRepo.insertMonitor({ name: 'orphan-monitor', type: 'http', group_name: 'rollback' })
-              throw new Error('simulated monitor insert failure')
-            },
-          ),
-          /simulated monitor insert failure/,
-        )
+        // 失败路径：经由 HostsUseCases.createHost，模拟探针写入失败 -> host_configs 与 monitors 全回滚（零半成功！）
+        const failingMonitorRepo = Object.create(monitorRepo) as PgMonitorRepository
+        failingMonitorRepo.insertMonitor = async (m) => {
+          // 真实插入一条后再抛错，验证 PG 事务回滚同时撤销 host_configs 与已插入的 monitor
+          await monitorRepo.insertMonitor({ ...m, name: 'orphan-monitor' })
+          throw new Error('simulated monitor insert failure')
+        }
+        const pgBridgeFail = new HostMonitorBridgeAdapter(failingMonitorRepo, () => null, noopRulesRepo, { autoRollback: true })
+        const hostsUcFail = new HostsUseCases({
+          config: hostsConfigRepo,
+          samples: hostsRepo,
+          serviceRules: noopRulesRepo,
+          collector: noopCollector,
+          monitors: pgBridgeFail,
+        })
+        const createFail = await hostsUcFail.createHost({
+          id: 'rollback-host',
+          label: 'Rollback Host',
+          note: '',
+          address: '10.1.0.9',
+          http: { url: 'http://10.1.0.9:7788', keyword: '' },
+        })
+        assert.equal(createFail.ok, false)
         const cfgAfterFail = await hostsConfigRepo.getConfig()
         assert.equal(cfgAfterFail.hosts.some((h) => h.id === 'rollback-host'), false, 'host_configs 必须原子回滚')
         const orphanMon = await pool.query<{ n: string | number }>(
@@ -380,7 +431,7 @@ test('PG17 R3-A 集成测试：monitoring/hosts 异步化与 PG17 仓储 + 出�
         assert.equal(await hostsRepo.sampleCount(), 3)
 
         // ==================================================================
-        // 5. R2-B 加固真实 PG 回归：路径穿越拒删转 failed + deleting 崩溃恢复
+        // 5. R2-B 加固真实 PG 回归：路径穿越拒删转 failed + deleting 崩溃恢复 + 咨询锁并发单飞互斥
         // ==================================================================
         const attStore = new PgAttachmentsStore(uow, uow, { uploadDir, driver: 'local' })
         const travRes = await pool.query<{ id: string | number }>(
@@ -397,12 +448,42 @@ test('PG17 R3-A 集成测试：monitoring/hosts 异步化与 PG17 仓储 + 出�
         )
         const stuckId = Number(stuckRes.rows[0].id)
 
-        const sweepReport = await attStore.sweepPgAttachments({ now: Date.now() })
-        assert.equal(sweepReport.claimed, 2)
-        assert.equal(sweepReport.deleted, 1) // stuckId 恢复回收
-        assert.equal(sweepReport.failed, 1) // travId 路径穿越被拒，保留元数据转 failed
-        assert.deepEqual(sweepReport.failedIds, [travId])
+        const deleteCalls = new Map<number, number>()
+        const [sweepA, sweepB] = await Promise.all([
+          attStore.sweepPgAttachments({
+            now: Date.now(),
+            removeBlob: async (row) => {
+              deleteCalls.set(row.id, (deleteCalls.get(row.id) ?? 0) + 1)
+              await new Promise((r) => setTimeout(r, 80))
+              if (row.object_key?.includes('..')) throw new Error('traversal blocked')
+            },
+          }),
+          attStore.sweepPgAttachments({
+            now: Date.now(),
+            removeBlob: async (row) => {
+              deleteCalls.set(row.id, (deleteCalls.get(row.id) ?? 0) + 1)
+              await new Promise((r) => setTimeout(r, 80))
+              if (row.object_key?.includes('..')) throw new Error('traversal blocked')
+            },
+          }),
+        ])
+        const skippedSweeps = [sweepA, sweepB].filter((s) => s.skipped)
+        const activeSweeps = [sweepA, sweepB].filter((s) => !s.skipped)
+        assert.equal(skippedSweeps.length, 1, '并发清扫应有 1 路被咨询锁跳过')
+        assert.equal(activeSweeps.length, 1, '并发清扫应只有 1 路真正执行')
+        assert.equal(activeSweeps[0].claimed, 2)
+        assert.equal(activeSweeps[0].deleted, 1) // stuckId 恢复回收
+        assert.equal(activeSweeps[0].failed, 1) // travId 路径穿越被拒，保留元数据转 failed
+        assert.deepEqual(activeSweeps[0].failedIds, [travId])
+        assert.equal(deleteCalls.get(stuckId), 1, '对象不得被重复删除')
         assert.equal(await attStore.findAttachment(stuckId), null)
+        assert.equal((await attStore.findAttachment(travId))?.state, 'failed')
+
+        // 再验证真实 defaultRemoveBlob 路径穿越校验（无 mock removeBlob）
+        await pool.query(`UPDATE attachments SET state = 'ready', orphaned_at = NOW() - INTERVAL '10 days' WHERE id = $1`, [travId])
+        const travSweep = await attStore.sweepPgAttachments({ now: Date.now() })
+        assert.equal(travSweep.failed, 1)
+        assert.deepEqual(travSweep.failedIds, [travId])
         assert.equal((await attStore.findAttachment(travId))?.state, 'failed')
 
         // ==================================================================
@@ -415,5 +496,72 @@ test('PG17 R3-A 集成测试：monitoring/hosts 异步化与 PG17 仓储 + 出�
     })
   } finally {
     rmSync(uploadDir, { recursive: true, force: true })
+  }
+})
+
+test('P0-1 回归：MonitorEngine 在 getGlobalOutbound/recordHeartbeat/getMonitorById 全部抛 DB 错误时不触发 unhandledRejection 且不直连', async () => {
+  let probeCalled = false
+  let unhandled: unknown = null
+  const onUnhandled = (reason: unknown) => {
+    unhandled = reason
+  }
+  process.once('unhandledRejection', onUnhandled)
+
+  const dbBrokenStore = {
+    getAllMonitors: async () => {
+      throw new Error('db down on getAllMonitors')
+    },
+    getMonitorById: async () => {
+      throw new Error('db down on getMonitorById')
+    },
+    getLatestHeartbeat: async () => {
+      throw new Error('db down on getLatestHeartbeat')
+    },
+    getLatestHeartbeats: async () => new Map(),
+    getRecentHeartbeats: async () => [],
+    getRecentHeartbeatsBatch: async () => new Map(),
+    getUptime24h: async () => new Map(),
+    recordHeartbeat: async () => {
+      throw new Error('db down on recordHeartbeat')
+    },
+    pruneHeartbeats: async () => {
+      throw new Error('db down on pruneHeartbeats')
+    },
+    getMonitorByPushToken: async () => null,
+    rotatePushToken: async () => null,
+    getMonitorsByGroup: async () => [],
+    insertMonitor: async () => 1,
+    updateMonitor: async () => false,
+    deleteMonitor: async () => false,
+    deleteMonitorsByGroup: async () => 0,
+  }
+
+  const engine = new MonitorEngine({
+    store: dbBrokenStore as any,
+    probe: {
+      async probe() {
+        probeCalled = true
+        return { status: 1, ping: 1, msg: 'should never run' }
+      },
+    },
+    getGlobalOutbound: async () => {
+      throw new Error('db down on getGlobalOutbound')
+    },
+  })
+
+  try {
+    // 1. start() / refreshSchedule() / scheduleMonitor() 不得产生 unhandledRejection
+    void engine.start()
+    void engine.refreshSchedule()
+    void engine.scheduleMonitor(1, 10)
+    // 2. 驱动一次定时探针周期（绕过 getMonitorById 初次读取失败，验证 executeProbe + recordHeartbeat + catch 二次读取全兜底）
+    await (engine as any).executeSingleProbe(1)
+    await new Promise((r) => setTimeout(r, 40))
+
+    assert.equal(unhandled, null, `不得触发 unhandledRejection，实际: ${String(unhandled)}`)
+    assert.equal(probeCalled, false, 'DB 异常时严禁调用探针发起直连')
+  } finally {
+    engine.stop()
+    process.removeListener('unhandledRejection', onUnhandled)
   }
 })
