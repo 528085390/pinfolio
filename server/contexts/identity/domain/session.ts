@@ -42,6 +42,7 @@ export function shouldTouchSession(lastSeenAt: string, now = Date.now()): boolea
 // 白名单：静态资源不经过这里（挂在 app 上），所以只需要列 /api 下的公开路由。
 const PUBLIC_ROUTES: Array<[string, string]> = [
   ['GET', '/api/health'],
+  ['GET', '/api/ready'],
   ['POST', '/api/auth/login'],
   ['GET', '/api/auth/state'],
   ['POST', '/api/auth/setup'],

@@ -1,0 +1,798 @@
+import { createHash } from 'node:crypto'
+import { createReadStream, existsSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs'
+import { basename, join } from 'node:path'
+import { Readable } from 'node:stream'
+import { Hono } from 'hono'
+import {
+  attachmentUrl,
+  canInline,
+  cleanFileName,
+  contentDisposition,
+  MAX_UPLOAD_BYTES,
+} from '../attachments/core.js'
+import { demoInfo } from '../demo.js'
+import {
+  getPgSchemaStatus,
+  migratePg,
+  PgUnitOfWork,
+  type PgPoolHandle,
+} from '../db/pg/index.js'
+import { t } from '../i18n.js'
+import { redactSecrets } from '../secrets/crypto.js'
+import { PgBackgroundJobsStore } from '../shared/infrastructure/pg-background-jobs-store.js'
+import { Scheduler } from '../shared/infrastructure/scheduler.js'
+import { isIsolatedDataDir } from '../snapshot/target.js'
+import { ROOT } from '../shared/infrastructure/paths.js'
+import { isTestMode } from '../test-mode.js'
+import { storage } from '../storage/index.js'
+
+// 1. Identity
+import { IdentityUseCases } from '../contexts/identity/application/identity-use-cases.js'
+import { PgIdentityRepository } from '../contexts/identity/infrastructure/pg-identity-repository.js'
+import { createAuthMiddleware } from '../contexts/identity/interfaces/http/auth-middleware.js'
+import { createAuthRoute } from '../contexts/identity/interfaces/http/auth-route.js'
+
+// 2. Services
+import { QueryImpact } from '../contexts/services/application/impact.js'
+import { ServicesUseCases } from '../contexts/services/application/services-use-cases.js'
+import { PgServicesRepository } from '../contexts/services/infrastructure/pg-services-repository.js'
+import { createServicesRoute } from '../contexts/services/interfaces/http/services-route.js'
+
+// 3. Notes & Attachments
+import { NotesUseCases } from '../contexts/notes/application/notes-use-cases.js'
+import {
+  AttachmentEmptyError,
+  AttachmentIdleTimeoutError,
+  AttachmentQuotaError,
+  AttachmentTooLargeError,
+  AttachmentUploadBusyError,
+  PgAttachmentsStore,
+  sweepPgAttachments,
+} from '../contexts/notes/infrastructure/pg-attachments-store.js'
+import { PgNotesRepository } from '../contexts/notes/infrastructure/pg-notes-repository.js'
+import { createNotesRoute } from '../contexts/notes/interfaces/http/notes-route.js'
+
+// 4. Assets & Renewals
+import {
+  AssetsUseCases,
+  ExpiryStatsUseCases,
+  FieldsUseCases,
+  TagsUseCases,
+} from '../contexts/assets/application/assets-use-cases.js'
+import { Renewals } from '../contexts/assets/application/renewals.js'
+import {
+  PgAssetsRepository,
+  PgFieldsRepository,
+  PgTagsRepository,
+} from '../contexts/assets/infrastructure/pg-assets-repository.js'
+import { PgRenewalsRepository } from '../contexts/assets/infrastructure/pg-renewals-repository.js'
+import { createAssetsRoute } from '../contexts/assets/interfaces/http/assets-route.js'
+import { createFieldsRoute } from '../contexts/assets/interfaces/http/fields-route.js'
+import { createRenewalsRoute } from '../contexts/assets/interfaces/http/renewals-route.js'
+import { createTagsRoute } from '../contexts/assets/interfaces/http/tags-route.js'
+
+// 5. Monitoring
+import { MonitorEngine } from '../contexts/monitoring/application/monitor-engine.js'
+import { MonitorsUseCases } from '../contexts/monitoring/application/monitoring-use-cases.js'
+import { OutboundUseCases } from '../contexts/monitoring/application/outbound-use-cases.js'
+import { FileMonitorMetadataAdapter } from '../contexts/monitoring/infrastructure/config-files.js'
+import {
+  PgMonitorBackupAdapter,
+  PgMonitorRepository,
+} from '../contexts/monitoring/infrastructure/pg-monitor-repository.js'
+import { PgOutboundRepository } from '../contexts/monitoring/infrastructure/pg-outbound-repository.js'
+import { DefaultMonitorProbeAdapter } from '../contexts/monitoring/infrastructure/probes/index.js'
+import { DataDirSecretEncryptor } from '../contexts/monitoring/infrastructure/sqlite-outbound-repository.js'
+import { createMonitorsRouteFromUseCases } from '../contexts/monitoring/interfaces/http/monitors-route.js'
+import { createOutboundRouteFromUseCases } from '../contexts/monitoring/interfaces/http/outbound-route.js'
+import { createPushRouteFromUseCases } from '../contexts/monitoring/interfaces/http/push-route.js'
+
+// 6. Mail (strict read-only)
+import { MailSyncService } from '../contexts/mail/application/mail-sync-service.js'
+import { MailUseCases } from '../contexts/mail/application/mail-use-cases.js'
+import { ReadOnlyImapClientAdapter } from '../contexts/mail/infrastructure/imap-client.js'
+import { MemoryMailCacheAdapter } from '../contexts/mail/infrastructure/memory-mail-cache.js'
+import { PgMailAccountRepository } from '../contexts/mail/infrastructure/pg-mail-account-repository.js'
+import { PgMailRepo } from '../contexts/mail/infrastructure/pg-mail-repo.js'
+import { createMailRouteFromUseCases } from '../contexts/mail/interfaces/http/mail-route.js'
+
+// 7. Hosts
+import { HostsUseCases, STALE_SEC } from '../contexts/hosts/application/hosts-use-cases.js'
+import { HostMetricsCollectorAdapter } from '../contexts/hosts/infrastructure/host-metrics-collector.js'
+import { HostMonitorBridgeAdapter } from '../contexts/hosts/infrastructure/host-monitor-bridge.js'
+import { JsonServiceRulesRepository } from '../contexts/hosts/infrastructure/json-service-rules-repo.js'
+import { PgHostsConfigRepository } from '../contexts/hosts/infrastructure/pg-hosts-config-repository.js'
+import { PgHostsRepository } from '../contexts/hosts/infrastructure/pg-hosts-repository.js'
+import { createHostsRouteFromUseCases } from '../contexts/hosts/interfaces/http/hosts-route.js'
+
+// 8. Backup
+import {
+  collectPgBackup,
+  type CollectPgBackupOptions,
+} from '../contexts/backup/infrastructure/pg-backup-collect.js'
+import { restorePgBackup } from '../contexts/backup/infrastructure/pg-backup-restore.js'
+import { isSafeBackupFileName } from '../contexts/backup/domain/core.js'
+
+const UPLOAD_HEADER = 'x-pinfolio-upload'
+
+export interface PgAppContainerOptions {
+  pool: PgPoolHandle
+  uow?: PgUnitOfWork
+  dataDir: string
+  secretKey?: Buffer
+  testMode?: boolean
+  runMigrations?: boolean
+  drainTimeoutMs?: number
+  /** 由调用方决定 close() 是否关闭传入的 pool（默认 true） */
+  ownsPool?: boolean
+}
+
+function parseRangeHeader(header: string | null | undefined, total: number): { start: number; end: number } | 'invalid' | null {
+  const raw = String(header ?? '').trim()
+  if (!raw || !raw.startsWith('bytes=')) return null
+  const spec = raw.slice(6).split(',')[0]?.trim()
+  const m = /^(\d*)-(\d*)$/.exec(spec ?? '')
+  if (!m) return 'invalid'
+  const [, s, e] = m
+  if (!s && !e) return 'invalid'
+  if (!s) {
+    const suffix = Number(e)
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return 'invalid'
+    const start = Math.max(0, total - suffix)
+    return { start, end: total - 1 }
+  }
+  const start = Number(s)
+  const end = e ? Math.min(Number(e), total - 1) : total - 1
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || start >= total) {
+    return 'invalid'
+  }
+  return { start, end }
+}
+
+/**
+ * PG17 全栈组合根（显式异步工厂，导入零副作用）。
+ * 完整装配全部 8 个限界上下文的 PG17 适配器、统一 Scheduler、只读 /api/ready 探针与优雅停机。
+ */
+export async function createPgAppContainer(opts: PgAppContainerOptions) {
+  const { pool, dataDir } = opts
+  const uow = opts.uow ?? new PgUnitOfWork(pool)
+  const testMode = opts.testMode ?? isTestMode()
+  const ownsPool = opts.ownsPool ?? true
+  const drainTimeoutMs = opts.drainTimeoutMs ?? 10_000
+  const getKey = () => {
+    if (!opts.secretKey) {
+      throw new Error('PG17 运行时未提供 secretKey')
+    }
+    return opts.secretKey
+  }
+
+  if (opts.runMigrations !== false) {
+    await migratePg(pool)
+  }
+
+  let draining = false
+  const isDraining = () => draining
+
+  // 1. Identity
+  const identityRepo = new PgIdentityRepository(uow)
+  const identityUseCases = new IdentityUseCases({ repo: identityRepo, getDemoInfo: demoInfo })
+  const authMiddleware = createAuthMiddleware(identityUseCases)
+  const authRoute = createAuthRoute(identityUseCases)
+
+  // 2. Services
+  const servicesRepo = new PgServicesRepository(uow, uow)
+  const servicesUseCases = new ServicesUseCases(servicesRepo)
+
+  // 3. Notes & Attachments
+  const notesRepo = new PgNotesRepository(uow, uow)
+  const attachmentsStore = new PgAttachmentsStore(uow, uow, { uploadDir: join(dataDir, 'uploads') })
+  const notesUseCases = new NotesUseCases(notesRepo)
+  const notesRoute = createNotesRoute(notesUseCases)
+
+  const attachmentsRoute = new Hono()
+  attachmentsRoute.post('/', async (c) => {
+    if (c.req.header(UPLOAD_HEADER) !== '1') {
+      return c.json({ error: t('上传请求缺少标记头') }, 400)
+    }
+    const declared = Number(c.req.header('content-length') ?? 0)
+    if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES) {
+      return c.json({ error: t('文件太大，单个上限 1 GB') }, 413)
+    }
+    const noteId = Number(c.req.query('noteId') || '') || null
+    const name = cleanFileName(c.req.query('name') || c.req.header('x-file-name') || '')
+    try {
+      const row = await attachmentsStore.saveAttachmentStream({
+        stream: c.req.raw.body,
+        declaredBytes: Number.isFinite(declared) && declared > 0 ? declared : 0,
+        maxBytes: MAX_UPLOAD_BYTES,
+        name,
+        noteId,
+      })
+      return c.json(
+        { id: row.id, url: attachmentUrl(row.id), kind: row.kind, mime: row.mime, bytes: row.bytes, name: row.name },
+        201,
+      )
+    } catch (err) {
+      if (err instanceof AttachmentEmptyError) return c.json({ error: t('空文件') }, 400)
+      if (err instanceof AttachmentTooLargeError) return c.json({ error: t('文件太大，单个上限 1 GB') }, 413)
+      if (err instanceof AttachmentQuotaError) return c.json({ error: t('附件空间已满（上限 15 GB），先清理旧文件') }, 507)
+      if (err instanceof AttachmentUploadBusyError) return c.json({ error: err.message }, 429)
+      if (err instanceof AttachmentIdleTimeoutError) return c.json({ error: err.message }, 408)
+      throw err
+    }
+  })
+
+  attachmentsRoute.get('/:id', async (c) => {
+    const id = Number(c.req.param('id'))
+    if (!Number.isSafeInteger(id) || id <= 0) return c.json({ error: t('附件不存在') }, 404)
+    const row = await attachmentsStore.findAttachment(id)
+    if (!row) return c.json({ error: t('附件不存在') }, 404)
+
+    const inline = canInline(row.mime)
+    const rangeHeader = c.req.header('range')
+
+    if (row.storage === 's3') {
+      if (!row.object_key) return c.json({ error: t('附件文件已丢失') }, 404)
+      const res = await storage().client!.getObject(row.object_key, rangeHeader?.trim() || undefined)
+      const size = Number(res.headers['content-length'] ?? 0)
+      const headers: Record<string, string> = {
+        'Content-Type': inline ? row.mime : 'application/octet-stream',
+        'Content-Length': String(size),
+        'Cache-Control': 'private, max-age=31536000, immutable',
+        'Content-Disposition': contentDisposition(row.name, `${row.id}.${row.ext}`, inline),
+        'X-Content-Type-Options': 'nosniff',
+        'Accept-Ranges': 'bytes',
+      }
+      if (res.headers['content-range']) headers['Content-Range'] = res.headers['content-range']
+      return new Response(res.body, { status: res.status === 206 ? 206 : 200, headers })
+    }
+
+    const filePath = join(dataDir, 'uploads', `${row.id}.${row.ext}`)
+    if (!existsSync(filePath)) return c.json({ error: t('附件文件已丢失') }, 404)
+    const total = statSync(filePath).size
+    const parsedRange = parseRangeHeader(rangeHeader, total)
+    if (parsedRange === 'invalid') {
+      return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${total}` } })
+    }
+
+    const start = parsedRange ? parsedRange.start : 0
+    const end = parsedRange ? parsedRange.end : Math.max(0, total - 1)
+    const size = parsedRange ? end - start + 1 : total
+    const status = parsedRange ? 206 : 200
+    const stream = createReadStream(filePath, parsedRange ? { start, end } : undefined)
+    const headers: Record<string, string> = {
+      'Content-Type': inline ? row.mime : 'application/octet-stream',
+      'Content-Length': String(size),
+      'Cache-Control': 'private, max-age=31536000, immutable',
+      'Content-Disposition': contentDisposition(row.name, `${row.id}.${row.ext}`, inline),
+      'X-Content-Type-Options': 'nosniff',
+      'Accept-Ranges': 'bytes',
+    }
+    if (parsedRange) headers['Content-Range'] = `bytes ${start}-${end}/${total}`
+    return new Response(Readable.toWeb(stream) as ReadableStream, { status, headers })
+  })
+
+  // 4. Assets, Tags, Fields, Renewals
+  const assetsRepo = new PgAssetsRepository(uow, uow)
+  const tagsRepo = new PgTagsRepository(uow)
+  const fieldsRepo = new PgFieldsRepository(uow)
+  const renewalsRepo = new PgRenewalsRepository(uow, uow)
+  const renewalsRoute = createRenewalsRoute(
+    new Renewals(
+      renewalsRepo,
+      async (assetId, content) => (await notesUseCases.createNote({ assetId, content })).id,
+      (value) => createHash('sha256').update(value).digest('hex'),
+    ),
+  )
+  const assetsUseCases = new AssetsUseCases(assetsRepo)
+  const tagsUseCases = new TagsUseCases(tagsRepo)
+  const fieldsUseCases = new FieldsUseCases(fieldsRepo)
+  const assetsRoute = createAssetsRoute(assetsUseCases)
+  const tagsRoute = createTagsRoute(tagsUseCases)
+  const fieldsRoute = createFieldsRoute(fieldsUseCases)
+
+  // 5. Monitoring
+  const monitorStore = new PgMonitorRepository(uow, uow, opts.secretKey)
+  const outboundSettingsRepo = new PgOutboundRepository(
+    uow,
+    uow,
+    opts.secretKey ? getKey : undefined,
+  )
+  const secretEncryptor = new DataDirSecretEncryptor(dataDir)
+  const monitorMetadata = new FileMonitorMetadataAdapter()
+  const monitorBackup = new PgMonitorBackupAdapter()
+  const monitorProbe = new DefaultMonitorProbeAdapter()
+  const monitorEngine = new MonitorEngine({
+    store: monitorStore,
+    probe: monitorProbe,
+    getGlobalOutbound: () => outboundSettingsRepo.getGlobalOutbound(),
+  })
+  const monitorsUseCases = new MonitorsUseCases({
+    store: monitorStore,
+    engine: monitorEngine,
+    metadata: monitorMetadata,
+    backup: monitorBackup,
+  })
+  const outboundUseCases = new OutboundUseCases({
+    settingsRepo: outboundSettingsRepo,
+    monitorRepo: monitorStore,
+    encryptor: secretEncryptor,
+    getEngine: () => monitorEngine,
+    scheduleSnapshot: () => {},
+    onRefreshError: (e: unknown) => {
+      console.warn('[outbound] 切换后重探没启动：' + redactSecrets((e as Error)?.message || String(e)))
+    },
+  })
+  const monitorsRoute = createMonitorsRouteFromUseCases(monitorsUseCases)
+  const pushRoute = createPushRouteFromUseCases(monitorsUseCases)
+  const outboundRoute = createOutboundRouteFromUseCases(outboundUseCases)
+
+  // 6. Mail (strict read-only)
+  const mailAccountRepo = new PgMailAccountRepository(uow, getKey)
+  const mailMessageRepo = new PgMailRepo(uow, uow)
+  const mailCache = new MemoryMailCacheAdapter()
+  const mailImap = new ReadOnlyImapClientAdapter(mailMessageRepo)
+  const mailSyncService = new MailSyncService({
+    accounts: mailAccountRepo,
+    messages: mailMessageRepo,
+    localRead: mailAccountRepo,
+    cache: mailCache,
+    imap: mailImap,
+  })
+  const mailUseCases = new MailUseCases({
+    accounts: mailAccountRepo,
+    messages: mailMessageRepo,
+    localRead: mailAccountRepo,
+    cache: mailCache,
+    imap: mailImap,
+    sync: mailSyncService,
+  })
+  const mailRoute = createMailRouteFromUseCases(mailUseCases)
+
+  // 7. Hosts
+  const hostsConfigRepo = new PgHostsConfigRepository(
+    uow,
+    uow,
+    opts.secretKey ? getKey : undefined,
+  )
+  const hostSamplesRepo = new PgHostsRepository(uow)
+  const hostServiceRulesRepo = new JsonServiceRulesRepository()
+  const hostMetricsCollector = new HostMetricsCollectorAdapter(hostsConfigRepo, hostSamplesRepo)
+  const hostMonitorBridge = new HostMonitorBridgeAdapter(
+    monitorStore,
+    () => monitorEngine,
+    hostServiceRulesRepo,
+  )
+  const hostsUseCases = new HostsUseCases({
+    config: hostsConfigRepo,
+    samples: hostSamplesRepo,
+    serviceRules: hostServiceRulesRepo,
+    collector: hostMetricsCollector,
+    monitors: hostMonitorBridge,
+  })
+  const hostsRoute = createHostsRouteFromUseCases(hostsUseCases)
+
+  // F2 Services impact (via async read-only PG aggregation)
+  const servicesRoute = createServicesRoute(
+    servicesUseCases,
+    new QueryImpact(servicesRepo, {
+      async readCache(now) {
+        const [samples, beats, cfg, allMonitors, assetsRes] = await Promise.all([
+          hostSamplesRepo.latestSamples(),
+          monitorStore.getLatestHeartbeats(),
+          hostsConfigRepo.getConfig(),
+          monitorStore.getAllMonitors(),
+          pool.query<{ id: string | number; name: string; custom: unknown }>(
+            'SELECT id, name, custom FROM assets',
+          ),
+        ])
+        return {
+          hosts: cfg.hosts.map((h) => {
+            const ts = samples.get(h.id)?.ts
+            const age = Math.floor(now / 1000) - (ts ?? 0)
+            return {
+              id: h.id,
+              name: h.label || h.id,
+              monitors: h.monitors,
+              fresh: !h.paused && age >= 0 && age <= STALE_SEC,
+            }
+          }),
+          monitors: allMonitors.map((m) => ({
+            id: m.id,
+            name: m.name,
+            active: m.active === 1,
+            status: beats.get(m.id)?.status,
+          })),
+          assets: assetsRes.rows.map((row) => {
+            const custom =
+              typeof row.custom === 'string'
+                ? (() => { try { return JSON.parse(row.custom) } catch { return null } })()
+                : (row.custom as Record<string, unknown> | null)
+            return {
+              id: Number(row.id),
+              name: String(row.name),
+              hostId: typeof custom?.hostId === 'string' ? custom.hostId : undefined,
+              monitorIds: Array.isArray(custom?.monitorIds)
+                ? (custom.monitorIds as unknown[]).map(Number).filter(Number.isSafeInteger)
+                : [],
+            }
+          }),
+        }
+      },
+    }),
+  )
+
+  // 8. Backup (PG17 logical snapshot + restore)
+  const backupDir = process.env.BACKUP_DIR || join(dataDir, 'backups')
+  const getInstanceId = async (): Promise<string> => {
+    const res = await pool.query<{ value: string }>(
+      "SELECT value FROM settings WHERE key = 'instance_id'",
+    )
+    return res.rows[0]?.value || 'pinfolio-pg17'
+  }
+  const runPgBackup = async (override: Partial<CollectPgBackupOptions> = {}) => {
+    const id = override.instanceId ?? (await getInstanceId())
+    return collectPgBackup({
+      pool,
+      dataDir,
+      date: override.date ?? new Date(),
+      instanceId: id,
+      outputDir: override.outputDir ?? backupDir,
+      fileName: override.fileName,
+      externalDriver: override.externalDriver,
+      externalBucket: override.externalBucket,
+      externalPrefix: override.externalPrefix,
+    })
+  }
+
+  const listLocalInDir = () => {
+    if (!existsSync(backupDir)) return []
+    return readdirSync(backupDir)
+      .filter((n) => n.endsWith('.tar.gz') && !n.startsWith('.'))
+      .map((name) => {
+        const st = statSync(join(backupDir, name))
+        return { name, size: st.size, mtime: st.mtime.toISOString() }
+      })
+      .sort((a, b) => (a.name < b.name ? 1 : -1))
+  }
+  const safeBackupFile = (name: string): string | null =>
+    isSafeBackupFileName(name) ? join(backupDir, name) : null
+
+  const backupRoute = new Hono()
+  backupRoute.get('/', async (c) => {
+    const files = listLocalInDir()
+    return c.json({
+      local: { enabled: process.env.BACKUP !== '0', count: files.length, state: null, files },
+      remote: { enabled: false, state: null, config: null },
+    })
+  })
+  backupRoute.get('/local', (c) => c.json({ files: listLocalInDir() }))
+  backupRoute.get('/local/:name/manifest', async (c) => {
+    const p = safeBackupFile(c.req.param('name'))
+    if (!p) return c.json({ error: t('找不到这份备份或清单损坏') }, 404)
+    const sidecar = p + '.manifest.json'
+    if (!existsSync(sidecar)) return c.json({ error: t('找不到这份备份或清单损坏') }, 404)
+    try {
+      return c.json(JSON.parse(readFileSync(sidecar, 'utf8')))
+    } catch {
+      return c.json({ error: t('找不到这份备份或清单损坏') }, 404)
+    }
+  })
+  backupRoute.get('/local/:name/download', (c) => {
+    const p = safeBackupFile(c.req.param('name'))
+    if (!p || !existsSync(p)) return c.json({ error: t('找不到这份备份') }, 404)
+    return c.body(createReadStream(p) as any, 200, {
+      'Content-Type': 'application/gzip',
+      'Content-Disposition': `attachment; filename="${basename(p)}"`,
+    })
+  })
+  backupRoute.delete('/local/:name', (c) => {
+    const p = safeBackupFile(c.req.param('name'))
+    if (!p || !existsSync(p)) return c.json({ error: t('找不到这份备份') }, 404)
+    unlinkSync(p)
+    const sidecar = p + '.manifest.json'
+    if (existsSync(sidecar)) {
+      try { unlinkSync(sidecar) } catch { /* ignore */ }
+    }
+    return c.json({ ok: true })
+  })
+  backupRoute.post('/run', async (c) => {
+    try {
+      const res = await runPgBackup()
+      return c.json({
+        ok: true,
+        report: {
+          local: {
+            ok: true,
+            at: new Date().toISOString(),
+            detail: `${basename(res.file)} (${res.size} B)`,
+          },
+        },
+      })
+    } catch (err) {
+      return c.json(
+        {
+          ok: false,
+          report: {
+            local: {
+              ok: false,
+              at: new Date().toISOString(),
+              error: err instanceof Error ? err.message : String(err),
+            },
+          },
+        },
+        500,
+      )
+    }
+  })
+
+  // Meta routes (PG-backed /health, /ready, /bootstrap, /search, /stats, /export)
+  const metaRoute = new Hono()
+  metaRoute.get('/health', async (c) => {
+    const id = await getInstanceId()
+    return c.json({
+      ok: true,
+      id,
+      isolated: isIsolatedDataDir({ root: ROOT, dataDir }),
+      testMode,
+    })
+  })
+
+  // 只读就绪探针：校验非停机中 + PG ping + schema 状态（无任何写操作）
+  metaRoute.get('/ready', async (c) => {
+    if (isDraining()) {
+      return c.json({ ready: false, reason: 'draining' }, 503)
+    }
+    try {
+      await pool.ping()
+      const schema = await getPgSchemaStatus(pool)
+      if (schema.pending.length > 0 || schema.drifted.length > 0) {
+        return c.json(
+          {
+            ready: false,
+            reason: 'schema_not_ready',
+            pending: schema.pending,
+            drifted: schema.drifted,
+          },
+          503,
+        )
+      }
+      return c.json({
+        ready: true,
+        appliedMigrations: schema.applied.length,
+      })
+    } catch (err) {
+      return c.json(
+        {
+          ready: false,
+          reason: 'db_unavailable',
+          error: redactSecrets(err instanceof Error ? err.message : String(err)),
+        },
+        503,
+      )
+    }
+  })
+
+  metaRoute.get('/bootstrap', async (c) => {
+    const [tags, fields] = await Promise.all([
+      tagsUseCases.listTags(),
+      fieldsUseCases.listFields(),
+    ])
+    return c.json({ tags, fields })
+  })
+
+  metaRoute.get('/search', async (c) => {
+    const q = (c.req.query('q') || '').trim()
+    if (!q) return c.json({ notes: [], assets: [] })
+    const [notesRes, assetsRes] = await Promise.all([
+      notesUseCases.listNotes({ q }),
+      assetsUseCases.listAssets({ q }),
+    ])
+    const notes = Array.isArray(notesRes) ? notesRes : notesRes.items
+    const assets = Array.isArray(assetsRes) ? assetsRes : assetsRes.items
+    return c.json({ notes: notes.slice(0, 8), assets: assets.slice(0, 8) })
+  })
+
+  const expiryStats = new ExpiryStatsUseCases({
+    async listExpiringCandidates() {
+      const res = await pool.query<{ id: string | number; name: string; kind: string; status: string; expires_at: string }>(
+        "SELECT id, name, kind, status, expires_at FROM assets WHERE expires_at IS NOT NULL AND status <> 'retired' ORDER BY expires_at ASC",
+      )
+      return res.rows.map((r) => ({
+        id: Number(r.id),
+        name: r.name,
+        kind: r.kind,
+        status: r.status,
+        expiresAt: r.expires_at,
+      }))
+    },
+  })
+
+  metaRoute.get('/stats', async (c) => {
+    const countsRes = await pool.query<{
+      notes: string
+      archived: string
+      notes_done: string
+      notes_pending: string
+      assets: string
+      active: string
+      total_value: string
+    }>(`
+      SELECT
+        (SELECT COUNT(*) FROM notes WHERE archived = FALSE) AS notes,
+        (SELECT COUNT(*) FROM notes WHERE archived = TRUE) AS archived,
+        (SELECT COUNT(*) FROM notes WHERE archived = FALSE AND done = TRUE) AS notes_done,
+        (SELECT COUNT(*) FROM notes WHERE archived = FALSE AND done = FALSE) AS notes_pending,
+        (SELECT COUNT(*) FROM assets) AS assets,
+        (SELECT COUNT(*) FROM assets WHERE status = 'active') AS active,
+        (SELECT COALESCE(SUM(price), 0) FROM assets WHERE status <> 'retired') AS total_value
+    `)
+    const row = countsRes.rows[0]!
+    const expiry = await expiryStats.getSummary()
+    return c.json({
+      notes: Number(row.notes),
+      archived: Number(row.archived),
+      notesDone: Number(row.notes_done),
+      notesPending: Number(row.notes_pending),
+      assets: Number(row.assets),
+      active: Number(row.active),
+      totalValue: Number(row.total_value),
+      expiringSoon: expiry.expiringSoon,
+      expired: expiry.expired,
+      expiring: expiry.expiring,
+    })
+  })
+
+  metaRoute.get('/export', async (c) => {
+    const [notesRes, assetsRes, tags, fields] = await Promise.all([
+      notesUseCases.listNotes({}),
+      assetsUseCases.listAssets({}),
+      tagsUseCases.listTags(),
+      fieldsUseCases.listFields(),
+    ])
+    return c.json({
+      app: 'pinboard',
+      exportedAt: new Date().toISOString(),
+      notes: Array.isArray(notesRes) ? notesRes : notesRes.items,
+      assets: Array.isArray(assetsRes) ? assetsRes : assetsRes.items,
+      tags,
+      fields,
+    })
+  })
+
+  // 统一后台调度器（接管 background_jobs 租约与优雅排空）
+  const jobsStore = new PgBackgroundJobsStore(pool)
+  const scheduler = new Scheduler({ store: jobsStore })
+
+  scheduler.register({
+    name: 'sessions_cleanup',
+    intervalMs: 60 * 60_000,
+    run: async () => {
+      await pool.query('DELETE FROM sessions WHERE expires_at < NOW()')
+    },
+  })
+
+  scheduler.register({
+    name: 'attachments_sweep',
+    intervalMs: 6 * 60 * 60_000,
+    run: async () => {
+      await sweepPgAttachments(uow, uow, { uploadDir: join(dataDir, 'uploads') })
+    },
+  })
+
+  scheduler.register({
+    name: 'heartbeats_prune',
+    intervalMs: 6 * 60 * 60_000,
+    run: async () => {
+      await pool.query("DELETE FROM heartbeats WHERE time < NOW() - INTERVAL '7 days'")
+    },
+  })
+
+  scheduler.register({
+    name: 'host_metrics_prune',
+    intervalMs: 6 * 60 * 60_000,
+    run: async () => {
+      await pool.query(
+        'DELETE FROM host_metrics WHERE ts < $1',
+        [String(Math.floor(Date.now() / 1000) - 30 * 86_400)],
+      )
+    },
+  })
+
+  scheduler.register({
+    name: 'mail_sync',
+    intervalMs: 5 * 60_000,
+    run: async () => {
+      const accounts = await mailAccountRepo.listAccounts()
+      for (const acc of accounts) {
+        if (!acc.enabled) continue
+        await mailSyncService.syncFolder(acc, 'INBOX').catch(() => {})
+      }
+    },
+  })
+
+  if (process.env.BACKUP !== '0') {
+    scheduler.register({
+      name: 'pg_backup',
+      intervalMs: 24 * 60 * 60_000,
+      run: async () => {
+        await runPgBackup()
+      },
+    })
+  }
+
+  let closed = false
+  const close = async (): Promise<void> => {
+    if (closed) return
+    closed = true
+    draining = true
+    try {
+      await scheduler.stop({ drainTimeoutMs })
+    } catch { /* ignore */ }
+    try {
+      monitorEngine.stop()
+    } catch { /* ignore */ }
+    try {
+      mailUseCases.shutdown()
+    } catch { /* ignore */ }
+    if (ownsPool) {
+      await pool.close()
+    }
+  }
+
+  return {
+    engine: 'pg17' as const,
+    pool,
+    uow,
+    dataDir,
+    testMode,
+    isDraining,
+    scheduler,
+    metaRoute,
+    attachmentsRoute,
+    identity: { useCases: identityUseCases, authMiddleware, route: authRoute },
+    services: { useCases: servicesUseCases, route: servicesRoute },
+    notes: { useCases: notesUseCases, attachmentsStore, route: notesRoute },
+    assets: {
+      assetsUseCases,
+      tagsUseCases,
+      fieldsUseCases,
+      assetsRoute,
+      renewalsRoute,
+      tagsRoute,
+      fieldsRoute,
+    },
+    monitoring: {
+      store: monitorStore,
+      engine: monitorEngine,
+      monitorsUseCases,
+      outboundUseCases,
+      monitorsRoute,
+      pushRoute,
+      outboundRoute,
+    },
+    mail: {
+      useCases: mailUseCases,
+      sync: mailSyncService,
+      route: mailRoute,
+      shutdown: () => mailUseCases.shutdown(),
+    },
+    hosts: {
+      useCases: hostsUseCases,
+      configRepo: hostsConfigRepo,
+      samplesRepo: hostSamplesRepo,
+      collector: hostMetricsCollector,
+      route: hostsRoute,
+      startPoller: () => hostMetricsCollector.startPoller(),
+    },
+    backup: {
+      runPgBackup,
+      restorePgBackup: (file: string, targetPool: PgPoolHandle, targetDir?: string) =>
+        restorePgBackup({ file, pool: targetPool, targetDir }),
+      route: backupRoute,
+    },
+    close,
+  }
+}
+
+export type PgAppContainer = Awaited<ReturnType<typeof createPgAppContainer>>
