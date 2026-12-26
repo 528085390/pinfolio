@@ -4,6 +4,7 @@
   position: fixed; inset: 0; z-index: 60;
   display: flex; align-items: center; justify-content: center;
   padding: 22px; background: rgba(16, 12, 8, 0.88);
+  -webkit-backdrop-filter: blur(3px);
   backdrop-filter: blur(3px); cursor: zoom-out;
   animation: lightbox-fade 0.14s ease-out;
 }
