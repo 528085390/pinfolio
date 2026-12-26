@@ -22,4 +22,11 @@ export const common: Dict = {
   '全部': 'All',
   '暂无': 'None',
   '加载更多（已显示 {shown} / 共 {total}）': 'Load more (showing {shown} of {total})',
+  '检测到新版本发布，请安全刷新': 'A new version is available — please refresh safely',
+  '页面资源已更新，刷新后即可继续使用最新版本。': 'App assets were updated. Refresh to continue with the latest version.',
+  '应用遇到异常': 'Something went wrong',
+  '当前页面渲染失败': 'This page failed to render',
+  '已隔离当前错误，你可以重试或切换到其他页面。': 'The error has been isolated. You can retry or switch to another page.',
+  '安全刷新': 'Safe refresh',
+  '刷新页面': 'Reload page',
 }

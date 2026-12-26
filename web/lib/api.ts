@@ -12,6 +12,7 @@ import { authApi } from './api/auth'
 import { tunnelApi } from './api/tunnel'
 import { outboundApi } from './api/outbound'
 import { backupApi } from './api/backup'
+import { systemApi } from './api/system'
 import { cx } from './cx'
 
 export const api = {
@@ -27,6 +28,7 @@ export const api = {
   tunnel: tunnelApi,
   outbound: outboundApi,
   backup: backupApi,
+  system: systemApi,
   tags: tagsApi,
   fields: fieldsApi,
 }
@@ -37,6 +39,7 @@ export { request, requestPage, type PageResult } from './api/http'
 export type { Tag, FieldDef, Stats } from './api/types'
 export type { SessionInfo, ApiToken } from './api/auth'
 export type { TunnelStatus } from './api/tunnel'
+export type { SystemAlert, SystemBackupSummary, SystemJob, SystemJobsPayload, SystemPoolStats, SystemStatus } from './api/system'
 export type { OutboundCfg, OutboundMode, OutboundPayload, OutboundSaveResult, ProxyProtocol, ProxyView } from './api/outbound'
 export type {
   DeployKind, DeployRec, ServerRec, ServiceRec, ServicesPayload,

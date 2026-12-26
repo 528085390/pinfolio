@@ -301,6 +301,155 @@
   line-height: 1.7;
 }
 
+/* 系统运行状态卡片 */
+.set-sys-alert { margin-bottom: 12px; }
+.set-sys-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.set-sys-alert-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  font-size: 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.set-sys-alert-item.is-error {
+  border-color: color-mix(in srgb, var(--danger) 32%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.set-sys-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.set-sys-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+}
+.set-sys-k { font-size: 11px; color: var(--muted); }
+.set-sys-v { font-size: 12.5px; font-weight: 550; color: var(--ink); word-break: break-all; }
+.set-sys-table-wrap { overflow-x: auto; }
+.set-sys-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.set-sys-table th,
+.set-sys-table td {
+  padding: 7px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.set-sys-table th {
+  font-weight: 550;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.set-sys-table tbody tr:last-child td { border-bottom: none; }
+.set-sys-table td.is-bad { color: var(--danger); font-weight: 600; }
+.set-sys-err {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--danger);
+  word-break: break-word;
+}
+.set-sys-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 550;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.set-sys-pill.is-succeeded {
+  border-color: color-mix(in srgb, var(--ok) 28%, transparent);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.set-sys-pill.is-failed {
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.set-sys-pill.is-running {
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+/* ErrorBoundary */
+.err-boundary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 12px;
+}
+.err-boundary-root {
+  min-height: 100vh;
+  background: var(--bg);
+}
+.err-boundary-card {
+  width: 100%;
+  max-width: 520px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-xs);
+}
+.err-boundary-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--danger);
+  margin-bottom: 8px;
+}
+.err-boundary-desc {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--ink-2);
+  line-height: 1.55;
+}
+.err-boundary-msg {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 11.5px;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 140px;
+  overflow: auto;
+}
+.err-boundary-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 @media (max-width: 560px) {
   .set-card { padding: 16px 14px 16px; }
   .set-pref-hint { padding-left: 0; }

@@ -9,6 +9,7 @@ import { CommandPalette } from './components/CommandPalette'
 import { AlertStack } from './components/AlertStack'
 import { GlassDefs } from './components/GlassDefs'
 import { DemoBanner } from './components/DemoBanner'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { Sidebar } from './app/Sidebar'
 import { Topbar } from './app/Topbar'
 import { useShell } from './app/useShell'
@@ -38,6 +39,7 @@ export function App() {
   const dark = document.documentElement.dataset.theme === 'dark'
 
   return (
+    <ErrorBoundary scope="root">
     <OpenImpact.Provider value={setImpact}>
     <div className="app">
       {impact && <ImpactDrawer query={impact} close={() => setImpact(null)} jump={jump} />}
@@ -72,6 +74,7 @@ export function App() {
           {!s.ready ? (
             <div className="empty"><Spinner /></div>
           ) : (
+            <ErrorBoundary scope="page" resetKey={s.page}>
             <Suspense fallback={<div className="empty"><Spinner /></div>}>
               {s.page === 'notes' ? (
             <NotesPage tags={s.tags} refreshMeta={s.refreshMeta} onOpenAsset={s.openAsset} archivedCount={s.stats?.archived ?? 0} />
@@ -111,6 +114,7 @@ export function App() {
             <BackupPage />
           )}
             </Suspense>
+            </ErrorBoundary>
           )}
         </div>
       </div>
@@ -125,6 +129,7 @@ export function App() {
       />
     </div>
     </OpenImpact.Provider>
+    </ErrorBoundary>
   )
 }
 

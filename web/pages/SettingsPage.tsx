@@ -1,4 +1,4 @@
-import { Database, Globe, Network, Palette, ShieldCheck, SlidersHorizontal } from 'lucide-react'
+import { Activity, Database, Globe, Network, Palette, ShieldCheck, SlidersHorizontal } from 'lucide-react'
 import type { FieldDef, Stats, Tag } from '../lib/api'
 import type { RefractPref, StylePref, ThemePref } from '../lib/theme-prefs'
 import { t } from '../lib/i18n'
@@ -6,6 +6,7 @@ import { AppearanceCard } from './settings/AppearanceCard'
 import { DataCard } from './settings/DataCard'
 import { OutboundCard } from './settings/OutboundCard'
 import { SecurityCard } from './settings/SecurityCard'
+import { SystemStatusCard } from './settings/SystemStatusCard'
 import { TunnelCard } from './settings/TunnelCard'
 import { FieldsCard } from './settings/FieldsCard'
 import { TagsCard } from './settings/TagsCard'
@@ -39,6 +40,7 @@ export function SettingsPage({ tags, fields, stats, refreshMeta, theme, setTheme
         <a className="set-nav-link is-sensitive" href="#sec-security"><ShieldCheck size={13} /> {t('安全与令牌')}</a>
         <a className="set-nav-link is-sensitive" href="#sec-outbound"><Network size={13} /> {t('出站代理')}</a>
         <a className="set-nav-link" href="#sec-tunnel"><Globe size={13} /> {t('公网访问')}</a>
+        <a className="set-nav-link" href="#sec-system"><Activity size={13} /> {t('系统运行状态')}</a>
       </nav>
 
       {s.msg ? <div className="alert set-alert">{s.msg}</div> : null}
@@ -75,6 +77,10 @@ export function SettingsPage({ tags, fields, stats, refreshMeta, theme, setTheme
 
       <section id="sec-tunnel" className="set-anchor">
         <TunnelCard />
+      </section>
+
+      <section id="sec-system" className="set-anchor">
+        <SystemStatusCard />
       </section>
     </div>
   )
