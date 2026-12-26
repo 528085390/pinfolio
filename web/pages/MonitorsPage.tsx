@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { IncidentDesk } from './monitors/IncidentDesk'
+import { useEffect, useState } from 'react'
 import { Activity, AlertTriangle } from 'lucide-react'
 import type { MonitorSummary } from '../lib/api'
 import { Button, Empty, Spinner } from '../components/ui'
@@ -14,11 +15,14 @@ import { OutboundBadge } from './monitors/OutboundBadge'
 import { t } from '../lib/i18n'
 
 export function MonitorsPage({
+  incidentTarget, onTargetDone,
   onSummary,
   focusId = null,
   onFocusDone,
   onOpenAsset,
 }: {
+  incidentTarget?: number
+  onTargetDone?: () => void
   onSummary?: (s: MonitorSummary) => void
   /** 要从异常通知跳过来的观测项 id */
   focusId?: number | null
@@ -29,6 +33,18 @@ export function MonitorsPage({
   const M = useMonitors({ onSummary, focusId, onFocusDone })
 
   const [creating, setCreating] = useState(false)
+  // undefined 显示观测项，null 显示所有故障，数字限定到单项。
+  const [scope, setScope] = useState<number | null>()
+  const showIncidents = scope !== undefined && focusId === null
+  useEffect(() => {
+    if (focusId !== null) setScope(undefined)
+    if (incidentTarget !== undefined) {
+      M.setOpenId(null)
+      setCreating(false)
+      setScope(incidentTarget)
+      onTargetDone?.()
+    }
+  }, [incidentTarget, focusId, onTargetDone, M.setOpenId])
   const missing = M.all.filter(m => m.pushWatch?.state === 'missing')
 
   // 没配 Kuma（没给 KUMA_URL 也没有口令）：观测页只给引导卡，不摆统计条和筛选条——
@@ -43,6 +59,14 @@ export function MonitorsPage({
 
   return (
     <div className="page page-wide page-monitors">
+      <div className="seg-control incident-tabs" role="group" aria-label={t('观测视图')}>
+        <button className={'seg-btn' + (!showIncidents ? ' active' : '')} aria-pressed={!showIncidents}
+          onClick={() => setScope(undefined)}>{t('观测项')}</button>
+        <button className={'seg-btn' + (showIncidents ? ' active' : '')} aria-pressed={showIncidents}
+          onClick={() => setScope(null)}>{t('故障记录')}</button>
+      </div>
+      {showIncidents ? <IncidentDesk key={scope ?? 'all'} monitorId={scope ?? undefined}
+        names={new Map(M.all.map(m => [m.id, m.name]))} clear={() => setScope(null)} /> : <>
       <MonitorStats
         summary={M.summary}
         status={M.status}
@@ -110,8 +134,10 @@ export function MonitorsPage({
         flavor={M.meta?.flavor ?? 'fork'}
         onClose={() => { setCreating(false); M.setOpenId(null) }}
         onChanged={() => { if (creating) M.clearFilters(); void M.load(true) }}
+        onIncidents={id => { M.setOpenId(null); setScope(id) }}
         onOpenAsset={onOpenAsset}
       />
+      </>}
     </div>
   )
 }

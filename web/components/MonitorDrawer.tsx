@@ -23,6 +23,7 @@ type DrawerProps = {
   onClose: () => void
   onChanged?: () => void
   assets?: Array<{ id: number; name: string; custom?: any }>
+  onIncidents?: (id: number) => void
   onOpenAsset?: (id: number) => void
 }
 
@@ -33,7 +34,7 @@ export function MonitorDrawer(props: DrawerProps & { creating?: boolean }) {
   return <MonitorDetailDrawer key={props.id} {...props} />
 }
 
-function MonitorDetailDrawer({ id, flavor = 'fork', onClose, onChanged, assets, onOpenAsset }: DrawerProps) {
+function MonitorDetailDrawer({ id, flavor = 'fork', onClose, onChanged, assets, onOpenAsset, onIncidents }: DrawerProps) {
   const d = useMonitorDetail({ id, onClose, onChanged })
   const { detail, m, action, loading, error, form, setForm, saveMsg, saveErr, canSave, saving } = d
   const [loadedAssets, setLoadedAssets] = useState<Array<{ id: number; name: string; custom?: any }>>([])
@@ -67,6 +68,7 @@ function MonitorDetailDrawer({ id, flavor = 'fork', onClose, onChanged, assets, 
       saving={saving}
       saveDisabled={!canSave}
     >
+      {id !== null && onIncidents && <button className="chip" onClick={() => onIncidents(id)}>{t('故障记录')}</button>}
       {id !== null && <ImpactButton kind="monitor" id={String(id)} />}
       {detail && m ? (
         <>

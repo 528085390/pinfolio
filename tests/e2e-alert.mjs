@@ -206,6 +206,13 @@ await page.waitForSelector('.alert-item', { timeout: 5000 }).catch(() => {})
 ok(await alertCount() === 1, 'G1 只有 [红] 那一项弹（暂停/待定/维护/黄/灰都不弹）')
 ok(((await page.locator('.alert-item-name').first().textContent()) || '').trim() === '红灯项', 'G2 弹出的正是 [红] 项')
 
+// 通过故障入口跳到对应观测项的记录，保留点击通知主体定位卡片的行为。
+const incidentMonitor = await page.locator('.alert-item').first().getAttribute('data-monitor-id')
+const query = page.waitForRequest(req => new URL(req.url()).pathname === '/api/incidents')
+await page.locator('.incident-link').first().click()
+ok(new URL((await query).url()).searchParams.get('monitorId') === incidentMonitor, 'G3 故障记录按通知对应的观测项查询')
+await page.locator('.incident-desk').waitFor()
+
 // ---------- H 收尾 ----------
 ok(errors.length === 0, 'H1 无 console / pageerror：' + (errors.slice(0, 3).join(' | ') || 'clean'))
 

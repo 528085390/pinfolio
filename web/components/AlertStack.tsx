@@ -14,9 +14,11 @@ export function AlertStack({
   alerts,
   onDismiss,
   onOpen,
+  onIncidents,
 }: {
   alerts: MonitorAlert[]
   onDismiss: (id: number) => void
+  onIncidents: (id: number) => void
   onOpen: (id: number | null) => void
 }) {
   if (alerts.length === 0) return null
@@ -35,6 +37,7 @@ export function AlertStack({
           title={t('点击跳到观测台对应卡片')}
           onClick={() => onOpen(a.id)}
           onKeyDown={(ev) => {
+            if (ev.target !== ev.currentTarget) return
             if (ev.key === 'Enter' || ev.key === ' ') {
               ev.preventDefault()
               onOpen(a.id)
@@ -44,6 +47,9 @@ export function AlertStack({
           <div className="alert-item-head">
             <span className="alert-item-icon"><AlertTriangle size={14} /></span>
             <span className="alert-item-name">{a.name}</span>
+            <button className="incident-link" onClick={e => { e.stopPropagation(); onIncidents(a.id) }}>
+              {t('故障记录')}
+            </button>
             <button
               className="alert-item-close"
               title={t('关闭通知')}

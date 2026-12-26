@@ -353,3 +353,33 @@
 @media (prefers-reduced-motion: reduce) {
   .monitor-create .seg-btn, .monitor-preview .spin, .push-banner .chip { animation: none; transition: none; transform: none; }
 }
+
+.incident-tabs { margin-bottom: 16px; }
+.incident-tabs .seg-btn { width: auto; padding-inline: 16px; font-weight: 600; }
+.incident-link { border: 0; background: transparent; color: var(--accent-strong); font-size: 12px; cursor: pointer; }
+.incident-link:hover { text-decoration: underline; }
+.incident-desk { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.incident-desk .filters { margin-bottom: 6px; }
+.incident-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 20% 14% minmax(180px, 20%) 16px;
+  align-items: center; gap: 10px; padding: 14px 16px; text-align: left; font-size: 13px;
+  background: var(--surface); color: var(--ink-2); border: 1px solid var(--line);
+  border-radius: var(--radius); cursor: pointer;
+}
+.incident-row:hover, .incident-row:focus-visible { border-color: var(--accent); }
+.incident-name { display: grid; gap: 4px; overflow-wrap: anywhere; color: var(--ink); }
+.incident-name small, .incident-detail time { color: var(--muted); }
+.incident-state { font-weight: 600; }
+.incident-state.open { color: var(--danger); }
+.incident-detail { overflow-wrap: anywhere; }
+.incident-detail ol { padding-inline-start: 18px; margin: 24px 0; }
+.incident-detail li { margin-block: 10px; }
+.incident-detail time { display: block; font-size: 13px; }
+.incident-detail article { background: var(--surface); padding: 16px; border-radius: var(--radius); }
+.incident-detail article p { white-space: pre-wrap; }
+.incident-detail textarea.input { margin-top: 10px; height: auto; resize: vertical; line-height: 1.6; }
+@media (max-width: 740px) {
+  .incident-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 16px; overflow-wrap: anywhere; }
+  .incident-row svg { grid-row: 1; grid-column: 3; }
+  .incident-row time { grid-column: span 2; }
+}

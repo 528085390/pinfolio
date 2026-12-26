@@ -24,6 +24,7 @@ const BackupPage = lazy(() => import('./pages/BackupPage').then((m) => ({ defaul
 // 组合层：外壳状态在 useShell，侧栏与顶栏是纯展示，页面按 URL 选。
 export function App() {
   const s = useShell()
+  const [incidentTarget, setIncidentTarget] = useState<number>()
   const [impact, setImpact] = useState<ImpactQuery | null>(null)
   const [focus, setFocus] = useState<ImpactQuery | null>(null)
   function jump(query: ImpactQuery) {
@@ -90,7 +91,8 @@ export function App() {
               setOpenAssetId={s.setOpenAssetId}
             />
           ) : s.page === 'monitors' ? (
-            <MonitorsPage onSummary={s.setMon} focusId={s.focusMonitorId} onFocusDone={() => s.setFocusMonitorId(null)} onOpenAsset={s.openAsset} />
+            <MonitorsPage incidentTarget={incidentTarget} onTargetDone={() => setIncidentTarget(undefined)}
+              onSummary={s.setMon} focusId={s.focusMonitorId} onFocusDone={() => s.setFocusMonitorId(null)} onOpenAsset={s.openAsset} />
           ) : s.page === 'hosts' ? (
             <HostsPage focusId={focus?.kind === 'host' ? focus.id : undefined} onFocusDone={() => setFocus(null)} onSummary={s.setHost} onOpenAsset={s.openAsset} />
           ) : s.page === 'services' ? (
@@ -119,7 +121,11 @@ export function App() {
         </div>
       </div>
 
-      <AlertStack alerts={s.monitorAlerts} onDismiss={s.dismissAlert} onOpen={s.openMonitor} />
+      <AlertStack onIncidents={id => {
+        s.dismissAlert(id)
+        s.openMonitor(null)
+        setIncidentTarget(id)
+      }} alerts={s.monitorAlerts} onDismiss={s.dismissAlert} onOpen={s.openMonitor} />
 
       <CommandPalette
         open={s.paletteOpen}
