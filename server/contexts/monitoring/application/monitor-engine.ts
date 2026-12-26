@@ -91,16 +91,18 @@ export class MonitorEngine implements MonitorEnginePort {
     if (this.pruneTimer) return
 
     const schedule = (delayMs: number) => {
-      this.pruneTimer = setTimeout(async () => {
-        try {
-          const deleted = await this.store.pruneHeartbeats(7)
-          if (deleted > 0) {
-            console.log(`[MonitorEngine] Pruned ${deleted} expired heartbeats (>7 days)`)
+      this.pruneTimer = setTimeout(() => {
+        void (async () => {
+          try {
+            const deleted = await this.store.pruneHeartbeats(7)
+            if (deleted > 0) {
+              console.log(`[MonitorEngine] Pruned ${deleted} expired heartbeats (>7 days)`)
+            }
+          } catch (err) {
+            console.error('[MonitorEngine] Heartbeat pruning error:', redactSecrets(err))
           }
-        } catch (err) {
-          console.error('[MonitorEngine] Heartbeat pruning error:', err)
-        }
-        schedule(24 * 60 * 60 * 1000)
+          if (this.pruneTimer) schedule(24 * 60 * 60 * 1000)
+        })()
       }, delayMs)
       this.pruneTimer.unref?.()
     }
@@ -124,7 +126,9 @@ export class MonitorEngine implements MonitorEnginePort {
 
     const res = this.store.getAllMonitors(true)
     if (res instanceof Promise) {
-      return res.then(scheduleAll)
+      return res.then(scheduleAll).catch((err) => {
+        console.error('[MonitorEngine] start() failed to load monitors:', redactSecrets(err))
+      })
     }
     scheduleAll(res)
   }
@@ -169,7 +173,9 @@ export class MonitorEngine implements MonitorEnginePort {
 
     const res = this.store.getAllMonitors(false)
     if (res instanceof Promise) {
-      return res.then(apply)
+      return res.then(apply).catch((err) => {
+        console.error('[MonitorEngine] refreshSchedule() failed to load monitors:', redactSecrets(err))
+      })
     }
     apply(res)
   }
@@ -190,7 +196,9 @@ export class MonitorEngine implements MonitorEnginePort {
     }
     const res = this.store.getMonitorById(monitorId)
     if (res instanceof Promise) {
-      return res.then(apply)
+      return res.then(apply).catch((err) => {
+        console.error(`[MonitorEngine] scheduleMonitor(#${monitorId}) failed:`, redactSecrets(err))
+      })
     }
     apply(res)
   }
@@ -199,9 +207,11 @@ export class MonitorEngine implements MonitorEnginePort {
     const existing = this.scheduleTimers.get(monitorId)
     if (existing) clearTimeout(existing)
 
-    const timer = setTimeout(async () => {
+    const timer = setTimeout(() => {
       if (!this.running) return
-      await this.executeSingleProbe(monitorId)
+      void this.executeSingleProbe(monitorId).catch((err) => {
+        console.error('[monitor] probe cycle failed:', redactSecrets(err))
+      })
     }, delayMs)
 
     this.scheduleTimers.set(monitorId, timer)
@@ -416,10 +426,17 @@ export class MonitorEngine implements MonitorEnginePort {
         }
       }
     } catch (err) {
-      console.error(`[MonitorEngine] Error executing probe for #${monitorId}:`, err)
-      const current = await this.store.getMonitorById(monitorId)
-      if (this.running && current?.active) {
-        this.scheduleNext(monitorId, (current.interval || 60) * 1000)
+      console.error(`[MonitorEngine] Error executing probe for #${monitorId}:`, redactSecrets(err))
+      try {
+        const current = await this.store.getMonitorById(monitorId)
+        if (this.running && current?.active) {
+          this.scheduleNext(monitorId, (current.interval || 60) * 1000)
+        }
+      } catch (readErr) {
+        console.error(`[MonitorEngine] Failed to reload #${monitorId} after error, backing off 60s:`, redactSecrets(readErr))
+        if (this.running) {
+          this.scheduleNext(monitorId, 60_000)
+        }
       }
     }
   }

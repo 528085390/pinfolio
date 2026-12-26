@@ -174,7 +174,9 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       stops.push(() => monitorEngine.stop())
       return
     }
-    monitorEngine.start()
+    void Promise.resolve(monitorEngine.start()).catch((err) => {
+      console.error('[monitor] start failed:', err)
+    })
     void writeSnapshot()
     stops.push(
       container.hosts.startPoller(),
