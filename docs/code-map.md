@@ -22,7 +22,7 @@
 
 ## 启动与公共链路
 
-1. **服务启动**。[server/index.ts](../server/index.ts) 处理 `--reset-password`、`--new-token`、`--backup` 及退出信号。导入 [db.ts](../server/db.ts) 就会创建目录、开库并执行 [migrate](../server/migrations.ts)，先设置数据目录再导入。表定义在 [schema](../server/schema/)，鉴权表还要看迁移 v2。
+1. **服务启动**。[server/index.ts](../server/index.ts) 处理 `--reset-password`、`--new-token`、`--backup` 及退出信号。导入 [db.ts](../server/db.ts) 就会创建目录、开库并执行 [migrate](../server/migrations.ts)，先设置数据目录再导入。纯路径与时间工具已抽离到 [paths.ts](../server/shared/infrastructure/paths.ts) 与 [time.ts](../server/shared/infrastructure/time.ts)；PG17 无副作用底座位于 [server/db/pg/](../server/db/pg/index.ts)（含 `config.ts`、`pool.ts`、`uow.ts`、`migrator.ts`），领域抽象位于 [unit-of-work.ts](../server/shared/domain/unit-of-work.ts)。表定义在 [schema](../server/schema/)，鉴权表还要看迁移 v2。
 2. **统一组合根与请求分派**。[startServer](../server/app.ts) 调用 [createContainer](../server/bootstrap/container.ts) 集中装配 8 大限界上下文，`createApp()` 初始化密码、[密钥及迁移](../server/secrets/)，启动监听与后台任务。Hono 处理压缩、响应头和语言，再经 [authMiddleware](../server/contexts/identity/interfaces/http/auth-middleware.ts) 进入各注入路由。静态文件与前端深链回退由 [mountStatic](../server/static.ts) 处理。
 3. **浏览器启动**。[index.html](../web/index.html) → [main.tsx](../web/main.tsx) 应用语言与主题 → [AuthGate](../web/app/AuthGate.tsx) → [App](../web/App.tsx)。[useShell](../web/app/useShell.ts) 拉取 `bootstrap` 与 `stats`。页面切换看 [router](../web/lib/router.ts) 和 [PATHS](../web/lib/paths.ts)，全局搜索看 [CommandPalette](../web/components/CommandPalette.tsx) 与 `GET /search`。
 4. **请求返回**。[API 汇总](../web/lib/api.ts) 按域拆分，通用 [request<T>](../web/lib/api/http.ts) 加语言头，收到 401 发出事件。翻译入口为 [前端](../web/lib/i18n/index.ts)、[服务端](../server/i18n.ts) 及 [共享词典](../shared/i18n/)。样式从 [index.css](../web/styles/index.css) 追到 [tokens.css](../web/styles/tokens.css) 和各页 CSS。
