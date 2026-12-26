@@ -7,27 +7,14 @@ import { DATA_DIR, db as defaultDb } from '../../../db.js'
 import { readServicesLedger } from '../../../services/store.js'
 import { storage } from '../../../storage/index.js'
 import { dayStamp, heartbeatCsv, SERVICES_MEMBER, type HeartbeatRow, type Manifest, type ManifestExternal, type ManifestLedger } from '../domain/core.js'
+import { fileHashAndSize, ROOT_CONFIGS } from './files-meta.js'
 import { resolveConfigPaths } from './config-paths.js'
 import type { StreamTarEntry, TarEntry } from './tar.js'
 
-export { resolveConfigPaths, SERVICES_MEMBER }
+export { fileHashAndSize, resolveConfigPaths, ROOT_CONFIGS, SERVICES_MEMBER }
 export type { Manifest, ManifestLedger, ManifestExternal }
 
-export const ROOT_CONFIGS = ['monitor-links.json', 'monitor-actions.json', 'host-services.json', 'quick-links.json']
-
 const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex')
-
-export async function fileHashAndSize(filePath: string): Promise<{ size: number; sha256: string }> {
-  const hash = createHash('sha256')
-  let size = 0
-  const rs = createReadStream(filePath)
-  for await (const chunk of rs) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-    hash.update(buf)
-    size += buf.length
-  }
-  return { size, sha256: hash.digest('hex') }
-}
 
 export async function snapshotDb(db: DatabaseSync, target: string): Promise<void> {
   await sqliteBackup(db, target)

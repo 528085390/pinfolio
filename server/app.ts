@@ -7,8 +7,10 @@ import { serve } from '@hono/node-server'
 import type { ServerType } from '@hono/node-server'
 import { DATA_DIR, ROOT, db } from './db.js'
 import { createContainer } from './bootstrap/container.js'
-import { createPgAppContainer, type PgAppContainer } from './bootstrap/pg-container.js'
-import { createPgPool, hasPgConnectionTarget, resolvePgConfig } from './db/pg/index.js'
+import { createPgHonoApp, startPgServer } from './bootstrap/pg-app.js'
+import { hasPgConnectionTarget, resolvePgConfig } from './db/pg/index.js'
+
+export { createPgHonoApp, startPgServer }
 import { startAttachmentSweep } from './attachments/store.js'
 import { startBackupScheduler } from './backup/schedule.js'
 import { bootstrapPassword } from './contexts/identity/infrastructure/bootstrap.js'
@@ -168,96 +170,6 @@ export function createApp(): Hono {
     },
     { scheduleSnapshots: true },
   )
-}
-
-/** 复用同一套 Hono 安全中间件与路由装配逻辑创建 PG17 应用实例。 */
-export function createPgHonoApp(pgContainer: PgAppContainer): Hono {
-  return buildHonoApp(
-    {
-      identity: pgContainer.identity,
-      metaRoute: pgContainer.metaRoute,
-      notes: pgContainer.notes,
-      assets: pgContainer.assets,
-      monitoring: pgContainer.monitoring,
-      mail: pgContainer.mail,
-      hosts: pgContainer.hosts,
-      services: pgContainer.services,
-      tunnelRoute,
-      backup: pgContainer.backup,
-      attachmentsRoute: pgContainer.attachmentsRoute,
-    },
-    { scheduleSnapshots: false },
-  )
-}
-
-export async function startPgServer(opts: StartServerOptions = {}): Promise<ServerHandle> {
-  const { hostname, port } = resolveListenOptions(opts)
-  const pgConfig = resolvePgConfig(process.env)
-  const pool = createPgPool(pgConfig)
-  const secretKey = loadKey(DATA_DIR)
-  const testMode = isTestMode()
-
-  const pgContainer = await createPgAppContainer({
-    pool,
-    dataDir: DATA_DIR,
-    secretKey,
-    testMode,
-    runMigrations: true,
-    ownsPool: true,
-  })
-  const app = createPgHonoApp(pgContainer)
-
-  const stops: Array<() => void> = []
-  const server: ServerType = serve({ fetch: app.fetch, port, hostname }, () => {
-    if (testMode) return
-    void Promise.resolve(pgContainer.monitoring.engine.start()).catch((err) => {
-      console.error('[monitor] start failed:', err)
-    })
-    try {
-      pgContainer.scheduler.start()
-    } catch (err) {
-      console.error('[scheduler] start failed:', err)
-    }
-    stops.push(pgContainer.hosts.startPoller())
-  })
-
-  if ('requestTimeout' in server) server.requestTimeout = 0
-  if ('headersTimeout' in server) server.headersTimeout = 60_000
-  if ('timeout' in server) server.timeout = 120_000
-
-  const actualPort = await new Promise<number>((resolve, reject) => {
-    const onError = (err: Error) => {
-      server.off('listening', onListening)
-      reject(err)
-    }
-    const onListening = () => {
-      server.off('error', onError)
-      const addr = server.address() as AddressInfo | string | null
-      resolve(typeof addr === 'object' && addr ? addr.port : port)
-    }
-    server.once('error', onError)
-    server.once('listening', onListening)
-    if (server.listening) onListening()
-  })
-
-  const addr = server.address() as AddressInfo | string | null
-  const listenHost = typeof addr === 'object' && addr ? addr.address : hostname
-  const url = 'http://' + urlHost(listenHost) + ':' + actualPort
-
-  let closed = false
-  const close = async (): Promise<void> => {
-    if (closed) return
-    closed = true
-    for (const stop of stops.splice(0)) {
-      try { stop() } catch { /* ignore */ }
-    }
-    await pgContainer.close()
-    await new Promise<void>((resolve, reject) => {
-      server.close((err?: Error) => (err ? reject(err) : resolve()))
-    })
-  }
-
-  return { url, port: actualPort, close }
 }
 
 export async function startServer(opts: StartServerOptions = {}): Promise<ServerHandle> {

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -721,11 +721,118 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     })
   }
 
+  // PG-backed /api/tunnel (100% detached from SQLite)
+  const TUNNEL_URL_KEY = 'tunnel.public_url'
+  const TUNNEL_ID_KEY = 'tunnel.instance_id'
+  let lastTunnelProbe: {
+    online: boolean | null
+    checkedAt: string | null
+    okAt: string | null
+    latencyMs: number | null
+    error: string | null
+  } = { online: null, checkedAt: null, okAt: null, latencyMs: null, error: null }
+
+  const normalizeTunnelUrl = (raw: unknown): string => {
+    const text = String(raw ?? '').trim()
+    if (!text) return ''
+    let u: URL
+    try {
+      u = new URL(text)
+    } catch {
+      throw new Error(t('地址格式不对，示例：https://example.com/pinfolio'))
+    }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error(t('只支持 http / https'))
+    return (u.origin + u.pathname).replace(/\/+$/, '')
+  }
+
+  const getTunnelInstanceId = async (): Promise<string> => {
+    const res = await pool.query<{ value: string }>(
+      'SELECT value FROM settings WHERE key = $1',
+      [TUNNEL_ID_KEY],
+    )
+    if (res.rows[0]?.value) return res.rows[0].value
+    const id = randomUUID()
+    await pool.query(
+      'INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING',
+      [TUNNEL_ID_KEY, id],
+    )
+    const reread = await pool.query<{ value: string }>(
+      'SELECT value FROM settings WHERE key = $1',
+      [TUNNEL_ID_KEY],
+    )
+    return reread.rows[0]?.value || id
+  }
+
+  const getTunnelPublicUrl = async (): Promise<string> => {
+    const res = await pool.query<{ value: string }>(
+      'SELECT value FROM settings WHERE key = $1',
+      [TUNNEL_URL_KEY],
+    )
+    return res.rows[0]?.value ?? ''
+  }
+
+  const getTunnelStatus = async () => ({
+    publicUrl: await getTunnelPublicUrl(),
+    instanceId: await getTunnelInstanceId(),
+    ...lastTunnelProbe,
+  })
+
+  const checkTunnelPg = async (timeoutMs = 5000) => {
+    const url = await getTunnelPublicUrl()
+    const checkedAt = new Date().toISOString()
+    if (!url) {
+      lastTunnelProbe = { online: null, checkedAt, okAt: null, latencyMs: null, error: null }
+      return getTunnelStatus()
+    }
+    const started = Date.now()
+    try {
+      const res = await fetch(url + '/api/health', {
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { 'user-agent': 'pinfolio-tunnel-probe' },
+      })
+      const body = (await res.json().catch(() => null)) as any
+      const latencyMs = Date.now() - started
+      if (!res.ok) throw new Error('HTTP ' + res.status)
+      if (!body || body.ok !== true) throw new Error(t('健康检查返回异常'))
+      const selfId = await getTunnelInstanceId()
+      if (body.id !== selfId) throw new Error(t('公网地址指向的不是这台机器'))
+      lastTunnelProbe = { online: true, checkedAt, okAt: checkedAt, latencyMs, error: null }
+    } catch (e: any) {
+      const msg = e?.name === 'TimeoutError' ? t('超时（{ms}ms）', { ms: timeoutMs }) : String(e?.message ?? e)
+      lastTunnelProbe = { online: false, checkedAt, okAt: lastTunnelProbe.okAt, latencyMs: null, error: msg }
+    }
+    return getTunnelStatus()
+  }
+
+  const tunnelRoute = new Hono()
+  tunnelRoute.get('/', async (c) => c.json(await getTunnelStatus()))
+  tunnelRoute.post('/', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { publicUrl?: string }
+    try {
+      const clean = normalizeTunnelUrl(body.publicUrl)
+      await pool.query(
+        'INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
+        [TUNNEL_URL_KEY, clean],
+      )
+      if (!clean) {
+        lastTunnelProbe = { online: null, checkedAt: null, okAt: null, latencyMs: null, error: null }
+      }
+    } catch (e: any) {
+      return c.json({ error: String(e?.message ?? e) }, 400)
+    }
+    return c.json(await checkTunnelPg())
+  })
+  tunnelRoute.post('/check', async (c) => c.json(await checkTunnelPg()))
+
   let closed = false
-  const close = async (): Promise<void> => {
-    if (closed) return
-    closed = true
+  let bgStopped = false
+  let poolClosed = false
+  const beginDrain = (): void => {
     draining = true
+  }
+  const stopBackground = async (): Promise<void> => {
+    if (bgStopped) return
+    bgStopped = true
     try {
       await scheduler.stop({ drainTimeoutMs })
     } catch { /* ignore */ }
@@ -735,9 +842,18 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     try {
       mailUseCases.shutdown()
     } catch { /* ignore */ }
-    if (ownsPool) {
-      await pool.close()
-    }
+  }
+  const closePool = async (): Promise<void> => {
+    if (poolClosed || !ownsPool) return
+    poolClosed = true
+    await pool.close()
+  }
+  const close = async (): Promise<void> => {
+    if (closed) return
+    closed = true
+    beginDrain()
+    await stopBackground()
+    await closePool()
   }
 
   return {
@@ -747,8 +863,12 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     dataDir,
     testMode,
     isDraining,
+    beginDrain,
+    stopBackground,
+    closePool,
     scheduler,
     metaRoute,
+    tunnelRoute,
     attachmentsRoute,
     identity: { useCases: identityUseCases, authMiddleware, route: authRoute },
     services: { useCases: servicesUseCases, route: servicesRoute },

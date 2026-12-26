@@ -22,7 +22,7 @@ import {
   type ManifestExternal,
   type ManifestLedger,
 } from '../domain/core.js'
-import { fileHashAndSize, ROOT_CONFIGS } from './collect.js'
+import { fileHashAndSize, ROOT_CONFIGS } from './files-meta.js'
 import { resolveConfigPaths } from './config-paths.js'
 import { writeTarStream, type StreamTarEntry } from './tar.js'
 
@@ -181,10 +181,31 @@ export async function exportPgSnapshot(
       const migRes = await client.query<{ version: string; checksum: string; applied_at: string | Date }>(
         'SELECT version, checksum, applied_at FROM schema_migrations ORDER BY version ASC',
       )
+      const PAGED_TABLES: Readonly<Record<string, string>> = {
+        heartbeats: 'id ASC',
+        mail_messages: 'account_id ASC, folder ASC, uid ASC',
+        mail_bodies: 'account_id ASC, folder ASC, uid ASC',
+        host_metrics: 'host ASC, ts ASC',
+      }
+      const PAGE_SIZE = 1000
       const tables: Record<string, Array<Record<string, unknown>>> = {}
       for (const tbl of PG_BACKUP_TABLES) {
-        const res = await client.query<Record<string, unknown>>(`SELECT * FROM ${tbl}`)
-        tables[tbl] = res.rows.map(normalizeJsonRow)
+        const orderBy = PAGED_TABLES[tbl]
+        if (!orderBy) {
+          const res = await client.query<Record<string, unknown>>(`SELECT * FROM ${tbl}`)
+          tables[tbl] = res.rows.map(normalizeJsonRow)
+        } else {
+          const collected: Array<Record<string, unknown>> = []
+          for (let offset = 0; ; offset += PAGE_SIZE) {
+            const res = await client.query<Record<string, unknown>>(
+              `SELECT * FROM ${tbl} ORDER BY ${orderBy} LIMIT $1 OFFSET $2`,
+              [PAGE_SIZE, offset],
+            )
+            for (const row of res.rows) collected.push(normalizeJsonRow(row))
+            if (res.rows.length < PAGE_SIZE) break
+          }
+          tables[tbl] = collected
+        }
       }
 
       const sequences: Record<string, { lastValue: string; isCalled: boolean }> = {}
