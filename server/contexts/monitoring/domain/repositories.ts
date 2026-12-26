@@ -43,7 +43,7 @@ export interface MonitorEnginePort {
   scheduleMonitor(monitorId: number, delayMs?: number): void | Promise<void>
   preview?(monitor: MonitorRow): Promise<ProbeResult>
   probeNow(monitorId: number): Promise<ProbeResult>
-  notifyBeat(monitorId: number, beat: HeartbeatRow): void
+  notifyBeat(monitorId: number, beat: HeartbeatRow): MaybePromise<void>
 }
 
 export interface StepResult {

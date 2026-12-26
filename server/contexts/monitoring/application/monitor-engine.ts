@@ -89,10 +89,10 @@ export class MonitorEngine implements MonitorEnginePort {
     }
   }
 
-  notifyBeat(monitorId: number, beat: HeartbeatRow): void {
+  async notifyBeat(monitorId: number, beat: HeartbeatRow): Promise<void> {
     if (this.onBeat) {
       try {
-        this.onBeat(monitorId, beat)
+        await this.onBeat(monitorId, beat)
       } catch (err) {
         console.error(`[MonitorEngine] onBeat subscriber error for #${monitorId}:`, redactSecrets(err))
       }
@@ -330,7 +330,7 @@ export class MonitorEngine implements MonitorEnginePort {
     }
 
     const beatId = await this.store.recordHeartbeat(beat)
-    this.notifyBeat(monitorId, { id: beatId, ...beat })
+    await this.notifyBeat(monitorId, { id: beatId, ...beat })
 
     return result
   }
@@ -383,7 +383,7 @@ export class MonitorEngine implements MonitorEnginePort {
           ...outboundFields(),
         }
         const beatId = await this.store.recordHeartbeat(beat)
-        this.notifyBeat(monitorId, { id: beatId, ...beat })
+        await this.notifyBeat(monitorId, { id: beatId, ...beat })
 
         const current = await this.store.getMonitorById(monitorId)
         if (this.running && current?.active) {
@@ -408,7 +408,7 @@ export class MonitorEngine implements MonitorEnginePort {
           ...outboundFields(result),
         }
         const beatId = await this.store.recordHeartbeat(beat)
-        this.notifyBeat(monitorId, { id: beatId, ...beat })
+        await this.notifyBeat(monitorId, { id: beatId, ...beat })
 
         const current = await this.store.getMonitorById(monitorId)
         if (this.running && current?.active) {
@@ -435,7 +435,7 @@ export class MonitorEngine implements MonitorEnginePort {
             ...outboundFields(result),
           }
           const beatId = await this.store.recordHeartbeat(beat)
-          this.notifyBeat(monitorId, { id: beatId, ...beat })
+          await this.notifyBeat(monitorId, { id: beatId, ...beat })
 
           const current = await this.store.getMonitorById(monitorId)
           if (this.running && current?.active) {
@@ -458,7 +458,7 @@ export class MonitorEngine implements MonitorEnginePort {
             ...outboundFields(result),
           }
           const beatId = await this.store.recordHeartbeat(beat)
-          this.notifyBeat(monitorId, { id: beatId, ...beat })
+          await this.notifyBeat(monitorId, { id: beatId, ...beat })
 
           const current = await this.store.getMonitorById(monitorId)
           if (this.running && current?.active) {

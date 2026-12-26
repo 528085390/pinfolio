@@ -313,6 +313,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
   const monitorEngine = new MonitorEngine({
     store: monitorStore,
     probe: monitorProbe,
+    onBeat: id => monitorStore.projectBeat(id),
     getGlobalOutbound: () => outboundSettingsRepo.getGlobalOutbound(),
   })
   const monitorsUseCases = new MonitorsUseCases({
@@ -672,7 +673,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
   // 统一后台调度器（接管 background_jobs 租约与优雅排空）
   const jobsStore = new PgBackgroundJobsStore(pool)
   const scheduler = new Scheduler({ store: jobsStore })
-  scheduler.register(pushWatchJob(monitorStore))
+  scheduler.register(pushWatchJob(monitorStore, () => monitorStore.reconcileIncidents()))
 
   scheduler.register({
     name: 'sessions_cleanup',

@@ -326,7 +326,7 @@ export class MonitorsUseCases {
     if (beatId === null) return { ok: false, httpStatus: 404, msg: 'Monitor not found' }
     pruneRateMap(this.lastAccepted, current, minIntervalMs)
     this.lastAccepted.set(monitor.id, current)
-    this.deps.engine.notifyBeat(monitor.id, { id: beatId, ...beat })
+    await this.deps.engine.notifyBeat(monitor.id, { id: beatId, ...beat })
 
     return { ok: true, httpStatus: 200, msg: 'Heartbeat recorded' }
   }

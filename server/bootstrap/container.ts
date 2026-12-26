@@ -139,6 +139,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   const monitorEngine = new MonitorEngine({
     store: monitorStore,
     probe: monitorProbe,
+    onBeat: id => monitorStore.projectBeat(id),
     getGlobalOutbound: () => outboundSettingsRepo.getGlobalOutbound(),
   })
   const monitorsUseCases = new MonitorsUseCases({
@@ -159,7 +160,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
     },
   })
   const scheduler = new Scheduler()
-  scheduler.register(pushWatchJob(monitorStore))
+  scheduler.register(pushWatchJob(monitorStore, () => monitorStore.reconcileIncidents()))
   const monitorsRoute = createMonitorsRouteFromUseCases(monitorsUseCases)
   const pushRoute = createPushRouteFromUseCases(monitorsUseCases)
   const outboundRoute = createOutboundRouteFromUseCases(outboundUseCases)

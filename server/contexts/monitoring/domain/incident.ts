@@ -1,0 +1,26 @@
+export type IncidentEnd = 'recovered' | 'reported' | 'maintenance' | 'paused' | 'deleted' | 'reconfigured'
+export type WatchChange = 'reported' | 'paused' | 'deleted' | 'reconfigured'
+export type IncidentKind = 'down' | 'missing'
+export type IncidentEvent =
+  | { kind: IncidentKind; at: string; end?: undefined }
+  | { kind?: IncidentKind; at: string; end: IncidentEnd }
+
+// 只取序号、状态和时间。故障历史不复制消息、目标地址或凭据。
+export interface IncidentBeat { id: number; status: number; time: string | Date }
+
+export function* incidentEvents(active: boolean, beats: IncidentBeat[], missing: string | Date | null,
+  change?: WatchChange): Generator<IncidentEvent> {
+  if (active) {
+    for (const beat of beats) {
+      const at = beat.time instanceof Date ? beat.time.toISOString() : beat.time
+      if (beat.status === 0) yield { kind: 'down', at }
+      if (beat.status === 1) yield { kind: 'down', at, end: 'recovered' }
+      if (beat.status === 3) yield { at, end: 'maintenance' }
+    }
+    if (missing) yield { kind: 'missing', at: missing instanceof Date ? missing.toISOString() : missing }
+  }
+  if (change) {
+    const kind = change === 'reported' || change === 'reconfigured' ? 'missing' : undefined
+    yield { kind, at: new Date().toISOString(), end: change }
+  }
+}

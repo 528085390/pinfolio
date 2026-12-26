@@ -1,0 +1,42 @@
+import { incidentEvents, type IncidentBeat, type WatchChange } from '../domain/incident.js'
+
+// 同一观测项按已提交的心跳 ID 顺序消费。扫描也能补上进程退出前未完成的回调。
+export const pendingMonitors = `SELECT m.id FROM monitors m
+  LEFT JOIN incident_cursor c ON c.monitor_id = m.id
+  LEFT JOIN push_watch w ON w.monitor_id = m.id
+  WHERE EXISTS (SELECT 1 FROM heartbeats h WHERE h.monitor_id = m.id AND h.id > COALESCE(c.heartbeat_id, 0))
+  OR (m.active AND w.missing_since IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM incidents i WHERE i.monitor_id = m.id AND i.kind = 'missing' AND i.ended_at IS NULL))
+  ORDER BY m.id`
+
+export const pendingBeats = `SELECT id, status, time FROM heartbeats WHERE monitor_id = ?
+  AND id > COALESCE((SELECT heartbeat_id FROM incident_cursor WHERE monitor_id = ?), 0) ORDER BY id`
+
+export function pgParams(sql: string) {
+  let n = 0
+  return sql.replace(/\?/g, () => '$' + ++n)
+}
+
+type Statement = [string, (string | number)[]]
+
+export function* projectIncidents(id: number, active: boolean, beats: IncidentBeat[],
+  missing: string | Date | null, change?: WatchChange): Generator<Statement> {
+  for (const event of incidentEvents(active, beats, missing, change)) {
+    if (event.end) {
+      yield [`UPDATE incidents SET ended_at = ?, end_reason = ? WHERE monitor_id = ?
+        AND ended_at IS NULL${event.kind ? ' AND kind = ?' : ''}`,
+        [event.at, event.end, id, ...(event.kind ? [event.kind] : [])]]
+    } else {
+      // 同一轮断报只能记一次。真实 DOWN 才累加次数。
+      const conflict = event.kind === 'missing' ? 'NOTHING'
+        : 'UPDATE SET occurrences = incidents.occurrences + 1, last_at = excluded.last_at'
+      yield [`INSERT INTO incidents(monitor_id,kind,opened_at,last_at) VALUES (?,?,?,?)
+        ON CONFLICT (monitor_id,kind) WHERE ended_at IS NULL DO ${conflict}`,
+        [id, event.kind, event.at, event.at]]
+    }
+  }
+  if (beats.length) {
+    yield [`INSERT INTO incident_cursor(monitor_id,heartbeat_id) VALUES (?,?)
+      ON CONFLICT (monitor_id) DO UPDATE SET heartbeat_id = excluded.heartbeat_id`, [id, beats.at(-1)!.id]]
+  }
+}

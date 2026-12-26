@@ -1,5 +1,9 @@
+import { pendingMonitors, pendingBeats, projectIncidents } from './incident-statements.js'
+import type { IncidentBeat, WatchChange } from '../domain/incident.js'
 import { MONITORS_WITH_WATCH, watchRow } from './watch-row.js'
 import type { DatabaseSync } from 'node:sqlite'
+import { CORE_SCHEMA } from '../../../schema/core.js'
+import { INCIDENT_SCHEMA } from '../../../schema/incidents.js'
 import { MONITOR_SCHEMA, PUSH_WATCH_SCHEMA } from '../../../schema/monitor.js'
 import { encryptText, isEncrypted } from '../../../secrets/crypto.js'
 import { generatePushToken, hashPushToken, matchPushToken } from '../domain/push.js'
@@ -16,6 +20,11 @@ function sealIfNeeded(val: string | null | undefined, key?: Buffer): string | nu
 export function initMonitorTables(db: DatabaseSync): void {
   db.exec(MONITOR_SCHEMA)
   db.exec(PUSH_WATCH_SCHEMA)
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='incident_cursor'").get()) {
+    // 独立使用观测仓储时也必须有 note_id 的外键目标。
+    db.exec(CORE_SCHEMA)
+    db.exec(INCIDENT_SCHEMA)
+  }
 }
 
 function withWatch(row: Record<string, unknown>): MonitorRow {
@@ -98,12 +107,37 @@ export class MonitorStore implements MonitorRepository {
       if (names.some(m => String(m.name).trim() === row.name)) return null
       const { id: _, created_at, updated_at, ...fields } = row
       const id = this.insertMonitor(fields)
-      if (graceS !== null) this.configureWatch(id, graceS)
+      if (graceS !== null) this.writeWatch(id, graceS)
       return (this.getMonitorById(id))!
     })
   }
 
+  private project(id: number, change?: WatchChange) {
+    const row = this.db.prepare(`SELECT m.active, w.missing_since FROM monitors m
+      LEFT JOIN push_watch w ON m.id = w.monitor_id WHERE m.id = ?`).get(id)
+    if (!row) return
+    const beats = this.db.prepare(pendingBeats).all(id, id) as unknown as IncidentBeat[]
+    for (const [sql, args] of projectIncidents(id, !!row.active, beats, row.missing_since as string | null, change)) {
+      this.db.prepare(sql).run(...args)
+    }
+  }
+
+  projectBeat(id: number) {
+    this.atomic(() => this.project(id))
+  }
+
+  reconcileIncidents() {
+    for (const row of this.db.prepare(pendingMonitors).all()) this.projectBeat(Number(row.id))
+  }
+
   configureWatch(id: number, graceS: number | null) {
+    this.atomic(() => {
+      this.project(id, 'reconfigured')
+      this.writeWatch(id, graceS)
+    })
+  }
+
+  private writeWatch(id: number, graceS: number | null) {
     if (graceS === null) {
       this.db.prepare('DELETE FROM push_watch WHERE monitor_id = ?').run(id)
       return
@@ -115,6 +149,7 @@ export class MonitorStore implements MonitorRepository {
 
   setActive(id: number, active: boolean) {
     this.atomic(() => {
+      this.project(id, active ? 'reconfigured' : 'paused')
       this.updateMonitor(id, { active: Number(active) })
       this.db.prepare(`UPDATE push_watch SET armed_at = ?, last_received_at = NULL,
         missing_since = NULL, notified_at = NULL WHERE monitor_id = ?`).run(new Date().toISOString(), id)
@@ -125,6 +160,7 @@ export class MonitorStore implements MonitorRepository {
     return this.atomic(() => {
       const m = this.getMonitorById(beat.monitor_id)
       if (!m?.active || m.type !== 'push' || !m.push_token || !matchPushToken(token, m.push_token)) return null
+      this.project(m.id, 'reported')
       const id = this.recordHeartbeat(beat)
       this.db.prepare(`UPDATE push_watch SET last_received_at = ?,
         missing_since = NULL, notified_at = NULL WHERE monitor_id = ?`).run(new Date().toISOString(), m.id)
@@ -314,13 +350,17 @@ export class MonitorStore implements MonitorRepository {
   }
 
   deleteMonitor(id: number): boolean {
-    const res = this.db.prepare('DELETE FROM monitors WHERE id = ?').run(id)
-    return Number(res.changes) > 0
+    return this.atomic(() => {
+      this.project(id, 'deleted')
+      return this.db.prepare('DELETE FROM monitors WHERE id = ?').run(id).changes > 0
+    })
   }
 
   deleteMonitorsByGroup(groupName: string): number {
-    const res = this.db.prepare('DELETE FROM monitors WHERE group_name = ?').run(groupName)
-    return Number(res.changes)
+    return this.atomic(() => {
+      for (const m of this.getMonitorsByGroup(groupName)) this.project(m.id, 'deleted')
+      return Number(this.db.prepare('DELETE FROM monitors WHERE group_name = ?').run(groupName).changes)
+    })
   }
 
   recordHeartbeat(beat: Omit<HeartbeatRow, 'id'>): number {

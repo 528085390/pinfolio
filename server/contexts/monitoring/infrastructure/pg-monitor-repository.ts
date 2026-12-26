@@ -1,3 +1,5 @@
+import { pendingMonitors, pendingBeats, projectIncidents, pgParams } from './incident-statements.js'
+import type { IncidentBeat, WatchChange } from '../domain/incident.js'
 import { MONITORS_WITH_WATCH, watchRow } from './watch-row.js'
 import { encryptText, isEncrypted } from '../../../secrets/crypto.js'
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
@@ -163,23 +165,54 @@ export class PgMonitorRepository implements MonitorRepository {
       const store = new PgMonitorRepository(tx, this.uow, this.secretKey)
       const { id: _, created_at, updated_at, ...fields } = row
       const id = await store.insertMonitor(fields)
-      if (graceS !== null) await store.configureWatch(id, graceS)
+      if (graceS !== null) await store.writeWatch(tx, id, graceS)
       return (await store.getMonitorById(id))!
     }, { isolationLevel: 'read committed' })
   }
 
+  private async project(tx: QueryExecutor, id: number, change?: WatchChange) {
+    // 写心跳也先锁监控行，保证同项序列号与提交顺序一致。重置监视行前锁住断报状态。
+    const monitor = (await tx.query<{ active: boolean }>(
+      'SELECT active FROM monitors WHERE id = $1 FOR UPDATE', [id])).rows[0]
+    if (!monitor) return
+    const watch = (await tx.query<{ missing_since: Date | null }>(
+      'SELECT missing_since FROM push_watch WHERE monitor_id = $1 FOR UPDATE', [id])).rows[0]
+    const rows = (await tx.query<IncidentBeat>(pgParams(pendingBeats), [id, id])).rows
+    const beats = rows.map(row => ({ ...row, id: Number(row.id) }))
+    for (const [sql, args] of projectIncidents(id, monitor.active, beats, watch?.missing_since ?? null, change)) {
+      await tx.query(pgParams(sql), args)
+    }
+  }
+
+  projectBeat(id: number) {
+    return this.uow.withTransaction(tx => this.project(tx, id))
+  }
+
+  async reconcileIncidents() {
+    const pending = await this.db.query<{ id: string }>(pendingMonitors)
+    for (const row of pending.rows) await this.projectBeat(Number(row.id))
+  }
+
   async configureWatch(id: number, graceS: number | null) {
+    await this.uow.withTransaction(async tx => {
+      await this.project(tx, id, 'reconfigured')
+      await this.writeWatch(tx, id, graceS)
+    })
+  }
+
+  private async writeWatch(tx: QueryExecutor, id: number, graceS: number | null) {
     if (graceS === null) {
-      await this.db.query('DELETE FROM push_watch WHERE monitor_id = $1', [id])
+      await tx.query('DELETE FROM push_watch WHERE monitor_id = $1', [id])
       return
     }
-    await this.db.query(`INSERT INTO push_watch(monitor_id, grace_s, armed_at) VALUES ($1,$2,now())
+    await tx.query(`INSERT INTO push_watch(monitor_id, grace_s, armed_at) VALUES ($1,$2,now())
       ON CONFLICT (monitor_id) DO UPDATE SET grace_s = EXCLUDED.grace_s, armed_at = now(),
         last_received_at = NULL, missing_since = NULL, notified_at = NULL`, [id, graceS])
   }
 
   async setActive(id: number, active: boolean) {
     await this.uow.withTransaction(async tx => {
+      await this.project(tx, id, active ? 'reconfigured' : 'paused')
       await tx.query('UPDATE monitors SET active = $2, updated_at = now() WHERE id = $1', [id, active])
       await tx.query(`UPDATE push_watch SET armed_at = now(), last_received_at = NULL,
         missing_since = NULL, notified_at = NULL WHERE monitor_id = $1`, [id])
@@ -194,7 +227,8 @@ export class PgMonitorRepository implements MonitorRepository {
         [beat.monitor_id],
       )
       if (!rows[0]?.push_token || !matchPushToken(token, rows[0].push_token)) return null
-      const id = await new PgMonitorRepository(tx, this.uow).recordHeartbeat(beat)
+      await this.project(tx, beat.monitor_id, 'reported')
+      const id = await this.insertHeartbeat(tx, beat)
       await tx.query(`UPDATE push_watch SET last_received_at = clock_timestamp(),
         missing_since = NULL, notified_at = NULL WHERE monitor_id = $1`, [beat.monitor_id])
       return id
@@ -408,21 +442,32 @@ export class PgMonitorRepository implements MonitorRepository {
 
   /** 原子删除观测项（ON DELETE CASCADE 自动清理 heartbeats，无全库 VACUUM INTO）。 */
   async deleteMonitor(id: number): Promise<boolean> {
-    return this.uow.withTransaction(async () => {
-      const res = await this.db.query('DELETE FROM monitors WHERE id = $1', [id])
+    return this.uow.withTransaction(async tx => {
+      await this.project(tx, id, 'deleted')
+      const res = await tx.query('DELETE FROM monitors WHERE id = $1', [id])
       return (res.rowCount ?? 0) > 0
     })
   }
 
   async deleteMonitorsByGroup(groupName: string): Promise<number> {
-    return this.uow.withTransaction(async () => {
-      const res = await this.db.query('DELETE FROM monitors WHERE group_name = $1', [groupName])
+    return this.uow.withTransaction(async tx => {
+      const ids = (await tx.query<{ id: string }>(
+        'SELECT id FROM monitors WHERE group_name = $1 ORDER BY id FOR UPDATE', [groupName])).rows.map(r => Number(r.id))
+      for (const id of ids) await this.project(tx, id, 'deleted')
+      const res = await tx.query('DELETE FROM monitors WHERE id = ANY($1::bigint[])', [ids])
       return res.rowCount ?? 0
     })
   }
 
   async recordHeartbeat(beat: Omit<HeartbeatRow, 'id'>): Promise<number> {
-    const res = await this.db.query<{ id: string | number }>(
+    return this.uow.withTransaction(async tx => {
+      await tx.query('SELECT id FROM monitors WHERE id = $1 FOR UPDATE', [beat.monitor_id])
+      return this.insertHeartbeat(tx, beat)
+    })
+  }
+
+  private async insertHeartbeat(tx: QueryExecutor, beat: Omit<HeartbeatRow, 'id'>) {
+    const res = await tx.query<{ id: string | number }>(
       `INSERT INTO heartbeats (
          monitor_id, status, ping, msg, time, duration, down_count,
          outbound_mode, outbound_result, outbound_version
