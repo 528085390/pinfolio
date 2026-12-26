@@ -29,7 +29,8 @@ console.log(await response.json())
 | DELETE | `/auth/sessions/:id` | 撤销指定会话 |
 | POST | `/auth/sessions/revoke-others` | 撤销其他会话 |
 | GET | `/bootstrap` | tags 和 fields |
-| GET | `/search` | 按 q 全局检索 |
+| GET | `/search` | 兼容接口，按 q 返回 notes 和 assets，契约不变 |
+| POST | `/search/query` | 登录后[跨模块分组搜索](#跨模块分组搜索)，只读 |
 | GET | `/stats` | 便签、资产与到期统计 |
 | GET | `/export` | 导出便签、资产、标签和字段 JSON，完整恢复用 [备份](backup-restore.zh.md) |
 | POST | `/seed` | 空库写示例数据，仅用于独立演示或测试实例 |
@@ -161,3 +162,20 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | --- | --- | --- |
 | GET | `/system/status` | 返回构建身份（`0.6.0`、`commit`、`schemaVersion`、`database`、`buildTime`、`nodeVersion`、`uptimeSec`）、`instanceId`、连接池统计（PG17 为 `{totalCount,idleCount,waitingCount}`，SQLite 为 `null`）、最近备份摘要、任务汇总与告警数组 |
 | GET | `/system/jobs` | 返回 `Scheduler` 实时快照与 `background_jobs` 持久化记录的合并视图（状态、最近运行/成功时间、耗时、连续失败次数与脱敏错误） |
+
+## 跨模块分组搜索
+
+`POST /api/search/query` 沿用实例鉴权。发送 `application/json`，请求体上限 32 KiB。首屏示例为 `{"q":"东京","limit":5}`。响应为 `{ groups: [{ scope, items, nextCursor }] }`，顺序同请求，禁止缓存。每项返回 `kind` 和经脱敏、合并空白、截取至 96 个字符的 `label`，定位键见下表。
+
+| scope | 匹配字段 | kind 与定位键，组内降序 |
+| --- | --- | --- |
+| notes | 未归档便签的 content | note · id |
+| assets | name、vendor、location、serial | asset · id |
+| services | id、name、summary | service · 字符串 id |
+| monitoring | 观测项名称、组名，故障按观测项名称、故障类型或故障编号匹配 | 先 monitor · id，再 incident · id，故障另带 monitorId |
+| mail | 仅启用账号已同步的 subject、from_name、from_addr、snippet | mail · accountId、folder、uid 依次降序，仅以主题作标题 |
+
+- 必填字符串 `q` 最多 200 个 UTF-16 代码单元，拒绝 NUL 和孤立代理项。去除首尾空白后为空时各组返回空列表，不查询数据。按字面量子串匹配，ASCII 字母忽略大小写，中文及 `%`、`_`、`!`、反斜杠按原字符匹配。
+- `scopes` 默认为表中前四组。指定时须为非空、不重复的合法组名数组。只有显式包含 `mail` 才查本地邮件。搜索不访问 IMAP、正文、密码、自定义字段或原始日志，不改本地或远端已读状态。
+- `limit` 为每组 1–50 的整数，默认 5。`nextCursor` 为 null 表示本组结束。续页时保持查询词不变，只传该组，例如 `{"q":"东京","scopes":["mail"],"cursor":"<该组上次返回的 nextCursor>"}`。游标不透明，排序键按字节比较文本，翻页不冻结数据快照。
+- 非法 JSON、未知字段、类型或范围错误、游标与查询或组不匹配返回 400。未登录返回 401，超出体积限制返回 413，媒体类型不符返回 415。见[类型定义](../shared/search.ts)。

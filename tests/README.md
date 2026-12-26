@@ -19,12 +19,13 @@
 ## 隔离要求
 
 1. 任何测试不得写入真实库或冻结库。确认在干净副本中运行，移除继承的生产连接、代理、对象存储、快照和台账路径。开发启动前先设独立的 `PINBOARD_DATA`，见 [部署手册](../docs/deploy.zh.md)。
-2. 端到端统一走 [run.mjs](run.mjs)。不设 `E2E_BASE` 时由 runner 在系统临时目录创建全新空库，`PINBOARD_DATA` 指向该目录并设 `PINBOARD_TEST_MODE=1`；显式关闭后台任务、历史导入、外部对象存储与快照写入，使用固定测试口令并现签 `e2e` API token，跑完销毁进程并删除目录。个人 `data/` 一个字节都不碰。
+2. 端到端统一走 [run.mjs](run.mjs)。不设 `E2E_BASE` 时由 runner 在系统临时目录创建全新空库，`PINBOARD_DATA` 指向该目录并设 `PINBOARD_TEST_MODE=1`；显式关闭后台任务、历史导入、外部对象存储与个人快照写入，指标源指向回环地址，使用固定测试口令并现签 `e2e` API token，跑完销毁进程并删除目录。个人 `data/` 一个字节都不碰。
 3. 显式传入 `E2E_BASE` 时仅允许回环地址，且目标实例必须在 `/api/health` 声明 `isolated:true` 或 `testMode:true`，同时必须自带 `PINBOARD_TOKEN`；runner 绝不回退到本地库发令牌。避免遗留 `ALERT_E2E_BASE`、`E2E_ONLY` 等覆盖。
 4. 检查最终通过数和失败项，另看浏览器日志。结束后确认只清理了本次临时数据。
 
 ## 分组
 
 - `pnpm test:e2e` 默认 core + monitor，`--only=ci` 是 core 加主机影响抽屉、空观测场景。`--only=services` 已按当前服务台账 UI 重写，在 CI 中作为独立步骤运行。具体名单只维护在 [CORE 与 SUITES](run.mjs)。
-- 旧 monitor、outbound 测试中的外部依赖需逐项检查，禁止为此重启退役 Kuma 或对真实配置运行旧出站用例。
-- `pnpm test:mail` 选择 mail 组，先在 [fakeimap](fakeimap/package.json) 目录运行 `npm ci`。准备已设测试密码的隔离实例，将 `MAIL_E2E_BASE` 和 `E2E_BASE` 设为该实例同一地址，`PINBOARD_TOKEN` 设为该隔离实例签发的令牌，`PINBOARD_PASSWORD` 仅用测试值。否则 [鉴权注入](auth-shim.mjs) 的令牌可能与目标库不匹配。
+- `node tests/run.mjs --only=monitor` 使用 runner 自建的临时实例，不设置 E2E_BASE。预置回环 HTTP、Push、策略引用和心跳样例，配方、快照和删除前备份都在临时目录。抽屉写操作拒绝使用外部实例。禁止重启退役 Kuma 或对真实配置运行旧出站用例。
+- F5 用 [双库契约测试](unit/f5-search.test.mts) 验证 SQLite 和 PG17，显式用 `PG_BIN_DIR` 指向 17.x 二进制目录。CI 组覆盖面板、便签、资产、观测、故障、邮件定位和语言切换，服务跳转用 `--only=services`。
+- `pnpm test:mail` 选择 mail 组，先在 [fakeimap](fakeimap/package.json) 目录运行 `npm ci`。默认由 runner 自建隔离实例。若自备已设测试密码的隔离实例，须将 `MAIL_E2E_BASE` 和 `E2E_BASE` 设为该实例同一地址，`PINBOARD_TOKEN` 设为该隔离实例签发的令牌，`PINBOARD_PASSWORD` 仅用测试值。两个地址不一致时 runner 拒绝运行。IMAP 替身只监听回环地址。
