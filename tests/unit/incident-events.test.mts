@@ -67,3 +67,20 @@ test('SQLite 复盘回链失败回滚，重复确认只写一条便签', t => {
   assert.equal(repo.confirm(1, 'summary'), repo.confirm(1, 'repeat'))
   assert.equal(repo.detail(1)?.content, 'summary')
 })
+
+test('SQLite 复盘规范化后校验、匹配心跳并保留正文段落', t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  initMonitorTables(db)
+  db.exec("INSERT INTO monitors(name,type,created_at,updated_at) VALUES('job','push','a','a')")
+  db.exec("INSERT INTO incidents(monitor_id,kind,opened_at,last_at) VALUES(1,'down','a','a')")
+  db.prepare("INSERT INTO heartbeats(monitor_id,status,time,msg) VALUES(1,0,'a',?)")
+    .run('ＤＡＴＡ\u200bＢＡＳＥ   unavailable')
+  const repo = new SqliteIncidents(db, () => assert.fail('unsafe draft reached note writer'))
+  for (const content of ['Database\nunavailable', '复盘 ＤＡＴＡＢＡＳＥ\u2060  unavailable']) {
+    assert.throws(() => repo.confirm(1, reviewContent({ content })), { code: 'unsafe_draft' })
+  }
+  assert.equal(reviewContent({ content: '  Ａ\u200bＢ\nＣ  ' }), 'AB\nC')
+  assert.throws(() => reviewContent({ content: '\u200b' }))
+  assert.throws(() => reviewContent({ content: 'ﬃ'.repeat(1500) }))
+})

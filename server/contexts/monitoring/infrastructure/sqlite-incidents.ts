@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { IncidentQuery, IncidentRepository } from '../domain/incident.js'
-import { unsafeDraft } from '../domain/review-draft.js'
+import { heartbeatGuard } from '../domain/review-draft.js'
 import { detailSql, incidentRow, listSql } from './incident-statements.js'
 
 export class SqliteIncidents implements IncidentRepository {
@@ -23,10 +23,9 @@ export class SqliteIncidents implements IncidentRepository {
       const row = this.db.prepare('SELECT monitor_id, note_id FROM incidents WHERE id=?').get(id)
       let noteId = row?.note_id ? Number(row.note_id) : null
       if (row && !noteId) {
-        const raw = this.db.prepare(`SELECT 1 FROM heartbeats WHERE monitor_id=? AND trim(msg) <> ''
-          AND (lower(trim(msg)) = lower(?) OR (length(trim(msg)) >= 4 AND instr(lower(?),lower(trim(msg))) > 0))
-          LIMIT 1`).get(row.monitor_id, content, content)
-        if (raw) throw unsafeDraft()
+        const check = heartbeatGuard(content)
+        const messages = this.db.prepare("SELECT DISTINCT msg FROM heartbeats WHERE monitor_id=? AND msg <> ''")
+        for (const beat of messages.iterate(row.monitor_id)) check(String(beat.msg))
         noteId = this.writeNote(content)
         this.db.prepare('UPDATE incidents SET note_id=? WHERE id=?').run(noteId, id)
       }

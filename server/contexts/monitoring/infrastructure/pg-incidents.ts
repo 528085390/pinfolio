@@ -1,6 +1,6 @@
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
 import type { IncidentQuery, IncidentRepository } from '../domain/incident.js'
-import { unsafeDraft } from '../domain/review-draft.js'
+import { heartbeatGuard } from '../domain/review-draft.js'
 import { detailSql, incidentRow, listSql, pgParams } from './incident-statements.js'
 
 export class PgIncidents implements IncidentRepository {
@@ -21,10 +21,17 @@ export class PgIncidents implements IncidentRepository {
       const row = (await tx.query('SELECT monitor_id, note_id FROM incidents WHERE id=$1 FOR UPDATE', [id])).rows[0]
       if (!row) return null
       if (row.note_id) return Number(row.note_id)
-      const raw = await tx.query(`SELECT 1 FROM heartbeats WHERE monitor_id=$1 AND trim(msg) <> ''
-        AND (lower(trim(msg)) = lower($2) OR (length(trim(msg)) >= 4 AND strpos(lower($2),lower(trim(msg))) > 0))
-        LIMIT 1`, [row.monitor_id, content])
-      if (raw.rows.length) throw unsafeDraft()
+      const check = heartbeatGuard(content)
+      // 分页覆盖全部留存消息，限制单次读入量。自增 ID 降序避免扫描期间追逐新写入。
+      let before: string | null = null
+      for (;;) {
+        const page = await tx.query<{ id: string; msg: string }>(`SELECT id, msg FROM heartbeats
+          WHERE monitor_id=$1 AND msg <> '' AND ($2::bigint IS NULL OR id < $2)
+          ORDER BY id DESC LIMIT 512`, [row.monitor_id, before])
+        for (const msg of new Set(page.rows.map(r => r.msg))) check(msg)
+        if (page.rows.length < 512) break
+        before = page.rows.at(-1)!.id
+      }
       const noteId = await this.writeNote(content)
       await tx.query('UPDATE incidents SET note_id=$1 WHERE id=$2', [noteId, id])
       return noteId
