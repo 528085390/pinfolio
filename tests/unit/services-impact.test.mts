@@ -83,10 +83,10 @@ test('缺失和损坏返回分级告警，目标不存在返回 null', () => {
 
 test('HTTP 拒绝空参数与非法类型，查询仅调用只读端口', async () => {
   let reads = 0
-  const repo = { readLedger: () => ledger(raw) }
+  const repo = { readLedger: async () => ledger(raw) }
   const route = createServicesRoute(new ServicesUseCases({
-    ...repo, load: assert.fail, save: () => assert.fail(), listBackups: assert.fail,
-  }), new QueryImpact(repo, { readCache: () => { reads++; return cache } }))
+    ...repo, load: async () => assert.fail(), save: async () => assert.fail(), listBackups: async () => assert.fail(),
+  }), new QueryImpact(repo, { readCache: async () => { reads++; return cache } }))
   for (const q of ['', 'kind=x&id=a', 'kind=host&id=%20',
     'kind=monitor&id=01', 'kind=monitor&id=1e2', 'kind=asset&id=0x1', 'kind=asset&id=0',
     'kind=asset&id=9007199254740992', 'kind=monitor&id=%201']) {

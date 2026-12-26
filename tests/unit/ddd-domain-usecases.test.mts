@@ -65,17 +65,17 @@ test('shared/domain: DomainError 错误体系与分页值对象', () => {
   assert.equal(isHttpUrl('javascript:alert(1)'), false)
 })
 
-test('identity: 纯内存仓储覆盖初始化、策略、限流、改密踢旧会话与令牌生命周期', () => {
+test('identity: 纯内存仓储覆盖初始化、策略、限流、改密踢旧会话与令牌生命周期', async () => {
   const settings = new Map<string, string>()
   const sessions = new Map<string, SessionRow & { token: string }>()
   const tokens = new Map<string, ApiTokenRow & { token: string }>()
   let seq = 0
 
   const repo: IdentityRepository = {
-    getSetting: (k) => settings.get(k) ?? null,
-    setSetting: (k, v) => { settings.set(k, v) },
-    deleteSetting: (k) => { settings.delete(k) },
-    createSession: (opts = {}) => {
+    getSetting: async (k) => settings.get(k) ?? null,
+    setSetting: async (k, v) => { settings.set(k, v) },
+    deleteSetting: async (k) => { settings.delete(k) },
+    createSession: async (opts = {}) => {
       const id = 's' + (++seq)
       const token = 't_' + id
       const iso = new Date().toISOString()
@@ -83,90 +83,91 @@ test('identity: 纯内存仓储覆盖初始化、策略、限流、改密踢旧�
       sessions.set(id, { id, token, ua: opts.ua ?? '', ip: opts.ip ?? '', createdAt: iso, lastSeenAt: iso, expiresAt })
       return { id, token, expiresAt }
     },
-    findValidSession: (token) => {
+    findValidSession: async (token) => {
       for (const s of sessions.values()) if (s.token === token) return s
       return null
     },
-    touchSession: () => true,
-    deleteSession: (id) => { sessions.delete(id) },
-    deleteOtherSessions: (keepId) => {
+    touchSession: async () => true,
+    deleteSession: async (id) => { sessions.delete(id) },
+    deleteOtherSessions: async (keepId) => {
       for (const id of [...sessions.keys()]) if (id !== keepId) sessions.delete(id)
     },
-    listSessions: () => [...sessions.values()],
-    createApiToken: (name) => {
+    deleteExpiredSessions: async () => 0,
+    listSessions: async () => [...sessions.values()],
+    createApiToken: async (name) => {
       const id = 'k' + (++seq)
       const token = 'pb_' + id
       tokens.set(id, { id, name, token, createdAt: new Date().toISOString(), lastUsedAt: null })
       return { id, name, token }
     },
-    listApiTokens: () => [...tokens.values()],
-    deleteApiToken: (id) => { tokens.delete(id) },
-    findApiTokenByRawToken: (raw) => {
+    listApiTokens: async () => [...tokens.values()],
+    deleteApiToken: async (id) => { tokens.delete(id) },
+    findApiTokenByRawToken: async (raw) => {
       for (const t of tokens.values()) if (t.token === raw) return t.id
       return null
     },
   }
 
   const uc = new IdentityUseCases({ repo, limiter: new LoginLimiter({ maxFailures: 2, baseBackoffMs: 1000 }) })
-  assert.equal(uc.getAuthState(null).setupRequired, true)
-  assert.throws(() => uc.setupPassword('1234', { ua: 'test', ip: '1.1.1.1' }), ValidationError)
+  assert.equal((await uc.getAuthState(null)).setupRequired, true)
+  await assert.rejects(() => uc.setupPassword('1234', { ua: 'test', ip: '1.1.1.1' }), ValidationError)
 
-  const s1 = uc.setupPassword('supersecret', { ua: 'ua1', ip: '1.1.1.1' })
-  assert.throws(() => uc.setupPassword('anotherpass', { ua: 'ua2', ip: '1.1.1.1' }), ConflictError)
+  const s1 = await uc.setupPassword('supersecret', { ua: 'ua1', ip: '1.1.1.1' })
+  await assert.rejects(() => uc.setupPassword('anotherpass', { ua: 'ua2', ip: '1.1.1.1' }), ConflictError)
 
-  const s2 = uc.login('supersecret', { ua: 'ua2', ip: '2.2.2.2' })
-  assert.throws(() => uc.login('wrong', { ua: 'ua', ip: '3.3.3.3' }), UnauthorizedError)
-  assert.throws(() => uc.login('wrong', { ua: 'ua', ip: '3.3.3.3' }), UnauthorizedError)
-  assert.throws(() => uc.login('supersecret', { ua: 'ua', ip: '3.3.3.3' }), TooManyRequestsError)
+  const s2 = await uc.login('supersecret', { ua: 'ua2', ip: '2.2.2.2' })
+  await assert.rejects(() => uc.login('wrong', { ua: 'ua', ip: '3.3.3.3' }), UnauthorizedError)
+  await assert.rejects(() => uc.login('wrong', { ua: 'ua', ip: '3.3.3.3' }), UnauthorizedError)
+  await assert.rejects(() => uc.login('supersecret', { ua: 'ua', ip: '3.3.3.3' }), TooManyRequestsError)
 
-  const cur = uc.findCurrentSession(s1.token)!
-  const devices = uc.listDevices(cur)
+  const cur = (await uc.findCurrentSession(s1.token))!
+  const devices = await uc.listDevices(cur)
   assert.equal(devices.length, 2)
   assert.equal(devices.find((d) => d.id === s1.id)?.current, true)
   assert.equal(devices.find((d) => d.id === s2.id)?.current, false)
 
-  uc.changePassword(cur, 'supersecret', 'newstrongpass')
-  assert.equal(uc.listDevices(cur).length, 1)
+  await uc.changePassword(cur, 'supersecret', 'newstrongpass')
+  assert.equal((await uc.listDevices(cur)).length, 1)
 
-  const apiTok = uc.createApiToken(cur, '')
+  const apiTok = await uc.createApiToken(cur, '')
   assert.equal(apiTok.name, 'token')
-  assert.equal(uc.resolveBearerToken(apiTok.token), apiTok.id)
-  uc.revokeApiToken(cur, apiTok.id)
-  assert.equal(uc.resolveBearerToken(apiTok.token), null)
+  assert.equal(await uc.resolveBearerToken(apiTok.token), apiTok.id)
+  await uc.revokeApiToken(cur, apiTok.id)
+  assert.equal(await uc.resolveBearerToken(apiTok.token), null)
 })
 
-test('services: 纯内存仓储覆盖聚合不变量、稳定错误码与 monitorNames 合并', () => {
+test('services: 纯内存仓储覆盖聚合不变量、稳定错误码与 monitorNames 合并', async () => {
   let state: ServicesData = { servers: [], services: [], deploys: [], monitors: {} }
   const repo: ServicesLedgerRepository = {
-    load: (): ServicesPayload => ({ ...state, file: 'memory.json' }),
-    save: (data): ServicesPayload => { state = data; return { ...state, file: 'memory.json' } },
-    readLedger: (): ServicesLedger => ({ status: 'ok', path: 'memory.json', raw: '{}', data: state }),
-    listBackups: () => [],
+    load: async (): Promise<ServicesPayload> => ({ ...state, file: 'memory.json' }),
+    save: async (data): Promise<ServicesPayload> => { state = data; return { ...state, file: 'memory.json' } },
+    readLedger: async (): Promise<ServicesLedger> => ({ status: 'ok', path: 'memory.json', raw: '{}', data: state }),
+    listBackups: async () => [],
   }
   const uc = new ServicesUseCases(repo)
 
-  uc.addServer({ id: 'os', name: 'OS', vendor: 'OCI', ip: '1.1.1.1', user: 'ubuntu', monitors: [12] }, { '12': 'HTTP 200' })
-  uc.addService({ id: 'pin', name: 'Pinfolio', kind: 'service', summary: 'main' })
-  uc.addDeploy({ server: 'os', service: 'pin', path: '/opt/pin', runtime: 'docker' })
-  assert.equal(uc.getLedger().monitors['12'], 'HTTP 200')
+  await uc.addServer({ id: 'os', name: 'OS', vendor: 'OCI', ip: '1.1.1.1', user: 'ubuntu', monitors: [12] }, { '12': 'HTTP 200' })
+  await uc.addService({ id: 'pin', name: 'Pinfolio', kind: 'service', summary: 'main' })
+  await uc.addDeploy({ server: 'os', service: 'pin', path: '/opt/pin', runtime: 'docker' })
+  assert.equal((await uc.getLedger()).monitors['12'], 'HTTP 200')
 
-  assert.throws(
+  await assert.rejects(
     () => uc.removeServer('os'),
     (err: unknown) => err instanceof ConflictError && err.code === 'conflict' && err.includeCode === true,
   )
-  assert.throws(
+  await assert.rejects(
     () => uc.removeService('ghost'),
     (err: unknown) => err instanceof NotFoundError && err.code === 'not_found' && err.includeCode === true,
   )
-  assert.throws(
+  await assert.rejects(
     () => uc.addServer({ id: 'BAD ID', name: 'bad' }),
     (err: unknown) => err instanceof ValidationError && err.code === 'invalid' && err.includeCode === true,
   )
 
-  uc.removeDeploy('os:pin')
-  uc.removeServer('os')
-  uc.removeService('pin')
-  assert.equal(uc.getLedger().servers.length, 0)
+  await uc.removeDeploy('os:pin')
+  await uc.removeServer('os')
+  await uc.removeService('pin')
+  assert.equal((await uc.getLedger()).servers.length, 0)
 })
 
 test('notes: 纯内存仓储覆盖正文校验、空补丁跳过、A1 删除委派与标签/附件引用解析', async () => {
@@ -240,48 +241,48 @@ test('notes: 纯内存仓储覆盖正文校验、空补丁跳过、A1 删除委�
   assert.throws(() => uc.getNote(n.id), NotFoundError)
 })
 
-test('assets: 纯内存仓储覆盖字段/标签校验与全量到期分类', () => {
+test('assets: 纯内存仓储覆盖字段/标签校验与全量到期分类', async () => {
   const assetRepo: AssetsRepository = {
-    findPage: () => ({ items: [], total: 0 }),
-    findDetailById: () => null,
-    findRawForMerge: () => null,
-    create: (p) => ({
+    findPage: async () => ({ items: [], total: 0 }),
+    findDetailById: async () => null,
+    findRawForMerge: async () => null,
+    create: async (p) => ({
       id: 1, name: p.name, kind: p.kind, status: p.status, location: p.location, vendor: p.vendor,
       serial: p.serial, price: p.price, currency: p.currency, purchasedAt: p.purchased_at,
       expiresAt: p.expires_at, url: p.url, notes: p.notes, custom: {}, createdAt: '', updatedAt: '',
       tags: [], noteCount: 0,
     }),
-    update: () => { throw new Error('unused') },
-    remove: () => {},
+    update: async () => { throw new Error('unused') },
+    remove: async () => {},
   }
   const assetsUc = new AssetsUseCases(assetRepo)
-  assert.throws(() => assetsUc.createAsset({ name: '  ' }), ValidationError)
-  assert.throws(() => assetsUc.getAssetDetail(42), NotFoundError)
-  assert.equal(assetsUc.createAsset({ name: 'Laptop' }).name, 'Laptop')
+  await assert.rejects(() => assetsUc.createAsset({ name: '  ' }), ValidationError)
+  await assert.rejects(() => assetsUc.getAssetDetail(42), NotFoundError)
+  assert.equal((await assetsUc.createAsset({ name: 'Laptop' })).name, 'Laptop')
 
   const tagNames = new Set(['运维'])
   const tagsUc = new TagsUseCases({
-    listSummaries: () => [],
-    existsByName: (n) => tagNames.has(n),
-    create: (name, color) => { tagNames.add(name); return { id: 1, name, color } },
-    update: () => undefined,
-    remove: () => {},
+    listSummaries: async () => [],
+    existsByName: async (n) => tagNames.has(n),
+    create: async (name, color) => { tagNames.add(name); return { id: 1, name, color } },
+    update: async () => undefined,
+    remove: async () => {},
   } satisfies TagsRepository)
-  assert.throws(() => tagsUc.createTag({ name: '  # ' }), ValidationError)
-  assert.throws(() => tagsUc.createTag({ name: '#运维' }), ConflictError)
-  assert.equal(tagsUc.createTag({ name: '#新标签' }).name, '新标签')
+  await assert.rejects(() => tagsUc.createTag({ name: '  # ' }), ValidationError)
+  await assert.rejects(() => tagsUc.createTag({ name: '#运维' }), ConflictError)
+  assert.equal((await tagsUc.createTag({ name: '#新标签' })).name, '新标签')
 
   const fieldKeys = new Set(['renew_cycle'])
   const fieldsUc = new FieldsUseCases({
-    listAll: () => [],
-    existsByKey: (k) => fieldKeys.has(k),
-    create: (cmd) => ({ id: 1, ...cmd, sort: 10 }),
-    update: () => undefined,
-    remove: () => {},
+    listAll: async () => [],
+    existsByKey: async (k) => fieldKeys.has(k),
+    create: async (cmd) => ({ id: 1, ...cmd, sort: 10 }),
+    update: async () => undefined,
+    remove: async () => {},
   } satisfies FieldsRepository)
-  assert.throws(() => fieldsUc.createField({ key: '1bad', label: 'bad' }), ValidationError)
-  assert.throws(() => fieldsUc.createField({ key: 'renew_cycle', label: 'dup' }), ConflictError)
-  assert.equal(fieldsUc.createField({ key: 'region', label: 'Region', type: 'unknown' }).type, 'text')
+  await assert.rejects(() => fieldsUc.createField({ key: '1bad', label: 'bad' }), ValidationError)
+  await assert.rejects(() => fieldsUc.createField({ key: 'renew_cycle', label: 'dup' }), ConflictError)
+  assert.equal((await fieldsUc.createField({ key: 'region', label: 'Region', type: 'unknown' })).type, 'text')
 
   assert.equal(classifyExpiry(-1), 'expired')
   assert.equal(classifyExpiry(0), 'soon')
@@ -291,7 +292,7 @@ test('assets: 纯内存仓储覆盖字段/标签校验与全量到期分类', ()
 
   const now = new Date('2026-12-01T12:00:00Z')
   const statsRepo: ExpiryStatsRepository = {
-    listExpiringCandidates: () => [
+    listExpiringCandidates: async () => [
       { id: 1, name: 'exp', kind: 'domain', status: 'active', expiresAt: '2026-11-30' },
       { id: 2, name: 'soon', kind: 'server', status: 'active', expiresAt: '2026-12-15' },
       { id: 3, name: 'later', kind: 'device', status: 'active', expiresAt: '2027-02-01' },
@@ -299,7 +300,7 @@ test('assets: 纯内存仓储覆盖字段/标签校验与全量到期分类', ()
       { id: 5, name: 'bad', kind: 'other', status: 'active', expiresAt: 'invalid-date' },
     ],
   }
-  const summary = new ExpiryStatsUseCases(statsRepo).getSummary(now)
+  const summary = await new ExpiryStatsUseCases(statsRepo).getSummary(now)
   assert.equal(summary.expired, 1)
   assert.equal(summary.expiringSoon, 1)
   assert.equal(summary.expiring.length, 3)

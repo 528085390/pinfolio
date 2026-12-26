@@ -1,4 +1,9 @@
+import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import pg from 'pg'
 import {
   createPgPool,
@@ -110,6 +115,113 @@ export async function probeTestPg(): Promise<PgProbeResult> {
   }
 }
 
+function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = createServer()
+    srv.unref()
+    srv.on('error', reject)
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address()
+      if (!addr || typeof addr === 'string') {
+        srv.close(() => reject(new Error('Failed to allocate loopback port')))
+        return
+      }
+      const port = addr.port
+      srv.close((err) => (err ? reject(err) : resolve(port)))
+    })
+  })
+}
+
+export function findLocalPgBinDir(explicitDir?: string): string | null {
+  const candidates = [
+    explicitDir,
+    process.env.PG_BIN_DIR?.trim(),
+    'E:\\postgre\\bin',
+  ].filter((x): x is string => Boolean(x))
+  const exeSuffix = process.platform === 'win32' ? '.exe' : ''
+  for (const dir of candidates) {
+    if (existsSync(join(dir, `initdb${exeSuffix}`)) && existsSync(join(dir, `pg_ctl${exeSuffix}`))) {
+      return dir
+    }
+  }
+  return null
+}
+
+/**
+ * 在 os.tmpdir() 下创建一次性临时隔离 PostgreSQL 集群（随机目录 + 随机空闲端口），
+ * 测试结束无论成败均强制 `pg_ctl stop -m immediate` 并删除临时目录。
+ * 严禁触碰 E:\postgre\data 或 5432 端口。
+ */
+export async function withTempPgCluster<T>(
+  fn: (baseConfig: PgConfig) => Promise<T>,
+  opts: { binDir?: string } = {},
+): Promise<T> {
+  const binDir = findLocalPgBinDir(opts.binDir)
+  if (!binDir) {
+    throw new Error('未找到本地 PostgreSQL 二进制目录（initdb / pg_ctl）。可设置 PG_BIN_DIR 或 TEST_DATABASE_URL。')
+  }
+  const exeSuffix = process.platform === 'win32' ? '.exe' : ''
+  const initdb = join(binDir, `initdb${exeSuffix}`)
+  const pgCtl = join(binDir, `pg_ctl${exeSuffix}`)
+
+  const rootDir = mkdtempSync(join(tmpdir(), 'pinfolio-pg-test-'))
+  const dataDir = join(rootDir, 'data')
+  const logFile = join(rootDir, 'pg.log')
+  const port = await getFreePort()
+  let started = false
+
+  try {
+    const initRes = spawnSync(
+      initdb,
+      ['-D', dataDir, '-U', 'postgres', '-A', 'trust', '--encoding=UTF8', '--no-locale'],
+      { encoding: 'utf8', windowsHide: true },
+    )
+    if (initRes.status !== 0) {
+      throw new Error(`initdb 失败 (exit=${initRes.status}): ${initRes.stderr || initRes.stdout}`)
+    }
+
+    const startRes = spawnSync(
+      pgCtl,
+      ['-D', dataDir, '-l', logFile, '-o', `-p ${port} -h 127.0.0.1`, '-w', 'start'],
+      // Windows 下必须用 stdio: 'ignore'，否则子进程 postgres.exe 继承管道句柄会导致 spawnSync 永久挂起
+      { stdio: 'ignore', windowsHide: true },
+    )
+    if (startRes.status !== 0) {
+      throw new Error(`pg_ctl start 失败 (exit=${startRes.status})，详见日志 ${logFile}`)
+    }
+    started = true
+
+    const baseConfig: PgConfig = {
+      host: '127.0.0.1',
+      port,
+      database: 'postgres',
+      user: 'postgres',
+      max: 8,
+      connectionTimeoutMillis: 5000,
+      idleTimeoutMillis: 10000,
+      statementTimeoutMillis: 15000,
+      applicationName: 'pinfolio-temp-pg-test',
+    }
+    return await fn(baseConfig)
+  } finally {
+    if (started) {
+      try {
+        spawnSync(pgCtl, ['-D', dataDir, '-m', 'immediate', '-w', 'stop'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        })
+      } catch {
+        // 清理阶段吞掉 stop 异常，继续删除临时目录
+      }
+    }
+    try {
+      rmSync(rootDir, { recursive: true, force: true })
+    } catch {
+      // Windows 下句柄释放可能有微秒延迟，尽力清理
+    }
+  }
+}
+
 /**
  * 为单个测试套件创建随机隔离 schema（pinfolio_test_<uuid>），
  * 并在 finally 中强制 DROP SCHEMA ... CASCADE 且关闭连接池。
@@ -133,7 +245,7 @@ export async function withTestPgSchema<T>(
     scopedPool = createPgPool(
       {
         ...baseConfig,
-        max: Math.min(baseConfig.max, 5),
+        max: Math.min(baseConfig.max, 8),
         options: `-c search_path=${schemaName},public`,
       },
       { onError: () => {} },
