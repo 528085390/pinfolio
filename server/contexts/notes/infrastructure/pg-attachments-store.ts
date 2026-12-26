@@ -54,11 +54,18 @@ export type PgAttachmentRow = {
   orphaned_at: string | null
 }
 
+export const SWEEP_ADVISORY_LOCK_KEY = 'pinfolio_attachment_sweep'
+
+export type PgAdvisoryLockProvider = {
+  withClient<T>(fn: (client: QueryExecutor & { markBroken?: (err: Error) => void }) => Promise<T>): Promise<T>
+}
+
 export type PgAttachmentSweepReport = {
   claimed: number
   deleted: number
   failed: number
   failedIds: number[]
+  skipped?: boolean
 }
 
 export type PgAttachmentAuditDiff = {
@@ -87,6 +94,7 @@ export type PgAttachmentStoreOptions = {
   quotaBytes?: () => number
   driver?: AttachmentStorageDriver
   prefix?: string
+  lockPool?: PgAdvisoryLockProvider
   s3Client?: {
     putObject: (
       key: string,
@@ -706,8 +714,10 @@ export class PgAttachmentsStore {
   }
 
   /**
-   * 安全异步清扫（三阶段状态机）：
-   * 1. 短事务 + FOR UPDATE SKIP LOCKED 锁定已过宽限期的孤儿 ready 行、僵尸 pending/failed 行或待重试 failed 行，
+   * 安全异步清扫（全集群会话级咨询锁单飞互斥 + 三阶段状态机）：
+   * 0. 最外层在独立连接上获取 pg_try_advisory_lock(hashtext('pinfolio_attachment_sweep'))，
+   *    未抢到则立即安全跳过；finally 同连接 pg_advisory_unlock 并校验返回 true，失败 markBroken 销毁连接。
+   * 1. 短事务 + FOR UPDATE SKIP LOCKED 锁定已过宽限期的孤儿 ready 行、僵尸 pending/failed 行或残留 deleting 行，
    *    原子更新为 state = 'deleting' 并提交（此后任何并发便签编辑均无法再绑定）；
    * 2. 事务外逐个删除本地文件或 S3 对象；
    * 3. 成功删除对象 → DELETE 元数据行；对象删除失败 → 转 state = 'failed' 保留元数据以便下次重试。
@@ -717,8 +727,56 @@ export class PgAttachmentsStore {
     ttlDays?: number
     zombieTtlHours?: number
     batchSize?: number
+    lockPool?: PgAdvisoryLockProvider
     removeBlob?: (row: PgAttachmentRow) => Promise<void>
   } = {}): Promise<PgAttachmentSweepReport> {
+    const maybeUow = this.uow as unknown as Partial<PgAdvisoryLockProvider>
+    const lockProvider =
+      opts.lockPool ??
+      this.opts.lockPool ??
+      (typeof maybeUow?.withClient === 'function' ? (maybeUow as PgAdvisoryLockProvider) : null)
+
+    if (!lockProvider) {
+      return this.runSweepBody(opts)
+    }
+
+    return lockProvider.withClient(async (lockClient) => {
+      const lockRes = await lockClient.query<{ locked: boolean }>(
+        'SELECT pg_try_advisory_lock(hashtext($1)) AS locked',
+        [SWEEP_ADVISORY_LOCK_KEY],
+      )
+      if (!lockRes.rows[0]?.locked) {
+        return { claimed: 0, deleted: 0, failed: 0, failedIds: [], skipped: true }
+      }
+      try {
+        return await this.runSweepBody(opts)
+      } finally {
+        try {
+          const unlockRes = await lockClient.query<{ unlocked: boolean }>(
+            'SELECT pg_advisory_unlock(hashtext($1)) AS unlocked',
+            [SWEEP_ADVISORY_LOCK_KEY],
+          )
+          if (!unlockRes.rows[0]?.unlocked) {
+            lockClient.markBroken?.(
+              new Error(`pg_advisory_unlock returned false for ${SWEEP_ADVISORY_LOCK_KEY}`),
+            )
+          }
+        } catch (unlockErr) {
+          lockClient.markBroken?.(
+            unlockErr instanceof Error ? unlockErr : new Error(String(unlockErr)),
+          )
+        }
+      }
+    })
+  }
+
+  private async runSweepBody(opts: {
+    now?: number
+    ttlDays?: number
+    zombieTtlHours?: number
+    batchSize?: number
+    removeBlob?: (row: PgAttachmentRow) => Promise<void>
+  }): Promise<PgAttachmentSweepReport> {
     const now = opts.now ?? Date.now()
     const ttlDays = opts.ttlDays ?? ORPHAN_TTL_DAYS
     const zombieTtlHours = opts.zombieTtlHours ?? ZOMBIE_TTL_HOURS

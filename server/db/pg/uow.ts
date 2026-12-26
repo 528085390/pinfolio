@@ -84,6 +84,11 @@ export class PgUnitOfWork implements UnitOfWork, QueryExecutor {
     return this.storage.getStore() !== undefined
   }
 
+  /** 在独立连接上执行回调（供会话级咨询锁等必须在同一连接上 acquire/release 的原语使用）。 */
+  withClient<T>(fn: (client: PgClientHandle) => Promise<T>): Promise<T> {
+    return this.pool.withClient(fn)
+  }
+
   /** 返回当前作用域的查询执行器（在事务内返回事务连接，否则返回连接池）。 */
   currentExecutor(): QueryExecutor {
     return this.storage.getStore()?.client ?? this.pool
