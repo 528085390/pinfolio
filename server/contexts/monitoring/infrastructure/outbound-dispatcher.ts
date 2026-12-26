@@ -61,7 +61,7 @@ export async function createSocksSocket(
 /**
  * Get HTTP dispatcher (undici Agent or ProxyAgent) for native fetch based on resolved outbound.
  */
-export function getHttpDispatcher(outbound: ResolvedOutbound): any {
+export function getHttpDispatcher(outbound: ResolvedOutbound, timeoutMs = 15000): any {
   if (outbound.mode !== 'proxy') {
     return undefined
   }
@@ -77,7 +77,7 @@ export function getHttpDispatcher(outbound: ResolvedOutbound): any {
   }
   if (protocol === 'socks5:' || protocol === 'socks5h:') {
     const connector: any = (opts: any, cb: any) => {
-      createSocksSocket(raw, opts.hostname, parseInt(opts.port, 10), 15000)
+      createSocksSocket(raw, opts.hostname, parseInt(opts.port, 10) || (opts.protocol === 'https:' ? 443 : 80), Math.min(timeoutMs, 15000))
         .then((sock) => {
           if (opts.protocol === 'https:') {
             const tlsSocket = tls.connect({

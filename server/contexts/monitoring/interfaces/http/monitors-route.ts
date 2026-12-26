@@ -27,11 +27,23 @@ async function handle<T>(c: Context, fn: () => Promise<T> | T): Promise<T | Resp
 export function createMonitorsRouteFromUseCases(useCases: MonitorsUseCases): Hono {
   const app = new Hono()
 
+  async function write(c: Context, action: (body: Record<string, unknown>) => Promise<unknown>, status: 200 | 201 = 200) {
+    if (!isJsonContentType(c.req.header('content-type'))) return c.json({ error: t('写操作必须用 application/json') }, 415)
+    const body = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: t('请求体不是合法 JSON') }, 400)
+    c.header('Cache-Control', 'no-store')
+    return handle(c, async () => c.json(await action(body), status))
+  }
+
+  app.post('/preview', c => write(c, body => useCases.preview(body)))
+  app.post('/', c => write(c, body => useCases.createMonitor(body), 201))
+  app.put('/:id/watch', c => write(c, body => useCases.setWatch(Number(c.req.param('id')), body)))
+
   app.get('/', async (c) => {
     try {
       return c.json(await useCases.listMonitorsPayload())
     } catch (e: any) {
-      return c.json({ error: t('读取观测项失败：{msg}', { msg: String(e?.message || e) }) }, 500)
+      return c.json({ error: t('读取观测项失败：{msg}', { msg: 'Database unavailable' }) }, 500)
     }
   })
 
@@ -98,14 +110,17 @@ export function createMonitorsRouteFromUseCases(useCases: MonitorsUseCases): Hon
     return handle(c, async () => c.json(await useCases.deleteMonitor(id, confirm)))
   })
 
-  app.post('/:id/push-token', async (c) => {
+  const rotate = async (c: Context) => {
+    c.header('Cache-Control', 'no-store')
     const id = Number(c.req.param('id'))
     const ct = c.req.header('content-type')
     if (ct && !isJsonContentType(ct)) {
       return c.json({ error: t('写操作必须用 application/json') }, 415)
     }
     return handle(c, async () => c.json(await useCases.rotatePushToken(id)))
-  })
+  }
+  app.post('/:id/push-token', rotate)
+  app.post('/:id/rotate-token', rotate)
 
   const checkHandler = async (c: Context) => {
     const id = Number(c.req.param('id'))

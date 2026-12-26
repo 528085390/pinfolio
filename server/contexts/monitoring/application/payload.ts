@@ -1,3 +1,4 @@
+import { summarizeWatch, type PushWatchSummary } from '../domain/push-watch.js'
 import { t } from '../../../i18n.js'
 import { pickLink, type LinkRule } from '../domain/links.js'
 import type { QuickLink } from '../domain/quick.js'
@@ -65,6 +66,7 @@ export function mapBeat(b: {
 }
 
 export type Monitor = {
+  pushWatch: PushWatchSummary
   id: number
   name: string
   type: string
@@ -153,6 +155,7 @@ export function assembleMonitorsPayload(
         const pct = uptimeMap.get(m.id)?.pct ?? null
 
         return {
+          pushWatch: summarizeWatch(m),
           id: m.id,
           name: m.name,
           type: m.type || 'http',

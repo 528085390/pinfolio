@@ -1,3 +1,4 @@
+import { pushWatchJob } from '../contexts/monitoring/application/push-watch-job.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs'
 import { basename, join } from 'node:path'
@@ -319,6 +320,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     engine: monitorEngine,
     metadata: monitorMetadata,
     backup: monitorBackup,
+    outbound: outboundSettingsRepo,
   })
   const outboundUseCases = new OutboundUseCases({
     settingsRepo: outboundSettingsRepo,
@@ -670,6 +672,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
   // 统一后台调度器（接管 background_jobs 租约与优雅排空）
   const jobsStore = new PgBackgroundJobsStore(pool)
   const scheduler = new Scheduler({ store: jobsStore })
+  scheduler.register(pushWatchJob(monitorStore))
 
   scheduler.register({
     name: 'sessions_cleanup',

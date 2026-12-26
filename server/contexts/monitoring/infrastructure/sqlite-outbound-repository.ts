@@ -46,6 +46,7 @@ export class SqliteOutboundSettingsRepository implements OutboundSettingsReposit
     try {
       const modeRow = this.db.prepare("SELECT value FROM settings WHERE key = 'monitorOutboundMode'").get() as any
       const proxyRow = this.db.prepare("SELECT value FROM settings WHERE key = 'monitorOutboundProxy'").get() as any
+      if (modeRow && !['direct', 'proxy'].includes(modeRow.value)) throw new Error('Invalid outbound mode')
       const mode = modeRow?.value === 'proxy' ? 'proxy' : 'direct'
       let proxyUrl: string | null = null
       if (proxyRow?.value) {
@@ -68,7 +69,7 @@ export class SqliteOutboundSettingsRepository implements OutboundSettingsReposit
       }
       return { mode, proxy: proxyUrl }
     } catch {
-      return { mode: 'direct', proxy: null }
+      throw new Error('Outbound settings unavailable')
     }
   }
 }

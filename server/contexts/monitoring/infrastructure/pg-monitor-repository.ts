@@ -1,3 +1,4 @@
+import { MONITORS_WITH_WATCH, watchRow } from './watch-row.js'
 import { encryptText, isEncrypted } from '../../../secrets/crypto.js'
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
 import { generatePushToken, hashPushToken, matchPushToken } from '../domain/push.js'
@@ -24,6 +25,7 @@ function parsePolicyJson(value: unknown): string | null {
 
 function mapMonitorRow(row: any): MonitorRow {
   return {
+    watch: watchRow(row),
     id: Number(row.id),
     name: String(row.name ?? ''),
     type: String(row.type ?? 'http') as MonitorType,
@@ -109,15 +111,13 @@ export class PgMonitorRepository implements MonitorRepository {
   }
 
   async getAllMonitors(activeOnly = false): Promise<MonitorRow[]> {
-    const sql = activeOnly
-      ? 'SELECT * FROM monitors WHERE active = TRUE ORDER BY id ASC'
-      : 'SELECT * FROM monitors ORDER BY id ASC'
+    const sql = MONITORS_WITH_WATCH + (activeOnly ? ' WHERE m.active' : '') + ' ORDER BY m.id ASC'
     const res = await this.db.query<any>(sql)
     return res.rows.map(mapMonitorRow)
   }
 
   async getMonitorById(id: number): Promise<MonitorRow | null> {
-    const res = await this.db.query<any>('SELECT * FROM monitors WHERE id = $1', [id])
+    const res = await this.db.query<any>(MONITORS_WITH_WATCH + ' WHERE m.id = $1', [id])
     return res.rows[0] ? mapMonitorRow(res.rows[0]) : null
   }
 
@@ -152,6 +152,59 @@ export class PgMonitorRepository implements MonitorRepository {
       [groupName],
     )
     return res.rows.map(mapMonitorRow)
+  }
+
+  async createStandalone(row: MonitorRow, graceS: number | null) {
+    return this.uow.withTransaction(async tx => {
+      const store = new PgMonitorRepository(tx, this.uow, this.secretKey)
+      const { id: _, created_at, updated_at, ...fields } = row
+      const id = await store.insertMonitor(fields)
+      if (graceS !== null) await store.configureWatch(id, graceS)
+      return (await store.getMonitorById(id))!
+    })
+  }
+
+  async configureWatch(id: number, graceS: number | null) {
+    if (graceS === null) {
+      await this.db.query('DELETE FROM push_watch WHERE monitor_id = $1', [id])
+      return
+    }
+    await this.db.query(`INSERT INTO push_watch(monitor_id, grace_s, armed_at) VALUES ($1,$2,now())
+      ON CONFLICT (monitor_id) DO UPDATE SET grace_s = EXCLUDED.grace_s, armed_at = now(),
+        last_received_at = NULL, missing_since = NULL, notified_at = NULL`, [id, graceS])
+  }
+
+  async setActive(id: number, active: boolean) {
+    await this.uow.withTransaction(async tx => {
+      await tx.query('UPDATE monitors SET active = $2, updated_at = now() WHERE id = $1', [id, active])
+      await tx.query(`UPDATE push_watch SET armed_at = now(), last_received_at = NULL,
+        missing_since = NULL, notified_at = NULL WHERE monitor_id = $1`, [id])
+    })
+  }
+
+  async receivePush(beat: Omit<HeartbeatRow, 'id'>, token: string) {
+    return this.uow.withTransaction(async tx => {
+      // 请求体读完后在行锁内再确认令牌，避免轮换或暂停与入库交错。
+      const { rows } = await tx.query<{ push_token: string }>(
+        "SELECT push_token FROM monitors WHERE id = $1 AND type = 'push' AND active FOR UPDATE",
+        [beat.monitor_id],
+      )
+      if (!rows[0]?.push_token || !matchPushToken(token, rows[0].push_token)) return null
+      const id = await new PgMonitorRepository(tx, this.uow).recordHeartbeat(beat)
+      await tx.query(`UPDATE push_watch SET last_received_at = clock_timestamp(),
+        missing_since = NULL, notified_at = NULL WHERE monitor_id = $1`, [beat.monitor_id])
+      return id
+    })
+  }
+
+  async scanMissing() {
+    const res = await this.db.query(`UPDATE push_watch w SET missing_since = now(), notified_at = now()
+      FROM monitors m WHERE m.id = w.monitor_id AND m.active AND m.type = 'push'
+      AND w.missing_since IS NULL
+      AND now() > GREATEST(w.armed_at, COALESCE(w.last_received_at, w.armed_at))
+        + make_interval(secs => m.interval + w.grace_s)
+      RETURNING w.monitor_id`)
+    return res.rows.length
   }
 
   async insertMonitor(m: Partial<MonitorRow>): Promise<number> {

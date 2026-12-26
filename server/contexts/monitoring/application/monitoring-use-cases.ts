@@ -1,8 +1,14 @@
 import { t } from '../../../i18n.js'
-import { ConflictError, NotFoundError, ValidationError } from '../../../shared/domain/errors.js'
+import { redactSecrets } from '../../../secrets/crypto.js'
+import { parseStandalone, parseWatch } from '../domain/standalone.js'
+import { summarizeWatch } from '../domain/push-watch.js'
+import { resolveOutbound, validateOutboundForProbe } from '../domain/outbound.js'
+import { TooManyRequestsError, ConflictError, NotFoundError, ValidationError } from '../../../shared/domain/errors.js'
 import { pickLink } from '../domain/links.js'
 import { buildMonitorPatch } from '../domain/patch.js'
 import {
+  generatePushToken,
+  hashPushToken,
   PUSH_MIN_INTERVAL_MS,
   isPushTokenWellFormed,
   parsePushPayload,
@@ -10,6 +16,7 @@ import {
 } from '../domain/push.js'
 import { toView } from '../domain/redact.js'
 import type {
+  OutboundSettingsRepository,
   MonitorBackupPort,
   MonitorEnginePort,
   MonitorMetadataPort,
@@ -22,6 +29,7 @@ export interface MonitorsUseCasesDeps {
   store: MonitorRepository
   engine: MonitorEnginePort
   metadata: MonitorMetadataPort
+  outbound?: OutboundSettingsRepository
   backup: MonitorBackupPort
 }
 
@@ -35,6 +43,65 @@ export class MonitorsUseCases {
   private readonly lastAccepted = new Map<number, number>()
 
   constructor(private readonly deps: MonitorsUseCasesDeps) {}
+
+  private previewTimes: number[] = []
+
+  async preview(body: Record<string, unknown>) {
+    const { row } = parseStandalone(body, true)
+    const now = Date.now()
+    this.previewTimes = this.previewTimes.filter(time => now - time < 60_000)
+    if (this.previewTimes.length >= 10) {
+      throw new TooManyRequestsError(t('试测过于频繁，请稍后重试'), {
+        retryAfterSeconds: (this.previewTimes[0] + 60_000 - now) / 1000,
+      })
+    }
+    this.previewTimes.push(now)
+    try {
+      if (!this.deps.engine.preview) throw new Error('Preview unavailable')
+      const result = await this.deps.engine.preview(row)
+      // HTTP reason phrase 与网络错误可能包含远端任意文本，仅返回状态码和固定说明。
+      const http = row.type === 'http' && /^\d{3}\b/.exec(result.msg)
+      const ok = result.status === 1
+      const msg = http ? 'HTTP ' + http[0] : ok ? t('连接成功')
+        : result.outbound?.result === 'blocked' ? t('出站配置不可用，已阻止探测') : t('连接失败或超时')
+      return { ...result, ok, msg }
+    } catch {
+      return { ok: false, status: 0, ping: null, msg: t('连接失败或超时'),
+        outbound: { mode: 'unknown', result: 'failed', version: null } }
+    }
+  }
+
+  async createMonitor(body: Record<string, unknown>) {
+    const { row, graceS } = parseStandalone(body)
+    const { store, outbound, engine } = this.deps
+    if ((await store.getAllMonitors()).some(m => m.name.trim() === row.name)) {
+      throw new ConflictError(t('已经有同名观测项：{name}', { name: row.name }))
+    }
+    if (row.type !== 'push') {
+      const global = await Promise.resolve().then(() => outbound?.getGlobalOutbound()).catch(() => null)
+      if (!global || !validateOutboundForProbe(resolveOutbound(row.outbound_mode, global),
+        row.type === 'port' ? 'port' : 'http').ok) {
+        throw new ValidationError(t('出站配置不可用，已阻止探测'))
+      }
+    }
+    const pushToken = row.type === 'push' ? generatePushToken() : undefined
+    if (pushToken) row.push_token = hashPushToken(pushToken)
+    const saved = await store.createStandalone(row, graceS)
+    if (saved.type !== 'push') await engine.scheduleMonitor(saved.id)
+    this.deps.backup.refreshSnapshot(store)
+    return { ok: true, monitor: { ...toView({ ...saved, outboundMode: saved.outbound_mode }),
+      group: saved.group_name, pushWatch: summarizeWatch(saved) }, pushToken }
+  }
+
+  async setWatch(id: number, body: Record<string, unknown>) {
+    if (!Number.isSafeInteger(id) || id <= 0) throw new ValidationError(t('观测项 id 不合法'))
+    const m = await this.deps.store.getMonitorById(id)
+    if (!m) throw new NotFoundError(t('观测项不存在'))
+    if (m.type !== 'push') throw new ValidationError(t('仅 Push 支持断报提醒'))
+    const grace = parseWatch(body.enabled, body.graceS === undefined ? m.watch?.graceS : body.graceS)
+    await this.deps.store.configureWatch(id, grace)
+    return { ok: true }
+  }
 
   async listMonitorsPayload() {
     return buildMonitorsPayload(this.deps.store, { metadata: this.deps.metadata })
@@ -56,7 +123,7 @@ export class MonitorsUseCases {
     const latest = beats.length ? beats[beats.length - 1] : null
 
     return {
-      monitor: { ...toView({ ...monitor, outboundMode: monitor.outbound_mode }, names), group: monitor.group_name },
+      monitor: { ...toView({ ...monitor, outboundMode: monitor.outbound_mode }, names), group: monitor.group_name, pushWatch: summarizeWatch(monitor) },
       latest,
       beats,
       action: this.deps.metadata.resolveAction({ id: monitor.id, name: monitor.name, type: monitor.type }),
@@ -116,7 +183,7 @@ export class MonitorsUseCases {
     const monitor = await this.deps.store.getMonitorById(id)
     if (!monitor) throw new NotFoundError(t('观测项不存在'))
 
-    await this.deps.store.updateMonitor(id, { active: 0 })
+    await this.deps.store.setActive(id, false)
     this.deps.engine.cancelSchedule(id)
     this.deps.backup.refreshSnapshot(this.deps.store)
     return { ok: true, active: false }
@@ -129,7 +196,7 @@ export class MonitorsUseCases {
     const monitor = await this.deps.store.getMonitorById(id)
     if (!monitor) throw new NotFoundError(t('观测项不存在'))
 
-    await this.deps.store.updateMonitor(id, { active: 1 })
+    await this.deps.store.setActive(id, true)
     await this.deps.engine.scheduleMonitor(id)
     this.deps.backup.refreshSnapshot(this.deps.store)
     return { ok: true, active: true }
@@ -165,6 +232,7 @@ export class MonitorsUseCases {
     }
     const token = await this.deps.store.rotatePushToken(id)
     if (!token) throw new NotFoundError(t('Push 观测项不存在'))
+    this.lastAccepted.delete(id)
     return { ok: true, monitorId: id, token }
   }
 
@@ -250,13 +318,14 @@ export class MonitorsUseCases {
       monitor_id: monitor.id,
       status: parsed.status,
       ping: parsed.ping,
-      msg: parsed.msg,
+      msg: redactSecrets(parsed.msg.replaceAll(input.token, '***').replaceAll('\0', '')),
       time: new Date(current).toISOString(),
       duration: parsed.ping ?? 0,
       down_count: downCount,
     }
 
-    const beatId = await this.deps.store.recordHeartbeat(beat)
+    const beatId = await this.deps.store.receivePush(beat, input.token)
+    if (beatId === null) return { ok: false, httpStatus: 404, msg: 'Monitor not found' }
     pruneRateMap(this.lastAccepted, current, minIntervalMs)
     this.lastAccepted.set(monitor.id, current)
     this.deps.engine.notifyBeat(monitor.id, { id: beatId, ...beat })

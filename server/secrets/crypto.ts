@@ -90,6 +90,7 @@ export function readSecret(value: string, key: Buffer): string {
 export function redactSecrets(input: unknown): string {
   let s = String(input ?? '')
   if (!s) return ''
+  s = s.replace(/pb_push_[A-Za-z0-9_-]+/g, '***').replace(/(\/api\/push\/)[^\s?#/]+/gi, '$1***')
   // 1) 密文串整体遮罩
   s = s.replace(/enc:v\d+:[A-Za-z0-9+/=:-]+/g, 'enc:***')
   // 2) URL 里的 user:pass@host 遮罩密码

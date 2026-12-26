@@ -1,3 +1,4 @@
+import { MONITORS_WITH_WATCH, watchRow } from './watch-row.js'
 import type { DatabaseSync } from 'node:sqlite'
 import { MONITOR_SCHEMA, PUSH_WATCH_SCHEMA } from '../../../schema/monitor.js'
 import { encryptText, isEncrypted } from '../../../secrets/crypto.js'
@@ -17,6 +18,10 @@ export function initMonitorTables(db: DatabaseSync): void {
   db.exec(PUSH_WATCH_SCHEMA)
 }
 
+function withWatch(row: Record<string, unknown>): MonitorRow {
+  return Object.assign(row, { watch: watchRow(row) }) as unknown as MonitorRow
+}
+
 export class MonitorStore implements MonitorRepository {
   constructor(private db: DatabaseSync, private secretKey?: Buffer) {}
 
@@ -26,10 +31,8 @@ export class MonitorStore implements MonitorRepository {
   }
 
   getAllMonitors(activeOnly = false): MonitorRow[] {
-    const sql = activeOnly
-      ? 'SELECT * FROM monitors WHERE active = 1 ORDER BY id ASC'
-      : 'SELECT * FROM monitors ORDER BY id ASC'
-    return this.db.prepare(sql).all() as unknown as MonitorRow[]
+    const sql = MONITORS_WITH_WATCH + (activeOnly ? ' WHERE m.active' : '') + ' ORDER BY m.id ASC'
+    return this.db.prepare(sql).all().map(withWatch)
   }
 
   getMonitors(activeOnly = false): MonitorRow[] {
@@ -37,8 +40,8 @@ export class MonitorStore implements MonitorRepository {
   }
 
   getMonitorById(id: number): MonitorRow | null {
-    const row = this.db.prepare('SELECT * FROM monitors WHERE id = ?').get(id)
-    return row ? (row as unknown as MonitorRow) : null
+    const row = this.db.prepare(MONITORS_WITH_WATCH + ' WHERE m.id = ?').get(id)
+    return row ? withWatch(row) : null
   }
 
   /**
@@ -73,6 +76,65 @@ export class MonitorStore implements MonitorRepository {
     return this.db
       .prepare('SELECT * FROM monitors WHERE group_name = ? ORDER BY id ASC')
       .all(groupName) as unknown as MonitorRow[]
+  }
+
+  private atomic<T>(fn: () => T): T {
+    this.db.exec('SAVEPOINT push_write')
+    try {
+      const result = fn()
+      this.db.exec('RELEASE push_write')
+      return result
+    } catch (err) {
+      this.db.exec('ROLLBACK TO push_write; RELEASE push_write')
+      throw err
+    }
+  }
+
+  createStandalone(row: MonitorRow, graceS: number | null) {
+    return this.atomic(() => {
+      const { id: _, created_at, updated_at, ...fields } = row
+      const id = this.insertMonitor(fields)
+      if (graceS !== null) this.configureWatch(id, graceS)
+      return (this.getMonitorById(id))!
+    })
+  }
+
+  configureWatch(id: number, graceS: number | null) {
+    if (graceS === null) {
+      this.db.prepare('DELETE FROM push_watch WHERE monitor_id = ?').run(id)
+      return
+    }
+    this.db.prepare(`INSERT INTO push_watch(monitor_id, grace_s, armed_at) VALUES (?,?,?)
+      ON CONFLICT (monitor_id) DO UPDATE SET grace_s = excluded.grace_s, armed_at = excluded.armed_at,
+        last_received_at = NULL, missing_since = NULL, notified_at = NULL`).run(id, graceS, new Date().toISOString())
+  }
+
+  setActive(id: number, active: boolean) {
+    this.atomic(() => {
+      this.updateMonitor(id, { active: Number(active) })
+      this.db.prepare(`UPDATE push_watch SET armed_at = ?, last_received_at = NULL,
+        missing_since = NULL, notified_at = NULL WHERE monitor_id = ?`).run(new Date().toISOString(), id)
+    })
+  }
+
+  receivePush(beat: Omit<HeartbeatRow, 'id'>, token: string) {
+    return this.atomic(() => {
+      const m = this.getMonitorById(beat.monitor_id)
+      if (!m?.active || m.type !== 'push' || !m.push_token || !matchPushToken(token, m.push_token)) return null
+      const id = this.recordHeartbeat(beat)
+      this.db.prepare(`UPDATE push_watch SET last_received_at = ?,
+        missing_since = NULL, notified_at = NULL WHERE monitor_id = ?`).run(new Date().toISOString(), m.id)
+      return id
+    })
+  }
+
+  scanMissing() {
+    const now = new Date().toISOString()
+    return this.db.prepare(`UPDATE push_watch AS w SET missing_since = ?, notified_at = ?
+      FROM monitors AS m WHERE m.id = w.monitor_id AND m.active AND m.type = 'push'
+      AND w.missing_since IS NULL
+      AND unixepoch(?, 'subsec') > unixepoch(max(w.armed_at, coalesce(w.last_received_at, w.armed_at)), 'subsec')
+        + m.interval + w.grace_s RETURNING monitor_id`).all(now, now, now).length
   }
 
   insertMonitor(m: Partial<MonitorRow>): number {

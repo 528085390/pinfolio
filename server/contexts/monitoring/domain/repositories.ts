@@ -11,6 +11,11 @@ export interface MonitorRepository {
   getMonitorByPushToken(token: string): MaybePromise<MonitorRow | null>
   rotatePushToken(id: number): MaybePromise<string | null>
   getMonitorsByGroup(groupName: string): MaybePromise<MonitorRow[]>
+  createStandalone(row: MonitorRow, graceS: number | null): MaybePromise<MonitorRow>
+  configureWatch(id: number, graceS: number | null): MaybePromise<void>
+  setActive(id: number, active: boolean): MaybePromise<void>
+  receivePush(beat: Omit<HeartbeatRow, 'id'>, token: string): MaybePromise<number | null>
+  scanMissing(): MaybePromise<number>
   insertMonitor(m: Partial<MonitorRow>): MaybePromise<number>
   updateMonitor(id: number, patch: Partial<MonitorRow>): MaybePromise<boolean>
   deleteMonitor(id: number): MaybePromise<boolean>
@@ -35,6 +40,7 @@ export interface MonitorEnginePort {
   refreshSchedule(): void | Promise<void>
   cancelSchedule(monitorId: number): void
   scheduleMonitor(monitorId: number, delayMs?: number): void | Promise<void>
+  preview?(monitor: MonitorRow): Promise<ProbeResult>
   probeNow(monitorId: number): Promise<ProbeResult>
   notifyBeat(monitorId: number, beat: HeartbeatRow): void
 }

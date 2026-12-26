@@ -1,3 +1,5 @@
+import { pushWatchJob } from '../contexts/monitoring/application/push-watch-job.js'
+import { Scheduler } from '../shared/infrastructure/scheduler.js'
 import { createReadStream } from 'node:fs'
 import { basename } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
@@ -144,6 +146,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
     engine: monitorEngine,
     metadata: monitorMetadata,
     backup: monitorBackup,
+    outbound: outboundSettingsRepo,
   })
   const outboundUseCases = new OutboundUseCases({
     settingsRepo: outboundSettingsRepo,
@@ -155,6 +158,8 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
       console.warn('[outbound] 切换后重探没启动：' + redactSecrets(e?.message || e))
     },
   })
+  const scheduler = new Scheduler()
+  scheduler.register(pushWatchJob(monitorStore))
   const monitorsRoute = createMonitorsRouteFromUseCases(monitorsUseCases)
   const pushRoute = createPushRouteFromUseCases(monitorsUseCases)
   const outboundRoute = createOutboundRouteFromUseCases(outboundUseCases)
@@ -241,6 +246,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
       fieldsRoute,
     },
     monitoring: {
+      scheduler,
       store: monitorStore,
       engine: monitorEngine,
       monitorsUseCases,

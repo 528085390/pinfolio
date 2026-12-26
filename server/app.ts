@@ -241,7 +241,9 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       console.error('[monitor] start failed:', err)
     })
     void writeSnapshot()
+    container.monitoring.scheduler.start()
     stops.push(
+      () => { void container.monitoring.scheduler.stop() },
       container.hosts.startPoller(),
       startTunnelProbe(),
       startBackupScheduler(db),

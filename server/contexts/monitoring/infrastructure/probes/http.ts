@@ -48,7 +48,7 @@ export async function probeHttp(
   const startTime = performance.now()
 
   try {
-    const dispatcher = getHttpDispatcher(outbound)
+    const dispatcher = getHttpDispatcher(outbound, timeoutMs)
     const fetchOptions: any = { signal: AbortSignal.timeout(timeoutMs) }
     if (dispatcher) fetchOptions.dispatcher = dispatcher
 

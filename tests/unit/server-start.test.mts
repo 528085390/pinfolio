@@ -124,15 +124,17 @@ test("后台启动器：重复 start 不挂第二份，stop 之后定时器全�
   }
 })
 
-test("startServer 起两个实例：不挂双份定时器，close 之后全停", async () => {
+test("startServer 起两个实例：不挂双份定时器，close 之后全停", async (t) => {
   patchTimers()
   try {
     const a = await startServer({ port: 0, hostname: "127.0.0.1" })
+    t.after(() => a.close())
     const afterFirst = ids()
-    // 3 个原有后台任务（指标轮询 / 公网探活 / 备份调度 …）+ 邮件增量同步的定时器
-    assert.equal(intervals().length, 4)
+    // 指标轮询、公网探活、附件清扫、邮件同步、Push 断报扫描各一条。
+    assert.equal(intervals().length, 5)
 
     const b = await startServer({ port: 0, hostname: "127.0.0.1" })
+    t.after(() => b.close())
     assert.notEqual(a.port, b.port, "两个实例各自拿到独立端口")
     assert.ok(sameTimers(ids(), afterFirst), "第二个实例不得再挂一份后台定时器")
 

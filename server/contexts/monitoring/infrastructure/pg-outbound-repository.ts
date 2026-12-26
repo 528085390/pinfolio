@@ -73,6 +73,9 @@ export class PgOutboundRepository implements OutboundSettingsRepository {
       else if (r.key === PROXY_KEY) proxyRaw = r.value
     }
 
+    if (modeRaw !== undefined && modeRaw !== 'direct' && modeRaw !== 'proxy') {
+      throw new Error('Invalid outbound mode')
+    }
     const mode: 'direct' | 'proxy' = modeRaw === 'proxy' ? 'proxy' : 'direct'
     let proxyUrl: string | null = null
     if (proxyRaw) {

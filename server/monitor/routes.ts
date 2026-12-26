@@ -1,3 +1,5 @@
+import { DATA_DIR } from '../shared/infrastructure/paths.js'
+import { SqliteOutboundSettingsRepository } from '../contexts/monitoring/infrastructure/sqlite-outbound-repository.js'
 import type { Hono } from 'hono'
 import type { DatabaseSync } from 'node:sqlite'
 import { MonitorsUseCases } from '../contexts/monitoring/application/monitoring-use-cases.js'
@@ -31,6 +33,7 @@ export function createMonitorsRoute(options: MonitorsRouteOptions): Hono {
     store: options.store,
     engine: options.engine,
     metadata: defaultMetadata,
+    outbound: new SqliteOutboundSettingsRepository(options.db, DATA_DIR),
     backup: new SqliteMonitorBackupAdapter(options.db),
   })
   return createMonitorsRouteFromUseCases(useCases)

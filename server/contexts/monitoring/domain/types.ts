@@ -33,6 +33,7 @@ export interface ResolvedOutbound {
 }
 
 export type MonitorRow = {
+  watch?: import('./push-watch.js').PushWatchRecord
   id: number
   name: string
   type: MonitorType

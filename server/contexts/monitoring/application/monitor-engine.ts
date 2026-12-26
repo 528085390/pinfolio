@@ -217,13 +217,29 @@ export class MonitorEngine implements MonitorEnginePort {
     this.scheduleTimers.set(monitorId, timer)
   }
 
-  private async executeProbe(monitor: MonitorRow): Promise<ProbeResult> {
+  // 复用真实出口解析和探针，绕开所有心跳、重试与通知路径。
+  async preview(monitor: MonitorRow): Promise<ProbeResult> {
+    const expires = Date.now() + 8000
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([
+        this.runWithConcurrencyLimit(() => this.executeProbe(monitor, expires)),
+        new Promise<ProbeResult>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('timeout')), 8000)
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  private async executeProbe(monitor: MonitorRow, expires?: number): Promise<ProbeResult> {
     let globalOutbound: OutboundConfig
     try {
       globalOutbound = await this.getGlobalOutbound()
     } catch (err) {
       // P0 安全红线：严禁读取全局出站配置异常时静默降级为 direct！
-      const msg = redactSecrets(err instanceof Error ? err.message : String(err))
+      const msg = 'Outbound settings unavailable'
       console.error(`[MonitorEngine] 读取全局出站配置失败，已阻止 #${monitor.id} 探测:`, msg)
       return {
         status: 0,
@@ -246,6 +262,11 @@ export class MonitorEngine implements MonitorEnginePort {
       }
     }
 
+    if (expires !== undefined) {
+      const remaining = (expires - Date.now()) / 1000
+      if (remaining <= 0) throw new Error('timeout')
+      monitor = { ...monitor, timeout: Math.min(monitor.timeout, remaining) }
+    }
     const result = await this.probePort.probe(monitor, outbound)
     return {
       ...result,
