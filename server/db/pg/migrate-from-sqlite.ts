@@ -156,13 +156,34 @@ export function openSqliteSafely(
   const hasNonEmptyWal = existsSync(walPath) && statSync(walPath).size > 0
 
   if (!hasNonEmptyWal) {
-    const db = new DatabaseSync(sqlitePath, { readOnly: true })
-    return {
-      db,
-      walDetected: false,
-      cleanup: () => {
-        try { db.close() } catch { /* ignore */ }
-      },
+    try {
+      const db = new DatabaseSync(sqlitePath, { readOnly: true })
+      // 触发一次只读探测，提前暴露只读挂载下 WAL header 缺 -shm 导致的无法打开错误
+      db.prepare('PRAGMA schema_version').get()
+      return {
+        db,
+        walDetected: false,
+        cleanup: () => {
+          try { db.close() } catch { /* ignore */ }
+        },
+      }
+    } catch {
+      // 只读挂载（:ro）且源库头标记为 WAL 时 SQLite 无法在原目录建 -shm；回退到临时副本只读打开，绝不改动源库
+      const tmpDir = mkdtempSync(join(tmpdir(), 'pinfolio-sqlite-ro-'))
+      const tmpDbPath = join(tmpDir, basename(sqlitePath))
+      copyFileSync(sqlitePath, tmpDbPath)
+      if (existsSync(walPath)) copyFileSync(walPath, `${tmpDbPath}-wal`)
+      if (existsSync(shmPath)) copyFileSync(shmPath, `${tmpDbPath}-shm`)
+      log(`[migrate] 源目录为只读挂载或无法就地建 -shm，已在隔离临时副本打开（源库零改动）`)
+      const db = new DatabaseSync(tmpDbPath, { readOnly: true })
+      return {
+        db,
+        walDetected: false,
+        cleanup: () => {
+          try { db.close() } catch { /* ignore */ }
+          try { rmSync(tmpDir, { recursive: true, force: true }) } catch { /* ignore */ }
+        },
+      }
     }
   }
 
