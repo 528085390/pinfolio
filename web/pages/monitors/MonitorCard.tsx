@@ -4,7 +4,8 @@ import type { Monitor } from '../../lib/api'
 import { cx } from '../../lib/cx'
 import { relativeTime, fullTime } from '../../lib/format'
 import { BeatStrip } from '../../components/BeatStrip'
-import { isDown, shortGroup, shortName } from '../../lib/monitors'
+import { monitorBucket } from '../../../shared/monitor-status'
+import { shortGroup, shortName } from '../../lib/monitors'
 import { pct, tone, typeLabel } from './status'
 import { t } from '../../lib/i18n'
 
@@ -17,8 +18,8 @@ function TypeIcon({ type, size = 15 }: { type: string; size?: number }) {
 /** 卡片视图的一张观测项。id 必须是 `monitor-<id>`——异常通知跳转靠它 scrollIntoView + 加 .flash */
 export function MonitorCard({ m, onOpen }: { m: Monitor; onOpen: () => void }) {
   const st = tone(m)
-  const down = st?.color === 'var(--danger)' || (m.type !== 'push' && isDown(m))
-  const pillTone = !m.active ? '' : down || st?.color === 'var(--danger)' ? 'is-down' : st?.color === 'var(--ok)' ? 'is-up' : st?.color === 'var(--warn)' ? 'is-warn' : ''
+  const down = monitorBucket(m) === 'down' || st?.color === 'var(--danger)'
+  const pillTone = !m.active ? '' : down ? 'is-down' : st?.color === 'var(--ok)' ? 'is-up' : st?.color === 'var(--warn)' ? 'is-warn' : ''
   const uptimeTone = m.uptime24 === null ? '' : m.uptime24 < 0.95 ? 'is-bad' : m.uptime24 < 0.99 ? 'is-warn' : 'is-ok'
   const note = (m.description || '').trim()
   const nameTitle = note || (m.link ? m.link.label : m.name)

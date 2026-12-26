@@ -45,7 +45,6 @@ export function MonitorsPage({
     <div className="page page-wide page-monitors">
       <MonitorStats
         summary={M.summary}
-        hasMissing={missing.length > 0}
         status={M.status}
         onStatus={M.setStatus}
         badge={M.meta?.configured ? <OutboundBadge /> : null}

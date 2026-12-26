@@ -1,3 +1,4 @@
+import { countMonitorStates } from '../../../../shared/monitor-status.js'
 import { summarizeWatch, type PushWatchSummary } from '../domain/push-watch.js'
 import { t } from '../../../i18n.js'
 import { pickLink, type LinkRule } from '../domain/links.js'
@@ -186,7 +187,6 @@ export function assembleMonitorsPayload(
 
   const all = groups.reduce<Monitor[]>((acc, g) => acc.concat(g.monitors), [])
   const active = all.filter((m) => m.active)
-  const paused = all.length - active.length
   const rated = active.filter((m) => m.uptime24 !== null)
 
   return {
@@ -198,10 +198,7 @@ export function assembleMonitorsPayload(
     updatedAt: options.now ?? new Date().toISOString(),
     summary: {
       total: all.length,
-      up: active.filter((m) => m.status === 1).length,
-      down: active.filter((m) => m.status === 0).length,
-      pending: active.filter((m) => m.status === 2).length,
-      paused,
+      ...countMonitorStates(all),
       uptime24: rated.length
         ? rated.reduce((s, m) => s + (m.uptime24 as number), 0) / rated.length
         : null,

@@ -8,20 +8,18 @@ import { t } from '../../lib/i18n'
 /** 顶部态势引导条 + 四个可交互统计格（点击直达状态筛选） */
 export function MonitorStats({
   summary: s,
-  hasMissing,
   status,
   onStatus,
   badge,
 }: {
   summary?: MonitorSummary
-  hasMissing?: boolean
   status: string
   onStatus: (v: string) => void
   badge?: ReactNode
 }) {
   const hasMonitors = !!s && s.total > 0
   const hasIncident = !!s && s.down > 0
-  const allHealthy = hasMonitors && !hasMissing && s.up === s.total && !s.paused
+  const allHealthy = hasMonitors && s.up === s.total && !s.paused
 
   return (
     <>

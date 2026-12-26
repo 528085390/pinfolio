@@ -1,3 +1,4 @@
+import { countMonitorStates, monitorBucket } from '../../../shared/monitor-status'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, type KumaMeta, type MonitorSummary, type MonitorsPayload } from '../../lib/api'
 import { fetchMonitorsShared } from '../../lib/monitors'
@@ -104,15 +105,7 @@ export function useMonitors({
       .map((g) => ({
         ...g,
         monitors: g.monitors.filter((m) => {
-          if (status === 'paused') {
-            if (m.active) return false
-          } else if (status === 'up') {
-            if (!m.active || m.status !== 1) return false
-          } else if (status === 'down') {
-            if (!m.active || m.status !== 0) return false
-          } else if (status === 'pending') {
-            if (!m.active || m.status !== 2) return false
-          }
+          if (status && monitorBucket(m) !== status) return false
           if (term && !(m.name + ' ' + m.group + ' ' + m.msg).toLowerCase().includes(term)) return false
           return true
         }),
@@ -120,19 +113,7 @@ export function useMonitors({
       .filter((g) => g.monitors.length > 0)
   }, [groups, group, status, q])
 
-  const statusCounts = useMemo(() => {
-    let up = 0
-    let down = 0
-    let pending = 0
-    let paused = 0
-    for (const m of all) {
-      if (!m.active) { paused++; continue }
-      if (m.status === 1) up++
-      else if (m.status === 0) down++
-      else if (m.status === 2) pending++
-    }
-    return { up, down, pending, paused }
-  }, [all])
+  const statusCounts = useMemo(() => countMonitorStates(all), [all])
 
   const shown = visible.flatMap((g) => g.monitors)
   const summary = data?.summary
