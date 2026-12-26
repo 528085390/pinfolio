@@ -110,11 +110,19 @@ export function ImpactDrawer({ query, close, jump }: { query: ImpactQuery; close
     return () => dialog.close()
   }, [])
   useEffect(() => {
+    let active = true
     const controller = new AbortController()
-    api.services.impact(query, controller.signal).then(setData).catch(() => {
-      if (!controller.signal.aborted) setFailed(true)
+    setData(undefined)
+    setFailed(false)
+    api.services.impact(query, controller.signal).then(result => {
+      if (active) setData(result)
+    }).catch(() => {
+      if (active) setFailed(true)
     })
-    return () => controller.abort()
+    return () => {
+      active = false
+      controller.abort()
+    }
   }, [query, attempt])
   return <dialog ref={ref} className="impact" aria-labelledby="impact-title"
     onKeyDown={e => e.stopPropagation()} onCancel={close}

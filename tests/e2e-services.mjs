@@ -156,6 +156,29 @@ try {
   await impact.locator('.impact-row').waitFor()
   if (seeded) ok('新鲜样本和失败心跳显示异常', await impact.locator('.impact-signal.down').count() === 1)
   ok('按宿主机查询', (await text(impact.locator('header'))).includes('E2E 节点 A'))
+  // 模拟取消后仍完成的旧请求。用程序触发背景入口，让同一抽屉在不卸载时切换查询。
+  await page.evaluate(() => {
+    const original = window.fetch
+    window.fetch = async (url, init) => {
+      if (!String(url).includes('/services/impact?kind=service')) return original(url, init)
+      window.fetch = original
+      const response = await original(url, { ...init, signal: undefined })
+      await new Promise(resolve => { window.releaseImpact = resolve })
+      return response
+    }
+  })
+  await trigger.evaluate(el => el.click())
+  await page.waitForFunction(() => !!window.releaseImpact)
+  ok('切换查询清空旧明细', await impact.locator('.spinner').count() === 1 &&
+    await impact.locator('.impact-row').count() === 0)
+  await alphaDetails.getByText('查看主机影响').evaluate(el => el.click())
+  await impact.locator('.impact-row').waitFor()
+  await page.evaluate(async () => {
+    window.releaseImpact()
+    delete window.releaseImpact
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })
+  ok('迟到的服务响应不会覆盖主机查询', (await text(impact.locator('header'))).includes('E2E 节点 A'))
   await impact.getByRole('button', { name: '关闭' }).click()
 
   // 5. 编辑抽屉并验证落盘
