@@ -46,8 +46,12 @@ export function extractSqliteV11Digest(
 
   for (const table of ALL_SQLITE_V11_TABLES) {
     const meta = TABLE_META[table]
+    const whereClause =
+      table === 'settings'
+        ? "WHERE key NOT IN ('metrics.base', 'services.monitorLabels')"
+        : ''
     const rows = db
-      .prepare(`SELECT * FROM ${table} ORDER BY ${meta.orderBy}`)
+      .prepare(`SELECT * FROM ${table} ${whereClause} ORDER BY ${meta.orderBy}`)
       .all() as Array<Record<string, unknown>>
     let maxId: number | null = null
     if (meta.idCol) {

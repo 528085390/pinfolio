@@ -1,5 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { PgHostsConfigRepository } from '../../contexts/hosts/infrastructure/pg-hosts-config-repository.js'
 import { PgServicesRepository } from '../../contexts/services/infrastructure/pg-services-repository.js'
@@ -9,7 +10,6 @@ import { PgUnitOfWork } from './uow.js'
 import {
   PG_IDENTITY_TABLES,
   TABLE_COLUMN_TYPES,
-  TABLE_META,
   type CanonicalColumnType,
   type SqliteV11Table,
 } from './verify-migration.js'
@@ -49,6 +49,7 @@ const ALL_TRUNCATE_TABLES = [
 ] as const
 
 export interface OrphanDiagnostics {
+  mail_messages: number
   mail_bodies: number
   mail_sync_state: number
   mail_local_read: number
@@ -57,7 +58,21 @@ export interface OrphanDiagnostics {
   asset_tags: number
   heartbeats: number
   renewal_reminders: number
+  notes_asset_id_nullified: number
+  attachments_note_id_nullified: number
+  asset_renewals_asset_id_nullified: number
+  asset_renewals_note_id_nullified: number
+  services_fk_nullified: number
   totalSkipped: number
+  totalNullified: number
+}
+
+export interface ServicesMigrationDiagnostics {
+  keptServers: number
+  keptServices: number
+  keptDeploys: number
+  nullifiedFks: number
+  warnings: string[]
 }
 
 export interface MigrateSqliteToPgOptions {
@@ -74,12 +89,15 @@ export interface MigrateSqliteToPgOptions {
 export interface MigrateSqliteToPgResult {
   dryRun: boolean
   userVersion: number
+  walDetected: boolean
   warnings: string[]
   orphans: OrphanDiagnostics
   tableCounts: Record<string, number>
   sequencesCalibrated: string[]
   servicesImported: boolean
+  servicesDiagnostics?: ServicesMigrationDiagnostics
   metricsImported: boolean
+  metricsHostsCount?: number
 }
 
 function toPgValue(
@@ -129,8 +147,51 @@ function toPgValue(
   }
 }
 
+function openSqliteSafely(
+  sqlitePath: string,
+  log: (msg: string) => void,
+): { db: DatabaseSync; walDetected: boolean; cleanup(): void } {
+  const walPath = `${sqlitePath}-wal`
+  const shmPath = `${sqlitePath}-shm`
+  const hasNonEmptyWal = existsSync(walPath) && statSync(walPath).size > 0
+
+  if (!hasNonEmptyWal) {
+    const db = new DatabaseSync(sqlitePath, { readOnly: true })
+    return {
+      db,
+      walDetected: false,
+      cleanup: () => {
+        try { db.close() } catch { /* ignore */ }
+      },
+    }
+  }
+
+  // WAL 模式且存在未 checkpoint 帧：复制到临时目录只读打开，避免 SQLITE_READONLY_CANTINIT 并绝不修改源库
+  const tmpDir = mkdtempSync(join(tmpdir(), 'pinfolio-sqlite-wal-'))
+  const baseName = basename(sqlitePath)
+  const tmpDbPath = join(tmpDir, baseName)
+  copyFileSync(sqlitePath, tmpDbPath)
+  copyFileSync(walPath, `${tmpDbPath}-wal`)
+  if (existsSync(shmPath)) {
+    copyFileSync(shmPath, `${tmpDbPath}-shm`)
+  }
+  log(`[migrate] 检测到非空 WAL (${statSync(walPath).size} B)，已在隔离临时副本打开（源库零改动）`)
+  const db = new DatabaseSync(tmpDbPath, { readOnly: true })
+  return {
+    db,
+    walDetected: true,
+    cleanup: () => {
+      try { db.close() } catch { /* ignore */ }
+      try { rmSync(tmpDir, { recursive: true, force: true }) } catch { /* ignore */ }
+    },
+  }
+}
+
 function scanOrphans(db: DatabaseSync): OrphanDiagnostics {
   const count = (sql: string) => Number((db.prepare(sql).get() as { n?: number } | undefined)?.n ?? 0)
+  const mail_messages = count(
+    'SELECT COUNT(*) AS n FROM mail_messages WHERE account_id NOT IN (SELECT id FROM mail_accounts)',
+  )
   const mail_bodies = count(
     'SELECT COUNT(*) AS n FROM mail_bodies WHERE account_id NOT IN (SELECT id FROM mail_accounts)',
   )
@@ -161,7 +222,21 @@ function scanOrphans(db: DatabaseSync): OrphanDiagnostics {
   const renewal_reminders = count(
     'SELECT COUNT(*) AS n FROM renewal_reminders WHERE asset_id NOT IN (SELECT id FROM assets)',
   )
+  const notes_asset_id_nullified = count(
+    'SELECT COUNT(*) AS n FROM notes WHERE asset_id IS NOT NULL AND asset_id NOT IN (SELECT id FROM assets)',
+  )
+  const attachments_note_id_nullified = count(
+    'SELECT COUNT(*) AS n FROM attachments WHERE note_id IS NOT NULL AND note_id NOT IN (SELECT id FROM notes)',
+  )
+  const asset_renewals_asset_id_nullified = count(
+    'SELECT COUNT(*) AS n FROM asset_renewals WHERE asset_id IS NOT NULL AND asset_id NOT IN (SELECT id FROM assets)',
+  )
+  const asset_renewals_note_id_nullified = count(
+    'SELECT COUNT(*) AS n FROM asset_renewals WHERE note_id IS NOT NULL AND note_id NOT IN (SELECT id FROM notes)',
+  )
+
   return {
+    mail_messages,
     mail_bodies,
     mail_sync_state,
     mail_local_read,
@@ -170,7 +245,13 @@ function scanOrphans(db: DatabaseSync): OrphanDiagnostics {
     asset_tags,
     heartbeats,
     renewal_reminders,
+    notes_asset_id_nullified,
+    attachments_note_id_nullified,
+    asset_renewals_asset_id_nullified,
+    asset_renewals_note_id_nullified,
+    services_fk_nullified: 0,
     totalSkipped:
+      mail_messages +
       mail_bodies +
       mail_sync_state +
       mail_local_read +
@@ -179,43 +260,167 @@ function scanOrphans(db: DatabaseSync): OrphanDiagnostics {
       asset_tags +
       heartbeats +
       renewal_reminders,
+    totalNullified:
+      notes_asset_id_nullified +
+      attachments_note_id_nullified +
+      asset_renewals_asset_id_nullified +
+      asset_renewals_note_id_nullified,
   }
 }
 
-function selectValidRowsSql(table: SqliteV11Table): string {
-  const orderBy = TABLE_META[table].orderBy
+/** 构造按 rowid 游标分页读取合法行的 SQL（规避大表一次性 .all() OOM） */
+function validRowsCursorSql(table: SqliteV11Table, cols: string[]): string {
+  const selectList = ['rowid AS __pg_rowid', ...cols.map((c) => `t.${c}`)].join(', ')
   switch (table) {
+    case 'mail_messages':
     case 'mail_bodies':
     case 'mail_sync_state':
     case 'mail_local_read':
-      return `SELECT * FROM ${table} WHERE account_id IN (SELECT id FROM mail_accounts) ORDER BY ${orderBy}`
+      return `SELECT ${selectList} FROM ${table} t
+              WHERE t.rowid > ? AND t.account_id IN (SELECT id FROM mail_accounts)
+              ORDER BY t.rowid ASC LIMIT ?`
     case 'note_attachments':
-      return `SELECT na.* FROM note_attachments na
-              WHERE EXISTS (SELECT 1 FROM notes n WHERE n.id = na.note_id)
-                AND EXISTS (SELECT 1 FROM attachments a WHERE a.id = na.attachment_id)
-              ORDER BY ${orderBy}`
+      return `SELECT ${selectList} FROM note_attachments t
+              WHERE t.rowid > ?
+                AND EXISTS (SELECT 1 FROM notes n WHERE n.id = t.note_id)
+                AND EXISTS (SELECT 1 FROM attachments a WHERE a.id = t.attachment_id)
+              ORDER BY t.rowid ASC LIMIT ?`
     case 'note_tags':
-      return `SELECT nt.* FROM note_tags nt
-              WHERE EXISTS (SELECT 1 FROM notes n WHERE n.id = nt.note_id)
-                AND EXISTS (SELECT 1 FROM tags t WHERE t.id = nt.tag_id)
-              ORDER BY ${orderBy}`
+      return `SELECT ${selectList} FROM note_tags t
+              WHERE t.rowid > ?
+                AND EXISTS (SELECT 1 FROM notes n WHERE n.id = t.note_id)
+                AND EXISTS (SELECT 1 FROM tags tg WHERE tg.id = t.tag_id)
+              ORDER BY t.rowid ASC LIMIT ?`
     case 'asset_tags':
-      return `SELECT at.* FROM asset_tags at
-              WHERE EXISTS (SELECT 1 FROM assets a WHERE a.id = at.asset_id)
-                AND EXISTS (SELECT 1 FROM tags t WHERE t.id = at.tag_id)
-              ORDER BY ${orderBy}`
+      return `SELECT ${selectList} FROM asset_tags t
+              WHERE t.rowid > ?
+                AND EXISTS (SELECT 1 FROM assets a WHERE a.id = t.asset_id)
+                AND EXISTS (SELECT 1 FROM tags tg WHERE tg.id = t.tag_id)
+              ORDER BY t.rowid ASC LIMIT ?`
     case 'heartbeats':
-      return `SELECT * FROM heartbeats WHERE monitor_id IN (SELECT id FROM monitors) ORDER BY ${orderBy}`
+      return `SELECT ${selectList} FROM heartbeats t
+              WHERE t.rowid > ? AND t.monitor_id IN (SELECT id FROM monitors)
+              ORDER BY t.rowid ASC LIMIT ?`
     case 'renewal_reminders':
-      return `SELECT * FROM renewal_reminders WHERE asset_id IN (SELECT id FROM assets) ORDER BY ${orderBy}`
+      return `SELECT ${selectList} FROM renewal_reminders t
+              WHERE t.rowid > ? AND t.asset_id IN (SELECT id FROM assets)
+              ORDER BY t.rowid ASC LIMIT ?`
+    case 'notes': {
+      const safeCols = cols.map((c) =>
+        c === 'asset_id'
+          ? 'CASE WHEN t.asset_id IN (SELECT id FROM assets) THEN t.asset_id ELSE NULL END AS asset_id'
+          : `t.${c}`,
+      )
+      return `SELECT rowid AS __pg_rowid, ${safeCols.join(', ')} FROM notes t
+              WHERE t.rowid > ? ORDER BY t.rowid ASC LIMIT ?`
+    }
+    case 'attachments': {
+      const safeCols = cols.map((c) =>
+        c === 'note_id'
+          ? 'CASE WHEN t.note_id IN (SELECT id FROM notes) THEN t.note_id ELSE NULL END AS note_id'
+          : `t.${c}`,
+      )
+      return `SELECT rowid AS __pg_rowid, ${safeCols.join(', ')} FROM attachments t
+              WHERE t.rowid > ? ORDER BY t.rowid ASC LIMIT ?`
+    }
+    case 'asset_renewals': {
+      const safeCols = cols.map((c) => {
+        if (c === 'asset_id') {
+          return 'CASE WHEN t.asset_id IN (SELECT id FROM assets) THEN t.asset_id ELSE NULL END AS asset_id'
+        }
+        if (c === 'note_id') {
+          return 'CASE WHEN t.note_id IN (SELECT id FROM notes) THEN t.note_id ELSE NULL END AS note_id'
+        }
+        return `t.${c}`
+      })
+      return `SELECT rowid AS __pg_rowid, ${safeCols.join(', ')} FROM asset_renewals t
+              WHERE t.rowid > ? ORDER BY t.rowid ASC LIMIT ?`
+    }
     default:
-      return `SELECT * FROM ${table} ORDER BY ${orderBy}`
+      return `SELECT ${selectList} FROM ${table} t WHERE t.rowid > ? ORDER BY t.rowid ASC LIMIT ?`
+  }
+}
+
+function validRowCountSql(table: SqliteV11Table): string {
+  switch (table) {
+    case 'mail_messages':
+    case 'mail_bodies':
+    case 'mail_sync_state':
+    case 'mail_local_read':
+      return `SELECT COUNT(*) AS n FROM ${table} WHERE account_id IN (SELECT id FROM mail_accounts)`
+    case 'note_attachments':
+      return `SELECT COUNT(*) AS n FROM note_attachments na
+              WHERE EXISTS (SELECT 1 FROM notes n WHERE n.id = na.note_id)
+                AND EXISTS (SELECT 1 FROM attachments a WHERE a.id = na.attachment_id)`
+    case 'note_tags':
+      return `SELECT COUNT(*) AS n FROM note_tags nt
+              WHERE EXISTS (SELECT 1 FROM notes n WHERE n.id = nt.note_id)
+                AND EXISTS (SELECT 1 FROM tags t WHERE t.id = nt.tag_id)`
+    case 'asset_tags':
+      return `SELECT COUNT(*) AS n FROM asset_tags at
+              WHERE EXISTS (SELECT 1 FROM assets a WHERE a.id = at.asset_id)
+                AND EXISTS (SELECT 1 FROM tags t WHERE t.id = at.tag_id)`
+    case 'heartbeats':
+      return 'SELECT COUNT(*) AS n FROM heartbeats WHERE monitor_id IN (SELECT id FROM monitors)'
+    case 'renewal_reminders':
+      return 'SELECT COUNT(*) AS n FROM renewal_reminders WHERE asset_id IN (SELECT id FROM assets)'
+    default:
+      return `SELECT COUNT(*) AS n FROM ${table}`
+  }
+}
+
+/** 清理 services.json 中指向不存在实体的悬空 assetId / monitorId，防止 PG 23503。 */
+function sanitizeServicesJsonFks(
+  rawJson: string,
+  validAssetIds: Set<number>,
+  validMonitorIds: Set<number>,
+): { sanitizedJson: string; nullifiedFks: number } {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(rawJson)
+  } catch {
+    return { sanitizedJson: rawJson, nullifiedFks: 0 }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { sanitizedJson: rawJson, nullifiedFks: 0 }
+  }
+  const root = parsed as Record<string, unknown>
+  let nullifiedFks = 0
+  const cleanList = (list: unknown) => {
+    if (!Array.isArray(list)) return
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue
+      const rec = item as Record<string, unknown>
+      if (rec.assetId !== undefined && rec.assetId !== null) {
+        const id = Number(rec.assetId)
+        if (!Number.isSafeInteger(id) || !validAssetIds.has(id)) {
+          delete rec.assetId
+          nullifiedFks++
+        }
+      }
+      if (rec.monitorId !== undefined && rec.monitorId !== null) {
+        const id = Number(rec.monitorId)
+        if (!Number.isSafeInteger(id) || !validMonitorIds.has(id)) {
+          delete rec.monitorId
+          nullifiedFks++
+        }
+      }
+    }
+  }
+  cleanList(root.servers)
+  cleanList(root.services)
+  cleanList(root.deploys)
+  return {
+    sanitizedJson: JSON.stringify(root),
+    nullifiedFks,
   }
 }
 
 /**
  * 离线 SQLite v11（兼容 v10）→ PostgreSQL 17 全量迁库引擎。
- * 严格只读打开源 SQLite，绝不修改源库。
+ * - 严格只读打开源 SQLite（非空 WAL 自动在隔离临时副本打开）；
+ * - 按 rowid 游标分批读取与短事务写入，避免 193 MB 大库 OOM；
+ * - 全量外键孤儿过滤与可空悬空外键置 NULL 诊断。
  */
 export async function migrateSqliteToPg(
   opts: MigrateSqliteToPgOptions,
@@ -228,7 +433,12 @@ export async function migrateSqliteToPg(
     throw new Error(`源 SQLite 数据库不存在: ${opts.sqlitePath}`)
   }
 
-  const sqlite = new DatabaseSync(opts.sqlitePath, { readOnly: true })
+  const opened = openSqliteSafely(opts.sqlitePath, log)
+  const sqlite = opened.db
+  if (opened.walDetected) {
+    warnings.push('源 SQLite 存在非空 WAL 文件，已通过隔离临时副本安全读取全部未 checkpoint 帧')
+  }
+
   try {
     const verRow = sqlite.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined
     const userVersion = Number(verRow?.user_version ?? 0)
@@ -243,18 +453,22 @@ export async function migrateSqliteToPg(
     if (orphans.totalSkipped > 0) {
       warnings.push(`检测到 ${orphans.totalSkipped} 条外键孤儿行，迁入时将安全跳过`)
     }
+    if (orphans.totalNullified > 0) {
+      warnings.push(`检测到 ${orphans.totalNullified} 处悬空可空外键，迁入时将安全置 NULL`)
+    }
 
     const tableCounts: Record<string, number> = {}
     for (const table of MIGRATION_TOPOLOGICAL_ORDER) {
-      const rows = sqlite.prepare(selectValidRowsSql(table)).all() as Array<Record<string, unknown>>
-      tableCounts[table] = rows.length
+      const r = sqlite.prepare(validRowCountSql(table)).get() as { n?: number } | undefined
+      tableCounts[table] = Number(r?.n ?? 0)
     }
 
     if (opts.dryRun) {
-      log(`[dry-run] user_version=${userVersion}, tables=${MIGRATION_TOPOLOGICAL_ORDER.length}, orphans=${orphans.totalSkipped}`)
+      log(`[dry-run] user_version=${userVersion}, tables=${MIGRATION_TOPOLOGICAL_ORDER.length}, orphans=${orphans.totalSkipped}, nullified=${orphans.totalNullified}`)
       return {
         dryRun: true,
         userVersion,
+        walDetected: opened.walDetected,
         warnings,
         orphans,
         tableCounts,
@@ -283,15 +497,20 @@ export async function migrateSqliteToPg(
       }
     }
 
-    // 批量拓扑迁入 21 张核心业务表
+    // 游标分页拓扑迁入 21 张核心业务表
     for (const table of MIGRATION_TOPOLOGICAL_ORDER) {
       const colTypes = TABLE_COLUMN_TYPES[table]
       const baseCols = Object.keys(colTypes)
       const insertCols = table === 'attachments' ? [...baseCols, 'state'] : baseCols
-      const rows = sqlite.prepare(selectValidRowsSql(table)).all() as Array<Record<string, unknown>>
+      const cursorStmt = sqlite.prepare(validRowsCursorSql(table, baseCols))
 
-      for (let offset = 0; offset < rows.length; offset += batchSize) {
-        const slice = rows.slice(offset, offset + batchSize)
+      let lastRowid = 0
+      let insertedTotal = 0
+      for (;;) {
+        const slice = cursorStmt.all(lastRowid, batchSize) as Array<Record<string, unknown>>
+        if (slice.length === 0) break
+        lastRowid = Number(slice[slice.length - 1]!.__pg_rowid)
+
         const placeholders: string[] = []
         const params: unknown[] = []
         let pIdx = 1
@@ -313,26 +532,57 @@ export async function migrateSqliteToPg(
         await uow.withTransaction(async (tx) => {
           await tx.query(sql, params)
         })
+        insertedTotal += slice.length
+        if (slice.length < batchSize) break
       }
-      log(`[migrate] ${table}: ${rows.length} 行`)
+      tableCounts[table] = insertedTotal
+      log(`[migrate] ${table}: ${insertedTotal} 行`)
     }
 
-    // 决策 A：services.json 关系化入库
+    // 决策 A：services.json 关系化入库（自动将悬空 assetId / monitorId 置 NULL）
     let servicesImported = false
+    let servicesDiagnostics: ServicesMigrationDiagnostics | undefined
     const servicesPath = join(opts.dataDir, 'services.json')
     if (existsSync(servicesPath)) {
       const rawServices = readFileSync(servicesPath, 'utf8')
+      const [assetIdRes, monitorIdRes] = await Promise.all([
+        pool.query<{ id: string | number }>('SELECT id FROM assets'),
+        pool.query<{ id: string | number }>('SELECT id FROM monitors'),
+      ])
+      const validAssetIds = new Set(assetIdRes.rows.map((r) => Number(r.id)))
+      const validMonitorIds = new Set(monitorIdRes.rows.map((r) => Number(r.id)))
+      const { sanitizedJson, nullifiedFks } = sanitizeServicesJsonFks(
+        rawServices,
+        validAssetIds,
+        validMonitorIds,
+      )
+      orphans.services_fk_nullified = nullifiedFks
+      orphans.totalNullified += nullifiedFks
+      if (nullifiedFks > 0) {
+        warnings.push(`services.json 检测到 ${nullifiedFks} 处悬空 assetId/monitorId，已安全置 NULL`)
+      }
+
       const servicesRepo = new PgServicesRepository(uow, uow)
-      await servicesRepo.importLedgerJson(rawServices, {
+      const res = await servicesRepo.importLedgerJson(sanitizedJson, {
         source: 'import',
         note: 'sqlite-to-pg-migration',
       })
       servicesImported = true
-      log('[migrate] services.json 已关系化入库')
+      servicesDiagnostics = {
+        keptServers: res.diagnostics.keptServers,
+        keptServices: res.diagnostics.keptServices,
+        keptDeploys: res.diagnostics.keptDeploys,
+        nullifiedFks,
+        warnings: [...res.diagnostics.warnings],
+      }
+      log(
+        `[migrate] services.json 已关系化入库: servers=${servicesDiagnostics.keptServers}, services=${servicesDiagnostics.keptServices}, deploys=${servicesDiagnostics.keptDeploys}, nullifiedFks=${nullifiedFks}`,
+      )
     }
 
     // 决策 A：metrics.json 关系化入库（host_configs + settings['metrics.base']）
     let metricsImported = false
+    let metricsHostsCount: number | undefined
     const metricsPath = join(opts.dataDir, 'metrics.json')
     if (existsSync(metricsPath)) {
       const rawMetrics = readFileSync(metricsPath, 'utf8')
@@ -341,9 +591,10 @@ export async function migrateSqliteToPg(
         uow,
         opts.secretKey ? () => opts.secretKey! : undefined,
       )
-      await hostsConfigRepo.importMetricsConfigJson(rawMetrics)
+      const importedCfg = await hostsConfigRepo.importMetricsConfigJson(rawMetrics)
       metricsImported = true
-      log('[migrate] metrics.json 已关系化入库')
+      metricsHostsCount = importedCfg.hosts.length
+      log(`[migrate] metrics.json 已关系化入库: hosts=${metricsHostsCount}`)
     }
 
     // 动态校准全部 11 张 IDENTITY 表序列（兼容自定义 search_path schema 与默认 public）
@@ -364,14 +615,17 @@ export async function migrateSqliteToPg(
     return {
       dryRun: false,
       userVersion,
+      walDetected: opened.walDetected,
       warnings,
       orphans,
       tableCounts,
       sequencesCalibrated,
       servicesImported,
+      servicesDiagnostics,
       metricsImported,
+      metricsHostsCount,
     }
   } finally {
-    sqlite.close()
+    opened.cleanup()
   }
 }

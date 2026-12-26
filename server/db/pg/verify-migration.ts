@@ -740,17 +740,39 @@ export function compareMigrationDigests(
     }
   }
 
-  // 密文计数与逻辑位置严格一致
-  for (const field of ['totalEncrypted', 'decryptableCount', 'failedCount'] as const) {
-    if (sqliteDigest.secrets[field] !== pgDigest.secrets[field]) {
-      mismatches.push({
-        category: 'secret',
-        target: 'secrets',
-        field,
-        expected: sqliteDigest.secrets[field],
-        actual: pgDigest.secrets[field],
-      })
-    }
+  // 密文计数与逻辑位置严格一致（兼容 metrics.json.base 明文迁入 PG 后自动加密的情况）
+  const autoSealedMetricsBase =
+    (sqliteDigest.secrets.byLocation['metrics.base'] ?? 0) === 0 &&
+    (pgDigest.secrets.byLocation['metrics.base'] ?? 0) === 1 &&
+    pgDigest.secrets.failedCount === 0
+  const expTotalEnc = sqliteDigest.secrets.totalEncrypted + (autoSealedMetricsBase ? 1 : 0)
+  const expDecryptable = sqliteDigest.secrets.decryptableCount + (autoSealedMetricsBase ? 1 : 0)
+  if (expTotalEnc !== pgDigest.secrets.totalEncrypted) {
+    mismatches.push({
+      category: 'secret',
+      target: 'secrets',
+      field: 'totalEncrypted',
+      expected: expTotalEnc,
+      actual: pgDigest.secrets.totalEncrypted,
+    })
+  }
+  if (expDecryptable !== pgDigest.secrets.decryptableCount) {
+    mismatches.push({
+      category: 'secret',
+      target: 'secrets',
+      field: 'decryptableCount',
+      expected: expDecryptable,
+      actual: pgDigest.secrets.decryptableCount,
+    })
+  }
+  if (sqliteDigest.secrets.failedCount !== pgDigest.secrets.failedCount) {
+    mismatches.push({
+      category: 'secret',
+      target: 'secrets',
+      field: 'failedCount',
+      expected: sqliteDigest.secrets.failedCount,
+      actual: pgDigest.secrets.failedCount,
+    })
   }
   if (pgDigest.secrets.failedCount > 0) {
     mismatches.push({
@@ -766,6 +788,7 @@ export function compareMigrationDigests(
     ...Object.keys(pgDigest.secrets.byLocation),
   ])
   for (const loc of [...allSecretKeys].sort()) {
+    if (loc === 'metrics.base' && autoSealedMetricsBase) continue
     const exp = sqliteDigest.secrets.byLocation[loc] ?? 0
     const act = pgDigest.secrets.byLocation[loc] ?? 0
     if (exp !== act) {
