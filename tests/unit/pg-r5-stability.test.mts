@@ -193,10 +193,10 @@ test('R5-2: Scheduler 任务日志与连续失败 3 次升级 error 告警', asy
   assert.equal(done[0]!.result, 'ok')
 })
 
-test('R5-3: 构建身份 0.6.0 与生产环境拒绝静默回落 SQLite', () => {
+test('R5-3: 构建身份与包版本一致，生产环境拒绝静默回落 SQLite', () => {
   const def = getBuildInfo({ database: 'postgresql', schemaVersion: '0001_initial', env: {} })
   assert.equal(def.version, APP_VERSION)
-  assert.equal(def.version, '0.6.0')
+  assert.equal(def.version, JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version)
   assert.equal(def.commit, 'dev')
   assert.equal(def.buildTime, null)
   assert.equal(def.database, 'postgresql')
@@ -387,7 +387,7 @@ test('R5-6: PG17 实库验证 /api/system/status、/api/system/jobs、X-Request-
           })
           assert.equal(statusRes.status, 200)
           const statusBody = (await statusRes.json()) as Record<string, any>
-          assert.equal(statusBody.version, '0.6.0')
+          assert.equal(statusBody.version, APP_VERSION)
           assert.equal(statusBody.database, 'postgresql')
           assert.ok(statusBody.schemaVersion)
           assert.equal(typeof statusBody.pool?.totalCount, 'number')

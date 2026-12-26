@@ -6,6 +6,8 @@
 
 ## 首次部署
 
+自建 SSH 镜像按[发布手册](release.md#版本与镜像)从根包版本确定标签。部署时记录镜像和提交，发布后核对系统运行状态。
+
 - **Compose**。检查 [docker-compose.yml](../docker-compose.yml) 的镜像标签和卷后，在仓库根运行 `docker compose up -d`。容器监听 `0.0.0.0:7788`，宿主只映射 `127.0.0.1:7788`，命名卷挂到 `/data`。`PINBOARD_TAG` 默认 latest，`TZ` 默认 Asia/Shanghai。启用 TLS 时配置域名解析和 `PINBOARD_DOMAIN`，检查 80、443 后用 `docker compose --profile tls up -d` 启动 [Caddy](../deploy/Caddyfile)。额外变量需显式传入服务 environment 或 env_file，Compose 的变量替换与容器环境是两回事。
 - **裸机**。按 [环境与命令](../tests/README.md) 安装、构建，先选定数据目录再运行 `pnpm start:dist`。若从源码运行可用 `pnpm start`，静态前端仍需构建。这两条脚本会读仓库根可选的 `.env`，直接运行 `node dist/server.js` 不带同样的加载参数。Windows 自建实例可用 [启动](../start.cmd)、[停止](../stop.cmd) 或 [管理脚本](../tools/pinboard.ps1)，使用前核对脚本端口和实例。
 - **验收**。访问目标实例的 `/api/health` 和 `/api/auth/state`，先在受控网络中完成初始设密，再登录检查数据目录、页面和备份状态。未配置指标源时主机接口可能返回 500，见 [FAQ](faq.zh.md)。镜像的启动与健康检查见 [Dockerfile](../Dockerfile)。

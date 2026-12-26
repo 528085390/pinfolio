@@ -61,6 +61,21 @@
 
 - 在线演示站换到 `https://pinfolio.raylx.xyz`（原 `https://raylxpj.us.ci` 随 az 退役失效）：README 两版、`docs/release.md`、CI 的 `edge` job 注释同步。
 
+## [0.6.3] - 待发布 / Pending
+
+- **F5 跨模块全局搜索**。按 Ctrl+K 或 ⌘K 分组搜索便签、资产、服务和观测记录，按组加载更多。每次打开可选择包含本地邮件，搜索不访问 IMAP。
+- **Cross-module search**. Press Ctrl+K or ⌘K to search notes, assets, services and monitoring records. Each group loads more results independently. Local mail is opt-in each time and searches stay offline.
+
+## [0.6.2] - SSH 镜像已发布 / SSH image released
+
+- **F4 故障记录与复盘便签**。观测台分别记录执行失败和 Push 断报。可按状态筛选、查看时间线，编辑复盘草稿并保存为关联便签。
+- **Incident history and review notes**. Monitoring tracks failed executions and missing Push reports separately. Filter incidents by state, inspect the timeline and save an edited review as a linked note.
+
+## [0.6.1] - SSH 镜像已发布 / SSH image released
+
+- **F3 独立观测项与断报提醒**。无需登记主机即可新建 HTTP、TCP 端口和 Push 观测项。可在保存前试测主动目标，Push 断报时在观测台显示站内提醒。
+- **Standalone monitors and missing reports**. Create HTTP, TCP port and Push monitors without registering a host. Test active targets before saving and see overdue Push reports in Monitoring.
+
 ## [0.5.0] - 2026-10-27
 
 ### 架构升级：Web / Windows 桌面端双形态（新）

@@ -9,6 +9,8 @@
 
 ## 数据库演进
 
+0.6.2 和 0.6.3 的 SSH 镜像都要求 PostgreSQL 迁移到 `0003` 或 SQLite 升级到 `v13`。从 0.6.2 升级到 0.6.3 无需新增迁移。
+
 [db.ts](../server/db.ts) 打开 SQLite 后设置 WAL、外键、busy_timeout=5000，并调用 [migrate](../server/migrations.ts)。版本保存在 `PRAGMA user_version`。迁移按版本递增，单步失败回滚当前事务。只追加迁移，同时检查新库建表和旧库升级。
 
 | 版本 | 引入的迁移步骤 |

@@ -1,6 +1,7 @@
+import pkg from '../../../package.json' with { type: 'json' }
 import { hasPgConnectionTarget, resolvePgConfig } from '../../db/pg/config.js'
 
-export const APP_VERSION = '0.6.0'
+export const APP_VERSION = pkg.version
 
 export type DatabaseEngine = 'postgresql' | 'sqlite'
 

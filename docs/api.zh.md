@@ -160,7 +160,7 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 
 | 方法 | 路径 | 行为 |
 | --- | --- | --- |
-| GET | `/system/status` | 返回构建身份（`0.6.0`、`commit`、`schemaVersion`、`database`、`buildTime`、`nodeVersion`、`uptimeSec`）、`instanceId`、连接池统计（PG17 为 `{totalCount,idleCount,waitingCount}`，SQLite 为 `null`）、最近备份摘要、任务汇总与告警数组 |
+| GET | `/system/status` | 返回构建身份（`version`、`commit`、`schemaVersion`、`database`、`buildTime`、`nodeVersion`、`uptimeSec`）、`instanceId`、连接池统计（PG17 为 `{totalCount,idleCount,waitingCount}`，SQLite 为 `null`）、最近备份摘要、任务汇总与告警数组 |
 | GET | `/system/jobs` | 返回 `Scheduler` 实时快照与 `background_jobs` 持久化记录的合并视图（状态、最近运行/成功时间、耗时、连续失败次数与脱敏错误） |
 
 ## 跨模块分组搜索
