@@ -95,12 +95,22 @@ console.log(await response.json())
 | GET | `/hosts/:id/onboard` | 生成接入指令，响应可能含采集凭据 |
 | PATCH/DELETE | `/hosts/:id` | 更新、删除，删除时用 confirm 确认 id |
 | GET | `/services` | 返回 servers、services、deploys、monitors 和 file |
+| GET | `/services/impact` | 登录后只读查询服务影响，参数和告警见下文 |
 | POST | `/services/servers` | 登记服务器 |
 | PATCH/DELETE | `/services/servers/:id` | 修改或删除服务器 |
 | POST | `/services/catalog` | 新建服务 |
 | PATCH/DELETE | `/services/catalog/:id` | 修改或删除服务 |
 | POST | `/services/deploys` | 新建部署关系 |
 | PATCH/DELETE | `/services/deploys/:key` | 关系键为 `server:service`。三类删除均用 confirm 确认对应 id 或 key |
+
+### 服务影响查询
+
+`GET /api/services/impact?kind=host&id=node-a`。kind 取 host、service、monitor、asset，id 为对应字符串标识（观测和资产用十进制 ID）。非法类型或空白 id 返回 400。正常查询返回 200，未命中时仍返回 200、`target: null` 和 `target_not_found`，保留诊断。
+
+- `asOf` 是读取缓存的 ISO 时间，非采样时间。返回 query、target、summary、deployments、alternatives、assets、unresolved、warnings。主机按指标缓存或台账服务器 ID 查找。部署按 server:service 去重，保留第一项。观测查询匹配部署 monitor 数组、服务器或主机 monitors，以及台账行的 monitorId。资产匹配台账行的 assetId、资产 custom.hostId 或名称与服务器 ID（忽略大小写）、custom.monitorIds 与关联观测的交集。
+- `summary` 中 affectedServices、singleReplicaCount 按服务去重，affectedDeployments、unknownStatusCount 按部署计数，unresolvedCount 为全台账诊断数。部署仅凭自身绑定的观测判定。部署路径缺失、主机暂停、未缓存、样本超过 180 秒或来自未来，未绑定、任一观测暂停、缺心跳或状态不确定，均为 unknown。其余有失败为 down，全成功为 healthy。查询不会触发探测或刷新。
+- singleReplica 表示只有一条部署。任一受影响部署缺少异机健康信号（noHealthyAlternative）即计入单副本风险。alternatives 仅列同服务其他主机的信号，`signalOnly: true`，不保证自动切换。服务查询在各部署间互查，其他查询排除同时受影响的部署。
+- 台账缺失或空文件报 services_file_missing，不可读或 JSON 损坏报 services_file_invalid。缺段、超限、重复键、字段缺失、未知引用等报 ledger_incomplete，unresolved 提供 code、从零开始的 location 和可选 ref。带告警时不能据空结果断定无影响。
 
 ## [备份](../server/routes/backup.ts)
 
