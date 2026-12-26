@@ -110,5 +110,5 @@ export const shell: Dict = {
   '打开观测台看全部': 'Open the monitors page to see them all',
   '还有 {n} 条异常 · 查看全部': (v) =>
     `${v.n} more ${Number(v.n) === 1 ? 'alert' : 'alerts'} · view all`,
-  "搜索失败，请稍后重试": "Search failed. Try again later.",
+  '搜索失败，请稍后重试': 'Search failed. Try again later.',
 }
