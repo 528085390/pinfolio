@@ -42,7 +42,7 @@ export function resolveSnapshotTarget(input: {
  * 邮件已读、观测探测、Push 心跳、备份、服务台账、登录退出、主机指标都不再触发全量快照。
  */
 const SNAPSHOT_WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
-const SNAPSHOT_PREFIXES = ['/notes', '/assets', '/tags', '/fields']
+const SNAPSHOT_PREFIXES = ['/notes', '/assets', '/renewals', '/tags', '/fields']
 
 export function shouldScheduleSnapshot(method: string, path: string, status: number): boolean {
   if (status >= 400) return false

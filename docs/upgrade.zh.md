@@ -23,5 +23,6 @@
 | v8 | 心跳记录实际出口（`heartbeats.outbound_mode` / `outbound_result` / `outbound_version`，历史行留 NULL） |
 | v9 | 资产到期与状态联合索引（`idx_assets_expires_status`） |
 | v10 | 观测项补齐 `retry_interval`（默认 5 秒）与 `show_msg`（默认 0），老库幂等补列 |
+| v11 | 新增续费流水 `asset_renewals`（含请求摘要、资产与付款日索引）及按资产和到期日去重的 `renewal_reminders`，随 SQLite 库备份。删除资产保留流水和名称、级联删除提醒，删除便签仅清空关联。回滚到迁移前备份会丢失之后的登记 |
 
 有待执行步骤且传入数据目录时，[迁移前快照](../server/backup/premigrate.ts) 对旧版本号大于零的库执行 VACUUM INTO。文件在数据目录 backups 下，匹配 `pre-migrate-v<版本>-<时间戳>.db`，默认留 5 份。版本号为零会跳过。快照抛错时中止升级。

@@ -207,7 +207,7 @@ test('v9 库升到 v10：monitors 补上 retry_interval（默认 5）与 show_ms
   assert.ok(!cols(db, 'monitors').includes('retry_interval'))
   assert.ok(!cols(db, 'monitors').includes('show_msg'))
 
-  assert.equal(migrate(db, MIGRATIONS), 10)
+  assert.equal(migrate(db, MIGRATIONS.slice(0, 10)), 10)
   assert.ok(cols(db, 'monitors').includes('retry_interval'))
   assert.ok(cols(db, 'monitors').includes('show_msg'))
   const row = db.prepare('SELECT retry_interval, show_msg FROM monitors WHERE name = ?').get('old-m') as any
@@ -215,5 +215,19 @@ test('v9 库升到 v10：monitors 补上 retry_interval（默认 5）与 show_ms
   assert.equal(row.show_msg, 0)
 
   // 重复执行幂等
-  assert.equal(migrate(db, MIGRATIONS), 10)
+  assert.equal(migrate(db, MIGRATIONS.slice(0, 10)), 10)
+})
+
+test('v10 → v11 保留旧资产，重复升级保留提醒和历史', () => {
+  const db = new DatabaseSync(':memory:')
+  migrate(db, MIGRATIONS.slice(0, 10))
+  db.exec("INSERT INTO assets(name,kind,created_at,updated_at) VALUES ('old','other','a','a')")
+  assert.equal(migrate(db), 11)
+  db.exec("INSERT INTO renewal_reminders(asset_id,due) VALUES (1,'2026-01-01')")
+  MIGRATIONS[10].up(db)
+  assert.equal(migrate(db), 11)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM renewal_reminders').get()?.n, 1)
+  assert.ok(cols(db, 'asset_renewals').includes('request_id'))
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
+  db.close()
 })

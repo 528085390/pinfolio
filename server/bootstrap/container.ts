@@ -22,6 +22,10 @@ import { SqliteNotesRepository } from '../contexts/notes/infrastructure/sqlite-n
 import { createNotesRoute } from '../contexts/notes/interfaces/http/notes-route.js'
 
 // 4. Assets
+import { createHash } from 'node:crypto'
+import { Renewals } from '../contexts/assets/application/renewals.js'
+import { SqliteRenewals } from '../contexts/assets/infrastructure/sqlite-renewals.js'
+import { createRenewalsRoute } from '../contexts/assets/interfaces/http/renewals-route.js'
 import {
   AssetsUseCases,
   FieldsUseCases,
@@ -109,6 +113,11 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   const notesRoute = createNotesRoute(notesUseCases)
 
   // 4. Assets (assets + tags + fields)
+  const renewalsRoute = createRenewalsRoute(new Renewals(
+    new SqliteRenewals(),
+    (assetId, content) => notesUseCases.createNote({ assetId, content }).id,
+    value => createHash('sha256').update(value).digest('hex'),
+  ))
   const assetsUseCases = new AssetsUseCases(new SqliteAssetsRepository())
   const tagsUseCases = new TagsUseCases(new SqliteTagsRepository())
   const fieldsUseCases = new FieldsUseCases(new SqliteFieldsRepository())
@@ -207,6 +216,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
       tagsUseCases,
       fieldsUseCases,
       assetsRoute,
+      renewalsRoute,
       tagsRoute,
       fieldsRoute,
     },

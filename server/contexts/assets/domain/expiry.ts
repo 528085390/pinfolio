@@ -3,6 +3,9 @@
  * 服务端 /api/stats 与资产领域用例共用本模块，保证单一真源。
  */
 
+import { daysFrom, shanghaiDay } from '../../../../shared/expiry.js'
+export { daysFrom, shanghaiDay, validDay } from '../../../../shared/expiry.js'
+
 export const EXPIRING_SOON_DAYS = 30
 export const EXPIRING_PREVIEW_LIMIT = 8
 
@@ -32,11 +35,7 @@ export type ExpirySummary = {
 
 /** 距离 date（YYYY-MM-DD）还有几天；今天 = 0，过期 = 负数，解析不了 = null。 */
 export function daysLeft(date: string, now?: Date): number | null {
-  const today = now ? new Date(now.getTime()) : new Date()
-  today.setHours(0, 0, 0, 0)
-  const d = new Date(date + 'T00:00:00')
-  if (isNaN(d.getTime())) return null
-  return Math.round((d.getTime() - today.getTime()) / 86400000)
+  return daysFrom(date, shanghaiDay(now))
 }
 
 /** 根据剩余天数分类到期状态 */
@@ -59,10 +58,11 @@ export function summarizeExpiry(
   let expiringSoon = 0
   let expired = 0
 
+  const today = shanghaiDay(opts.now)
   for (const row of rows) {
     if (row.status === 'retired') continue
     if (!row.expiresAt) continue
-    const days = daysLeft(row.expiresAt, opts.now)
+    const days = daysFrom(row.expiresAt, today)
     if (days === null) continue
     const kind = classifyExpiry(days)
     if (kind === 'expired') expired++

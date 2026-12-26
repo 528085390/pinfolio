@@ -70,6 +70,7 @@ routes, manual = Counter(), Counter()
 container_map = {
     "container.identity.route": ("server/contexts/identity/interfaces/http/auth-route.ts", "authRoute"),
     "container.notes.route": ("server/contexts/notes/interfaces/http/notes-route.ts", "notesRoute"),
+    "container.assets.renewalsRoute": ("server/contexts/assets/interfaces/http/renewals-route.ts", "app"),
     "container.assets.assetsRoute": ("server/contexts/assets/interfaces/http/assets-route.ts", "assetsRoute"),
     "container.assets.tagsRoute": ("server/contexts/assets/interfaces/http/tags-route.ts", "tagsRoute"),
     "container.assets.fieldsRoute": ("server/contexts/assets/interfaces/http/fields-route.ts", "fieldsRoute"),

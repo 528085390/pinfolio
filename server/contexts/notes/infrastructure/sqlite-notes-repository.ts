@@ -1,4 +1,4 @@
-import { all, get, nowIso, run, syncNoteTags, withTransaction } from '../../../db.js'
+import { db, all, get, nowIso, run, syncNoteTags, withTransaction } from '../../../db.js'
 import { hydrateNotes, type NoteRow } from '../../../hydrate.js'
 import type { PageParams } from '../../../shared/domain/pagination.js'
 import type { CreateNoteCommand, NoteFilter, NoteView, UpdateNoteCommand } from '../domain/note.js'
@@ -46,7 +46,7 @@ export class SqliteNotesRepository implements NotesRepository {
 
   create(cmd: CreateNoteCommand): NoteView {
     const now = nowIso()
-    const id = withTransaction(() => {
+    const insert = () => {
       const { id } = run(
         'INSERT INTO notes (content, pinned, archived, done, asset_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
         cmd.content, cmd.pinned, cmd.archived, cmd.done, cmd.assetId, now, now,
@@ -55,7 +55,9 @@ export class SqliteNotesRepository implements NotesRepository {
       // 正文里的图片/文件引用现在有主了（先传后存便签时，note_id 与关联表在此补齐）
       syncNoteAttachmentsInTx(id, cmd.content)
       return id
-    })
+    }
+    // 续费等组合用例由外层事务统一提交或回滚。
+    const id = db.isTransaction ? insert() : withTransaction(insert)
     return hydrateNotes(all<NoteRow>('SELECT * FROM notes WHERE id = ?', id))[0] as NoteView
   }
 

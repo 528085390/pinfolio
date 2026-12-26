@@ -42,6 +42,10 @@ console.log(await response.json())
 | GET/POST | `/notes` | 按 q、tag、pinned、archived、done、assetId 筛选，支持 limit（1–500，默认 500）/ offset（默认 0）分页并稳定按 `id DESC` 兜底排序；响应保持数组结构，附带 `X-Total-Count` 与 `X-Has-More` 响应头 |
 | GET/PATCH/DELETE | `/notes/:id` | 详情、部分更新、删除 |
 | GET/POST | `/assets` | 按 q、kind、status、tag 筛选，支持 limit（1–500，默认 500）/ offset（默认 0）分页并稳定按 `id DESC` 兜底排序；响应保持数组结构，附带 `X-Total-Count` 与 `X-Has-More` 响应头 |
+| GET | `/renewals` | bucket 可为 all（默认，含待修）、overdue、week、month、invalid。limit 默认 50，offset 默认 0。返回 today、全局 counts 与 next30、当前筛选跨页 subtotals / missingPrice / pending / total、按到期日和 id 排序的 items（含 remind、shownAt、snoozeUntil）。读取不标记 |
+| GET | `/assets/:id/renewals` | 流水数组，按 paidAt、id 降序 |
+| PUT | `/assets/:id/reminder` | 可带 expectedDue 防止过期操作。shown=true 原子领取展示资格，返回 shown 布尔值。snoozeUntil 传未来日期延后，传 null 清除并重新允许提醒 |
+| POST | `/assets/:id/renewals` | expectedDue、晚于原日期的 newDue、唯一 requestId。可带非负整数 amountMinor（需三位大写 currency）、paidAt（默认上海今天）、noteContent。日期 YYYY-MM-DD。成功 200 返回流水含 noteId，同键同参重试复用，异参或旧日期失配 409，校验错误 400，关联写入失败全部回滚 |
 | GET/PATCH/DELETE | `/assets/:id` | 详情含 linkedNotes（按 `created_at DESC, id DESC` 排序，最多 100 条），部分更新或删除 |
 | GET/POST | `/tags` | 列表或按 name 和可选 color 新建 |
 | PATCH/DELETE | `/tags/:id` | 更新名称或颜色、删除 |

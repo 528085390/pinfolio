@@ -106,6 +106,7 @@ export function createApp(): Hono {
   api.route('/auth', container.identity.route)
   api.route('/', metaRoute)
   api.route('/notes', container.notes.route)
+  api.route('/', container.assets.renewalsRoute)
   api.route('/assets', container.assets.assetsRoute)
   api.route('/tags', container.assets.tagsRoute)
   api.route('/fields', container.assets.fieldsRoute)

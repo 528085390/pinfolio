@@ -176,6 +176,28 @@ function v10(db: DatabaseSync) {
   if (!have.has('show_msg')) db.exec('ALTER TABLE monitors ADD COLUMN show_msg INTEGER NOT NULL DEFAULT 0')
 }
 
+// 请求摘要独立于可编辑、可删除的关联便签，重试时无需保存正文副本。
+function v11(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS asset_renewals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      asset_id INTEGER REFERENCES assets(id) ON DELETE SET NULL,
+      asset_name TEXT NOT NULL, old_due TEXT NOT NULL, new_due TEXT NOT NULL,
+      amount_minor INTEGER, currency TEXT, paid_at TEXT NOT NULL,
+      note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL,
+      request_id TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL,
+      request_hash TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_asset_renewals_paid ON asset_renewals(asset_id, paid_at DESC);
+    CREATE TABLE IF NOT EXISTS renewal_reminders (
+      asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+      due TEXT NOT NULL, shown_at TEXT, snooze_until TEXT,
+      PRIMARY KEY (asset_id, due)
+    );
+  `)
+  if (!columns(db, 'asset_renewals').includes('request_hash')) db.exec('ALTER TABLE asset_renewals ADD COLUMN request_hash TEXT')
+}
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, up: v1 },
   { version: 2, up: v2 },
@@ -187,6 +209,7 @@ export const MIGRATIONS: Migration[] = [
   { version: 8, up: v8 },
   { version: 9, up: v9 },
   { version: 10, up: v10 },
+  { version: 11, up: v11 },
 ]
 
 export type MigrateOptions = {
