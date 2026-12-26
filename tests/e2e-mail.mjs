@@ -2,16 +2,8 @@ import { BASE } from './env.mjs'
 import { CHROME as exe } from '../tools/chrome-path.mjs';
 import { login } from './login.mjs'
 import { chromium } from 'playwright-core'
-import { createRequire } from 'node:module'
 import { startFakeImap, makeRaw } from './fakeimap/server.mjs'
 
-// imapflow 装在 tests/fakeimap 自己那份 package.json 里，不污染项目依赖
-const requireFake = createRequire(new URL('./fakeimap/package.json', import.meta.url))
-const { ImapFlow } = requireFake('imapflow')
-
-// 默认打 7788（正常实例），但可以指到隔离实例上跑：
-//   $env:PINBOARD_DATA='...\tmp\e2e-data'; $env:PORT='7789'; pnpm start
-//   $env:MAIL_E2E_BASE='http://127.0.0.1:7789'; node tests/e2e-mail.mjs
 const B = process.env.MAIL_E2E_BASE || BASE
 
 const fake = await startFakeImap(120)
@@ -32,6 +24,7 @@ for (const a of accs0) {
 
 const browser = await chromium.launch({ executablePath: exe })
 const page = await (await browser.newContext({ viewport: { width: 1440, height: 950 }, deviceScaleFactor: 1.5, locale: 'zh-CN' })).newPage()
+await page.route('https://track.example.com/**', route => route.abort())
 const errors = []
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message))
 page.on('console', (m) => {
@@ -127,6 +120,19 @@ try {
   const allChip = await chips.nth(0).innerText()
   ok('「全部」带未读数 96', allChip.includes('96'), allChip)
   ok('账号 chip 带未读数', (await chips.nth(1).innerText()).includes('96'))
+
+  // 在本地索引搜到不在第一页的未读邮件，进入阅读器不触发本地已读写入。
+  await page.keyboard.press('Control+k')
+  await page.locator('.palette-input').fill('sender11@example.com')
+  await page.locator('.palette-mail input').check()
+  await page.locator('.palette-item', { hasText: '第 11 封邮件' }).click()
+  await page.locator('.mail-reader-subject', { hasText: '第 11 封邮件' }).waitFor()
+  const selected = await (await fetch(B + '/api/mail/messages?account=all&folder=INBOX&offset=100&limit=50')).json()
+  const result = selected.items.find(m => m.subject === '第 11 封邮件')
+  const remote = fake.server.getMailbox('INBOX').messages.find(m => m.uid === result?.uid)
+  ok('搜索定位跨页邮件后保留远端和本地未读', result?.unread && !result.localRead && remote && !remote.flags.includes('\\Seen'))
+  await page.reload({ waitUntil: 'networkidle' })
+  await waitRows(50)
 
   // ---------- 5. 打开邮件（正文 / 头部 / 附件 / 图片开关） ----------
   await rows().nth(0).click()
@@ -269,13 +275,8 @@ try {
     ok('轮询前第一封是 120', subj0 === '第 120 封邮件', subj0)
 
     // 直接往假 IMAP 里塞一封新信（UID 更大、时间最新），全程不点刷新、不重载页面
-    const ic = new ImapFlow({
-      host: '127.0.0.1', port: PORT, secure: false,
-      auth: { user: 'testuser', pass: 'testpass' }, logger: false, disableAutoIdle: true,
-    })
-    await ic.connect()
-    await ic.append('INBOX', makeRaw({ n: 999, subject: '自动刷新测试信', fromName: '新人', fromAddr: 'new@example.com', date: new Date() }), ['\\Seen'])
-    await ic.logout().catch(() => {})
+    // 仅在替身的内存存储生成新样例，客户端不发 IMAP 写命令。
+    fake.server.appendMessage('INBOX', [], false, makeRaw({ n: 999, subject: '自动刷新测试信', fromName: '新人', fromAddr: 'new@example.com', date: new Date() }))
 
     let arrived = false
     for (let i = 0; i < 30 && !arrived; i++) {

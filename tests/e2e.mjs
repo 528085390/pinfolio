@@ -66,6 +66,14 @@ await page.waitForTimeout(800)
 ok('抽屉内新增关联便签', await page.locator('.drawer .note .prose', { hasText: '挂在' }).count() > 0)
 ok('抽屉便签显示标签', await page.locator('.drawer .note .tag', { hasText: 'e2e标签' }).count() > 0)
 
+await page.keyboard.press('Escape')
+await page.locator('.drawer').waitFor({ state: 'detached' })
+await page.keyboard.press('Control+k')
+await page.locator('.palette-input').fill(aname)
+await page.locator('.palette').getByText(aname, { exact: true }).click()
+await page.waitForFunction(name => document.querySelector('.drawer input.input')?.value === name, aname)
+ok('命令面板定位到对应资产详情', new URL(page.url()).pathname === '/assets')
+
 // 7. delete asset via drawer
 await page.click('.drawer button.btn-danger')
 await page.waitForTimeout(800)

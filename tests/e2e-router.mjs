@@ -114,17 +114,36 @@ try {
     await input.waitFor()
     let release
     const delayed = new Promise((resolve) => { release = resolve })
-    await page.route('**/api/search?*', async (route) => {
-      const q = new URL(route.request().url()).searchParams.get('q')
+    const queries = []
+    const mailCalls = []
+    const folder = '归档/2026 & A'
+    const slow = r => r.url().endsWith('/api/search/query') && r.postDataJSON().q === 'slow'
+    await page.route('**/api/search/query', async route => {
+      const body = route.request().postDataJSON()
+      const { q, cursor, scopes } = body
       if (q === 'slow') await delayed
       if (q === 'error') return route.abort()
-      return route.fulfill({ json: { notes: [], assets: q === 'slow' ? [{ id: 1, name: 'old', kind: 'other' }] : [] } })
+      const groups = []
+      if (q === 'slow') groups.push({ scope: 'assets', items: [{ kind: 'asset', id: 1, label: 'old' }], nextCursor: null })
+      if (q === 'pages') {
+        if (!cursor || cursor === 'n') groups.push({ scope: 'notes', nextCursor: cursor ? null : 'n',
+          items: [{ kind: 'note', id: cursor ? 1 : 2, label: cursor ? 'note-two' : 'note-one' }] })
+        if (!cursor || cursor === 'a') groups.push({ scope: 'assets', nextCursor: cursor ? null : 'a',
+          items: [{ kind: 'asset', id: cursor ? 1 : 2, label: cursor ? 'asset-two' : 'asset-one' }] })
+        if (scopes?.includes('mail')) groups.push({ scope: 'mail', nextCursor: null,
+          items: [{ kind: 'mail', accountId: 7, folder, uid: 301, label: 'mail-301' }] })
+      }
+      return route.fulfill({ json: { groups } })
     })
-    await input.fill('slow')
-    await page.waitForRequest('**/api/search?q=slow')
+    const record = r => { if (r.url().endsWith('/api/search/query')) queries.push(r.postDataJSON()) }
+    page.on('request', record)
+    const started = page.waitForRequest(slow)
+    await input.pressSequentially('slow')
+    await started
+    ok('连续输入只发末次请求，默认不搜邮件', queries.length === 1 && !queries[0].scopes)
     await input.fill('none')
     await page.getByText('没有找到「none」').waitFor()
-    const done = page.waitForResponse('**/api/search?q=slow')
+    const done = page.waitForResponse(r => slow(r.request()))
     release()
     await done
     await page.waitForTimeout(100)
@@ -135,6 +154,39 @@ try {
     await page.locator('.palette-item').first().waitFor()
     await input.press('Escape')
     ok('Esc 恢复触发焦点', await trigger.evaluate((el) => document.activeElement === el))
+
+    await page.keyboard.press('Control+k')
+    await input.fill('pages')
+    await page.getByText('加载更多便签').click()
+    await page.getByText('note-two').waitFor()
+    await page.getByText('加载更多资产').click()
+    await page.getByText('asset-two').waitFor()
+    ok('各组独立续页并保留首屏', await page.locator('.palette-item').count() === 4 &&
+      JSON.stringify(queries.slice(-2).map(b => [b.cursor, ...b.scopes])) === '[["n","notes"],["a","assets"]]')
+    await page.route('**/api/mail/**', route => {
+      const req = route.request()
+      const url = new URL(req.url())
+      mailCalls.push({ method: req.method(), url })
+      const payload = {
+        accounts: { accounts: [{ id: 7, label: 'Demo', enabled: 1, email: 'demo@example.invalid' }] },
+        folders: { folders: [{ path: 'INBOX', name: 'Inbox' }] },
+        messages: { items: [], total: 0, unseen: 0, hasMore: false },
+        message: { subject: 'mail-301', text: 'target-body', to: [], cc: [], attachments: [], date: '2026-01-01' },
+      }
+      return route.fulfill({ json: payload[url.pathname.split('/').pop()] ?? {} })
+    })
+    await page.locator('.palette-mail input').check()
+    await page.getByText('mail-301').waitFor()
+    ok('显式勾选邮件仅搜索索引', queries.at(-1).scopes.includes('mail') && !mailCalls.length)
+    await page.getByText('mail-301').click()
+    await page.getByText('target-body').waitFor()
+    const message = mailCalls.find(c => c.url.pathname === '/api/mail/message').url.searchParams
+    ok('第一页没有目标仍按账号、文件夹、UID 只读定位', path() === '/mail' &&
+      message.get('account') === '7' && message.get('folder') === folder && message.get('uid') === '301' &&
+      mailCalls.every(c => c.method === 'GET'))
+    page.off('request', record)
+    await page.unroute('**/api/mail/**')
+    await page.unroute('**/api/search/query')
   })
 
   await step('部署复制', async () => {

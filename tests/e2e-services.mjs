@@ -181,6 +181,15 @@ try {
   ok('迟到的服务响应不会覆盖主机查询', (await text(impact.locator('header'))).includes('E2E 节点 A'))
   await impact.getByRole('button', { name: '关闭' }).click()
 
+  await page.keyboard.press('Control+k')
+  await page.locator('.palette-input').fill(SVC_A_NAME)
+  await page.locator('.palette-item', { hasText: SVC_A_NAME }).click()
+  await page.locator('.drawer').getByPlaceholder('例如 WorkBuddy 网关（OpenAI 兼容）').waitFor()
+  ok('命令面板打开匹配服务的抽屉', await page.locator('.drawer input').evaluateAll(
+    (inputs, target) => inputs.some(el => el.value === target), SVC_A_NAME))
+  await page.keyboard.press('Escape')
+  await page.locator('.drawer').waitFor({ state: 'detached' })
+
   // 5. 编辑抽屉并验证落盘
   await page.locator(`button.svc-op[title="编辑「${SVC_A_NAME}」"]`).click()
   await page.waitForSelector('.drawer', { timeout: 8000 })

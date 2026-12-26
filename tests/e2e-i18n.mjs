@@ -55,6 +55,25 @@ try {
   ok('选择写进了 localStorage', (await saved()) === 'en')
   await page.screenshot({ path: 'tmp/shot-i18n-settings-en.png' })
 
+  await page.keyboard.press('Control+k')
+  const palette = page.locator('.palette')
+  await palette.waitFor()
+  ok('命令面板使用英文提示和本地邮件开关',
+    (await palette.locator('.palette-input').getAttribute('placeholder')).includes('services') &&
+    await palette.getByText('Include local mail', { exact: true }).isVisible())
+  await page.setViewportSize({ width: 390, height: 844 })
+  for (const [theme, style, wallpaper] of [['light','paper','off'], ['dark','glass','off'], ['dark','glass','on']]) {
+    const fits = await palette.evaluate((el, prefs) => {
+      Object.assign(document.documentElement.dataset, prefs)
+      const rect = el.getBoundingClientRect()
+      return rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight &&
+        el.scrollWidth <= el.clientWidth + 1 && !!el.querySelector('input[type=checkbox]')
+    }, { theme, style, wallpaper })
+    ok('窄屏命令面板完整可见 ' + theme + '/' + style + '/' + wallpaper, fits)
+  }
+  await page.setViewportSize({ width: 1440, height: 950 })
+  await page.keyboard.press('Escape')
+
   // ---- 3. 刷新后还记得 ----
   await page.reload({ waitUntil: 'networkidle' })
   await page.waitForTimeout(600)

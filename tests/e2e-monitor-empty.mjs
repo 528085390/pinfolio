@@ -60,6 +60,7 @@ const child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
   env: {
     ...process.env,
     PINBOARD_DATA: dataDir,
+    MONITOR_SNAPSHOT: join(dataDir, 'monitor-snapshot.md'),
     PINBOARD_TEST_MODE: '1',
     PORT: String(port),
     HOST: '127.0.0.1',
@@ -173,6 +174,27 @@ try {
   await page.keyboard.press('Escape')
   await drawer.waitFor({ state: 'detached' })
   ok('轮换后关闭即清除凭据', await page.locator('.push-credentials').count() === 0)
+  // 真实搜索接口，复用刚创建的观测、故障和复盘便签。
+  const search = async term => {
+    await page.keyboard.press('Control+k')
+    await page.locator('.palette-input').fill(term)
+  }
+  await search('检查定时任务')
+  await page.locator('.palette-item').first().waitFor()
+  await page.locator('.palette-input').press('Enter')
+  await page.locator('.modal .note-body', { hasText: '检查定时任务' }).waitFor()
+  ok('搜索复盘便签打开原文', new URL(page.url()).pathname === '/notes')
+  await page.keyboard.press('Escape')
+  await page.locator('.modal').waitFor({ state: 'detached' })
+  await search('F3 job')
+  await page.locator('.palette-item', { hasText: '故障记录 #' }).click()
+  ok('搜索故障直达对应时间线和复盘', await drawer.locator('article strong').innerText() === noteLink)
+  await page.keyboard.press('Escape')
+  await drawer.waitFor({ state: 'detached' })
+  await search('F3 job')
+  await page.locator('.palette-item-label', { hasText: 'F3 job' }).click()
+  await page.locator('.monitor-card.flash').waitFor()
+  ok('从故障页搜索定位对应观测项', await page.locator('.monitor-card.flash .asset-name').innerText() === 'F3 job')
   await page.evaluate(() => localStorage.setItem('pinboard-locale', 'en'))
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.reload({ waitUntil: 'networkidle' })
