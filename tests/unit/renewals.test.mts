@@ -20,10 +20,8 @@ test('上海跨日、严格日期、互斥边界、分币种参考价与重试�
   assert.equal(result.missingPrice, 1)
   assert.equal(result.counts.invalid, 1)
   assert.throws(() => checkReplay('a', 'b'))
-  for (const path of ['/api/renewals','/api/assets/1/renewals']) {
-    assert.ok(shouldScheduleSnapshot('POST', path, 200))
-    assert.ok(!shouldScheduleSnapshot('POST', path, 409))
-  }
+  assert.ok(shouldScheduleSnapshot('POST', '/api/assets/1/renewals', 200))
+  assert.ok(!shouldScheduleSnapshot('POST', '/api/assets/1/renewals', 409))
 })
 
 test('隔离库续费分页、原子提醒、幂等、便签失败回滚', async t => {

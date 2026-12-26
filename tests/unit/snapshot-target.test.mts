@@ -76,6 +76,11 @@ test('shouldScheduleSnapshot：仅对影响便签/资产/标签/字段的成功�
   assert.equal(shouldScheduleSnapshot('POST', '/api/notes', 400), false)
   assert.equal(shouldScheduleSnapshot('PATCH', '/api/assets/1', 500), false)
 
+  assert.equal(shouldScheduleSnapshot('PUT', '/api/assets/7/reminder', 200), false)
+  assert.equal(shouldScheduleSnapshot('put', '/assets/7/reminder/', 200), false)
+  assert.equal(shouldScheduleSnapshot('POST', '/api/renewals', 200), false)
+  assert.equal(shouldScheduleSnapshot('POST', '/api/assets/7/renewals', 201), true)
+
   // 无关模块的写请求不触发全量快照（C3）
   assert.equal(shouldScheduleSnapshot('POST', '/api/mail/read', 200), false)
   assert.equal(shouldScheduleSnapshot('POST', '/api/monitors/1/pause', 200), false)

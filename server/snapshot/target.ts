@@ -42,12 +42,13 @@ export function resolveSnapshotTarget(input: {
  * 邮件已读、观测探测、Push 心跳、备份、服务台账、登录退出、主机指标都不再触发全量快照。
  */
 const SNAPSHOT_WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
-const SNAPSHOT_PREFIXES = ['/notes', '/assets', '/renewals', '/tags', '/fields']
+const SNAPSHOT_PREFIXES = ['/notes', '/assets', '/tags', '/fields']
 
 export function shouldScheduleSnapshot(method: string, path: string, status: number): boolean {
   if (status >= 400) return false
   if (!SNAPSHOT_WRITE_METHODS.has(method.toUpperCase())) return false
   const stripped = path.startsWith('/api/') ? path.slice(4) : path === '/api' ? '/' : path
+  if (method.toUpperCase() === 'PUT' && /^\/assets\/[^/]+\/reminder\/?$/.test(stripped)) return false
   if (stripped === '/seed') return true
   return SNAPSHOT_PREFIXES.some((p) => stripped === p || stripped.startsWith(p + '/'))
 }

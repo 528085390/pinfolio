@@ -1,3 +1,4 @@
+import { shanghaiDay as at } from './shanghai-day.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -14,10 +15,8 @@ test('到期统计不受预览和前 50 条限制，排除退役项', async (t) 
   })
   const { metaRoute } = await import('../../server/routes/meta.js')
   const add = (days: number, status = 'active') => {
-    const date = new Date()
-    date.setDate(date.getDate() + days)
     run('INSERT INTO assets (name, kind, status, expires_at, created_at, updated_at) VALUES (?,?,?,?,?,?)',
-      'test', 'other', status, date.toLocaleDateString('sv-SE'), '', '')
+      'test', 'other', status, at(days), '', '')
   }
   for (let i = 0; i < 51; i++) add(-1)
   for (const day of [0, 1, 30, 31]) add(day)

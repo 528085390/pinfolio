@@ -1,3 +1,4 @@
+import { shanghaiDay as at } from './shanghai-day.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { daysBetween, expiry, fullTime, money, relativeTime, stamp } from '../../web/lib/format.js'
@@ -24,18 +25,13 @@ test('money：整数带千分位、小数两位、空值空串', () => {
 })
 
 test('daysBetween：今天 0、明天 1、昨天 -1', () => {
-  const t = new Date()
-  const tomorrow = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1)
-  const yesterday = new Date(t.getFullYear(), t.getMonth(), t.getDate() - 1)
-  assert.equal(daysBetween(ymd(t)), 0)
-  assert.equal(daysBetween(ymd(tomorrow)), 1)
-  assert.equal(daysBetween(ymd(yesterday)), -1)
+  assert.equal(daysBetween(at(0)), 0)
+  assert.equal(daysBetween(at(1)), 1)
+  assert.equal(daysBetween(at(-1)), -1)
   assert.equal(daysBetween('不是日期'), null)
 })
 
 test('expiry：今日到期 / 快到期 / 还早 / 已过期', () => {
-  const t = new Date()
-  const at = (offset: number) => ymd(new Date(t.getFullYear(), t.getMonth(), t.getDate() + offset))
   assert.deepEqual(expiry(at(0)), { text: '今日到期', tone: 'bad', days: 0 })
   assert.deepEqual(expiry(at(10)), { text: '10 天后到期', tone: 'warn', days: 10 })
   assert.deepEqual(expiry(at(40)), { text: '还剩 40 天', tone: 'ok', days: 40 })
