@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { createPgHonoApp } from '../../server/app.js'
+import { gunzipSync, gzipSync } from 'node:zlib'
+import { createPgHonoApp } from '../../server/bootstrap/pg-app.js'
 import { createPgAppContainer } from '../../server/bootstrap/pg-container.js'
 import { collectPgBackup } from '../../server/contexts/backup/infrastructure/pg-backup-collect.js'
 import { restorePgBackup } from '../../server/contexts/backup/infrastructure/pg-backup-restore.js'
+import { createTar, readTar } from '../../server/contexts/backup/infrastructure/tar.js'
 import { PgUnitOfWork, type PgConfig } from '../../server/db/pg/index.js'
 import { migrateSqliteToPg } from '../../server/db/pg/migrate-from-sqlite.js'
 import {
@@ -50,7 +52,7 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
   try {
     await runWithRealPg(async (baseConfig) => {
       // ==================================================================
-      // Part A: 固定 GOLDEN_NOW_ISO 确定性迁库与 100% 零差异对账
+      // Part A: 固定 GOLDEN_NOW_ISO 确定性迁库与 100% 零差异对账 + 全 11 表序列校准
       // ==================================================================
       await withTestPgSchema(baseConfig, async (pool) => {
         const dry = await migrateSqliteToPg({
@@ -75,6 +77,8 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
         assert.equal(mig.servicesImported, true)
         assert.equal(mig.metricsImported, true)
         assert.equal(mig.sequencesCalibrated.length, PG_IDENTITY_TABLES.length)
+        assert.ok(mig.servicesDiagnostics && mig.servicesDiagnostics.keptServices >= 1)
+        assert.ok((mig.metricsHostsCount ?? 0) >= 1)
 
         const sqliteDigest = extractSqliteV11Digest(
           detFixture.db,
@@ -91,24 +95,37 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
         assert.equal(cmp.summary.tablesMatched, 21)
         assert.equal(pgDigest.secrets.failedCount, 0)
 
-        // 序列校准验证：插入新行不得触发 23505，且 id > max_old_id
-        for (const [tbl, sql, params] of [
-          ['tags', 'INSERT INTO tags (name, color) VALUES ($1, $2) RETURNING id', ['r4a-seq-tag', '#123456']],
-          ['notes', 'INSERT INTO notes (content, created_at, updated_at) VALUES ($1, NOW(), NOW()) RETURNING id', ['r4a-seq-note']],
-          ['assets', 'INSERT INTO assets (name, created_at, updated_at) VALUES ($1, NOW(), NOW()) RETURNING id', ['r4a-seq-asset']],
-          ['monitors', 'INSERT INTO monitors (name, type, created_at, updated_at) VALUES ($1, $2, NOW(), NOW()) RETURNING id', ['r4a-seq-mon', 'http']],
-        ] as const) {
-          const oldMax = sqliteDigest.tables[tbl]!.maxId ?? 0
-          const ins = await pool.query<{ id: string | number }>(sql, params)
+        // 校验全部 11 张 IDENTITY 表序列已校准（插入新行 id > max_old_id，零 23505）
+        const seqChecks: Array<{ tbl: string; sql: string; params: unknown[] }> = [
+          { tbl: 'tags', sql: 'INSERT INTO tags (name, color) VALUES ($1, $2) RETURNING id', params: ['r4a-seq-tag', '#123456'] },
+          { tbl: 'field_defs', sql: 'INSERT INTO field_defs (key, label) VALUES ($1, $2) RETURNING id', params: ['r4a_seq_field', 'Seq Field'] },
+          { tbl: 'assets', sql: 'INSERT INTO assets (name, created_at, updated_at) VALUES ($1, NOW(), NOW()) RETURNING id', params: ['r4a-seq-asset'] },
+          { tbl: 'notes', sql: 'INSERT INTO notes (content, created_at, updated_at) VALUES ($1, NOW(), NOW()) RETURNING id', params: ['r4a-seq-note'] },
+          { tbl: 'attachments', sql: "INSERT INTO attachments (mime, ext, bytes, created_at) VALUES ('text/plain', 'txt', 1, NOW()) RETURNING id", params: [] },
+          { tbl: 'asset_renewals', sql: "INSERT INTO asset_renewals (asset_name, old_due, new_due, paid_at, request_id, created_at) VALUES ('seq', '2026-01-01', '2027-01-01', '2026-01-01', 'r4a-seq-req', NOW()) RETURNING id", params: [] },
+          { tbl: 'monitors', sql: "INSERT INTO monitors (name, type, created_at, updated_at) VALUES ($1, 'http', NOW(), NOW()) RETURNING id", params: ['r4a-seq-mon'] },
+          { tbl: 'heartbeats', sql: "INSERT INTO heartbeats (monitor_id, status, time) VALUES (1, 1, NOW()) RETURNING id", params: [] },
+          { tbl: 'mail_accounts', sql: "INSERT INTO mail_accounts (host, username, created_at, updated_at) VALUES ('imap.seq.test', 'seq', NOW(), NOW()) RETURNING id", params: [] },
+          { tbl: 'service_deployments', sql: "INSERT INTO service_deployments (server_id, service_id, path) VALUES ('node-b', 'batch-job', '/opt/seq-test') RETURNING id", params: [] },
+          { tbl: 'service_revisions', sql: "INSERT INTO service_revisions (version, snapshot, sha256, source) VALUES (999, '{}'::jsonb, '0000', 'api') RETURNING id", params: [] },
+        ]
+        assert.equal(seqChecks.length, PG_IDENTITY_TABLES.length)
+        for (const check of seqChecks) {
+          const maxRes = await pool.query<{ m: string | null }>(`SELECT MAX(id) AS m FROM ${check.tbl}`)
+          const oldMax = maxRes.rows[0]?.m ? Number(maxRes.rows[0].m) : 0
+          const ins = await pool.query<{ id: string | number }>(check.sql, check.params)
           const newId = Number(ins.rows[0]!.id)
-          assert.ok(newId > oldMax, `${tbl} 序列未校准：newId=${newId}, oldMax=${oldMax}`)
+          assert.ok(newId > oldMax, `${check.tbl} 序列未校准：newId=${newId}, oldMax=${oldMax}`)
         }
       })
 
       // ==================================================================
-      // Part B: 实时基准时钟迁库 -> 全栈 PG17 App -> R0 黑盒契约 -> 备份恢复
+      // Part B: 实时基准时钟迁库 -> 全栈 PG17 App -> R0 黑盒契约 -> 备份与源摘要
       // ==================================================================
       let backupFilePath = ''
+      let sourcePgDigest: Awaited<ReturnType<typeof extractPgDigest>> | undefined
+      const sourceExtraCounts: Record<string, number> = {}
+
       await withTestPgSchema(baseConfig, async (pool) => {
         await migrateSqliteToPg({
           sqlitePath: liveFixture.dbPath,
@@ -151,6 +168,13 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
           expectedBackupMember: 'pg-snapshot.json',
         })
 
+        // 采集源 PG 完整摘要（含关系化表行数）
+        sourcePgDigest = await extractPgDigest(pool, liveFixture.dir, liveFixture.secretKey)
+        for (const tbl of ['service_servers', 'services', 'service_deployments', 'service_revisions', 'host_configs']) {
+          const r = await pool.query<{ n: string }>(`SELECT COUNT(*) AS n FROM ${tbl}`)
+          sourceExtraCounts[tbl] = Number(r.rows[0]!.n)
+        }
+
         // 执行 PG17 事务性一致逻辑快照备份
         const bak = await collectPgBackup({
           pool,
@@ -177,7 +201,9 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
         assert.equal(stats.waitingCount, 0)
       })
 
-      // Part C: 在全新的空 PG Schema 执行独立恢复验证
+      // ==================================================================
+      // Part C: 独立空 Schema 恢复 + 全量 21 表摘要零差异 + 关系化表一致
+      // ==================================================================
       await withTestPgSchema(baseConfig, async (restorePool) => {
         const rst = await restorePgBackup({
           file: backupFilePath,
@@ -193,17 +219,43 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
         assert.ok(rst.restoredFiles.includes('data/services.json'))
         assert.ok(rst.restoredFiles.includes('data/metrics.json'))
 
-        // 核验关键业务表恢复完整（含 R0 契约中新增的续费记录与删除后的便签数）
-        const assetsCount = await restorePool.query<{ n: string }>('SELECT COUNT(*) AS n FROM assets')
-        assert.equal(Number(assetsCount.rows[0]!.n), 4)
-        const servicesCount = await restorePool.query<{ n: string }>('SELECT COUNT(*) AS n FROM services')
-        assert.ok(Number(servicesCount.rows[0]!.n) >= 1)
-        const hostsCount = await restorePool.query<{ n: string }>('SELECT COUNT(*) AS n FROM host_configs')
-        assert.ok(Number(hostsCount.rows[0]!.n) >= 1)
-        const renewalCount = await restorePool.query<{ n: string }>(
-          "SELECT COUNT(*) AS n FROM asset_renewals WHERE request_id = 'req-contract-replay-01'",
+        const restoredDigest = await extractPgDigest(
+          restorePool,
+          liveFixture.dir,
+          liveFixture.secretKey,
         )
-        assert.equal(Number(renewalCount.rows[0]!.n), 1)
+        const restoreCmp = compareMigrationDigests(sourcePgDigest!, restoredDigest)
+        assert.equal(
+          restoreCmp.ok,
+          true,
+          `备份恢复后 21 表摘要必须 100% 零差异: ${JSON.stringify(restoreCmp.mismatches, null, 2)}`,
+        )
+
+        for (const [tbl, expected] of Object.entries(sourceExtraCounts)) {
+          const r = await restorePool.query<{ n: string }>(`SELECT COUNT(*) AS n FROM ${tbl}`)
+          assert.equal(Number(r.rows[0]!.n), expected, `恢复后表 ${tbl} 行数不一致`)
+        }
+      })
+
+      // ==================================================================
+      // Part D (P1-3 回归): 缺失清单成员时 restorePgBackup 必须拒绝恢复
+      // ==================================================================
+      const tamperedBackup = join(backupOutDir, 'tampered-missing-member.tar.gz')
+      const origEntries = readTar(gunzipSync(readFileSync(backupFilePath)))
+      const droppedEntries = origEntries.filter((e) => e.name !== 'data/services.json')
+      assert.ok(droppedEntries.length < origEntries.length, '测试样本必须包含 data/services.json')
+      writeFileSync(tamperedBackup, gzipSync(createTar(droppedEntries)))
+
+      await withTestPgSchema(baseConfig, async (tamperPool) => {
+        const badRst = await restorePgBackup({
+          file: tamperedBackup,
+          pool: tamperPool,
+        })
+        assert.equal(badRst.ok, false, '缺失清单成员必须返回 ok=false')
+        assert.ok(
+          badRst.errors.some((e) => e.includes('data/services.json')),
+          `错误消息必须明确指出缺失成员，实际: ${JSON.stringify(badRst.errors)}`,
+        )
       })
     })
   } finally {
@@ -213,5 +265,111 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
     rmSync(liveDir, { recursive: true, force: true })
     rmSync(backupOutDir, { recursive: true, force: true })
     rmSync(restoreFilesDir, { recursive: true, force: true })
+  }
+})
+
+test('P1-1 回归：孤儿 mail_messages、悬空可空 FK 与 services.json 脏引用安全迁移并输出诊断', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pinfolio-r4a-orphans-'))
+  const fixture = createGoldenSqliteV11Fixture(dir, { now: new Date(GOLDEN_NOW_ISO) })
+  try {
+    // 临时关闭 SQLite 外键校验注入真实历史脏数据
+    fixture.db.exec('PRAGMA foreign_keys = OFF;')
+    fixture.db.prepare(
+      `INSERT INTO mail_messages (account_id, folder, uid, subject, synced_at)
+       VALUES (99999, 'INBOX', 1, 'orphan-msg', ?)`,
+    ).run(GOLDEN_NOW_ISO)
+    fixture.db.prepare(
+      `INSERT INTO notes (id, content, asset_id, created_at, updated_at)
+       VALUES (99, 'dangling-asset-note', 88888, ?, ?)`,
+    ).run(GOLDEN_NOW_ISO, GOLDEN_NOW_ISO)
+    fixture.db.prepare(
+      `INSERT INTO asset_renewals (id, asset_id, asset_name, old_due, new_due, paid_at, note_id, request_id, created_at)
+       VALUES (99, 77777, 'ghost', '2026-01-01', '2027-01-01', '2026-01-01', 66666, 'req-orphan-fk', ?)`,
+    ).run(GOLDEN_NOW_ISO)
+    fixture.db.exec('PRAGMA foreign_keys = ON;')
+
+    // 给 services.json 注入悬空 assetId / monitorId
+    const svcRaw = JSON.parse(readFileSync(fixture.servicesFile, 'utf8'))
+    if (Array.isArray(svcRaw.services) && svcRaw.services[0]) {
+      svcRaw.services[0].assetId = 55555
+      svcRaw.services[0].monitorId = 44444
+    }
+    writeFileSync(fixture.servicesFile, JSON.stringify(svcRaw, null, 2), 'utf8')
+
+    await runWithRealPg(async (baseConfig) => {
+      await withTestPgSchema(baseConfig, async (pool) => {
+        const res = await migrateSqliteToPg({
+          sqlitePath: fixture.dbPath,
+          dataDir: fixture.dir,
+          pool,
+          secretKey: fixture.secretKey,
+          batchSize: 2, // 同时实测游标分页多批次写入
+        })
+        assert.equal(res.orphans.mail_messages, 1)
+        assert.equal(res.orphans.notes_asset_id_nullified, 1)
+        assert.equal(res.orphans.asset_renewals_asset_id_nullified, 1)
+        assert.equal(res.orphans.asset_renewals_note_id_nullified, 1)
+        assert.equal(res.orphans.services_fk_nullified, 2)
+
+        const noteCheck = await pool.query<{ asset_id: string | null }>('SELECT asset_id FROM notes WHERE id = 99')
+        assert.equal(noteCheck.rows[0]?.asset_id, null)
+        const renCheck = await pool.query<{ asset_id: string | null; note_id: string | null }>(
+          'SELECT asset_id, note_id FROM asset_renewals WHERE id = 99',
+        )
+        assert.equal(renCheck.rows[0]?.asset_id, null)
+        assert.equal(renCheck.rows[0]?.note_id, null)
+      })
+    })
+  } finally {
+    fixture.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('P1-2 回归：纯 PG17 全栈 App 绝不创建 pinboard.db 且 /api/tunnel 读写 PG settings', async () => {
+  const freshDataDir = mkdtempSync(join(tmpdir(), 'pinfolio-r4a-nosqlite-'))
+  try {
+    await runWithRealPg(async (baseConfig) => {
+      await withTestPgSchema(baseConfig, async (pool) => {
+        const pgContainer = await createPgAppContainer({
+          pool,
+          dataDir: freshDataDir,
+          testMode: true,
+          ownsPool: false,
+        })
+        const app = createPgHonoApp(pgContainer)
+
+        // 全程未创建 pinboard.db
+        assert.equal(existsSync(join(freshDataDir, 'pinboard.db')), false)
+
+        // 签发一个会话 token 用于测试鉴权后的 /api/tunnel
+        const setupRes = await app.request('/api/auth/setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: 'pg-only-strong-password' }),
+        })
+        assert.equal(setupRes.status, 200)
+        const cookie = setupRes.headers.get('set-cookie')?.split(';')[0] ?? ''
+
+        const getRes = await app.request('/api/tunnel', { headers: { Cookie: cookie } })
+        assert.equal(getRes.status, 200)
+        const getBody = (await getRes.json()) as { publicUrl: string; instanceId: string }
+        assert.equal(getBody.publicUrl, '')
+        assert.ok(getBody.instanceId.length > 0)
+
+        // 验证实例 ID 来自 PG settings
+        const pgIdRow = await pool.query<{ value: string }>(
+          "SELECT value FROM settings WHERE key = 'tunnel.instance_id'",
+        )
+        assert.equal(pgIdRow.rows[0]?.value, getBody.instanceId)
+
+        // 再次确认数据目录没有生成任何 SQLite 文件
+        assert.equal(existsSync(join(freshDataDir, 'pinboard.db')), false)
+
+        await pgContainer.close()
+      })
+    })
+  } finally {
+    rmSync(freshDataDir, { recursive: true, force: true })
   }
 })
