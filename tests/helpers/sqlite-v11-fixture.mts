@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { migrate, MIGRATIONS } from '../../server/migrations.js'
 import { deriveKey } from '../../server/secrets/crypto.js'
+import { shanghaiDay } from '../../shared/expiry.js'
 
 /** 确定性测试专用主密钥（32 字节 base64，零真实凭据） */
 export const GOLDEN_SECRET_B64 = Buffer.from('pinfolio-r0-golden-fixture-key!!', 'utf8').toString('base64')
@@ -43,8 +44,15 @@ function deterministicEncrypt(plain: string, key: Buffer, label: string): string
   return 'enc:v1:' + iv.toString('base64') + ':' + tag.toString('base64') + ':' + ct.toString('base64')
 }
 
-function isoMinus(ms: number): string {
-  return new Date(GOLDEN_NOW_MS - ms).toISOString()
+function addDays(dayStr: string, delta: number): string {
+  const [y, m, d] = dayStr.split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1, d + delta))
+  return dt.toISOString().slice(0, 10)
+}
+
+export interface GoldenFixtureOptions {
+  /** 可选基准时钟；确定性对账默认使用 GOLDEN_NOW_ISO，运行时契约测试传入 new Date() */
+  now?: Date
 }
 
 export interface GoldenFixtureResult {
@@ -57,6 +65,12 @@ export interface GoldenFixtureResult {
   secretKey: Buffer
   apiToken: string
   pushToken: string
+  dueDates: {
+    overdue: string
+    week: string
+    month: string
+    snoozeUntil: string
+  }
   close(): void
   db: DatabaseSync
 }
@@ -70,7 +84,21 @@ export interface GoldenFixtureResult {
  * - 含 F1 多币种续费记录与 request_hash、F2 服务台账（多副本/单副本/诊断边界条目）
  * - 含暂停观测项、Push 令牌哈希与 7 天心跳
  */
-export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
+export function createGoldenSqliteV11Fixture(
+  dir: string,
+  opts: GoldenFixtureOptions = {},
+): GoldenFixtureResult {
+  const nowDate = opts.now ?? new Date(GOLDEN_NOW_ISO)
+  const nowIso = nowDate.toISOString()
+  const nowMs = nowDate.getTime()
+  const nowSec = Math.floor(nowMs / 1000)
+  const today = shanghaiDay(nowDate)
+  const dueOverdue = addDays(today, -6)
+  const dueWeek = addDays(today, 4)
+  const dueMonth = addDays(today, 20)
+  const snoozeUntil = addDays(today, 2)
+  const isoAtMinus = (ms: number) => new Date(nowMs - ms).toISOString()
+
   mkdirSync(join(dir, 'uploads'), { recursive: true })
 
   const secretFile = join(dir, 'secret.key')
@@ -89,14 +117,14 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
   try {
     // 1. settings
     const outboundProxy = JSON.stringify({
-      type: 'socks5',
+      protocol: 'socks5h',
       host: '127.0.0.1',
       port: 10808,
       username: 'golden-proxy-user',
       password: enc('golden-proxy-pass', 'outbound-proxy-pass'),
     })
     const insertSetting = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)')
-    insertSetting.run('monitorOutboundMode', 'auto')
+    insertSetting.run('monitorOutboundMode', 'proxy')
     insertSetting.run('monitorOutboundProxy', outboundProxy)
     insertSetting.run('locale', 'zh-CN')
 
@@ -106,9 +134,9 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
     ).run(
       'sess-golden-01',
       sha256Hex('golden-session-raw-token'),
-      isoMinus(day),
-      GOLDEN_NOW_ISO,
-      new Date(GOLDEN_NOW_MS + 7 * day).toISOString(),
+      isoAtMinus(day),
+      nowIso,
+      new Date(nowMs + 7 * day).toISOString(),
       'PinfolioGoldenTest/0.6.0',
       '127.0.0.1',
     )
@@ -116,7 +144,7 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
     // 3. api_tokens
     db.prepare(
       'INSERT INTO api_tokens (id, name, token_hash, created_at, last_used_at) VALUES (?, ?, ?, ?, ?)',
-    ).run('tok-golden-01', '黄金契约测试令牌', sha256Hex(GOLDEN_API_TOKEN), isoMinus(2 * day), GOLDEN_NOW_ISO)
+    ).run('tok-golden-01', '黄金契约测试令牌', sha256Hex(GOLDEN_API_TOKEN), isoAtMinus(2 * day), nowIso)
 
     // 4. tags (migrations v1 已写入预设标签；再追加确定性自定义标签)
     const insertTag = db.prepare('INSERT INTO tags (name, color) VALUES (?, ?) ON CONFLICT(name) DO NOTHING')
@@ -161,12 +189,12 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       120,
       'CNY',
       '2025-12-20',
-      '2026-12-20', // overdue relative to 2026-12-26
+      dueOverdue, // overdue (-6d)
       'https://node-a.example.test',
       '主节点备注 🚀\n第二行 Markdown',
       JSON.stringify({ region: 'ap-tokyo-1', host: 'node-a', monitors: [1, 2] }),
-      isoMinus(365 * day),
-      GOLDEN_NOW_ISO,
+      isoAtMinus(365 * day),
+      nowIso,
     )
     insertAsset.run(
       2,
@@ -179,12 +207,12 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       12,
       'USD',
       '2025-12-30',
-      '2026-12-30', // week bucket (4 days)
+      dueWeek, // week bucket (+4d)
       'https://example.test',
       '自动续费关闭',
       JSON.stringify({ region: 'us-ashburn-1', host: 'node-b' }),
-      isoMinus(200 * day),
-      GOLDEN_NOW_ISO,
+      isoAtMinus(200 * day),
+      nowIso,
     )
     insertAsset.run(
       3,
@@ -197,12 +225,12 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       null,
       'USD',
       '2026-01-10',
-      '2027-01-15', // month bucket (20 days)
+      dueMonth, // month bucket (+20d)
       '',
       '无参考价边界样本',
       '{}',
-      isoMinus(100 * day),
-      GOLDEN_NOW_ISO,
+      isoAtMinus(100 * day),
+      nowIso,
     )
     insertAsset.run(
       4,
@@ -219,8 +247,8 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       '',
       '保留 invalid 日期分桶语义',
       '{}',
-      isoMinus(50 * day),
-      GOLDEN_NOW_ISO,
+      isoAtMinus(50 * day),
+      nowIso,
     )
 
     // 7. notes（中文 / Emoji / 多行 Markdown + 共享附件 /api/attachments/1）
@@ -235,8 +263,8 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       0,
       0,
       1,
-      isoMinus(5 * day),
-      GOLDEN_NOW_ISO,
+      isoAtMinus(5 * day),
+      nowIso,
     )
     insertNote.run(
       2,
@@ -245,8 +273,8 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       0,
       1,
       2,
-      isoMinus(3 * day),
-      GOLDEN_NOW_ISO,
+      isoAtMinus(3 * day),
+      nowIso,
     )
     insertNote.run(
       3,
@@ -255,8 +283,8 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       1,
       0,
       null,
-      isoMinus(10 * day),
-      isoMinus(2 * day),
+      isoAtMinus(10 * day),
+      isoAtMinus(2 * day),
     )
 
     // 8. note_tags
@@ -292,7 +320,7 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       'local',
       null,
       sha256Hex(GOLDEN_PNG_BYTES),
-      isoMinus(5 * day),
+      isoAtMinus(5 * day),
       null,
     )
     insertAtt.run(
@@ -306,8 +334,8 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       'local',
       null,
       sha256Hex(GOLDEN_ORPHAN_BYTES),
-      isoMinus(4 * day),
-      isoMinus(2 * day), // 宽限期内（未满 7 天）
+      isoAtMinus(4 * day),
+      isoAtMinus(2 * day), // 宽限期内（未满 7 天）
     )
     insertAtt.run(
       3,
@@ -320,16 +348,16 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       's3',
       'att/3.pdf',
       sha256Hex('golden-s3-object-3'),
-      isoMinus(6 * day),
-      isoMinus(1 * day),
+      isoAtMinus(6 * day),
+      isoAtMinus(1 * day),
     )
 
     // 11. note_attachments（共享附件 1 同时绑定便签 1 与便签 2）
     const insertNoteAtt = db.prepare(
       'INSERT INTO note_attachments (note_id, attachment_id, created_at) VALUES (?, ?, ?)',
     )
-    insertNoteAtt.run(1, 1, isoMinus(5 * day))
-    insertNoteAtt.run(2, 1, isoMinus(3 * day))
+    insertNoteAtt.run(1, 1, isoAtMinus(5 * day))
+    insertNoteAtt.run(2, 1, isoAtMinus(3 * day))
 
     // 12. monitors（HTTP 活跃 / SSH 含加密三元组 / Push 哈希令牌 / 暂停项）
     const insertMonitor = db.prepare(`
@@ -367,8 +395,8 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       'direct',
       JSON.stringify({ retry: 2, followRedirects: true }),
       '主网关探针',
-      isoMinus(14 * day),
-      GOLDEN_NOW_ISO,
+      isoAtMinus(14 * day),
+      nowIso,
     )
     insertMonitor.run(
       2,
@@ -397,8 +425,8 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       'auto',
       null,
       'SSH 加密凭据边界样本',
-      isoMinus(14 * day),
-      GOLDEN_NOW_ISO,
+      isoAtMinus(14 * day),
+      nowIso,
     )
     insertMonitor.run(
       3,
@@ -427,8 +455,8 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       'direct',
       null,
       'Push 令牌哈希样本',
-      isoMinus(14 * day),
-      GOLDEN_NOW_ISO,
+      isoAtMinus(14 * day),
+      nowIso,
     )
     insertMonitor.run(
       4,
@@ -457,8 +485,8 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       'direct',
       null,
       '暂停态边界样本',
-      isoMinus(30 * day),
-      isoMinus(7 * day),
+      isoAtMinus(30 * day),
+      isoAtMinus(7 * day),
     )
 
     // 13. heartbeats（覆盖 7 天；monitor 1 全正常，monitor 2 有 1 次 down）
@@ -470,7 +498,7 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
     `)
     let beatId = 1
     for (let d = 6; d >= 0; d--) {
-      const ts1 = new Date(GOLDEN_NOW_MS - d * day - 600_000).toISOString()
+      const ts1 = new Date(nowMs - d * day - 600_000).toISOString()
       insertBeat.run(beatId++, 1, 1, 35 + d * 2, '200 OK', ts1, 40, 0, 'direct', 'direct', 'v1')
       const isDown = d === 0
       insertBeat.run(
@@ -488,9 +516,9 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       )
     }
     // monitor 3 push 心跳
-    insertBeat.run(beatId++, 3, 1, 12, 'push ok', isoMinus(3600_000), 12, 0, 'direct', 'direct', 'v1')
+    insertBeat.run(beatId++, 3, 1, 12, 'push ok', isoAtMinus(3600_000), 12, 0, 'direct', 'direct', 'v1')
     // monitor 1 额外最近 1 条心跳确保 24h 内多样本
-    insertBeat.run(beatId++, 1, 1, 28, '200 OK', isoMinus(60_000), 30, 0, 'direct', 'direct', 'v1')
+    insertBeat.run(beatId++, 1, 1, 28, '200 OK', isoAtMinus(60_000), 30, 0, 'direct', 'direct', 'v1')
 
     // 14. mail_accounts（含加密密码与代理）
     db.prepare(`
@@ -509,8 +537,8 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       enc('socks5://127.0.0.1:10808', 'mail-1-proxy'),
       1,
       1,
-      isoMinus(20 * day),
-      GOLDEN_NOW_ISO,
+      isoAtMinus(20 * day),
+      nowIso,
     )
 
     // 15. mail_local_read（超大整型 UID > 2^31）
@@ -520,7 +548,7 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       1,
       'INBOX',
       bigUid1,
-      isoMinus(3600_000),
+      isoAtMinus(3600_000),
     )
 
     // 16. mail_messages（超大整型 UID + 中文/Emoji + 毫秒时间戳）
@@ -537,13 +565,13 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       '系统机器人',
       'noreply@example.test',
       JSON.stringify([{ name: 'Golden', address: 'golden@example.test' }]),
-      GOLDEN_NOW_ISO,
-      GOLDEN_NOW_MS - 3600_000,
+      nowIso,
+      nowMs - 3600_000,
       '第一封大 UID 测试邮件摘要',
       0,
       1,
       2048,
-      GOLDEN_NOW_ISO,
+      nowIso,
     )
     insertMsg.run(
       1,
@@ -553,13 +581,13 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       'Billing',
       'billing@example.test',
       JSON.stringify([{ name: 'Golden', address: 'golden@example.test' }]),
-      GOLDEN_NOW_ISO,
-      GOLDEN_NOW_MS - 1800_000,
+      nowIso,
+      nowMs - 1800_000,
       '请核对本期账单金额',
       1,
       0,
       1024,
-      GOLDEN_NOW_ISO,
+      nowIso,
     )
 
     // 17. mail_bodies
@@ -576,13 +604,13 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       JSON.stringify({ name: '系统机器人', address: 'noreply@example.test' }),
       JSON.stringify([{ name: 'Golden', address: 'golden@example.test' }]),
       '[]',
-      GOLDEN_NOW_ISO,
+      nowIso,
       '<golden-msg-1@example.test>',
       '纯文本正文：超大 UID 2500000001 ✅',
       '<p>HTML 正文：<strong>PG17</strong></p>',
       JSON.stringify([{ filename: 'summary.txt', contentType: 'text/plain', size: 128 }]),
       512,
-      GOLDEN_NOW_ISO,
+      nowIso,
     )
 
     // 18. mail_sync_state（uid_validity 与 uid_next 均 > 2^31）
@@ -590,7 +618,7 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       INSERT INTO mail_sync_state (
         account_id, folder, uid_validity, uid_next, total, unseen, done, status, error, last_sync_at, ms
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(1, 'INBOX', '3000000123', 2_500_000_005, 2, 1, 1, 'ok', '', GOLDEN_NOW_ISO, 420)
+    `).run(1, 'INBOX', '3000000123', 2_500_000_005, 2, 1, 1, 'ok', '', nowIso, 420)
 
     // 19. host_metrics
     const insertMetric = db.prepare(
@@ -598,15 +626,15 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
     )
     insertMetric.run(
       'node-a',
-      GOLDEN_NOW_SEC - 60,
+      nowSec - 60,
       JSON.stringify({ cpu: 12.5, mem: { used: 1024, total: 4096 }, disk: { usedPct: 33 } }),
-      GOLDEN_NOW_ISO,
+      nowIso,
     )
     insertMetric.run(
       'node-b',
-      GOLDEN_NOW_SEC - 60,
+      nowSec - 60,
       JSON.stringify({ cpu: 41.2, mem: { used: 2048, total: 4096 }, disk: { usedPct: 58 } }),
-      GOLDEN_NOW_ISO,
+      nowIso,
     )
 
     // 20. asset_renewals（多币种 + request_hash）
@@ -621,13 +649,13 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       1,
       '核心网关节点 node-a',
       '2025-12-20',
-      '2026-12-20',
+      dueOverdue,
       12000,
       'CNY',
       '2025-12-19',
       1,
       'req-golden-cny-01',
-      isoMinus(370 * day),
+      isoAtMinus(370 * day),
       sha256Hex('golden-renewal-cny-01'),
     )
     insertRenewal.run(
@@ -635,23 +663,23 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
       2,
       '备用域名 example.test',
       '2025-12-30',
-      '2026-12-30',
+      dueWeek,
       1200,
       'USD',
       '2025-12-28',
       2,
       'req-golden-usd-01',
-      isoMinus(360 * day),
+      isoAtMinus(360 * day),
       sha256Hex('golden-renewal-usd-01'),
     )
 
     // 21. renewal_reminders
     db.prepare(
       'INSERT INTO renewal_reminders (asset_id, due, shown_at, snooze_until) VALUES (?, ?, ?, ?)',
-    ).run(1, '2026-12-20', isoMinus(3600_000), null)
+    ).run(1, dueOverdue, isoAtMinus(3600_000), null)
     db.prepare(
       'INSERT INTO renewal_reminders (asset_id, due, shown_at, snooze_until) VALUES (?, ?, ?, ?)',
-    ).run(2, '2026-12-30', isoMinus(7200_000), '2026-12-28')
+    ).run(2, dueWeek, isoAtMinus(7200_000), snoozeUntil)
 
     db.exec('COMMIT')
   } catch (err) {
@@ -769,6 +797,12 @@ export function createGoldenSqliteV11Fixture(dir: string): GoldenFixtureResult {
     secretKey,
     apiToken: GOLDEN_API_TOKEN,
     pushToken: GOLDEN_PUSH_TOKEN,
+    dueDates: {
+      overdue: dueOverdue,
+      week: dueWeek,
+      month: dueMonth,
+      snoozeUntil,
+    },
     db,
     close() {
       db.close()

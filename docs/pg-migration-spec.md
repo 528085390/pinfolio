@@ -20,7 +20,14 @@
    - `mail_messages.uid`、`mail_local_read.uid`、`mail_bodies.uid`、`mail_sync_state.uid_validity` / `uid_next`、`mail_messages.ts`、`mail_sync_state.ms`、`host_metrics.ts`、`attachments.bytes`、`mail_messages.size`、`mail_bodies.bytes`、`asset_renewals.amount_minor` 统一使用 `BIGINT`（规避 > 2^31 溢出）。
    - ISO-8601 时间戳列（`created_at`、`updated_at`、`last_seen_at`、`expires_at`（仅 `sessions`）、`last_used_at`、`orphaned_at`、`read_at`、`synced_at`、`fetched_at`、`last_sync_at`、`received_at`、`time`、`shown_at`）统一使用 `TIMESTAMPTZ`。
    - 业务日历日期字符串（`assets.purchased_at`、`assets.expires_at`、`asset_renewals.old_due`/`new_due`/`paid_at`、`renewal_reminders.snooze_until`、`host_configs.expires`）保留 `TEXT`，以兼容 F1 续费工作台的 `invalid` 日期分桶语义，避免历史脏日期阻塞迁库。
-3. **布尔与 JSON**：SQLite `INTEGER`（0/1）布尔列统一映射为 `BOOLEAN`；结构化 JSON 列统一使用 `JSONB`（对账摘要提取时对 JSON 做规范化序列化，避免键序或空白差异造成假阳）。
+3. **布尔与 JSON**：SQLite `INTEGER`（0/1）布尔列统一映射为 `BOOLEAN`；结构化 JSON 列统一使用 `JSONB`。跨引擎对账统一复用 `tests/helpers/migration-verifier.mts` 导出的 `TABLE_COLUMN_TYPES`、`canonicalizeRow` 与 `hashCanonicalRows`：
+   - `boolean`：`1`/`0`/`true`/`false` 统一归一化为 `0`/`1`；
+   - `json`：字符串先 `JSON.parse`，再与对象一样递归按 key 排序 canonical stringify（`null` 保持 `null`）；
+   - `timestamptz`：`Date` 实例或 ISO 字符串统一归一化为 `new Date(v).toISOString()`（防止 `Object.keys(Date)` 塌缩成 `{}`）；
+   - `bigint` / `int`：统一归一化为十进制字符串（`mail_sync_state.uid_validity` 空串归一化为 `'0'`）；
+   - `float`：统一归一化为 `Number`（`-0` 归一为 `0`）；
+   - 仅对比 SQLite `v11` ↔ PG17 公共列交集，PG 新增列（如 `attachments.state`）排除在行摘要之外；
+   - 密文统计 `SecretDigestReport.byLocation` 使用跨引擎统一逻辑键（如 `metrics.base` 统一对应 SQLite `metrics.json.base` 与 PG `settings['metrics.base']`）。
 4. **外键补齐与孤儿清理**：为 `mail_bodies`、`mail_sync_state`、`mail_local_read` 补齐 `REFERENCES mail_accounts(id) ON DELETE CASCADE`；迁库前须诊断孤儿行并决定归档或清理（见迁库清单）。
 5. **观测心跳索引**：建立 `idx_heartbeats_monitor_time_id ON heartbeats(monitor_id, time DESC, id DESC)`，精确匹配 `DISTINCT ON (monitor_id)` 与 `LATERAL ... ORDER BY time DESC, id DESC LIMIT 40` 查询。
 6. **附件状态机**：`attachments` 新增 `state TEXT NOT NULL DEFAULT 'ready' CHECK (state IN ('pending','ready','deleting','failed'))`，历史迁移行默认 `ready`；`note_attachments` 为唯一引用真源，`attachments.note_id` 仅保留首次绑定兼容缓存。
@@ -345,15 +352,39 @@
 ## 序列校准 SQL（迁库后必跑）
 
 ```sql
-SELECT setval(
-  pg_get_serial_sequence(t, 'id'),
-  GREATEST(COALESCE((SELECT MAX(id) FROM public.tags), 0), 1),
-  (SELECT COUNT(*) > 0 FROM public.tags)
-) FROM (VALUES ('public.tags')) AS v(t);
+DO $$
+DECLARE
+  tbl TEXT;
+BEGIN
+  FOREACH tbl IN ARRAY ARRAY[
+    'public.tags',
+    'public.field_defs',
+    'public.assets',
+    'public.notes',
+    'public.attachments',
+    'public.asset_renewals',
+    'public.monitors',
+    'public.heartbeats',
+    'public.mail_accounts',
+    'public.service_deployments',
+    'public.service_revisions'
+  ]
+  LOOP
+    EXECUTE format(
+      $sql$
+      SELECT setval(
+        pg_get_serial_sequence(%L, 'id'),
+        GREATEST(COALESCE((SELECT MAX(id) FROM %s), 0), 1),
+        (SELECT COUNT(*) > 0 FROM %s)
+      )
+      $sql$,
+      tbl, tbl, tbl
+    );
+  END LOOP;
+END $$;
 ```
 
-实际迁库工具（R4）须对以下全部 11 张带 `IDENTITY` 主键的表执行动态 `setval`：
-`tags`、`field_defs`、`assets`、`notes`、`attachments`、`asset_renewals`、`monitors`、`heartbeats`、`mail_accounts`、`service_deployments`、`service_revisions`。
+上述动态 `DO` 块覆盖全部 11 张带 `IDENTITY` 主键的表，迁库完成后必须执行一次。
 
 ## 迁库前孤儿行诊断 SQL
 
