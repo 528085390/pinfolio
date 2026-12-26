@@ -1,6 +1,6 @@
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
 import type { IncidentQuery, IncidentRepository } from '../domain/incident.js'
-import { unsafeDraft } from '../application/incidents.js'
+import { unsafeDraft } from '../domain/review-draft.js'
 import { detailSql, incidentRow, listSql, pgParams } from './incident-statements.js'
 
 export class PgIncidents implements IncidentRepository {

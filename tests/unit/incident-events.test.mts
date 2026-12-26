@@ -1,3 +1,5 @@
+import { reviewContent } from '../../server/contexts/monitoring/domain/review-draft.js'
+import { SqliteIncidents } from '../../server/contexts/monitoring/infrastructure/sqlite-incidents.js'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
@@ -41,15 +43,13 @@ test('SQLite 故障游标补偿、重入、结束原因与断报独立性', t =>
   assert.equal(db.prepare('SELECT * FROM incident_cursor').get(), undefined)
 })
 
-import { reviewContent } from '../../server/contexts/monitoring/application/incidents.js'
-import { SqliteIncidents } from '../../server/contexts/monitoring/infrastructure/sqlite-incidents.js'
-
 test('复盘只接受纯文本，拒绝消息字段、凭据、URL 与附件路径', () => {
-  for (const content of ['raw message: hello', 'msg=raw', '密码 abc', 'api_key:abc', 'pb_push_xyz',
+  for (const content of ['raw message: hello', 'msg=raw', 'rawMessage leak', '私钥 abc', '密码 abc', 'api_key:abc', 'pb_push_xyz',
     'Authorization: Bearer abc', 'https://example.org/a', 'ftp://x', '/api/attachments/1', 'Ｔｏｋｅｎ=xyz']) {
     assert.throws(() => reviewContent({ content }), { code: 'unsafe_draft' })
   }
   assert.throws(() => reviewContent({ content: 'ok', msg: 'hello' }), { code: 'unsafe_draft' })
+  assert.equal(reviewContent({ content: 'Restart task-runner' }), 'Restart task-runner')
   assert.equal(reviewContent({ content: ' 修复了定时任务 ' }), '修复了定时任务')
 })
 
