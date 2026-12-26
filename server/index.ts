@@ -46,7 +46,7 @@ if (hasPgConnectionTarget(pgConfig)) {
           const { PgIdentityRepository } = await import('./contexts/identity/infrastructure/pg-identity-repository.js')
           const identityRepo = new PgIdentityRepository(pool)
           const { token } = await identityRepo.createApiToken(name)
-          console.log(`[pinboard] ${t('API Token「{name}」已生成（请妥善保存，仅显示一次）:', { name })}`)
+          console.log('[pinboard] ' + t('API Token「{name}」已生成（请妥善保存，仅显示一次）:', { name }))
           console.log(token)
           process.exitCode = 0
         }
@@ -100,7 +100,7 @@ if (hasPgConnectionTarget(pgConfig)) {
 
   const { startPgServer } = await import('./bootstrap/pg-app.js')
   const handle = await startPgServer()
-  console.log(`[pinboard] ${t('服务已启动')}: ${handle.url} (PG17)`)
+  console.log('[pinboard] ' + t('服务已启动') + ': ' + handle.url + ' (PG17)')
 
   for (const sig of ['SIGINT', 'SIGTERM'] as const) {
     process.on(sig, async () => {
@@ -128,7 +128,7 @@ if (hasPgConnectionTarget(pgConfig)) {
       process.exit(1)
     }
     const { token } = createApiToken(db, name)
-    console.log(`[pinboard] ${t('API Token「{name}」已生成（请妥善保存，仅显示一次）:', { name })}`)
+    console.log('[pinboard] ' + t('API Token「{name}」已生成（请妥善保存，仅显示一次）:', { name }))
     console.log(token)
     process.exit(0)
   }
@@ -148,7 +148,7 @@ if (hasPgConnectionTarget(pgConfig)) {
   }
 
   const handle = await startServer()
-  console.log(`[pinboard] ${t('服务已启动')}: ${handle.url}`)
+  console.log('[pinboard] ' + t('服务已启动') + ': ' + handle.url)
 
   for (const sig of ['SIGINT', 'SIGTERM'] as const) {
     process.on(sig, async () => {

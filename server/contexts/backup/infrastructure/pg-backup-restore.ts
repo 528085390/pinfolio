@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.js'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
@@ -78,7 +79,7 @@ export async function restorePgBackup(
   const batchSize = Math.max(1, Math.min(opts.batchSize ?? 200, 1000))
 
   if (opts.targetDir && opts.currentDataDir && norm(opts.targetDir) === norm(opts.currentDataDir)) {
-    throw new Error(`拒绝恢复到当前活跃数据目录 ${opts.targetDir}；请指定独立的空目录`)
+    throw new Error(t('拒绝恢复到当前活跃数据目录 {target}；请指定独立的空目录', { target: opts.targetDir }))
   }
 
   const report: RestorePgBackupReport = {
@@ -94,7 +95,7 @@ export async function restorePgBackup(
   }
 
   if (!existsSync(opts.file)) {
-    report.errors.push(`备份包不存在：${opts.file}`)
+    report.errors.push(t('备份包不存在：{file}', { file: opts.file }))
     return report
   }
 
@@ -103,13 +104,13 @@ export async function restorePgBackup(
   try {
     entries = readTar(gunzipSync(readFileSync(opts.file)))
   } catch (err) {
-    report.errors.push(`读取备份包失败：${err instanceof Error ? err.message : String(err)}`)
+    report.errors.push(t('读取备份包失败：{reason}', { reason: err instanceof Error ? err.message : String(err) }))
     return report
   }
 
   const manifestEntry = entries.find((e) => e.name === 'manifest.json')
   if (!manifestEntry) {
-    report.errors.push('备份包缺少 manifest.json，已中止恢复')
+    report.errors.push(t('备份包缺少 manifest.json，已中止恢复'))
     return report
   }
 
@@ -120,7 +121,7 @@ export async function restorePgBackup(
     report.instanceId = manifest.instanceId ?? null
     report.external = manifest.external ?? null
   } catch (err) {
-    report.errors.push(`manifest.json 解析失败：${err instanceof Error ? err.message : String(err)}`)
+    report.errors.push(t('manifest.json 解析失败：{reason}', { reason: err instanceof Error ? err.message : String(err) }))
     return report
   }
 
@@ -129,11 +130,11 @@ export async function restorePgBackup(
   for (const m of manifest.members) {
     const name = String(m.name)
     if (expected.has(name)) {
-      report.errors.push(`manifest.json 存在重复成员：${name}`)
+      report.errors.push(t('manifest.json 存在重复成员：{name}', { name }))
       continue
     }
     if (!Number.isSafeInteger(m.size) || m.size < 0) {
-      report.errors.push(`manifest.json 成员大小非法：${name} (${String(m.size)})`)
+      report.errors.push(t('manifest.json 成员大小非法：{name} ({size})', { name, size: String(m.size) }))
       continue
     }
     expected.set(name, { name, size: m.size, sha256: String(m.sha256) })
@@ -144,20 +145,20 @@ export async function restorePgBackup(
   for (const entry of entries) {
     if (entry.name === 'manifest.json') continue
     if (!safeMember(entry.name)) {
-      report.errors.push(`拒绝非法成员路径：${entry.name}`)
+      report.errors.push(t('拒绝非法成员路径：{name}', { name: entry.name }))
       continue
     }
     if (verifiedEntries.has(entry.name)) {
-      report.errors.push(`tar 包存在重复成员：${entry.name}`)
+      report.errors.push(t('tar 包存在重复成员：{name}', { name: entry.name }))
       continue
     }
     const meta = expected.get(entry.name)
     if (!meta) {
-      report.errors.push(`拒绝未列入清单的成员：${entry.name}`)
+      report.errors.push(t('拒绝未列入清单的成员：{name}', { name: entry.name }))
       continue
     }
     if (meta.size !== entry.data.length || meta.sha256 !== sha256(entry.data)) {
-      report.errors.push(`成员 SHA-256 或大小校验失败：${entry.name}`)
+      report.errors.push(t('成员 SHA-256 或大小校验失败：{name}', { name: entry.name }))
       continue
     }
     verifiedEntries.set(entry.name, entry.data)
@@ -167,14 +168,14 @@ export async function restorePgBackup(
   for (const name of expected.keys()) {
     if (name === 'manifest.json') continue
     if (!verifiedEntries.has(name)) {
-      report.errors.push(`备份包缺失清单成员：${name}`)
+      report.errors.push(t('备份包缺失清单成员：{name}', { name }))
     }
   }
   if (report.errors.length > 0) return report
 
   const snapshotBuf = verifiedEntries.get(PG_SNAPSHOT_MEMBER)
   if (!snapshotBuf) {
-    report.errors.push(`备份包缺少 ${PG_SNAPSHOT_MEMBER}，无法执行 PG17 恢复`)
+    report.errors.push(t('备份包缺少 {member}，无法执行 PG17 恢复', { member: PG_SNAPSHOT_MEMBER }))
     return report
   }
 
@@ -182,11 +183,11 @@ export async function restorePgBackup(
   try {
     snapshot = JSON.parse(snapshotBuf.toString('utf8')) as PgSnapshotPayload
   } catch (err) {
-    report.errors.push(`${PG_SNAPSHOT_MEMBER} JSON 解析失败：${err instanceof Error ? err.message : String(err)}`)
+    report.errors.push(t('{member} JSON 解析失败：{reason}', { member: PG_SNAPSHOT_MEMBER, reason: err instanceof Error ? err.message : String(err) }))
     return report
   }
   if (snapshot.format !== PG_SNAPSHOT_FORMAT || !snapshot.tables || typeof snapshot.tables !== 'object') {
-    report.errors.push(`不支持的 PG 快照格式：${String(snapshot.format)}`)
+    report.errors.push(t('不支持的 PG 快照格式：{format}', { format: String(snapshot.format) }))
     return report
   }
 
@@ -282,7 +283,7 @@ export async function restorePgBackup(
       if (name === PG_SNAPSHOT_MEMBER) continue
       const dest = resolve(target, name)
       if (!insideDir(target, dest)) {
-        report.errors.push(`拒绝解包越界路径：${name}`)
+        report.errors.push(t('拒绝解包越界路径：{name}', { name }))
         continue
       }
       mkdirSync(dirname(dest), { recursive: true })
@@ -293,7 +294,7 @@ export async function restorePgBackup(
 
   if (report.external?.objects?.length) {
     report.warnings.push(
-      `${report.external.objects.length} 个 S3 对象存储附件未随逻辑包恢复，请同步核对外部桶对象`,
+      t('{n} 个 S3 对象存储附件未随逻辑包恢复，请同步核对外部桶对象', { n: report.external.objects.length }),
     )
   }
 
