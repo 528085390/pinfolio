@@ -5,7 +5,7 @@ import { attachmentIdsIn } from './attachments/core.js'
 import { CORE_SCHEMA } from './schema/core.js'
 import { MAIL_CACHE_SCHEMA, MAIL_SCHEMA } from './schema/mail.js'
 import { METRICS_SCHEMA } from './schema/metrics.js'
-import { MONITOR_SCHEMA } from './schema/monitor.js'
+import { MONITOR_SCHEMA, PUSH_WATCH_SCHEMA } from './schema/monitor.js'
 import { PRESET_TAGS } from './tags.js'
 import { t } from './i18n.js'
 
@@ -198,6 +198,10 @@ function v11(db: DatabaseSync) {
   if (!columns(db, 'asset_renewals').includes('request_hash')) db.exec('ALTER TABLE asset_renewals ADD COLUMN request_hash TEXT')
 }
 
+function v12(db: DatabaseSync) {
+  db.exec(PUSH_WATCH_SCHEMA)
+}
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, up: v1 },
   { version: 2, up: v2 },
@@ -210,6 +214,7 @@ export const MIGRATIONS: Migration[] = [
   { version: 9, up: v9 },
   { version: 10, up: v10 },
   { version: 11, up: v11 },
+  { version: 12, up: v12 },
 ]
 
 export type MigrateOptions = {

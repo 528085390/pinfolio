@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { MONITOR_SCHEMA } from '../../../schema/monitor.js'
+import { MONITOR_SCHEMA, PUSH_WATCH_SCHEMA } from '../../../schema/monitor.js'
 import { encryptText, isEncrypted } from '../../../secrets/crypto.js'
 import { generatePushToken, hashPushToken, matchPushToken } from '../domain/push.js'
 import type { MonitorRepository } from '../domain/repositories.js'
@@ -14,6 +14,7 @@ function sealIfNeeded(val: string | null | undefined, key?: Buffer): string | nu
 
 export function initMonitorTables(db: DatabaseSync): void {
   db.exec(MONITOR_SCHEMA)
+  db.exec(PUSH_WATCH_SCHEMA)
 }
 
 export class MonitorStore implements MonitorRepository {

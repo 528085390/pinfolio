@@ -67,7 +67,7 @@ function serializePgParam(value: unknown): unknown {
 /**
  * 独立 PG17 备份恢复验证器：
  * 1. 严格校验 manifest.json 与全部成员 SHA-256（任何不符立即中止，绝不触碰目标库）；
- * 2. 在单事务内按拓扑顺序恢复全部 26 张业务表并校准全部 11 张 IDENTITY 序列；
+ * 2. 在单事务内按拓扑顺序恢复全部 27 张业务表并校准全部 11 张 IDENTITY 序列；
  * 3. 可选将本地 uploads/ 与兼容配置文件解包到独立目录。
  */
 export async function restorePgBackup(
@@ -187,6 +187,13 @@ export async function restorePgBackup(
   }
   if (snapshot.format !== PG_SNAPSHOT_FORMAT || !snapshot.tables || typeof snapshot.tables !== 'object') {
     report.errors.push(`不支持的 PG 快照格式：${String(snapshot.format)}`)
+    return report
+  }
+
+  // 旧快照没有监视行。已应用 0002 的快照缺表则拒绝清库，避免误丢断报状态。
+  if (snapshot.schemaMigrations?.some(m => m.version === '0002_push_watch') &&
+      !Array.isArray(snapshot.tables.push_watch)) {
+    report.errors.push('PG snapshot is missing push_watch')
     return report
   }
 

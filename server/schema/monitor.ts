@@ -49,3 +49,17 @@ CREATE TABLE IF NOT EXISTS heartbeats (
 CREATE INDEX IF NOT EXISTS idx_heartbeats_monitor_time ON heartbeats(monitor_id, time DESC);
 CREATE INDEX IF NOT EXISTS idx_heartbeats_time ON heartbeats(time DESC);
 `
+
+// 单独交给 v12，避免改变旧迁移中 MONITOR_SCHEMA 的含义。
+export const PUSH_WATCH_SCHEMA = `
+CREATE TABLE IF NOT EXISTS push_watch (
+  monitor_id INTEGER PRIMARY KEY REFERENCES monitors(id) ON DELETE CASCADE,
+  grace_s INTEGER NOT NULL DEFAULT 60 CHECK (grace_s >= 0 AND grace_s <= 86400),
+  armed_at TEXT NOT NULL,
+  last_received_at TEXT,
+  missing_since TEXT,
+  notified_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_push_watch_missing
+  ON push_watch (missing_since) WHERE missing_since IS NOT NULL;
+`

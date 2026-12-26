@@ -108,7 +108,7 @@ export function createGoldenSqliteV11Fixture(
   const dbPath = join(dir, 'pinboard.db')
   const db = new DatabaseSync(dbPath)
   db.exec('PRAGMA foreign_keys = ON;')
-  migrate(db, MIGRATIONS)
+  migrate(db, MIGRATIONS.slice(0, 11))
 
   const enc = (plain: string, label: string) => deterministicEncrypt(plain, secretKey, label)
   const day = 86_400_000
