@@ -38,6 +38,15 @@ export class PgIdentityRepository implements IdentityRepository {
     return row ? String(row.value) : null
   }
 
+  async getSettingForUpdate(key: string): Promise<string | null> {
+    const res = await this.db.query<{ value: string }>(
+      'SELECT value FROM settings WHERE key = $1 FOR UPDATE',
+      [key],
+    )
+    const row = res.rows[0]
+    return row ? String(row.value) : null
+  }
+
   async setSetting(key: string, value: string): Promise<void> {
     await this.db.query(
       `INSERT INTO settings (key, value)
@@ -45,6 +54,17 @@ export class PgIdentityRepository implements IdentityRepository {
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
       [key, value],
     )
+  }
+
+  async initSettingIfAbsent(key: string, value: string): Promise<boolean> {
+    const res = await this.db.query<{ key: string }>(
+      `INSERT INTO settings (key, value)
+       VALUES ($1, $2)
+       ON CONFLICT (key) DO NOTHING
+       RETURNING key`,
+      [key, value],
+    )
+    return (res.rowCount ?? res.rows.length) > 0
   }
 
   async deleteSetting(key: string): Promise<void> {

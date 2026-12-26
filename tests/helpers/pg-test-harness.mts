@@ -164,10 +164,10 @@ export async function withTempPgCluster<T>(
   const initdb = join(binDir, `initdb${exeSuffix}`)
   const pgCtl = join(binDir, `pg_ctl${exeSuffix}`)
 
+  const port = await getFreePort()
   const rootDir = mkdtempSync(join(tmpdir(), 'pinfolio-pg-test-'))
   const dataDir = join(rootDir, 'data')
   const logFile = join(rootDir, 'pg.log')
-  const port = await getFreePort()
   let started = false
 
   try {

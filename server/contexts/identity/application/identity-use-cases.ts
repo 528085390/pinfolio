@@ -78,7 +78,13 @@ export class IdentityUseCases {
       }
       const raw = String(password ?? '')
       assertPasswordPolicy(raw, t('密码至少 8 位'))
-      await this.repo.setSetting(PASSWORD_HASH_KEY, hashPassword(raw))
+      const hash = hashPassword(raw)
+      if (this.repo.initSettingIfAbsent) {
+        const inserted = await this.repo.initSettingIfAbsent(PASSWORD_HASH_KEY, hash)
+        if (!inserted) throw new ConflictError('already initialized')
+      } else {
+        await this.repo.setSetting(PASSWORD_HASH_KEY, hash)
+      }
       return this.repo.createSession({ ua: meta.ua, ip: meta.ip })
     })
   }
@@ -111,7 +117,9 @@ export class IdentityUseCases {
   async changePassword(session: SessionRow | null, current: string, next: string): Promise<void> {
     if (!session) throw new UnauthorizedError('unauthorized')
     await this.runInTx(async () => {
-      const stored = await this.repo.getSetting(PASSWORD_HASH_KEY)
+      const stored = this.repo.getSettingForUpdate
+        ? await this.repo.getSettingForUpdate(PASSWORD_HASH_KEY)
+        : await this.repo.getSetting(PASSWORD_HASH_KEY)
       if (!stored || !verifyPassword(String(current ?? ''), stored)) {
         throw new UnauthorizedError(t('当前密码不对'))
       }

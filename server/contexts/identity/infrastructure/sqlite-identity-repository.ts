@@ -123,7 +123,13 @@ export class SqliteIdentityRepository implements IdentityRepository {
   }
 
   async getSetting(key: string): Promise<string | null> { return this.getSettingSync(key) }
+  async getSettingForUpdate(key: string): Promise<string | null> { return this.getSettingSync(key) }
   async setSetting(key: string, value: string): Promise<void> { this.setSettingSync(key, value) }
+  async initSettingIfAbsent(key: string, value: string): Promise<boolean> {
+    const res = this.db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING')
+      .run(key, value)
+    return Number(res.changes ?? 0) > 0
+  }
   async deleteSetting(key: string): Promise<void> { this.deleteSettingSync(key) }
   async createSession(opts: { ua?: string; ip?: string; now?: number; ttlMs?: number } = {}): Promise<CreatedSession> {
     return this.createSessionSync(opts)

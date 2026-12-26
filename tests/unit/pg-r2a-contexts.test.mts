@@ -59,13 +59,26 @@ test('PG17 R2-A 集成测试：identity / assets+F1 / services+F2 全链路实�
         const idUc = new IdentityUseCases({ repo: idRepo, uow })
 
         assert.equal((await idUc.getAuthState(null)).setupRequired, true)
-        const s1 = await idUc.setupPassword('strong-pass-1', { ua: 'test-ua-1', ip: '10.0.0.1' })
+        const setupRace = await Promise.allSettled([
+          idUc.setupPassword('strong-pass-1', { ua: 'test-ua-1', ip: '10.0.0.1' }),
+          idUc.setupPassword('strong-pass-2', { ua: 'test-ua-2', ip: '10.0.0.2' }),
+        ])
+        const setupFulfilled = setupRace.filter((r) => r.status === 'fulfilled') as PromiseFulfilledResult<any>[]
+        const setupRejected = setupRace.filter((r) => r.status === 'rejected') as PromiseRejectedResult[]
+        assert.equal(setupFulfilled.length, 1, '并发 setupPassword 应仅 1 个成功')
+        assert.equal(setupRejected.length, 1, '并发 setupPassword 应仅 1 个失败')
+        assert.ok(setupRejected[0].reason instanceof ConflictError, '并发 setupPassword 冲突应抛 409 ConflictError')
+        const s1 = setupFulfilled[0].value
+        const winningPass = await idUc.login('strong-pass-1', { ua: 'probe', ip: '10.0.0.1' })
+          .then(async (s) => { await idUc.logout(s.token); return 'strong-pass-1' })
+          .catch(() => 'strong-pass-2')
+
         await assert.rejects(
-          () => idUc.setupPassword('strong-pass-2', { ua: 'test-ua-2', ip: '10.0.0.2' }),
+          () => idUc.setupPassword('strong-pass-3', { ua: 'test-ua-3', ip: '10.0.0.3' }),
           ConflictError,
         )
 
-        const s2 = await idUc.login('strong-pass-1', { ua: 'test-ua-2', ip: '10.0.0.2' })
+        const s2 = await idUc.login(winningPass, { ua: 'test-ua-2', ip: '10.0.0.2' })
         await assert.rejects(
           () => idUc.login('wrong-pass', { ua: 'test-ua-3', ip: '10.0.0.3' }),
           UnauthorizedError,
@@ -108,9 +121,19 @@ test('PG17 R2-A 集成测试：identity / assets+F1 / services+F2 全链路实�
         await idUc.revokeApiToken(curSession, tok.id)
         assert.equal(await idUc.resolveBearerToken(tok.token), null)
 
-        // 改密验证（事务原子更新）
-        await idUc.changePassword(curSession, 'strong-pass-1', 'new-strong-pass-2')
-        await idUc.login('new-strong-pass-2', { ua: 'test-ua-4', ip: '10.0.0.4' })
+        // 改密验证（事务原子更新 + 并发旧口令行锁防双通过）
+        const changeRace = await Promise.allSettled([
+          idUc.changePassword(curSession, winningPass, 'new-strong-pass-2a'),
+          idUc.changePassword(curSession, winningPass, 'new-strong-pass-2b'),
+        ])
+        assert.equal(changeRace.filter((r) => r.status === 'fulfilled').length, 1, '并发 changePassword 应仅 1 个成功')
+        const changeRejected = changeRace.filter((r) => r.status === 'rejected') as PromiseRejectedResult[]
+        assert.equal(changeRejected.length, 1, '并发 changePassword 应仅 1 个失败')
+        assert.ok(changeRejected[0].reason instanceof UnauthorizedError)
+        const newPass = await idUc.login('new-strong-pass-2a', { ua: 'test-ua-4', ip: '10.0.0.4' })
+          .then(() => 'new-strong-pass-2a')
+          .catch(() => 'new-strong-pass-2b')
+        assert.ok(newPass === 'new-strong-pass-2a' || newPass === 'new-strong-pass-2b')
       }
 
       // ------------------------------------------------------------------
@@ -341,14 +364,22 @@ test('PG17 R2-A 集成测试：identity / assets+F1 / services+F2 全链路实�
         )
         assert.equal(v3.version, 3)
 
-        // 并发乐观锁 409 冲突测试
+        // 并发乐观锁 409 冲突测试（Promise.all 真实并发）
         const snapV3 = await svcUc.getLedger()
         assert.equal(snapV3.version, 3)
-        const v4 = await svcUc.patchService('pinfolio', { summary: 'updated by window A' }, { expectedVersion: 3 })
-        assert.equal(v4.version, 4)
-        await assert.rejects(
-          () => svcUc.patchService('pinfolio', { summary: 'stale window B' }, { expectedVersion: 3 }),
-          (err: unknown) => err instanceof ConflictError && err.status === 409 && err.code === 'conflict',
+        const patchRace = await Promise.allSettled([
+          svcUc.patchService('pinfolio', { summary: 'updated by window A' }, { expectedVersion: 3 }),
+          svcUc.patchService('pinfolio', { summary: 'stale window B' }, { expectedVersion: 3 }),
+        ])
+        const patchOk = patchRace.filter((r) => r.status === 'fulfilled') as PromiseFulfilledResult<any>[]
+        const patchFail = patchRace.filter((r) => r.status === 'rejected') as PromiseRejectedResult[]
+        assert.equal(patchOk.length, 1, '并发 patchService 应仅 1 个成功')
+        assert.equal(patchFail.length, 1, '并发 patchService 应恰好 1 个冲突')
+        assert.equal(patchOk[0].value.version, 4)
+        assert.ok(
+          patchFail[0].reason instanceof ConflictError &&
+          patchFail[0].reason.status === 409 &&
+          patchFail[0].reason.code === 'conflict',
         )
 
         // JSON 导出 / 导入往返保真 + 容错诊断
@@ -426,6 +457,7 @@ test('PG17 R2-A 集成测试：identity / assets+F1 / services+F2 全链路实�
 
       // 连接池无泄漏断言
       const stats = pool.stats()
+      assert.equal(stats.totalCount, stats.idleCount, '连接池存在未归还连接')
       assert.equal(stats.waitingCount, 0)
     })
   })
