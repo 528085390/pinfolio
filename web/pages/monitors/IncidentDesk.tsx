@@ -87,11 +87,18 @@ function IncidentDrawer({ id, close, changed }: { id: number; close: () => void;
   </Drawer>
 }
 
-export function IncidentDesk({ monitorId, clear, names }: {
+export function IncidentDesk({ monitorId, clear, names, targetId, onTargetDone }: {
+  targetId?: number; onTargetDone?: () => void
   monitorId?: number; clear: () => void; names: Map<number, string>
 }) {
   const [filter, setFilter] = useState<IncidentFilter>('all')
   const [selected, setSelected] = useState<number>()
+  useEffect(() => {
+    if (targetId) {
+      setSelected(targetId)
+      onTargetDone?.()
+    }
+  }, [targetId, onTargetDone])
   const [items, setItems] = useState<Incident[]>([])
   const [cursor, setCursor] = useState<number>()
   const [next, setNext] = useState<number | null>(null)

@@ -1,16 +1,34 @@
-import { useRef, type MouseEvent } from 'react'
+import { useEffect, useState, useRef, type MouseEvent } from 'react'
 import { Archive, Inbox, Pin } from 'lucide-react'
-import { type Note, type Tag } from '../lib/api'
+import { api, type Note, type Tag } from '../lib/api'
 import { Button, Empty, Spinner, Modal } from '../components/ui'
 import { useNotes } from './notes/useNotes'
 import { useComposer } from './notes/useComposer'
+import { Markdown } from '../components/Markdown'
 import { NoteCard } from './notes/NoteCard'
 import { Composer } from './notes/Composer'
 import { FilterBar } from './notes/FilterBar'
 import { useMasonry } from './notes/useMasonry'
 import { t } from '../lib/i18n'
 
-export function NotesPage({ tags, refreshMeta, onOpenAsset, archivedCount }: {
+function NotePreview({ id, close }: { id: number; close: () => void }) {
+  const [note, setNote] = useState<Note>()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let alive = true
+    api.notes.get(id).then(n => { if (alive) setNote(n) })
+      .catch(e => { if (alive) setError(e.message) })
+    return () => { alive = false }
+  }, [id])
+  return <Modal open title={t('便签') + ' #' + id} onClose={close}>
+    {error ? <div role="alert">{error}</div> : note
+      ? <div className="note-body"><Markdown text={note.content} attachments={note.attachments} /></div> : <Spinner />}
+  </Modal>
+}
+
+export function NotesPage({ tags, refreshMeta, onOpenAsset, archivedCount, focusId, onFocusDone }: {
+  focusId?: number
+  onFocusDone?: () => void
   tags: Tag[]
   refreshMeta: () => void
   onOpenAsset: (id: number) => void
@@ -67,6 +85,7 @@ export function NotesPage({ tags, refreshMeta, onOpenAsset, archivedCount }: {
 
   return (
     <div className="page page-notes">
+      {focusId && onFocusDone && <NotePreview key={focusId} id={focusId} close={onFocusDone} />}
       {N.archivedMode ? null : <Composer c={C} tags={tags} onError={N.setError} />}
 
       <FilterBar

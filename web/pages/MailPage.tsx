@@ -1,3 +1,4 @@
+import type { MailTarget } from '../../shared/search'
 import { useEffect } from 'react'
 import { ChevronLeft, Inbox, Mail } from 'lucide-react'
 import { Button, Empty } from '../components/ui'
@@ -13,8 +14,8 @@ import { t } from '../lib/i18n'
  * 数据与交互在 ./mail/useInbox.ts，列表与分页在 ./mail/MailList.tsx，工具条在 ./mail/MailToolbar.tsx。
  * 别把状态再搬回这里——e2e（tests/e2e-mail.mjs）依赖 .mail-row / .mail-pager / .mail-search 这些结构。
  */
-export function MailPage({ onSummary }: { onSummary?: (s: { unseen: number; total: number; accounts: number }) => void }) {
-  const M = useInbox()
+export function MailPage({ target, onSummary }: { target?: MailTarget; onSummary?: (s: { unseen: number; total: number; accounts: number }) => void }) {
+  const M = useInbox(target)
 
   useEffect(() => {
     onSummary?.({ unseen: M.unseen, total: M.total, accounts: M.accounts.length })

@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Search, StickyNote, Mail, Package, Settings, Plus, Download, CornerDownLeft, Activity, Boxes, Server } from 'lucide-react'
-import { api, cx, type Asset, type Note } from '../lib/api'
-import { KindIcon } from './KindIcon'
-import { assetSub, moveSel, noteLabel, noteSub, paletteHint } from './command-palette/items'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDown, Search, StickyNote, Mail, Package, Settings, Plus, Download, CornerDownLeft, Activity, Boxes, Server } from 'lucide-react'
+import { api, cx } from '../lib/api'
+import type { SearchItem } from '../../shared/search'
+import { useSearch } from './command-palette/useSearch'
+import { moveSel, paletteHint } from './command-palette/items'
 import { t } from '../lib/i18n'
 
-type Item = { key: string; label: string; sub?: string; icon: React.ReactNode; run: () => void }
+type Item = { key: string; label: string; sub?: string; group?: string; more?: boolean; busy?: boolean; icon: React.ReactNode; run: () => void }
 
-export function CommandPalette({ open, onClose, onNavigate, onOpenAsset }: {
+export function CommandPalette({ open, onClose, onNavigate, onOpenAsset, onResult }: {
+  onResult: (item: SearchItem) => void
   open: boolean
   onClose: () => void
   onNavigate: (page: 'notes' | 'mail' | 'assets' | 'monitors' | 'hosts' | 'services' | 'settings') => void
@@ -15,10 +17,8 @@ export function CommandPalette({ open, onClose, onNavigate, onOpenAsset }: {
 }) {
   const [q, setQ] = useState('')
   const [sel, setSel] = useState(0)
-  const [notes, setNotes] = useState<Note[]>([])
-  const [assets, setAssets] = useState<Asset[]>([])
-  const [loading, setLoading] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [mail, setMail] = useState(false)
+  const { groups, loading, failed, loadMore } = useSearch(open ? q.trim() : '', mail)
   const trigger = useRef<HTMLElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
@@ -27,36 +27,10 @@ export function CommandPalette({ open, onClose, onNavigate, onOpenAsset }: {
     if (!open) return
     setQ('')
     setSel(0)
-    setNotes([])
-    setAssets([])
+    setMail(false)
     trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     inputRef.current?.focus()
   }, [open])
-
-  useEffect(() => {
-    if (!open) return
-    const term = q.trim()
-    setNotes([])
-    setAssets([])
-    setFailed(false)
-    setLoading(Boolean(term))
-    if (!term) return
-    let alive = true
-    const timer = setTimeout(async () => {
-      try {
-        const r = await api.search(term)
-        if (!alive) return
-        setNotes(r.notes.slice(0, 5))
-        setAssets(r.assets.slice(0, 5))
-        setSel(0)
-      } catch {
-        if (alive) setFailed(true)
-      } finally {
-        if (alive) setLoading(false)
-      }
-    }, 170)
-    return () => { alive = false; clearTimeout(timer) }
-  }, [q, open])
 
   const items: Item[] = useMemo(() => {
     const out: Item[] = []
@@ -82,28 +56,41 @@ export function CommandPalette({ open, onClose, onNavigate, onOpenAsset }: {
       })
       return out
     }
-    for (const n of notes) {
-      out.push({
-        key: 'n' + n.id,
-        label: noteLabel(n.content),
-        sub: noteSub(n.tags),
-        icon: <StickyNote size={15} />,
-        run: () => onNavigate('notes'),
+    const titles = { notes: t('便签'), assets: t('资产'), services: t('服务'), monitoring: t('观测台'), mail: t('本地邮件') }
+    const icons = { note: StickyNote, asset: Package, service: Boxes, monitor: Activity, incident: Activity, mail: Mail }
+    for (const group of groups) {
+      const title = titles[group.scope]
+      group.items.forEach((hit, index) => {
+        const Icon = icons[hit.kind]
+        const isMail = hit.kind === 'mail'
+        out.push({
+          key: isMail ? JSON.stringify([hit.accountId, hit.folder, hit.uid]) : hit.kind + ':' + hit.id,
+          group: index === 0 ? title : undefined,
+          label: hit.kind === 'incident' ? t('故障记录 #{id}', { id: hit.id }) : hit.label || (isMail ? t('（无主题）') : title),
+          sub: isMail ? t('账号 #{account} · {folder} · UID {uid}', { account: hit.accountId, folder: hit.folder, uid: hit.uid })
+            : hit.kind === 'incident' ? hit.label || t('观测项 {id}', { id: hit.monitorId }) : undefined,
+          icon: <Icon size={15} />,
+          run: () => onResult(hit),
+        })
       })
-    }
-    for (const a of assets) {
-      out.push({
-        key: 's' + a.id,
-        label: a.name,
-        sub: assetSub(a),
-        icon: <KindIcon kind={a.kind} size={15} />,
-        run: () => { onNavigate('assets'); onOpenAsset(a.id) },
+      if (group.nextCursor) out.push({
+        key: 'more:' + group.scope, more: true, busy: group.more === 'loading',
+        label: group.more === 'loading' ? t('搜索中…') : group.more === 'error'
+          ? t('加载失败，重试加载{group}', { group: title }) : t('加载更多{group}', { group: title }),
+        icon: <ChevronDown size={15} />, run: () => loadMore(group),
       })
     }
     return out
-  }, [q, notes, assets, onNavigate, onOpenAsset])
+  }, [q, groups, loadMore, onNavigate, onOpenAsset, onResult])
 
-  useEffect(() => { setSel(0) }, [items.length])
+  useEffect(() => { setSel(0) }, [q, mail])
+
+  function activate(item: Item) {
+    if (item.busy) return
+    item.run()
+    if (item.more) inputRef.current?.focus()
+    else onClose()
+  }
 
   const hint = paletteHint(q, loading, items.length, failed)
 
@@ -120,12 +107,12 @@ export function CommandPalette({ open, onClose, onNavigate, onOpenAsset }: {
         closePalette()
         return
       }
-      if (e.key === 'ArrowDown') { e.preventDefault(); setSel((s) => moveSel(s, 1, items.length)) }
-      if (e.key === 'ArrowUp') { e.preventDefault(); setSel((s) => moveSel(s, -1, items.length)) }
-      if (e.key === 'Enter') {
+      if (items.length && e.key === 'ArrowDown') { e.preventDefault(); setSel((s) => moveSel(s, 1, items.length)) }
+      if (items.length && e.key === 'ArrowUp') { e.preventDefault(); setSel((s) => moveSel(s, -1, items.length)) }
+      if (e.key === 'Enter' && !e.isComposing && e.target === inputRef.current) {
         e.preventDefault()
         const it = items[sel]
-        if (it) { it.run(); onClose() }
+        if (it) activate(it)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -149,33 +136,42 @@ export function CommandPalette({ open, onClose, onNavigate, onOpenAsset }: {
           <input
             ref={inputRef}
             className="palette-input"
-            placeholder={t('搜索便签、资产，或执行命令…')}
+            maxLength={200}
+            placeholder={t('搜索便签、资产、服务、观测或执行命令…')}
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
           <span className="kbd">Esc</span>
         </div>
 
+        <label className="palette-mail">
+          <input type="checkbox" checked={mail} onChange={e => setMail(e.target.checked)} />
+          {t('包含本地邮件')}
+        </label>
         <div className="palette-list" ref={listRef}>
           {loading ? <div className="palette-group">{t('搜索中…')}</div> : null}
           {hint.empty ? <div className="palette-group" role="status">{hint.empty}</div> : null}
-          {hint.group ? <div className="palette-group">{hint.group}</div> : null}
+          {!q.trim() && hint.group ? <div className="palette-group">{hint.group}</div> : null}
           {items.map((it, i) => (
-            <button
-              key={it.key}
-              type="button"
-              data-sel={i === sel ? '1' : '0'}
-              className={cx('palette-item', i === sel && 'active')}
-              onMouseEnter={() => setSel(i)}
-              onClick={() => { it.run(); onClose() }}
-            >
-              <span className="palette-item-icon">{it.icon}</span>
-              <span className="grow" style={{ minWidth: 0 }}>
-                <span className="palette-item-label">{it.label}</span>
-                {it.sub ? <span className="snippet">{it.sub}</span> : null}
-              </span>
-              {i === sel ? <CornerDownLeft size={13} style={{ color: 'var(--muted)', flex: 'none' }} /> : null}
-            </button>
+            <Fragment key={it.key}>
+              {it.group && <div className="palette-group">{it.group}</div>}
+              <button
+                aria-disabled={it.busy}
+                data-more={it.more || undefined}
+                type="button"
+                data-sel={i === sel ? '1' : '0'}
+                className={cx('palette-item', i === sel && 'active')}
+                onMouseEnter={() => setSel(i)}
+                onClick={() => activate(it)}
+              >
+                <span className="palette-item-icon">{it.icon}</span>
+                <span className="grow" style={{ minWidth: 0 }}>
+                  <span className="palette-item-label">{it.label}</span>
+                  {it.sub ? <span className="snippet">{it.sub}</span> : null}
+                </span>
+                {i === sel ? <CornerDownLeft size={13} style={{ color: 'var(--muted)', flex: 'none' }} /> : null}
+              </button>
+            </Fragment>
           ))}
         </div>
 

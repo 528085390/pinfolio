@@ -1,5 +1,6 @@
 // 邮件页的数据与交互状态：账号列表、文件夹、当前页邮件、轮询刷新、筛选、选中与 J/K 导航。
 // 页面组件只负责拼装，别把这些状态再搬回 MailPage.tsx。
+import type { MailTarget } from '../../../shared/search'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, type MailAccount, type MailFolder, type MailRow } from '../../lib/api'
 import { t } from '../../lib/i18n'
@@ -16,13 +17,13 @@ export const POLL_MS = (() => {
   return 60_000
 })()
 
-export type MailSelection = { accountId: number; folder: string; uid: number }
+export type MailSelection = MailTarget
 
-export function useInbox() {
+export function useInbox(target?: MailTarget) {
   const [accounts, setAccounts] = useState<MailAccount[]>([])
   const [accountsLoaded, setAccountsLoaded] = useState(false)
-  const [accountFilter, setAccountFilter] = useState<'all' | number>('all')
-  const [folder, setFolder] = useState('INBOX')
+  const [accountFilter, setAccountFilter] = useState<'all' | number>(target?.accountId ?? 'all')
+  const [folder, setFolder] = useState(target?.folder ?? 'INBOX')
   const [folders, setFolders] = useState<MailFolder[]>([])
 
   const [items, setItems] = useState<MailRow[]>([])
@@ -41,7 +42,7 @@ export function useInbox() {
 
   const [q, setQ] = useState('')
   const [unreadOnly, setUnreadOnly] = useState(false)
-  const [sel, setSel] = useState<MailSelection | null>(null)
+  const [sel, setSel] = useState<MailSelection | null>(target ?? null)
   const [drawer, setDrawer] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
   /** 轮询时要知道当前翻到第几页，但不希望分页动作重建定时器 */
@@ -94,7 +95,8 @@ export function useInbox() {
 
   // 进页面 / 切账号 / 切文件夹：自动拉一次（走 60 秒服务端缓存，不重复打 IMAP）
   useEffect(() => {
-    setSel(null)
+    // 搜索定位直接交给只读阅读器，目标可能不在第一页，不能走会标本地已读的 open。
+    setSel(prev => prev?.accountId === accountFilter && prev.folder === folder ? prev : null)
     fetchList(0, false)
   }, [fetchList])
 
@@ -175,7 +177,7 @@ export function useInbox() {
       .then((r) => {
         if (!alive) return
         setFolders(r.folders)
-        if (r.folders.length && !r.folders.some((f) => f.path === folder)) setFolder('INBOX')
+        if (!(target?.accountId === accountFilter && target.folder === folder) && r.folders.length && !r.folders.some((f) => f.path === folder)) setFolder('INBOX')
       })
       .catch(() => {
         if (alive) setFolders([])
@@ -237,7 +239,9 @@ export function useInbox() {
   const unseenTotal = accounts.reduce((n, a) => n + (a.unseen || 0), 0)
 
   return {
-    accounts, accountsLoaded, accountFilter, setAccountFilter, folder, setFolder, folders,
+    accounts, accountsLoaded, accountFilter, setAccountFilter, folder, setFolder,
+    folders: target && accountFilter === target.accountId && !folders.some(f => f.path === target.folder)
+      ? [...folders, { path: target.folder, name: target.folder, delimiter: '/', specialUse: null }] : folders,
     items, total, unseen, hasMore, offset, loading, refreshing, listError, fetchedAt, syncing, progress,
     q, setQ, unreadOnly, setUnreadOnly, sel, open, close, visible,
     drawer, setDrawer, refresh, fetchList, fetchAccounts,

@@ -1,3 +1,4 @@
+import type { SearchRequest, SearchResponse } from '../../../shared/search'
 import { request } from './http'
 import type { FieldDef, Stats, Tag } from './types'
 import type { Note } from './notes'
@@ -8,6 +9,9 @@ export const coreApi = {
   bootstrap: () => request<{ tags: Tag[]; fields: FieldDef[] }>('/bootstrap'),
   stats: () => request<Stats>('/stats'),
   search: (q: string) => request<{ notes: Note[]; assets: Asset[] }>('/search?q=' + encodeURIComponent(q)),
+  searchQuery: (body: SearchRequest) => request<SearchResponse>('/search/query', {
+    method: 'POST', body: JSON.stringify(body),
+  }),
   exportAll: () => request<any>('/export'),
   seed: () => request<{ ok: boolean; error?: string }>('/seed', { method: 'POST' }),
 }

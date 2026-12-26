@@ -1,6 +1,7 @@
+import type { MailTarget, SearchItem } from '../shared/search'
 import { ImpactDrawer, OpenImpact } from './components/ImpactDrawer'
 import type { ImpactQuery } from '../server/contexts/services/domain/impact'
-import { Suspense, lazy, useCallback, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import { NotesPage } from './pages/NotesPage'
 import { AssetsPage } from './pages/AssetsPage'
 import { MonitorsPage } from './pages/MonitorsPage'
@@ -24,7 +25,30 @@ const BackupPage = lazy(() => import('./pages/BackupPage').then((m) => ({ defaul
 // 组合层：外壳状态在 useShell，侧栏与顶栏是纯展示，页面按 URL 选。
 export function App() {
   const s = useShell()
-  const [incidentTarget, setIncidentTarget] = useState<number>()
+  const [noteTarget, setNoteTarget] = useState<number>()
+  const [mailTarget, setMailTarget] = useState<{ key: number; message: MailTarget }>()
+  const [incidentTarget, setIncidentTarget] = useState<{ monitorId: number; id?: number }>()
+  useEffect(() => {
+    if (s.page !== 'notes') setNoteTarget(undefined)
+    if (s.page !== 'mail') setMailTarget(undefined)
+    if (s.page !== 'monitors') setIncidentTarget(undefined)
+  }, [s.page])
+  function openResult(hit: SearchItem) {
+    switch (hit.kind) {
+      case 'asset': return s.openAsset(hit.id)
+      case 'monitor': return s.openMonitor(hit.id)
+      case 'service': return jump({ kind: 'service', id: hit.id })
+      case 'incident':
+        setIncidentTarget({ monitorId: hit.monitorId, id: hit.id })
+        return s.openMonitor(null)
+      case 'note':
+        setNoteTarget(hit.id)
+        return s.setPage('notes')
+      case 'mail':
+        setMailTarget(prev => ({ key: (prev?.key ?? 0) + 1, message: hit }))
+        return s.setPage('mail')
+    }
+  }
   const clearIncidentTarget = useCallback(() => setIncidentTarget(undefined), [])
   const [impact, setImpact] = useState<ImpactQuery | null>(null)
   const [focus, setFocus] = useState<ImpactQuery | null>(null)
@@ -79,9 +103,9 @@ export function App() {
             <ErrorBoundary scope="page" resetKey={s.page}>
             <Suspense fallback={<div className="empty"><Spinner /></div>}>
               {s.page === 'notes' ? (
-            <NotesPage tags={s.tags} refreshMeta={s.refreshMeta} onOpenAsset={s.openAsset} archivedCount={s.stats?.archived ?? 0} />
+            <NotesPage focusId={noteTarget} onFocusDone={() => setNoteTarget(undefined)} tags={s.tags} refreshMeta={s.refreshMeta} onOpenAsset={s.openAsset} archivedCount={s.stats?.archived ?? 0} />
           ) : s.page === 'mail' ? (
-            <MailPage onSummary={s.setMailSum} />
+            <MailPage key={mailTarget?.key} target={mailTarget?.message} onSummary={s.setMailSum} />
           ) : s.page === 'assets' ? (
             <AssetsPage
               tags={s.tags}
@@ -125,10 +149,11 @@ export function App() {
       <AlertStack onIncidents={id => {
         s.dismissAlert(id)
         s.openMonitor(null)
-        setIncidentTarget(id)
+        setIncidentTarget({ monitorId: id })
       }} alerts={s.monitorAlerts} onDismiss={s.dismissAlert} onOpen={s.openMonitor} />
 
       <CommandPalette
+        onResult={openResult}
         open={s.paletteOpen}
         onClose={() => s.setPaletteOpen(false)}
         onNavigate={(p) => s.setPage(p)}

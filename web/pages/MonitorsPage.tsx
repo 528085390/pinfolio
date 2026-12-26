@@ -21,7 +21,7 @@ export function MonitorsPage({
   onFocusDone,
   onOpenAsset,
 }: {
-  incidentTarget?: number
+  incidentTarget?: { monitorId: number; id?: number }
   onTargetDone?: () => void
   onSummary?: (s: MonitorSummary) => void
   /** 要从异常通知跳过来的观测项 id */
@@ -41,8 +41,8 @@ export function MonitorsPage({
     if (incidentTarget !== undefined) {
       M.setOpenId(null)
       setCreating(false)
-      setScope(incidentTarget)
-      onTargetDone?.()
+      setScope(incidentTarget.monitorId)
+      if (!incidentTarget.id) onTargetDone?.()
     }
   }, [incidentTarget, focusId, onTargetDone, M.setOpenId])
   const missing = M.all.filter(m => m.pushWatch?.state === 'missing')
@@ -65,7 +65,8 @@ export function MonitorsPage({
         <button className={'seg-btn' + (showIncidents ? ' active' : '')} aria-pressed={showIncidents}
           onClick={() => setScope(null)}>{t('故障记录')}</button>
       </div>
-      {showIncidents ? <IncidentDesk key={scope ?? 'all'} monitorId={scope ?? undefined}
+      {showIncidents ? <IncidentDesk targetId={incidentTarget?.monitorId === scope ? incidentTarget?.id : undefined}
+        onTargetDone={onTargetDone} key={scope ?? 'all'} monitorId={scope ?? undefined}
         names={new Map(M.all.map(m => [m.id, m.name]))} clear={() => setScope(null)} /> : <>
       <MonitorStats
         summary={M.summary}

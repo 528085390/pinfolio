@@ -29,6 +29,7 @@ function buildNotesQuery(p: NoteListParams): string {
 }
 
 export const notesApi = {
+  get: (id: number) => request<Note>('/notes/' + id),
   list: (p: NoteListParams) => request<Note[]>('/notes?' + buildNotesQuery(p)),
   listPage: (p: NoteListParams): Promise<PageResult<Note>> => requestPage<Note>('/notes?' + buildNotesQuery(p)),
   create: (b: { content: string; pinned?: boolean; done?: boolean; assetId?: number | null }) =>

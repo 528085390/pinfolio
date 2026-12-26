@@ -20,9 +20,15 @@
   transition: box-shadow var(--dur-fast) var(--ease-out-expo);
 }
 .palette-input-row:focus-within { box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--accent) 55%, transparent); }
-.palette-input { flex: 1; border: 0; outline: none; background: transparent; padding: 14px 0; font-size: 14.5px; color: var(--ink); }
+.palette-input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; padding: 14px 0; font-size: 14.5px; color: var(--ink); }
 .palette-input:focus-visible { outline: none; }
 .palette-input::placeholder { color: var(--muted); opacity: 0.85; }
+.palette-mail {
+  display: flex; align-items: center; gap: 6px; width: fit-content; padding: 10px 16px 2px;
+  font-size: 12px; color: var(--muted); cursor: pointer;
+}
+.palette-mail input { accent-color: var(--accent); margin: 0; }
+.palette-item[data-more] { color: var(--accent-strong); }
 .palette-list { max-height: 50vh; overflow-y: auto; padding: 6px; }
 .palette-group { font-size: 10.5px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); padding: 8px 10px 4px; }
 .palette-item {
