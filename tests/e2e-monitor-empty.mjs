@@ -100,7 +100,7 @@ try {
   ok('meta.flavor = fork', meta.flavor === 'fork', String(meta.flavor))
 
   await page.goto(base + '/monitors', { waitUntil: 'networkidle' })
-  await page.waitForSelector('.empty', { timeout: 20000 })
+  await page.waitForSelector('.page-monitors .empty-title', { timeout: 20000 })
   ok('观测页渲染空状态', (await page.locator('.empty').count()) >= 1)
   ok('空状态说明没有观测项', (await page.locator('.empty').innerText()).includes('没有匹配的观测项'))
   ok('页面标题仍是观测', (await page.title()).includes('观测'), await page.title())
@@ -180,6 +180,17 @@ try {
   await button('Closed').click()
   await page.locator('.incident-row').getByText('Watch reset').waitFor()
   ok('英文已结束列表无中文残留', !/[\u4e00-\u9fff]/.test(await page.locator('.incident-desk').innerText()))
+  for (const [theme, style, wallpaper] of [['light','paper','off'], ['dark','glass','off'], ['dark','glass','on']]) {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const fits = await page.locator('.incident-row').evaluate((row, prefs) => {
+      Object.assign(document.documentElement.dataset, prefs)
+      const rect = row.getBoundingClientRect()
+      return rect.right <= innerWidth && row.scrollWidth <= row.clientWidth + 1 &&
+        (prefs.wallpaper === 'on' || getComputedStyle(row).backdropFilter === 'none')
+    }, { theme, style, wallpaper })
+    ok('故障记录窄屏无溢出，非壁纸卡无模糊 ' + theme + '/' + style + '/' + wallpaper, fits)
+  }
+  await page.setViewportSize({ width: 1280, height: 900 })
   await page.locator('.incident-tabs').getByText('Monitors').click()
   await page.locator('.filters').getByRole('button', { name: 'New', exact: true }).click()
   await drawer.locator('.seg-btn').nth(1).click()
