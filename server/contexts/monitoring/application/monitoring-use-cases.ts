@@ -74,9 +74,6 @@ export class MonitorsUseCases {
   async createMonitor(body: Record<string, unknown>) {
     const { row, graceS } = parseStandalone(body)
     const { store, outbound, engine } = this.deps
-    if ((await store.getAllMonitors()).some(m => m.name.trim() === row.name)) {
-      throw new ConflictError(t('已经有同名观测项：{name}', { name: row.name }))
-    }
     if (row.type !== 'push') {
       const global = await Promise.resolve().then(() => outbound?.getGlobalOutbound()).catch(() => null)
       if (!global || !validateOutboundForProbe(resolveOutbound(row.outbound_mode, global),
@@ -87,6 +84,7 @@ export class MonitorsUseCases {
     const pushToken = row.type === 'push' ? generatePushToken() : undefined
     if (pushToken) row.push_token = hashPushToken(pushToken)
     const saved = await store.createStandalone(row, graceS)
+    if (!saved) throw new ConflictError(t('已经有同名观测项：{name}', { name: row.name }))
     if (saved.type !== 'push') await engine.scheduleMonitor(saved.id)
     this.deps.backup.refreshSnapshot(store)
     return { ok: true, monitor: { ...toView({ ...saved, outboundMode: saved.outbound_mode }),

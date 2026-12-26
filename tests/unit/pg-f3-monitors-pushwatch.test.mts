@@ -115,7 +115,10 @@ test('PG17 F3：隔离试测、Push 实报与断报、重启去重、逻辑备�
       await pool.query('ALTER TABLE push_watch DROP CONSTRAINT reject_test')
       assert.equal(await count('monitors'), 0)
       const http = await send('monitors', { type: 'http', name: 'Web', url }, 201)
-      await send('monitors', { type: 'port', name: 'TCP', host: '127.0.0.1', port: address.port }, 201)
+      const tcp = (name: string) => request('monitors', { type: 'port', name, host: '127.0.0.1', port: address.port })
+      const concurrent = await Promise.all([tcp('TCP'), tcp(' TCP '), tcp('TCP')])
+      assert.deepEqual(concurrent.map(res => res.status).sort(), [201, 409, 409])
+      assert.equal(await count('monitors'), 2)
       await send('monitors/' + http.monitor.id + '/watch', { enabled: true }, 400, 'PUT')
       const created = await send('monitors', { type: 'push', name: 'Job', interval: 30, graceS: 5 }, 201)
       const { pushToken, monitor: { id } } = created

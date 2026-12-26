@@ -11,7 +11,8 @@ export interface MonitorRepository {
   getMonitorByPushToken(token: string): MaybePromise<MonitorRow | null>
   rotatePushToken(id: number): MaybePromise<string | null>
   getMonitorsByGroup(groupName: string): MaybePromise<MonitorRow[]>
-  createStandalone(row: MonitorRow, graceS: number | null): MaybePromise<MonitorRow>
+  /** 在写事务内查重，返回 null 表示已存在同名观测项。 */
+  createStandalone(row: MonitorRow, graceS: number | null): MaybePromise<MonitorRow | null>
   configureWatch(id: number, graceS: number | null): MaybePromise<void>
   setActive(id: number, active: boolean): MaybePromise<void>
   receivePush(beat: Omit<HeartbeatRow, 'id'>, token: string): MaybePromise<number | null>

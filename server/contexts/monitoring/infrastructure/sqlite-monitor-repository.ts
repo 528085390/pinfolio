@@ -79,19 +79,23 @@ export class MonitorStore implements MonitorRepository {
   }
 
   private atomic<T>(fn: () => T): T {
-    this.db.exec('SAVEPOINT push_write')
+    // 顶层在任何读取前取得写锁，已有事务内使用保存点。
+    const nested = this.db.isTransaction
+    this.db.exec(nested ? 'SAVEPOINT push_write' : 'BEGIN IMMEDIATE')
     try {
       const result = fn()
-      this.db.exec('RELEASE push_write')
+      this.db.exec(nested ? 'RELEASE push_write' : 'COMMIT')
       return result
     } catch (err) {
-      this.db.exec('ROLLBACK TO push_write; RELEASE push_write')
+      this.db.exec(nested ? 'ROLLBACK TO push_write; RELEASE push_write' : 'ROLLBACK')
       throw err
     }
   }
 
   createStandalone(row: MonitorRow, graceS: number | null) {
     return this.atomic(() => {
+      const names = this.db.prepare('SELECT name FROM monitors').all()
+      if (names.some(m => String(m.name).trim() === row.name)) return null
       const { id: _, created_at, updated_at, ...fields } = row
       const id = this.insertMonitor(fields)
       if (graceS !== null) this.configureWatch(id, graceS)

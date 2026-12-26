@@ -156,12 +156,16 @@ export class PgMonitorRepository implements MonitorRepository {
 
   async createStandalone(row: MonitorRow, graceS: number | null) {
     return this.uow.withTransaction(async tx => {
+      // 同名创建串行。等锁和查重必须分两条语句，后者在 READ COMMITTED 下取新快照。
+      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', ['monitor:' + row.name])
+      const names = await tx.query<{ name: string }>('SELECT name FROM monitors')
+      if (names.rows.some(m => m.name.trim() === row.name)) return null
       const store = new PgMonitorRepository(tx, this.uow, this.secretKey)
       const { id: _, created_at, updated_at, ...fields } = row
       const id = await store.insertMonitor(fields)
       if (graceS !== null) await store.configureWatch(id, graceS)
       return (await store.getMonitorById(id))!
-    })
+    }, { isolationLevel: 'read committed' })
   }
 
   async configureWatch(id: number, graceS: number | null) {

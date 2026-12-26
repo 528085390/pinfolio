@@ -20,7 +20,9 @@ export function parseWatch(enabled: unknown, grace: unknown): number | null {
 }
 
 function label(raw: unknown, max: number): string {
-  if (typeof raw !== 'string' || raw.length > max || /[\x00-\x1f\x7f]|pb_push_/i.test(raw)) invalid()
+  if (typeof raw !== 'string' || raw.length > max || /[\x00-\x1f\x7f]/.test(raw)) invalid()
+  // 允许普通文字包含前缀，但不接受粘贴的完整生成令牌。
+  if (/pb_push_[A-Za-z0-9_-]{32}/.test(raw)) invalid()
   return raw.trim()
 }
 
@@ -63,8 +65,10 @@ export function parseStandalone(input: Input, preview = false) {
   if (type === 'http') {
     const raw = label(input.url, 4096)
     const url = URL.parse(raw)
+    let decoded: string
+    try { decoded = decodeURIComponent(raw) } catch { invalid() }
     if (!url || !/^https?:\/\//i.test(raw) || !url.hostname || url.username || url.password ||
-        url.port === '0' || /\/api\/push\//i.test(url.pathname)) {
+        url.port === '0' || /pb_push_/i.test(decoded) || /\/api\/push\//i.test(decodeURIComponent(url.pathname))) {
       throw new ValidationError(t('请输入不含登录凭据的 HTTP 或 HTTPS 地址'))
     }
     row.url = url.href
