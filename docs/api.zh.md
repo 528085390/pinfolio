@@ -81,6 +81,20 @@ console.log(await response.json())
 
 Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60。创建和轮换响应禁止缓存。列表与详情的 `pushWatch` 含 enabled、graceS、state、armedAt、lastReceivedAt、nextDeadlineAt、missingSince、notifiedAt。先判断 enabled，关闭时无截止时间。启用后 state 可为 waiting_first、ok、missing、paused。暂停清除本轮状态，恢复重新计时。UP 和 DOWN 都刷新截止时间并清除断报。断报在 summary.down 中只计一次，保留最后实报状态。notifiedAt 记录本轮首次标记断报的时间，仅供站内展示，不发送站外通知。请让反代对 Push 路径关闭访问日志或遮盖令牌。
 
+## 故障记录与复盘
+
+[路由](../server/contexts/monitoring/interfaces/http/incidents-route.ts) 只对当前单用户实例的已认证会话或 API 令牌开放。Push 令牌无权读取或写入故障记录。所有成功请求返回 200。
+
+| 方法 | 路径 | 行为 |
+| --- | --- | --- |
+| GET | `/incidents` | 返回 `{items,nextCursor}`。可传 state（默认 all，可选 open、closed）、monitorId、limit（默认 30，上限 100）、cursor。按 id 降序，下页只取严格小于 cursor 的记录，末页 nextCursor 为 null。切换筛选应移除游标 |
+| GET | `/incidents/:id` | 返回列表字段、timeline（首次 opened、多次时的 last、结束原因及时间）和 note（null 或含 id、content 的当前便签） |
+| POST | `/incidents/:id/note` | 仅收 JSON `{"content":"复盘摘要"}`，1–4000 字符。返回 `{noteId}`。故障编号即幂等键，已有回链时返回原编号，重复确认不会覆盖便签。删除便签解除关联后可重新创建 |
+
+列表项含 id、monitorId、kind（down 或 missing）、state、openedAt、lastAt、occurrences、endedAt、endReason 和 noteId。结束原因见[事件语义](architecture.md#故障生命周期)。查询 `GET /api/incidents?state=open&limit=20` 后，下一次保留原筛选并附加上一页返回的 nextCursor 值。列表和时间线不提供探测消息、目标 URL 或令牌。
+
+编号和游标必须是无前导零的十进制正安全整数。参数或 JSON 错误返回 400，未认证 401，记录不存在 404，非 JSON 写入 415。额外字段、原始消息标记、网址、常见密钥和令牌模式及匹配留存心跳消息的草稿返回 400 和 `unsafe_draft`。错误不回显正文。便签写入或关联发生内部错误返回 500，事务回滚。
+
 ## [邮件](../server/mail/routes.ts)
 
 | 方法 | 路径 | 行为 |

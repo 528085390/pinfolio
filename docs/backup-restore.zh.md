@@ -106,6 +106,7 @@ node dist/server.js --backup --remote   # 只传远端库
 ## PostgreSQL 17 逻辑快照与 WAL 归档（0.6.0 / R4-A）
 
 - **断报状态**。导出和还原都在 `monitors` 后处理 `push_watch`。旧快照未包含监视行时保持关闭。声明已应用 0002 的快照若缺失该表，恢复会在清库前拒绝。
-- **零外部二进制依赖的逻辑快照**：[pg-backup-collect.ts](../server/contexts/backup/infrastructure/pg-backup-collect.ts) 在单一 `REPEATABLE READ READ ONLY` 事务中导出全部 27 张 PG17 业务表（21 核心 + 4 张服务台账表 + `host_configs` + `push_watch`）及 11 张 `IDENTITY` 序列状态为 `pg-snapshot.json`，同时附带兼容 `data/services.json`、`data/metrics.json`、当日心跳 CSV、本地 `uploads/` 与 `manifest.json`（逐成员 SHA-256）。
+- **零外部二进制依赖的逻辑快照**：[pg-backup-collect.ts](../server/contexts/backup/infrastructure/pg-backup-collect.ts) 在单一 `REPEATABLE READ READ ONLY` 事务中导出全部 29 张 PG17 业务表（21 核心 + 4 张服务台账表 + `host_configs` + `push_watch` + `incidents` + `incident_cursor`）及 12 张 `IDENTITY` 序列状态为 `pg-snapshot.json`，同时附带兼容 `data/services.json`、`data/metrics.json`、当日心跳 CSV、本地 `uploads/` 与 `manifest.json`（逐成员 SHA-256）。
+- **故障与复盘**。先恢复 notes、monitors 和 push_watch，再恢复 incidents、incident_cursor，最后导入心跳并校准序列。声明 0003 的快照缺少任一新表时拒绝清库。旧快照从恢复的心跳最大编号初始化每项游标。核验故障行数、未结束单唯一性、便签回链和消费进度。SQLite 备份随库包含两表。设置页 JSON 导出不能恢复故障历史。
 - **独立库恢复验证**：[pg-backup-restore.ts](../server/contexts/backup/infrastructure/pg-backup-restore.ts) 先严格校验 `manifest.json` 与全部成员路径/大小/SHA-256，再于单事务内按拓扑顺序恢复并执行 `setval` 序列校准。
 - **生产 WAL 归档与 PITR 模板**（决策 B：RPO ≤ 15 分钟）：位于 `deploy/pg17/`，包含 `postgresql.conf`（`wal_level = replica`、`archive_mode = on`、`archive_timeout = 900`、原子 `archive_command`）、`compose.pg17.example.yml` 与 `pitr-restore.sh`（时间点恢复与过期 WAL 清理）。

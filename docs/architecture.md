@@ -24,3 +24,13 @@
 [创建校验](../server/contexts/monitoring/domain/standalone.ts) 仅接受独立 HTTP、端口、Push。试测共用 MonitorEngine 的出口解析、协议白名单、并发控制与探针，不经过写心跳路径。读取出站配置失败时阻断。试测从排队起共用 8 秒预算，超时移出队列并取消在途探针。HTTP 试测不跟随重定向。PG 创建时按修剪后的名称获取事务级咨询锁，下一条语句在 READ COMMITTED 下查重。SQLite 顶层用 BEGIN IMMEDIATE 在查重前取得写锁。请求日志以路由模板替换 Push 路径，明文仅用于签发与令牌校验。
 
 [断报任务](../server/contexts/monitoring/application/push-watch-job.ts) 在两个组合根注册到 Scheduler，随应用停止。仓储在事务内创建监视行、同步暂停或恢复状态，接收 Push 时再次验证当前令牌和启用状态，并在同一事务写心跳与更新实报时间。扫描仅条件更新未标记的超期行，持久化首次断报时间。列表和详情通过左连接读取[断报摘要](../server/contexts/monitoring/domain/push-watch.ts)，不改写历史执行结果。服务端汇总与页面筛选共用[当前状态分类](../shared/monitor-status.ts)。断报提醒仅通过站内提示条展示。
+
+## 故障生命周期
+
+两个组合根都把 MonitorEngine.onBeat 和已有 push-watch-scan 接到 monitoring 上下文。心跳提交后等待回调。每项按心跳 ID 顺序消费，PG 在写心跳前锁定观测行，消费时按观测行、监视行顺序加锁。SQLite 用同步写事务。每次消费在同一事务中执行[状态变更](../server/contexts/monitoring/infrastructure/incident-statements.ts)和推进游标。回调失败时，下一次实报或扫描会补处理仍在保留期内的心跳。暂停、删除和重设规则先在事务内处理剩余事件。
+
+- 2 只推进游标。0 首次打开 down，此后更新次数和最近时间。1 以 recovered 关闭 down。3、暂停、删除分别以 maintenance、paused、deleted 结束未关闭记录。恢复观测本身不会生成恢复事件。
+- 首次扫描超期以 missing_since 打开 missing。重复扫描不累计次数。下次合法实报以 reported 结束断报，即使收到 DOWN。关闭或重新配置提醒以 reconfigured 结束断报。断报不写假心跳。两类故障可并存，不改变卡片汇总口径。
+- [复盘用例](../server/contexts/monitoring/application/incidents.ts)通过组合根注入便签写入操作。PG 锁住故障行，便签仓储通过同一 UnitOfWork 使用保存点。SQLite 在 BEGIN IMMEDIATE 内同步写入。写便签和设置 note_id 一起提交或回滚。正文使用普通便签权限，敏感信息检测仅作为提交保护，无法识别所有任意文本中的秘密。
+
+Both runtimes consume committed beats in ID order and reconcile gaps through the existing scheduler. Execution failures and missing reports use separate open records. The cursor advances with incident changes. Review creation and linking share one transaction.

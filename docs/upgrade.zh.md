@@ -25,5 +25,6 @@
 | v10 | 观测项补齐 `retry_interval`（默认 5 秒）与 `show_msg`（默认 0），老库幂等补列 |
 | v11 | 新增续费流水 `asset_renewals`（含请求摘要、资产与付款日索引）及按资产和到期日去重的 `renewal_reminders`，随 SQLite 库备份。删除资产保留流水和名称、级联删除提醒，删除便签仅清空关联。回滚到迁移前备份会丢失之后的登记 |
 | v12 | 追加 `push_watch` 和断报部分索引，保留旧 Push 的关闭状态。PG17 使用独立迁移 [0002](../server/db/pg/migrations/0002_push_watch.sql) |
+| v13 | [故障记录与消费游标](../server/schema/incidents.ts)，PG17 追加 [0003](../server/db/pg/migrations/0003_incidents.sql)。从已有心跳最大编号继续，旧心跳不补单。下一次扫描会处理仍存在的断报。回滚到升级前副本会丢失之后的新记录与复盘 |
 
 有待执行步骤且传入数据目录时，[迁移前快照](../server/backup/premigrate.ts) 对旧版本号大于零的库执行 VACUUM INTO。文件在数据目录 backups 下，匹配 `pre-migrate-v<版本>-<时间戳>.db`，默认留 5 份。版本号为零会跳过。快照抛错时中止升级。

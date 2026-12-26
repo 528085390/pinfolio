@@ -377,7 +377,8 @@ BEGIN
     'public.heartbeats',
     'public.mail_accounts',
     'public.service_deployments',
-    'public.service_revisions'
+    'public.service_revisions',
+    'public.incidents'
   ]
   LOOP
     EXECUTE format(
@@ -394,7 +395,7 @@ BEGIN
 END $$;
 ```
 
-上述动态 `DO` 块覆盖全部 11 张带 `IDENTITY` 主键的表，迁库完成后必须执行一次。
+上述动态 `DO` 块覆盖应用 0003 后全部 12 张带 `IDENTITY` 主键的表，迁库完成后必须执行一次。
 
 ## 迁库前孤儿行诊断 SQL
 
@@ -416,7 +417,7 @@ SELECT 'mail_local_read' AS tbl, COUNT(*) AS orphans FROM mail_local_read WHERE 
 
 ## R4-A 落地工具与验证清单（阶段 21）
 
-- **离线迁库引擎与 CLI**：[migrate-from-sqlite.ts](../server/db/pg/migrate-from-sqlite.ts) + [tools/migrate-sqlite-to-pg.ts](../tools/migrate-sqlite-to-pg.ts)（从环境变量 `DATABASE_URL` 读取目标连接串，严格只读打开源 SQLite，兼容 v10/v11，跳过外键孤儿行并输出诊断，批量拓扑迁入 21 表 + `services.json`/`metrics.json` + 11 张 `IDENTITY` 序列 `current_schema()` 动态校准）。
+- **离线迁库引擎与 CLI**：[migrate-from-sqlite.ts](../server/db/pg/migrate-from-sqlite.ts) + [tools/migrate-sqlite-to-pg.ts](../tools/migrate-sqlite-to-pg.ts)（从环境变量 `DATABASE_URL` 读取目标连接串，严格只读打开源 SQLite，兼容 v10 至 v13，跳过外键孤儿行并输出诊断，批量拓扑迁入 21 表 + `services.json`/`metrics.json` + 12 张 `IDENTITY` 序列 `current_schema()` 动态校准）。
 - **统一跨引擎零差异对账**：[verify-migration.ts](../server/db/pg/verify-migration.ts)（唯一真源，`tests/helpers/migration-verifier.mts` 直接复用导出）实现 `extractPgDigest` 与 `compareMigrationDigests`。
 - **PG17 备份恢复与 WAL 归档模板**：[pg-backup-collect.ts](../server/contexts/backup/infrastructure/pg-backup-collect.ts)、[pg-backup-restore.ts](../server/contexts/backup/infrastructure/pg-backup-restore.ts) 与 `deploy/pg17/`。
 - **PG17 全栈组合根与端到端闭环**：[pg-container.ts](../server/bootstrap/pg-container.ts)（含只读 `GET /api/ready` 探针与优雅排空停机）、[server/app.ts](../server/app.ts) 按 `DATABASE_URL` 选择 PG17 启动（无配置时默认保持 SQLite 零回退），以及端到端黄金实测 [pg-r4a-e2e-migration.test.mts](../tests/unit/pg-r4a-e2e-migration.test.mts)。
@@ -428,3 +429,11 @@ SELECT 'mail_local_read' AS tbl, COUNT(*) AS orphans FROM mail_local_read WHERE 
 `push_watch.monitor_id` 为 BIGINT 主键并级联引用 monitors，`grace_s` 为 0–86400 秒整数，默认 60。四个时间列均为 TIMESTAMPTZ，只有 armed_at 必填。截止为 armed_at 和 last_received_at 中较晚者加 interval 与 grace_s。扫描时严格超过截止才同时写 missing_since 和 notified_at，重复扫描保留首个时间。notified_at 表示观测台首次标记本轮断报的时刻，系统不发送站外通知。部分索引 idx_push_watch_missing 仅含断报行。重新启用或恢复时清空上一轮实报和断报标记。逻辑恢复顺序见[备份说明](backup-restore.zh.md)。
 
 邮件缓存写入前移除文本和 JSON 字符串中的 NUL，避免 PostgreSQL 拒收。heartbeats 按 id，host_metrics 按 (host, ts)，mail_messages 和 mail_bodies 按 (account_id, folder, uid) 升序游标导出，保留 BIGINT 原始精度。
+
+## 0003 故障记录与游标
+
+[0003_incidents.sql](../server/db/pg/migrations/0003_incidents.sql) 追加 incidents 和 incident_cursor。incidents.id 为 BIGINT IDENTITY。monitor_id 保留原编号，删除观测项不会删除历史。kind 区分 down、missing。opened_at、last_at、ended_at 为 TIMESTAMPTZ，occurrences 为正整数。ended_at 和 end_reason 同时为空表示未结束。部分唯一索引约束此时的 (monitor_id, kind)。note_id 唯一引用 notes，删除便签时置空。
+
+incident_cursor.monitor_id 是级联引用 monitors 的主键，heartbeat_id 为已消费的最大 BIGINT 编号，不引用会被清理的心跳。使用 (monitor_id, id) 索引增量读取。SQLite v13 使用整数和文本时间。离线导入在原 v11 对账范围之外单独迁入 v12 的 push_watch 和 v13 的两张新表。旧源库按每项已有心跳上界初始化。额外核验这些表及[恢复拓扑](backup-restore.zh.md)。
+
+Migration 0003 adds separate open-incident uniqueness per monitor and kind, plus a durable per-monitor cursor. Import the additional SQLite v12/v13 tables separately from the v11 digest and calibrate all twelve identity sequences.
