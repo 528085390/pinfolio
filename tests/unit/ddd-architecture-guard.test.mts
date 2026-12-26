@@ -29,6 +29,8 @@ const FORBIDDEN_PACKAGES = new Set([
   'hono',
   'node:sqlite',
   'sqlite',
+  'pg',
+  'pg-pool',
   'node:fs',
   'node:fs/promises',
   'fs',
@@ -36,7 +38,7 @@ const FORBIDDEN_PACKAGES = new Set([
 ])
 
 const IMPORT_RE =
-  /(?:^|\n)\s*(?:import|export)\s+(?:type\s+)?(?:[^'";]+?\s+from\s+)?['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*(?:,|\))|require\(\s*['"]([^'"]+)['"]\s*\)/g
+  /(?:^|\n)\s*(?:import|export)\s+(?:type\s+)?(?:[^'";]+?\s+from\s+)?['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*(?:,|\))|require\(\s*['"]([^'"]+)['"]\s*(?:,|\))/g
 
 function walkTs(dir: string): string[] {
   if (!existsSync(dir)) return []
@@ -72,7 +74,12 @@ function checkPureFile(file: string, ownerContext: string | null): string[] {
   const errors: string[] = []
 
   for (const spec of extractSpecifiers(src)) {
-    if (FORBIDDEN_PACKAGES.has(spec) || spec.startsWith('hono/') || spec.startsWith('node:fs/')) {
+    if (
+      FORBIDDEN_PACKAGES.has(spec) ||
+      spec.startsWith('hono/') ||
+      spec.startsWith('node:fs/') ||
+      spec.startsWith('pg/')
+    ) {
       errors.push(`${rel}: forbidden package import "${spec}"`)
       continue
     }
@@ -83,6 +90,11 @@ function checkPureFile(file: string, ownerContext: string | null): string[] {
 
     if (targetRel === 'db.ts' || targetRel === 'db') {
       errors.push(`${rel}: forbidden import of db singleton "${spec}"`)
+      continue
+    }
+
+    if (targetRel === 'db/pg' || targetRel.startsWith('db/pg/')) {
+      errors.push(`${rel}: forbidden import of PG infrastructure "${spec}"`)
       continue
     }
 
