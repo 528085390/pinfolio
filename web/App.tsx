@@ -152,13 +152,13 @@ export function App() {
         setIncidentTarget({ monitorId: id })
       }} alerts={s.monitorAlerts} onDismiss={s.dismissAlert} onOpen={s.openMonitor} />
 
-      <CommandPalette
+      {/* 每次打开都从空查询挂载，避免获焦后的异步重置吞掉首个输入。 */}
+      {s.paletteOpen && <CommandPalette
         onResult={openResult}
-        open={s.paletteOpen}
         onClose={() => s.setPaletteOpen(false)}
         onNavigate={(p) => s.setPage(p)}
         onOpenAsset={(id) => { s.setPage('assets'); s.setOpenAssetId(id) }}
-      />
+      />}
     </div>
     </OpenImpact.Provider>
     </ErrorBoundary>

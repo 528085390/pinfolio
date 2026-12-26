@@ -8,9 +8,8 @@ import { t } from '../lib/i18n'
 
 type Item = { key: string; label: string; sub?: string; group?: string; more?: boolean; busy?: boolean; icon: React.ReactNode; run: () => void }
 
-export function CommandPalette({ open, onClose, onNavigate, onOpenAsset, onResult }: {
+export function CommandPalette({ onClose, onNavigate, onOpenAsset, onResult }: {
   onResult: (item: SearchItem) => void
-  open: boolean
   onClose: () => void
   onNavigate: (page: 'notes' | 'mail' | 'assets' | 'monitors' | 'hosts' | 'services' | 'settings') => void
   onOpenAsset: (id: number | 'new') => void
@@ -18,19 +17,16 @@ export function CommandPalette({ open, onClose, onNavigate, onOpenAsset, onResul
   const [q, setQ] = useState('')
   const [sel, setSel] = useState(0)
   const [mail, setMail] = useState(false)
-  const { groups, loading, failed, retry, loadMore } = useSearch(open ? q.trim() : '', mail)
+  const { groups, loading, failed, retry, loadMore } = useSearch(q.trim(), mail)
   const trigger = useRef<HTMLElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
-    if (!open) return
-    setQ('')
-    setSel(0)
-    setMail(false)
+    if (document.activeElement === inputRef.current) return
     trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     inputRef.current?.focus()
-  }, [open])
+  }, [])
 
   const items: Item[] = useMemo(() => {
     const out: Item[] = []
@@ -100,7 +96,6 @@ export function CommandPalette({ open, onClose, onNavigate, onOpenAsset, onResul
   }
 
   useEffect(() => {
-    if (!open) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault()
@@ -118,14 +113,12 @@ export function CommandPalette({ open, onClose, onNavigate, onOpenAsset, onResul
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, items, sel, onClose, failed, retry])
+  }, [items, sel, onClose, failed, retry])
 
   useEffect(() => {
     const el = listRef.current?.querySelector('[data-sel="1"]') as HTMLElement | null
     el?.scrollIntoView({ block: 'nearest' })
   }, [sel])
-
-  if (!open) return null
 
   return (
     <>
