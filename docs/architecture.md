@@ -21,6 +21,6 @@
 
 ## 观测项与断报边界
 
-[创建校验](../server/contexts/monitoring/domain/standalone.ts) 仅接受独立 HTTP、端口、Push。试测共用 MonitorEngine 的出口解析、协议白名单、并发控制与探针，不经过写心跳路径。读取出站配置失败时阻断。请求日志以路由模板替换 Push 路径，明文仅用于签发与令牌校验。
+[创建校验](../server/contexts/monitoring/domain/standalone.ts) 仅接受独立 HTTP、端口、Push。试测共用 MonitorEngine 的出口解析、协议白名单、并发控制与探针，不经过写心跳路径。读取出站配置失败时阻断。试测从排队起共用 8 秒预算，超时移出队列并取消在途探针。HTTP 试测不跟随重定向。PG 创建时按修剪后的名称获取事务级咨询锁，下一条语句在 READ COMMITTED 下查重。SQLite 顶层用 BEGIN IMMEDIATE 在查重前取得写锁。请求日志以路由模板替换 Push 路径，明文仅用于签发与令牌校验。
 
-[断报任务](../server/contexts/monitoring/application/push-watch-job.ts) 在两个组合根注册到 Scheduler，随应用停止。仓储在事务内创建监视行、同步暂停或恢复状态，接收 Push 时再次验证当前令牌和启用状态，并在同一事务写心跳与更新实报时间。扫描仅条件更新未标记的超期行，持久化首次断报时间。列表和详情通过左连接读取[断报摘要](../server/contexts/monitoring/domain/push-watch.ts)，不改写历史执行结果。
+[断报任务](../server/contexts/monitoring/application/push-watch-job.ts) 在两个组合根注册到 Scheduler，随应用停止。仓储在事务内创建监视行、同步暂停或恢复状态，接收 Push 时再次验证当前令牌和启用状态，并在同一事务写心跳与更新实报时间。扫描仅条件更新未标记的超期行，持久化首次断报时间。列表和详情通过左连接读取[断报摘要](../server/contexts/monitoring/domain/push-watch.ts)，不改写历史执行结果。服务端汇总与页面筛选共用[当前状态分类](../shared/monitor-status.ts)。断报提醒仅通过站内提示条展示。

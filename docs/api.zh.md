@@ -77,9 +77,9 @@ console.log(await response.json())
 | GET/POST | `/tunnel` | 读取状态，或设置 publicUrl 并探活 |
 | POST | `/tunnel/check` | 立即探活 |
 
-独立创建和试测使用 JSON。传 `type`（`http`、`port`、`push`）、`name`（1–120 字，试测可省略）、可选 `group`（最长 120 字）和 `interval`（20–86400 秒，默认 60）。HTTP 传无登录凭据的 `url`，端口传 `hostname` 和 `port`（1–65535）。主动项支持 `retryInterval`（1–3600 秒，默认 5）、`outboundMode`（默认 follow，可选 direct、proxy）。代理来自设置。试测最长 8 秒，每进程每滚动 60 秒最多 10 次，超额 429 并带 Retry-After。出站读取失败或协议不支持时阻断探测。
+独立创建和试测使用 JSON。传 `type`（`http`、`port`、`push`）、`name`（1–120 字，试测可省略）、可选 `group`（最长 120 字）和 `interval`（20–86400 秒，默认 60）。HTTP 传无登录凭据的 `url`，端口传 `hostname` 和 `port`（1–65535）。主动项支持 `retryInterval`（1–3600 秒，默认 5）、`outboundMode`（默认 follow，可选 direct、proxy）。代理来自设置。同名创建（含并发请求）返回 409。HTTP 试测只访问第一跳，3xx 按异常返回，常规探测仍跟随重定向。试测含排队最长 8 秒，每进程每滚动 60 秒最多 10 次，超额 429 并带 Retry-After。出站读取失败或协议不支持时阻断探测。
 
-Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60。创建和轮换响应禁止缓存。列表与详情的 `pushWatch` 含 enabled、graceS、state、armedAt、lastReceivedAt、nextDeadlineAt、missingSince、notifiedAt。先判断 enabled，关闭时无截止时间。启用后 state 可为 waiting_first、ok、missing、paused。暂停清除本轮状态，恢复重新计时。UP 和 DOWN 都刷新截止时间并清除断报。请让反代对 Push 路径关闭访问日志或遮盖令牌。
+Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60。创建和轮换响应禁止缓存。列表与详情的 `pushWatch` 含 enabled、graceS、state、armedAt、lastReceivedAt、nextDeadlineAt、missingSince、notifiedAt。先判断 enabled，关闭时无截止时间。启用后 state 可为 waiting_first、ok、missing、paused。暂停清除本轮状态，恢复重新计时。UP 和 DOWN 都刷新截止时间并清除断报。断报在 summary.down 中只计一次，保留最后实报状态。notifiedAt 记录本轮首次标记断报的时间，仅供站内展示，不发送站外通知。请让反代对 Push 路径关闭访问日志或遮盖令牌。
 
 ## [邮件](../server/mail/routes.ts)
 

@@ -425,6 +425,6 @@ SELECT 'mail_local_read' AS tbl, COUNT(*) AS orphans FROM mail_local_read WHERE 
 
 在已校验的 0001 之后追加 [0002_push_watch.sql](../server/db/pg/migrations/0002_push_watch.sql)。SQLite 测试路径追加 v12。两者均不回填历史 Push 项。原 v11 跨引擎对账仍按 21 表基线执行。
 
-`push_watch.monitor_id` 为 BIGINT 主键并级联引用 monitors，`grace_s` 为 0–86400 秒整数，默认 60。四个时间列均为 TIMESTAMPTZ，只有 armed_at 必填。截止为 armed_at 和 last_received_at 中较晚者加 interval 与 grace_s。扫描时严格超过截止才同时写 missing_since 和 notified_at，重复扫描保留首个时间。部分索引 idx_push_watch_missing 仅含断报行。重新启用或恢复时清空上一轮实报和断报标记。逻辑恢复顺序见[备份说明](backup-restore.zh.md)。
+`push_watch.monitor_id` 为 BIGINT 主键并级联引用 monitors，`grace_s` 为 0–86400 秒整数，默认 60。四个时间列均为 TIMESTAMPTZ，只有 armed_at 必填。截止为 armed_at 和 last_received_at 中较晚者加 interval 与 grace_s。扫描时严格超过截止才同时写 missing_since 和 notified_at，重复扫描保留首个时间。notified_at 表示观测台首次标记本轮断报的时刻，系统不发送站外通知。部分索引 idx_push_watch_missing 仅含断报行。重新启用或恢复时清空上一轮实报和断报标记。逻辑恢复顺序见[备份说明](backup-restore.zh.md)。
 
 邮件缓存写入前移除文本和 JSON 字符串中的 NUL，避免 PostgreSQL 拒收。heartbeats 按 id，host_metrics 按 (host, ts)，mail_messages 和 mail_bodies 按 (account_id, folder, uid) 升序游标导出，保留 BIGINT 原始精度。
