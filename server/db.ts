@@ -1,19 +1,15 @@
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { migrate } from './migrations.js'
+import { DATA_DIR, DB_PATH, ROOT } from './shared/infrastructure/paths.js'
+import { nowIso } from './shared/infrastructure/time.js'
 import { extractTags, PRESET_TAGS, TAG_COLORS, tagColor } from './tags.js'
 
-// 纯函数挪到 tags.ts 是为了能单测（本文件一 import 就打开 SQLite、跑迁移）；
-// 这里再导出一次，老的 `from '../db.js'` 调用点不用改。
+// 纯函数与无副作用路径/时间工具已拆离，这里继续 re-export 保持既有 `from '../db.js'` 调用点向后兼容。
 export { extractTags, PRESET_TAGS, TAG_COLORS, tagColor }
+export { DATA_DIR, DB_PATH, ROOT, nowIso }
 
-const here = dirname(fileURLToPath(import.meta.url))
-export const ROOT = resolve(here, '..')
-export const DATA_DIR = process.env.PINBOARD_DATA ? resolve(process.env.PINBOARD_DATA) : join(ROOT, 'data')
 mkdirSync(DATA_DIR, { recursive: true })
-export const DB_PATH = join(DATA_DIR, 'pinboard.db')
 
 export const db = new DatabaseSync(DB_PATH)
 db.exec('PRAGMA journal_mode = WAL')
@@ -25,8 +21,6 @@ db.exec('PRAGMA temp_store = MEMORY')
 
 // 表结构演进走有序迁移（server/migrations.ts）：每步一个事务，只追加、不改旧步。
 migrate(db, undefined, { dataDir: DATA_DIR })
-
-export const nowIso = () => new Date().toISOString()
 
 export function all<T = any>(sql: string, ...params: any[]): T[] {
   return db.prepare(sql).all(...params) as T[]
