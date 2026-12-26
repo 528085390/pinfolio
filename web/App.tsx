@@ -1,6 +1,6 @@
 import { ImpactDrawer, OpenImpact } from './components/ImpactDrawer'
 import type { ImpactQuery } from '../server/contexts/services/domain/impact'
-import { Suspense, lazy, useState } from 'react'
+import { Suspense, lazy, useCallback, useState } from 'react'
 import { NotesPage } from './pages/NotesPage'
 import { AssetsPage } from './pages/AssetsPage'
 import { MonitorsPage } from './pages/MonitorsPage'
@@ -25,6 +25,7 @@ const BackupPage = lazy(() => import('./pages/BackupPage').then((m) => ({ defaul
 export function App() {
   const s = useShell()
   const [incidentTarget, setIncidentTarget] = useState<number>()
+  const clearIncidentTarget = useCallback(() => setIncidentTarget(undefined), [])
   const [impact, setImpact] = useState<ImpactQuery | null>(null)
   const [focus, setFocus] = useState<ImpactQuery | null>(null)
   function jump(query: ImpactQuery) {
@@ -91,7 +92,7 @@ export function App() {
               setOpenAssetId={s.setOpenAssetId}
             />
           ) : s.page === 'monitors' ? (
-            <MonitorsPage incidentTarget={incidentTarget} onTargetDone={() => setIncidentTarget(undefined)}
+            <MonitorsPage incidentTarget={incidentTarget} onTargetDone={clearIncidentTarget}
               onSummary={s.setMon} focusId={s.focusMonitorId} onFocusDone={() => s.setFocusMonitorId(null)} onOpenAsset={s.openAsset} />
           ) : s.page === 'hosts' ? (
             <HostsPage focusId={focus?.kind === 'host' ? focus.id : undefined} onFocusDone={() => setFocus(null)} onSummary={s.setHost} onOpenAsset={s.openAsset} />
