@@ -63,6 +63,7 @@ export function SystemStatusCard() {
   useEffect(() => {
     void refresh()
     return () => {
+      seqRef.current += 1
       abortRef.current?.abort()
     }
   }, [refresh])

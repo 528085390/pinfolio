@@ -113,7 +113,7 @@ jobs:
     name: edge image (ghcr, dev only)
     # The demo at https://pinfolio.raylx.xyz runs this tag, so it only publishes
     # after every other job is green -- never ship a red build to the demo.
-    needs: [test, e2e, docker]
+    needs: [test, e2e, pg-integration, docker]
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -122,6 +122,9 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v7
+      - name: Compute build metadata
+        id: build_meta
+        run: echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -133,6 +136,9 @@ jobs:
           context: .
           platforms: linux/amd64
           push: true
+          build-args: |
+            PINFOLIO_COMMIT=${{ github.sha }}
+            PINFOLIO_BUILD_TIME=${{ steps.build_meta.outputs.build_time }}
           tags: |
             ghcr.io/${{ github.repository }}:edge
             ghcr.io/${{ github.repository }}:sha-${{ github.sha }}
@@ -145,6 +151,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - name: Compute build metadata
+        id: build_meta
+        run: echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v4
       - uses: docker/build-push-action@v7
         with:
@@ -152,5 +161,8 @@ jobs:
           platforms: linux/amd64
           push: false
           load: false
+          build-args: |
+            PINFOLIO_COMMIT=${{ github.sha }}
+            PINFOLIO_BUILD_TIME=${{ steps.build_meta.outputs.build_time }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

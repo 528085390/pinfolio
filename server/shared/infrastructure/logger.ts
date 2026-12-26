@@ -42,7 +42,7 @@ const SENSITIVE_KEY_RE =
   /^(?:password|passwd|pwd|passphrase|token|api[-_]?key|access[-_]?key|secret|authorization|private[-_]?key|ssh[-_]?private[-_]?key|cookie|set[-_]?cookie|session[-_]?token|bearer|credential|credentials)$/i
 
 const SENSITIVE_KEY_SUBSTR_RE =
-  /(?:password|passwd|passphrase|secret|token|authorization|privatekey|private_key|cookie|apikey|api_key)/i
+  /(?:password|passwd|passphrase|secret|token|authorization|privatekey|private_key|cookie|api[-_]?key|access[-_]?key|credential)/i
 
 const DATABASE_URL_RE = /\b(?:postgres(?:ql)?|mysql|redis|socks5h?|https?):\/\/[^\s"'<>]+/gi
 
@@ -85,31 +85,59 @@ export function sanitizeLogValue(value: unknown, depth = 0, seen = new WeakSet<o
       name: value.name,
       message: sanitizeString(value.message),
     }
-    const code = (value as { code?: unknown }).code
-    if (code !== undefined) errObj.code = sanitizeString(String(code))
+    try {
+      const code = (value as { code?: unknown }).code
+      if (code !== undefined) errObj.code = sanitizeString(String(code))
+    } catch {
+      errObj.code = '[Unreadable]'
+    }
     return errObj
   }
   if (typeof value !== 'object') return sanitizeString(String(value))
   if (depth >= 5) return '[Truncated]'
   if (seen.has(value)) return '[Circular]'
   seen.add(value)
-
-  if (Array.isArray(value)) {
-    return value.slice(0, 50).map((item) => sanitizeLogValue(item, depth + 1, seen))
-  }
-
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    if (v === undefined) continue
-    if (isSensitiveKey(k)) {
-      out[k] = '***'
-    } else if (/^(?:database[-_]?url|connection[-_]?string|dsn)$/i.test(k) && typeof v === 'string') {
-      out[k] = redactDatabaseUrl(v)
-    } else {
-      out[k] = sanitizeLogValue(v, depth + 1, seen)
+  try {
+    if (Array.isArray(value)) {
+      return value.slice(0, 50).map((item) => {
+        try {
+          return sanitizeLogValue(item, depth + 1, seen)
+        } catch {
+          return '[Unreadable]'
+        }
+      })
     }
+
+    const out: Record<string, unknown> = {}
+    let keys: string[] = []
+    try {
+      keys = Object.keys(value as Record<string, unknown>)
+    } catch {
+      return '[Unreadable]'
+    }
+    for (const k of keys) {
+      if (isSensitiveKey(k)) {
+        out[k] = '***'
+        continue
+      }
+      let v: unknown
+      try {
+        v = (value as Record<string, unknown>)[k]
+      } catch {
+        out[k] = '[Unreadable]'
+        continue
+      }
+      if (v === undefined) continue
+      if (/^(?:database[-_]?url|connection[-_]?string|dsn)$/i.test(k) && typeof v === 'string') {
+        out[k] = redactDatabaseUrl(v)
+      } else {
+        out[k] = sanitizeLogValue(v, depth + 1, seen)
+      }
+    }
+    return out
+  } finally {
+    seen.delete(value)
   }
-  return out
 }
 
 export function sanitizeLogFields(fields: Record<string, unknown> | undefined): Record<string, unknown> {
