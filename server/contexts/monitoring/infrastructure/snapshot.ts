@@ -1,3 +1,4 @@
+import { currentLocale, t } from '../../../i18n.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { parsePolicy, POLICY_PRESETS } from '../domain/policy.js'
@@ -6,8 +7,8 @@ import type { HeartbeatRow, MonitorRow } from '../domain/types.js'
 
 export const TYPE_LABEL: Record<string, string> = {
   http: 'HTTP',
-  port: 'TCP 端口',
-  ssh: 'SSH 命令',
+  get port() { return t('TCP 端口') },
+  get ssh() { return t('SSH 命令') },
   push: 'Push',
 }
 
@@ -34,7 +35,7 @@ export function cell(v: any): string {
 
 export function formatTarget(m: Partial<MonitorRow>): string {
   if (m.type === 'http') {
-    return (m.url || '') + (m.keyword ? '　关键词「' + m.keyword + '」' : '')
+    return (m.url || '') + (m.keyword ? t('　关键词「{keyword}」', { keyword: m.keyword }) : '')
   }
   if (m.type === 'port') {
     return (m.hostname || '') + ':' + (m.port || '')
@@ -88,7 +89,7 @@ export function formatPolicyLabel(json: string | null | undefined): string {
   for (const [name, preset] of Object.entries(POLICY_PRESETS)) {
     if (canon(preset) === key) return name
     if (preset.timeZone && !p.timeZone && canon(withoutTimeZone(preset)) === key) {
-      return name + '（本地时区）'
+      return t('{name}（本地时区）', { name })
     }
   }
 
@@ -146,54 +147,58 @@ export function renderMonitorSnapshot(
   })
 
   const lines: string[] = []
-  lines.push('# 观测台快照')
+  lines.push(t('# 观测台快照'))
   lines.push('')
-  lines.push('> 由 `server/monitor/snapshot.ts` 自动生成，**不要手改**——改完观测项会自动整份重写。')
-  lines.push('> 用途：新会话先读这一份就能看到全部观测项与分组，不必查库。')
+  lines.push(t('> 由 `server/monitor/snapshot.ts` 自动生成，**不要手改**——改完观测项会自动整份重写。'))
+  lines.push(t('> 用途：新会话先读这一份就能看到全部观测项与分组，不必查库。'))
   lines.push('>')
-  lines.push(`> 生成时间：${fmtLocal(currentDate)}　｜　最后心跳：${latestHbTime ? fmtLocal(latestHbTime) : '—'}`)
-  lines.push('> 实时状态：pinboard 观测页 http://127.0.0.1:7788/（侧栏「观测」）')
-  lines.push('> 库：pinboard.db')
+  lines.push(t('> 生成时间：{time}　｜　最后心跳：{last}', {
+    time: fmtLocal(currentDate), last: latestHbTime ? fmtLocal(latestHbTime) : '—',
+  }))
+  lines.push(t('> 实时状态：pinboard 观测页 http://127.0.0.1:7788/（侧栏「观测」）'))
+  lines.push(t('> 库：pinboard.db'))
   lines.push('')
-  lines.push('## 概览')
+  lines.push(t('## 概览'))
   lines.push('')
-  lines.push(`- 观测项 **${monitors.length}** 个（启用 ${active.length} / 停用 ${inactive.length}）：${typeSummary}`)
-  lines.push(`- 分组 ${sortedGroupNames.length} 个：${sortedGroupNames.join('、')}${ungrouped.length ? '　｜　未分组 ' + ungrouped.length + ' 个' : ''}`)
-  lines.push('- 默认节奏：间隔 60 秒；超时 HTTP 10–20 / TCP 20 / SSH 30；重试 HTTP 1 / SSH 2（首次 SSH 握手易超时，故多一次重试）')
-  lines.push('- 判 UP 规则：HTTP 2xx（可带关键词）、TCP 端口能连上、SSH 命令退出码 0')
+  lines.push(t('- 观测项 **{total}** 个（启用 {active} / 停用 {inactive}）：{types}', {
+    total: monitors.length, active: active.length, inactive: inactive.length, types: typeSummary,
+  }))
+  const names = sortedGroupNames.join(currentLocale() === 'en' ? ', ' : '、')
+  const groups = t('- 分组 {n} 个：{names}', { n: sortedGroupNames.length, names })
+  lines.push(groups + (ungrouped.length ? t('　｜　未分组 {n} 个', { n: ungrouped.length }) : ''))
+  lines.push(t('- 默认节奏：间隔 60 秒；超时 HTTP 10–20 / TCP 20 / SSH 30；重试 HTTP 1 / SSH 2（首次 SSH 握手易超时，故多一次重试）'))
+  lines.push(t('- 判 UP 规则：HTTP 2xx（可带关键词）、TCP 端口能连上、SSH 命令退出码 0'))
   lines.push('')
 
-  for (const groupName of sortedGroupNames) {
-    const list = grouped.get(groupName) || []
-    lines.push(`## ${groupName}（${list.length} 项）`)
-    lines.push('')
-    lines.push('| id | 名称 | 类型 | 目标 | 间隔 | 超时 | 重试 | 策略 | 说明 |')
+  const disabled = t('（已停用）')
+  function appendTable(list: MonitorRow[]) {
+    lines.push(t('| id | 名称 | 类型 | 目标 | 间隔 | 超时 | 重试 | 策略 | 说明 |'))
     lines.push('|---:|---|---|---|---:|---:|---:|---|---|')
     for (const m of list) {
       lines.push(
-        `| ${m.id} | ${cell(m.name)} | ${cell(TYPE_LABEL[m.type] || m.type)} | ${cell(formatTarget(m))} | ${cell(m.interval)}s | ${cell(m.timeout)}s | ${cell(m.maxretries)} | ${cell(formatPolicyLabel(m.policy_json))} | ${cell(m.description)}${m.active ? '' : '（已停用）'} |`
+        `| ${m.id} | ${cell(m.name)} | ${cell(TYPE_LABEL[m.type] || m.type)} | ${cell(formatTarget(m))} | ${cell(m.interval)}s | ${cell(m.timeout)}s | ${cell(m.maxretries)} | ${cell(formatPolicyLabel(m.policy_json))} | ${cell(m.description)}${m.active ? '' : disabled} |`
       )
     }
     lines.push('')
+  }
+
+  for (const groupName of sortedGroupNames) {
+    const list = grouped.get(groupName) || []
+    lines.push(t('## {group}（{n} 项）', { group: groupName, n: list.length }))
+    lines.push('')
+    appendTable(list)
   }
 
   if (ungrouped.length > 0) {
-    lines.push('## 未分组（观测页看不到，需要 attach）')
+    lines.push(t('## 未分组（观测页看不到，需要 attach）'))
     lines.push('')
-    lines.push('| id | 名称 | 类型 | 目标 | 间隔 | 超时 | 重试 | 策略 | 说明 |')
-    lines.push('|---:|---|---|---|---:|---:|---:|---|---|')
-    for (const m of ungrouped) {
-      lines.push(
-        `| ${m.id} | ${cell(m.name)} | ${cell(TYPE_LABEL[m.type] || m.type)} | ${cell(formatTarget(m))} | ${cell(m.interval)}s | ${cell(m.timeout)}s | ${cell(m.maxretries)} | ${cell(formatPolicyLabel(m.policy_json))} | ${cell(m.description)}${m.active ? '' : '（已停用）'} |`
-      )
-    }
-    lines.push('')
+    appendTable(ungrouped)
   }
 
-  lines.push('## 维护入口')
+  lines.push(t('## 维护入口'))
   lines.push('')
-  lines.push('- 观测界面：pinboard 观测页 http://127.0.0.1:7788/')
-  lines.push('- 抽屉配置：可在抽屉直接编辑、暂停、删除或立即观测')
+  lines.push(t('- 观测界面：pinboard 观测页 http://127.0.0.1:7788/'))
+  lines.push(t('- 抽屉配置：可在抽屉直接编辑、暂停、删除或立即观测'))
   lines.push('')
 
   return lines.join('\n')
