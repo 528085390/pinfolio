@@ -81,6 +81,7 @@ export const shell: Dict = {
 
   // 命令面板
   '搜索便签、资产，或执行命令…': 'Search notes, assets, or run a command…',
+  '搜索参数无效': 'Invalid search parameters',
   '搜索中…': 'Searching…',
   '新建便签': 'New note',
   '回到便签页，直接写': 'Jump to the notes page and start writing',

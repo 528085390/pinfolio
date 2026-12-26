@@ -1,3 +1,6 @@
+import { Search } from '../contexts/search/application/search.js'
+import { SqlSearchIndex } from '../contexts/search/infrastructure/sql-index.js'
+import { createSearchRoute } from '../contexts/search/interfaces/http/search-route.js'
 import { Incidents } from '../contexts/monitoring/application/incidents.js'
 import { createIncidentsRoute } from '../contexts/monitoring/interfaces/http/incidents-route.js'
 import { PgIncidents } from '../contexts/monitoring/infrastructure/pg-incidents.js'
@@ -913,6 +916,8 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     tunnelRoute,
     systemRoute,
     attachmentsRoute,
+    searchRoute: createSearchRoute(new Search(new SqlSearchIndex('pg',
+      async (sql, args) => (await uow.query(sql, args)).rows))),
     identity: { useCases: identityUseCases, authMiddleware, route: authRoute },
     services: { useCases: servicesUseCases, route: servicesRoute },
     notes: { useCases: notesUseCases, attachmentsStore, route: notesRoute },

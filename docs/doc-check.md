@@ -82,6 +82,7 @@ container_map = {
     "container.services.route": ("server/contexts/services/interfaces/http/services-route.ts", "servicesRoute"),
     "container.backup.route": ("server/contexts/backup/interfaces/http/backup-route.ts", "app"),
     "bundle.identity.route": ("server/contexts/identity/interfaces/http/auth-route.ts", "authRoute"),
+    "bundle.searchRoute": ("server/contexts/search/interfaces/http/search-route.ts", "app"),
     "bundle.metaRoute": ("server/routes/meta.ts", "metaRoute"),
     "bundle.notes.route": ("server/contexts/notes/interfaces/http/notes-route.ts", "notesRoute"),
     "bundle.assets.renewalsRoute": ("server/contexts/assets/interfaces/http/renewals-route.ts", "app"),

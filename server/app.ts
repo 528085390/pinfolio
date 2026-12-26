@@ -85,6 +85,7 @@ export const monitorEngine = container.monitoring.engine
 type RouteBundle = {
   identity: { authMiddleware: any; route: Hono }
   metaRoute: Hono
+  searchRoute: Hono
   notes: { route: Hono }
   assets: { renewalsRoute: Hono; assetsRoute: Hono; tagsRoute: Hono; fieldsRoute: Hono }
   monitoring: { incidentsRoute: Hono; monitorsRoute: Hono; pushRoute: Hono; outboundRoute: Hono }
@@ -130,6 +131,7 @@ function buildHonoApp(bundle: RouteBundle, opts: { scheduleSnapshots?: boolean }
 
   api.route('/auth', bundle.identity.route)
   api.route('/', bundle.metaRoute)
+  api.route('/search', bundle.searchRoute)
   api.route('/notes', bundle.notes.route)
   api.route('/', bundle.assets.renewalsRoute)
   api.route('/assets', bundle.assets.assetsRoute)
@@ -179,6 +181,7 @@ export function createApp(): Hono {
     {
       identity: container.identity,
       metaRoute,
+      searchRoute: container.searchRoute,
       notes: container.notes,
       assets: container.assets,
       monitoring: container.monitoring,

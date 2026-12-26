@@ -23,6 +23,7 @@ const ALL_CONTEXTS = [
   'mail',
   'hosts',
   'backup',
+  'search',
 ] as const
 
 const FORBIDDEN_PACKAGES = new Set([
@@ -163,7 +164,7 @@ test('DDD 架构守卫：shared/domain 严禁依赖基础设施或任何业务�
   assert.deepEqual(violations, [], 'shared/domain 依赖违规:\n' + violations.join('\n'))
 })
 
-test('DDD 架构守卫：全部 8 个上下文 domain/ 与 application/ 保持纯净且单向依赖', () => {
+test('DDD 架构守卫：全部 9 个上下文 domain/ 与 application/ 保持纯净且单向依赖', () => {
   const contexts = readdirSync(CONTEXTS_DIR).filter((n) => statSync(join(CONTEXTS_DIR, n)).isDirectory()).sort()
   for (const ctx of ALL_CONTEXTS) {
     assert.ok(contexts.includes(ctx), `缺少限界上下文: ${ctx}`)
@@ -184,7 +185,7 @@ test('DDD 架构守卫：全部 8 个上下文 domain/ 与 application/ 保持�
   assert.deepEqual(violations, [], 'DDD 分层依赖违规:\n' + violations.join('\n'))
 })
 
-test('DDD 架构守卫：全部 8 个上下文四层齐全且 interfaces/http 不直接依赖 infrastructure/', () => {
+test('DDD 架构守卫：全部 9 个上下文四层齐全且 interfaces/http 不直接依赖 infrastructure/', () => {
   const violations: string[] = []
   for (const ctx of ALL_CONTEXTS) {
     const domainFiles = walkTs(join(CONTEXTS_DIR, ctx, 'domain'))

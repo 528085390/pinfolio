@@ -1,0 +1,95 @@
+import type { SearchItem, SearchScope } from '../../../../shared/search.js'
+import { redactSecrets } from '../../../secrets/crypto.js'
+import type { Position, SearchIndex } from '../domain/query.js'
+
+type Row = Record<string, unknown>
+type Execute = (sql: string, args: (string | number)[]) => Promise<readonly Row[]>
+type Service = { id: string; name: string; summary: string }
+
+function label(value: unknown) {
+  return [...redactSecrets(value).replace(/\s+/g, ' ').trim()].slice(0, 96).join('')
+}
+
+function number(value: unknown) {
+  const id = Number(value)
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error('Invalid search key')
+  return id
+}
+
+// SQLite 服务沿用 JSON 台账。按 UTF-8 字节比较，与 PG 的 C 排序相同。
+function ledgerPage(services: Service[], q: string, take: number, after?: Position): SearchItem[] {
+  const fold = (s: string) => s.replace(/[A-Z]/g, c => c.toLowerCase())
+  const term = fold(q)
+  const before = after?.kind === 'service' ? Buffer.from(after.id) : null
+  return services.filter(s => (!before || Buffer.compare(Buffer.from(s.id), before) < 0) &&
+    [s.id, s.name, s.summary].some(field => fold(field).includes(term)))
+    .sort((a, b) => Buffer.compare(Buffer.from(b.id), Buffer.from(a.id)))
+    .slice(0, take).map(s => ({ kind: 'service', id: s.id, label: label(s.name) }))
+}
+
+/** 两个组合根注入各自的执行器。列、表、排序全部固定，搜索词和游标只作绑定参数。 */
+export class SqlSearchIndex implements SearchIndex {
+  constructor(private dialect: 'pg' | 'sqlite', private execute: Execute, private ledger?: () => Service[]) {}
+
+  async find(scope: SearchScope, q: string, take: number, after?: Position): Promise<SearchItem[]> {
+    const pg = this.dialect === 'pg'
+    const binary = pg ? ' COLLATE "C"' : ''
+    const pattern = '%' + q.replace(/[!%_]/g, '!$&') + '%'
+    const page = (columns: string, source: string, fields: string[], keys: string[],
+      values: (number | string)[], where = 'TRUE', count = take) => {
+      const args: (number | string)[] = []
+      function bind(value: number | string) {
+        args.push(value)
+        return pg ? '$' + args.length : '?'
+      }
+      const match = fields.map(field =>
+        `${field}${binary} ${pg ? 'ILIKE' : 'LIKE'} ${bind(pattern)} ESCAPE '!'`).join(' OR ')
+      const seek = values.length ? ` AND (${keys.join(',')}) < (${values.map(bind).join(',')})` : ''
+      return this.execute(`SELECT ${columns} FROM ${source} WHERE ${where} AND (${match})${seek}
+        ORDER BY ${keys.map(k => k + ' DESC').join(',')} LIMIT ${bind(count)}`, args)
+    }
+
+    const ids = after && after.kind !== 'mail' ? [after.id] : []
+    switch (scope) {
+      case 'notes': {
+        const rows = await page('id, substr(content,1,256) AS title', 'notes', ['content'], ['id'], ids, 'NOT archived')
+        return rows.map(r => ({ kind: 'note', id: number(r.id), label: label(r.title) }))
+      }
+      case 'assets': {
+        const rows = await page('id, name', 'assets', ['name', 'vendor', 'location', 'serial'], ['id'], ids)
+        return rows.map(r => ({ kind: 'asset', id: number(r.id), label: label(r.name) }))
+      }
+      case 'services': {
+        if (this.ledger) return ledgerPage(this.ledger(), q, take, after)
+        const rows = await page('id, name', 'services', ['id', 'name', 'summary'], ['id' + binary], ids)
+        return rows.map(r => ({ kind: 'service', id: String(r.id), label: label(r.name) }))
+      }
+      case 'monitoring': {
+        // 两段键集，观测项耗尽后再查故障，不做跨表全量合并排序。
+        const results: SearchItem[] = []
+        if (after?.kind !== 'incident') {
+          const rows = await page('id, name', 'monitors', ['name', 'group_name'], ['id'], ids)
+          for (const r of rows) results.push({ kind: 'monitor', id: number(r.id), label: label(r.name) })
+        }
+        if (results.length < take) {
+          const rows = await page('i.id, i.monitor_id, m.name', 'incidents i LEFT JOIN monitors m ON m.id=i.monitor_id',
+            ['m.name', 'i.kind', 'CAST(i.id AS TEXT)'], ['i.id'], after?.kind === 'incident' ? ids : [],
+            'TRUE', take - results.length)
+          for (const r of rows) results.push({
+            kind: 'incident', id: number(r.id), monitorId: number(r.monitor_id), label: label(r.name),
+          })
+        }
+        return results
+      }
+      case 'mail': {
+        const key = after?.kind === 'mail' ? [after.accountId, after.folder, after.uid] : []
+        const rows = await page('m.account_id, m.folder, m.uid, m.subject',
+          'mail_messages m JOIN mail_accounts a ON a.id=m.account_id',
+          ['m.subject', 'm.from_name', 'm.from_addr', 'm.snippet'], ['m.account_id', 'm.folder' + binary, 'm.uid'],
+          key, 'a.enabled')
+        return rows.map(r => ({ kind: 'mail', accountId: number(r.account_id), folder: String(r.folder),
+          uid: number(r.uid), label: label(r.subject) }))
+      }
+    }
+  }
+}

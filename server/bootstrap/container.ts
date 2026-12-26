@@ -1,3 +1,6 @@
+import { Search } from '../contexts/search/application/search.js'
+import { SqlSearchIndex } from '../contexts/search/infrastructure/sql-index.js'
+import { createSearchRoute } from '../contexts/search/interfaces/http/search-route.js'
 import { Incidents } from '../contexts/monitoring/application/incidents.js'
 import { createIncidentsRoute } from '../contexts/monitoring/interfaces/http/incidents-route.js'
 import { SqliteIncidents } from '../contexts/monitoring/infrastructure/sqlite-incidents.js'
@@ -99,7 +102,7 @@ export interface ContainerOptions {
 
 /**
  * 统一组合根（Composition Root）：
- * 集中组装全部 8 个限界上下文的 infrastructure 适配器与 application 用例，
+ * 集中组装全部 9 个限界上下文的 infrastructure 适配器与 application 用例，
  * 并以纯依赖注入方式创建各自 interfaces/http/ 路由与中间件。
  */
 export function createContainer({ db, dataDir }: ContainerOptions) {
@@ -239,6 +242,8 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   })
 
   return {
+    searchRoute: createSearchRoute(new Search(new SqlSearchIndex('sqlite',
+      async (sql, args) => db.prepare(sql).all(...args), () => servicesRepo.loadSync().services))),
     identity: { useCases: identityUseCases, authMiddleware, route: authRoute },
     services: { useCases: servicesUseCases, route: servicesRoute },
     notes: { useCases: notesUseCases, route: notesRoute },
