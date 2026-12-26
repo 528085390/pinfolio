@@ -413,3 +413,10 @@ SELECT 'mail_local_read' AS tbl, COUNT(*) AS orphans FROM mail_local_read WHERE 
 - **连续 WAL 归档**：开启 `archive_mode = on` 与 `archive_timeout = 900`（15 分钟强制切换 WAL 段），归档至异机/对象存储独立前缀，保证最坏 RPO ≤ 15 分钟。
 - **定期恢复演练**：每月在隔离实例拉起一次 PITR（时间点恢复）并跑通摘要校验与只读烟测。
 - **停写切换窗口（决策 A，10–30 分钟）**：冻结写流量 → 最终快照 `pinboard.db` + `services.json` + `metrics.json` → 孤儿行诊断 → 离线全量导入 PG17 → 序列校准 → `extractSqliteV11Digest` 与 `extractPgDigest` 逐表零差异核对（行数、最大 ID、行 SHA-256、外键、密文可解密计数、附件一致性）→ 切换应用连接串 → 冒烟验收。
+
+## R4-A 落地工具与验证清单（阶段 21）
+
+- **离线迁库引擎与 CLI**：[migrate-from-sqlite.ts](../server/db/pg/migrate-from-sqlite.ts) + [tools/migrate-sqlite-to-pg.ts](../tools/migrate-sqlite-to-pg.ts)（从环境变量 `DATABASE_URL` 读取目标连接串，严格只读打开源 SQLite，兼容 v10/v11，跳过外键孤儿行并输出诊断，批量拓扑迁入 21 表 + `services.json`/`metrics.json` + 11 张 `IDENTITY` 序列 `current_schema()` 动态校准）。
+- **统一跨引擎零差异对账**：[verify-migration.ts](../server/db/pg/verify-migration.ts)（唯一真源，`tests/helpers/migration-verifier.mts` 直接复用导出）实现 `extractPgDigest` 与 `compareMigrationDigests`。
+- **PG17 备份恢复与 WAL 归档模板**：[pg-backup-collect.ts](../server/contexts/backup/infrastructure/pg-backup-collect.ts)、[pg-backup-restore.ts](../server/contexts/backup/infrastructure/pg-backup-restore.ts) 与 `deploy/pg17/`。
+- **PG17 全栈组合根与端到端闭环**：[pg-container.ts](../server/bootstrap/pg-container.ts)（含只读 `GET /api/ready` 探针与优雅排空停机）、[server/app.ts](../server/app.ts) 按 `DATABASE_URL` 选择 PG17 启动（无配置时默认保持 SQLite 零回退），以及端到端黄金实测 [pg-r4a-e2e-migration.test.mts](../tests/unit/pg-r4a-e2e-migration.test.mts)。

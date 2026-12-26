@@ -17,6 +17,7 @@ console.log(await response.json())
 | 方法 | 路径 | 行为 |
 | --- | --- | --- |
 | GET | `/health` | 公开，返回 `{ok,id,isolated,testMode}`，id 标识实例，后两项供测试 runner 校验隔离实例 |
+| GET | `/ready` | 公开只读就绪探针（PG17 运行时），校验非停机中、PG `ping()` 与 schema 迁移状态；就绪返回 `200`，停机排空/数据库不可用/迁移未就绪返回 `503` |
 | GET | `/auth/state` | 公开，返回 `{setupRequired,authed,demo}`，authed 检查会话 |
 | POST | `/auth/setup` | 公开，首次设置 password，至少 8 位 |
 | POST | `/auth/login` | 公开，密码登录，设置会话 |
