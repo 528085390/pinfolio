@@ -254,4 +254,8 @@ export const serverCore: Dict = {
   '读取备份包失败：{reason}': 'Could not read backup archive: {reason}',
   '远端备份文件名不合法': 'Invalid remote backup filename',
   '（桶 {bucket}，前缀 {prefix}）': ' (bucket {bucket}, prefix {prefix})',
+  'desktopAutoLogin 只允许回环地址（127.0.0.1 / ::1 / localhost），当前 hostname={hostname}': 'desktopAutoLogin requires a loopback address (127.0.0.1, ::1 or localhost). Current hostname: {hostname}',
+  'PG17 运行时未提供 secretKey': 'No secretKey was provided for the PostgreSQL 17 runtime',
+  'PG17 模式暂不支持 --remote 单独备份，请使用 --backup --local 或配置 WAL 归档': 'PostgreSQL 17 does not support --remote on its own. Use --backup --local or configure WAL archiving.',
+  '没有可用的备份目的地（本机已关且未配置远端库）': 'No backup destination is available (local backups are disabled and no remote database is configured)',
 }

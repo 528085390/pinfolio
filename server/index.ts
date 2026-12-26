@@ -54,7 +54,7 @@ if (hasPgConnectionTarget(pgConfig)) {
         const onlyLocal = argv.includes('--local')
         const onlyRemote = argv.includes('--remote')
         if (onlyRemote && !onlyLocal) {
-          console.error('[pinboard] PG17 模式暂不支持 --remote 单独备份，请使用 --backup --local 或配置 WAL 归档')
+          console.error('[pinboard] ' + t('PG17 模式暂不支持 --remote 单独备份，请使用 --backup --local 或配置 WAL 归档'))
           process.exitCode = 1
         } else {
           const { DATA_DIR } = await import('./shared/infrastructure/paths.js')
@@ -141,7 +141,7 @@ if (hasPgConnectionTarget(pgConfig)) {
     }
     const hasFailed = Object.values(report).some((r) => r && !r.ok)
     if (!Object.keys(report).length) {
-      console.log('  没有可用的备份目的地（本机已关且未配置远端库）')
+      console.log('  ' + t('没有可用的备份目的地（本机已关且未配置远端库）'))
       process.exit(0)
     }
     process.exit(hasFailed ? 1 : 0)

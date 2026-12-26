@@ -18,7 +18,7 @@ import { isHttps } from './contexts/identity/interfaces/http/auth-middleware.js'
 import { searchNoStore } from './contexts/search/interfaces/http/search-route.js'
 import { migrateKumaDb } from './contexts/monitoring/infrastructure/kuma-migrate.js'
 import { clearDesktopSession, ensureDesktopSession } from './desktop-session.js'
-import { pickLocale, withLocale } from './i18n.js'
+import { pickLocale, t, withLocale } from './i18n.js'
 import { attachmentsRoute } from './routes/attachments.js'
 import { metaRoute } from './routes/meta.js'
 import { tunnelRoute } from './routes/tunnel.js'
@@ -68,7 +68,7 @@ export function resolveListenOptions(
   const port = opts.port ?? Number(env.PORT || 7788)
   const desktopAutoLogin = opts.desktopAutoLogin === true
   if (desktopAutoLogin && !isLoopbackHost(hostname)) {
-    throw new Error('desktopAutoLogin 只允许回环地址（127.0.0.1 / ::1 / localhost），当前 hostname=' + hostname)
+    throw new Error(t('desktopAutoLogin 只允许回环地址（127.0.0.1 / ::1 / localhost），当前 hostname={hostname}', { hostname }))
   }
   return { hostname, port, desktopAutoLogin }
 }

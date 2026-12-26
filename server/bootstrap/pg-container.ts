@@ -170,7 +170,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
   const drainTimeoutMs = opts.drainTimeoutMs ?? 10_000
   const getKey = () => {
     if (!opts.secretKey) {
-      throw new Error('PG17 运行时未提供 secretKey')
+      throw new Error(t('PG17 运行时未提供 secretKey'))
     }
     return opts.secretKey
   }
