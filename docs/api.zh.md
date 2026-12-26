@@ -130,3 +130,12 @@ console.log(await response.json())
 | POST/DELETE | `/backup/remote/config` | 保存或解除远端配置 |
 | DELETE | `/backup/remote/:id` | 删除远端记录 |
 | POST | `/backup/remote/:id/download` | 将远端包取回本地 |
+
+## [系统状态](../server/shared/interfaces/system-route.ts)
+
+受鉴权保护的只读运维接口（未登录返回 401，绝不输出数据库密码、Token、SSH 私钥或邮件口令）。
+
+| 方法 | 路径 | 行为 |
+| --- | --- | --- |
+| GET | `/system/status` | 返回构建身份（`0.6.0`、`commit`、`schemaVersion`、`database`、`buildTime`、`nodeVersion`、`uptimeSec`）、`instanceId`、连接池统计（PG17 为 `{totalCount,idleCount,waitingCount}`，SQLite 为 `null`）、最近备份摘要、任务汇总与告警数组 |
+| GET | `/system/jobs` | 返回 `Scheduler` 实时快照与 `background_jobs` 持久化记录的合并视图（状态、最近运行/成功时间、耗时、连续失败次数与脱敏错误） |

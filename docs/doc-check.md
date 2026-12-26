@@ -81,6 +81,23 @@ container_map = {
     "container.hosts.route": ("server/contexts/hosts/interfaces/http/hosts-route.ts", "app"),
     "container.services.route": ("server/contexts/services/interfaces/http/services-route.ts", "servicesRoute"),
     "container.backup.route": ("server/contexts/backup/interfaces/http/backup-route.ts", "app"),
+    "bundle.identity.route": ("server/contexts/identity/interfaces/http/auth-route.ts", "authRoute"),
+    "bundle.metaRoute": ("server/routes/meta.ts", "metaRoute"),
+    "bundle.notes.route": ("server/contexts/notes/interfaces/http/notes-route.ts", "notesRoute"),
+    "bundle.assets.renewalsRoute": ("server/contexts/assets/interfaces/http/renewals-route.ts", "app"),
+    "bundle.assets.assetsRoute": ("server/contexts/assets/interfaces/http/assets-route.ts", "assetsRoute"),
+    "bundle.assets.tagsRoute": ("server/contexts/assets/interfaces/http/tags-route.ts", "tagsRoute"),
+    "bundle.assets.fieldsRoute": ("server/contexts/assets/interfaces/http/fields-route.ts", "fieldsRoute"),
+    "bundle.monitoring.monitorsRoute": ("server/contexts/monitoring/interfaces/http/monitors-route.ts", "app"),
+    "bundle.monitoring.pushRoute": ("server/contexts/monitoring/interfaces/http/push-route.ts", "app"),
+    "bundle.monitoring.outboundRoute": ("server/contexts/monitoring/interfaces/http/outbound-route.ts", "app"),
+    "bundle.mail.route": ("server/contexts/mail/interfaces/http/mail-route.ts", "app"),
+    "bundle.hosts.route": ("server/contexts/hosts/interfaces/http/hosts-route.ts", "app"),
+    "bundle.services.route": ("server/contexts/services/interfaces/http/services-route.ts", "servicesRoute"),
+    "bundle.tunnelRoute": ("server/routes/tunnel.ts", "tunnelRoute"),
+    "bundle.backup.route": ("server/contexts/backup/interfaces/http/backup-route.ts", "app"),
+    "bundle.attachmentsRoute": ("server/routes/attachments.ts", "attachmentsRoute"),
+    "bundle.systemRoute": ("server/shared/interfaces/system-route.ts", "route"),
 }
 for prefix, expr in re.findall(r"api\.route\('([^']+)', ([A-Za-z0-9_.]+)", app):
     if expr in container_map:
@@ -98,6 +115,10 @@ for prefix, expr in re.findall(r"api\.route\('([^']+)', ([A-Za-z0-9_.]+)", app):
         issues.append(("empty router", expr))
     for method, tail in matches:
         routes[method.upper(), prefix.rstrip("/") + tail.rstrip("/")] += 1
+# PG17-only read-only readiness probe is mounted in server/bootstrap/pg-container.ts
+pg_container = read("server/bootstrap/pg-container.ts")
+if re.search(r"\bmetaRoute\.get\('/ready'", pg_container):
+    routes["GET", "/ready"] += 1
 for methods, path in re.findall(r"(?m)^\| ([A-Z/]+) \| `(/[^`]+)` \|", read("docs/api.zh.md")):
     for method in methods.split("/"):
         manual[method, path] += 1

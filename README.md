@@ -7,7 +7,7 @@
 
 **English** · [中文](README.zh.md) · [Documentation index](docs/README.md) · [Code map](docs/code-map.md) · [Baseline](docs/baseline.md) (Chinese)
 
-pinfolio is a self-hosted, single-user dashboard for notes, assets, uptime monitoring, read-only mail, host metrics and service deployments. The web server uses SQLite alongside files and optional object storage.
+pinfolio is a self-hosted, single-user dashboard for notes, assets, uptime monitoring, read-only mail, host metrics and service deployments. Version `0.6.0` supports **PostgreSQL 17** (recommended for production, with structured JSON logging, `/api/ready`, `/api/system/status`, `/api/system/jobs`, and bundled `dist/migrate-sqlite-to-pg.js`) alongside legacy SQLite compatibility mode for local development and tests.
 
 - **Get started** with [deployment](docs/deploy.md), [features](docs/features.md) and the [Windows client](docs/desktop.zh.md). Use the [public demo](https://pinfolio.raylx.xyz) with sample data only.
 - **Maintain an instance** with [backup and restore](docs/backup-restore.md), [upgrades](docs/upgrade.md) and [troubleshooting](docs/faq.md).

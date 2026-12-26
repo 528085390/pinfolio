@@ -7,7 +7,7 @@
 
 **中文** · [English](README.md) · [文档导航](docs/README.md) · [代码导航](docs/code-map.md) · [现状基线](docs/baseline.md)
 
-pinfolio 是自托管的单用户应用。便签、资产、观测、只读邮件、主机、服务、备份和设置共用一个 Web 服务。主数据使用 SQLite，台账、附件与部分设置还涉及独立文件或对象存储。
+pinfolio 是自托管的单用户应用。便签、资产、观测、只读邮件、主机、服务、备份和设置共用一个 Web 服务。`0.6.0` 起支持 **PostgreSQL 17** 生产运行时（结构化 JSON 日志、`/api/ready`、`/api/system/status`、`/api/system/jobs`、容器内置 `dist/migrate-sqlite-to-pg.js` 离线迁库与对账 CLI），同时保留过渡期 SQLite 兼容模式供本地开发与测试使用；台账、附件与部分设置还涉及独立文件或对象存储。
 
 - **开始使用**。先选 [部署方式](docs/deploy.zh.md)，再看 [功能说明](docs/features.zh.md) 和 [录入示例](docs/adding-assets.md)。Windows [桌面客户端](docs/desktop.zh.md) 连接已有服务。
 - **管理数据**。迁移前核对 [备份范围](docs/backup-restore.zh.md) 和 [升级步骤](docs/upgrade.zh.md)。遇到故障查 [常见问题](docs/faq.zh.md)。
