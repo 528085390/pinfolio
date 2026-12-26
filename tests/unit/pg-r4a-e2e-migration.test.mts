@@ -1,3 +1,4 @@
+import { realPg } from './pg-availability.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -38,7 +39,7 @@ async function runWithRealPg<T>(fn: (baseConfig: PgConfig) => Promise<T>): Promi
   return withTempPgCluster(fn)
 }
 
-test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份恢复闭环', async () => {
+test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份恢复闭环', realPg, async () => {
   const deterministicDir = mkdtempSync(join(tmpdir(), 'pinfolio-r4a-det-'))
   const liveDir = mkdtempSync(join(tmpdir(), 'pinfolio-r4a-live-'))
   const backupOutDir = mkdtempSync(join(tmpdir(), 'pinfolio-r4a-bak-'))
@@ -271,7 +272,7 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
   }
 })
 
-test('P1-1 回归：孤儿 mail_messages、悬空可空 FK 与 services.json 脏引用安全迁移并输出诊断', async () => {
+test('P1-1 回归：孤儿 mail_messages、悬空可空 FK 与 services.json 脏引用安全迁移并输出诊断', realPg, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pinfolio-r4a-orphans-'))
   const fixture = createGoldenSqliteV11Fixture(dir, { now: new Date(GOLDEN_NOW_ISO) })
   try {
@@ -414,7 +415,7 @@ test('P1-2 硬守卫：pg-app.ts 静态传递导入闭包零 SQLite + 干净子�
   }
 })
 
-test('P1-2 回归：纯 PG17 全栈 App 绝不创建 pinboard.db 且 /api/tunnel 读写 PG settings', async () => {
+test('P1-2 回归：纯 PG17 全栈 App 绝不创建 pinboard.db 且 /api/tunnel 读写 PG settings', realPg, async () => {
   const freshDataDir = mkdtempSync(join(tmpdir(), 'pinfolio-r4a-nosqlite-'))
   try {
     await runWithRealPg(async (baseConfig) => {

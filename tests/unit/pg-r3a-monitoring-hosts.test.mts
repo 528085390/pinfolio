@@ -1,3 +1,4 @@
+import { realPg } from './pg-availability.mts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -32,7 +33,7 @@ async function runWithRealPg<T>(fn: (baseConfig: PgConfig) => Promise<T>): Promi
   return withTempPgCluster(fn)
 }
 
-test('PG17 R3-A 集成测试：monitoring/hosts 异步化与 PG17 仓储 + 出站异常阻断 + R2-B 真实 PG 回归', async () => {
+test('PG17 R3-A 集成测试：monitoring/hosts 异步化与 PG17 仓储 + 出站异常阻断 + R2-B 真实 PG 回归', realPg, async () => {
   const secretKey = randomBytes(32)
   const uploadDir = mkdtempSync(join(tmpdir(), 'pinfolio-pg-r3a-att-'))
   try {

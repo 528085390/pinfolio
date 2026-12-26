@@ -525,14 +525,14 @@ test('零导入副作用 & 模拟 Docker runtime 打包态迁移目录定位', (
   }
 })
 
-// ── 真实 PostgreSQL 集成测试（仅当 TEST_DATABASE_URL 或默认本机测试 PG 可连时执行） ──
-const pgProbe = await probeTestPg()
+// 只在显式指定的测试库创建 schema，避免无 PG 环境意外连接本机常驻实例。
+const pgProbe = process.env.TEST_DATABASE_URL?.trim() ? await probeTestPg() : undefined
 
 test(
   '真实 PG 集成：0001_initial.sql 建表、咨询锁幂等、UnitOfWork 与跨引擎 SHA-256 零差异',
-  { skip: !pgProbe.available && pgProbe.source === 'none' ? pgProbe.reason : false },
+  { skip: pgProbe ? false : 'requires TEST_DATABASE_URL' },
   async () => {
-    assert.ok(pgProbe.baseConfig, pgProbe.reason)
+    assert.ok(pgProbe?.baseConfig, pgProbe?.reason)
     await withTestPgSchema(pgProbe.baseConfig, async (pool) => {
       // 1. 首次迁移应用 0001_initial.sql
       const r1 = await migratePg(pool)

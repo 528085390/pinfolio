@@ -1,3 +1,4 @@
+import { localPgOnly } from './pg-availability.mts'
 import test from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import { migrate } from '../../server/migrations.js'
@@ -17,7 +18,7 @@ import { collectPgBackup } from '../../server/contexts/backup/infrastructure/pg-
 import { restorePgBackup } from '../../server/contexts/backup/infrastructure/pg-backup-restore.js'
 import { readTar, createTar } from '../../server/contexts/backup/infrastructure/tar.js'
 
-test('PG17 F4 事件并发、游标、复盘与独立恢复', async t => {
+test('PG17 F4 事件并发、游标、复盘与独立恢复', localPgOnly, async t => {
   const dataDir = mkdtempSync(join(tmpdir(), 'pinfolio-f4-'))
   t.after(() => rmSync(dataDir, { recursive: true, force: true }))
   await withTempPgCluster(config => withTestPgSchema(config, async pool => {
@@ -157,7 +158,7 @@ test('PG17 F4 事件并发、游标、复盘与独立恢复', async t => {
   }))
 })
 
-test('SQLite v13 迁入 PG17 保留复盘回链、监视行和消费游标', async t => {
+test('SQLite v13 迁入 PG17 保留复盘回链、监视行和消费游标', localPgOnly, async t => {
   const dataDir = mkdtempSync(join(tmpdir(), 'pinfolio-f4-sqlite-'))
   t.after(() => rmSync(dataDir, { recursive: true, force: true }))
   const sqlitePath = join(dataDir, 'fixture.db')

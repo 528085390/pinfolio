@@ -1,3 +1,4 @@
+import { realPg } from './pg-availability.mts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
@@ -309,7 +310,7 @@ test('R5-5: pg-app.ts 静态导入闭包保持 0 server/db.ts、0 node:sqlite', 
   assert.deepEqual(violations, [], `pg-app.ts 闭包出现 SQLite 依赖:\n${violations.join('\n')}`)
 })
 
-test('R5-6: PG17 实库验证 /api/system/status、/api/system/jobs、X-Request-Id 与慢 SQL 不打印参数值', async () => {
+test('R5-6: PG17 实库验证 /api/system/status、/api/system/jobs、X-Request-Id 与慢 SQL 不打印参数值', realPg, async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'pinfolio-r5-pg-'))
   const secretKey = deriveKey(generateSecret())
 

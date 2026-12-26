@@ -1,3 +1,4 @@
+import { realPg } from './pg-availability.mts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -54,7 +55,7 @@ function makeFakeRow(accountId: number, folder: string, uid: number, opts: { unr
   }
 }
 
-test('PG17 R3-B 集成测试：mail PG17 仓储 + 只读增量同步 + Scheduler & background_jobs', async () => {
+test('PG17 R3-B 集成测试：mail PG17 仓储 + 只读增量同步 + Scheduler & background_jobs', realPg, async () => {
   const secretKey = randomBytes(32)
   await runWithRealPg(async (baseConfig) => {
     await withTestPgSchema(baseConfig, async (pool) => {

@@ -7,3 +7,25 @@ Standard archives now include a valid service ledger (`data/services.json`) when
 For **PostgreSQL 17** (`0.6.0` / R4-A), logical snapshots (`pg-snapshot.json`) are exported inside a single `REPEATABLE READ READ ONLY` transaction without requiring external `pg_dump` binaries, packaged with compatible `data/services.json` and `data/metrics.json` ledgers, local `uploads/`, and `.manifest.json` SHA-256 verification. Production WAL archiving (`archive_timeout = 900` for RPO ≤ 15 min) and PITR recovery templates live under `deploy/pg17/`.
 
 Incident history and per-monitor cursors are included in SQLite backups and PostgreSQL logical snapshots. Archives declaring 0003 must contain both tables before restore may truncate any target data. Legacy snapshots start at the highest restored heartbeat ID per monitor. Check note links and open incidents after restore.
+
+## PG17 restore drill
+
+Run the [drill](../tools/restore-drill.ts) locally from a matching source checkout with Node 24 and frozen dependencies. Use a trusted read-only copy of a completed production archive and compare its SHA-256 with an independent record. Keep production credentials, connection settings and data volumes off the drill host.
+
+Run the drill as a **non-root user** with a private, writable temporary directory. On an ARM64 Linux drill host running Debian 13, install the [PostgreSQL 17 server package](https://packages.debian.org/trixie/postgresql-17). If your distribution lacks version 17, follow the [PostgreSQL APT instructions for Debian](https://www.postgresql.org/download/linux/debian/) first. Package installation may create a system cluster. The drill creates its own cluster and needs no access to that service.
+
+```sh
+# One-time installation on a separate drill host
+sudo apt-get update
+sudo apt-get install postgresql-17
+
+# From the checkout, as an ordinary user
+export PG_BIN_DIR=/usr/lib/postgresql/17/bin
+"$PG_BIN_DIR/postgres" --version
+node --import tsx tools/restore-drill.ts --backup /readonly/sample.tar.gz --dry-run
+node --import tsx tools/restore-drill.ts --backup /readonly/sample.tar.gz
+```
+
+Both modes accept project-generated PG archives with `manifest.json` first (up to 16 MiB). The reader limits decompression to the declared member sizes plus tar headers, padding and end blocks, with a 1 GiB ceiling on the uncompressed tar. It rejects links and trailing data. Allow additional memory for the parsed snapshot and database readback.
+
+Preflight checks the embedded manifest, snapshot tables and migration checksums without starting PostgreSQL. Both modes report `archiveSha256` for the exact bytes read. Compare it with the independently recorded hash. The full run creates and removes a password-protected, loopback-only PG17 cluster. Require exit code `0` and `restored: true` in the JSON report for a successful restore. It checks table counts, row hashes, migrations and sequence calibration. Exit `1` indicates a failed check, execution or cleanup. Exit `2` indicates invalid arguments or an external target. See the [operator guide](backup-restore.zh.md#pg17-恢复演练) for resource needs, cleanup and limits. Verify key access, external objects and PITR separately.

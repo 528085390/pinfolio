@@ -1,3 +1,4 @@
+import { localPgOnly } from './pg-availability.mts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -146,7 +147,7 @@ test('F5 SQLite HTTP contract with isolated ledger', async t => {
   } finally { db.close() }
 })
 
-test('F5 PostgreSQL 17 HTTP contract', async t => {
+test('F5 PostgreSQL 17 HTTP contract', localPgOnly, async t => {
   const dataDir = isolated(t)
   const { migratePg } = await import('../../server/db/pg/index.js')
   const { createPgAppContainer } = await import('../../server/bootstrap/pg-container.js')

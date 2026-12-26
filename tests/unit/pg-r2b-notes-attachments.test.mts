@@ -1,3 +1,4 @@
+import { realPg } from './pg-availability.mts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
@@ -58,7 +59,7 @@ async function runWithRealPg<T>(fn: (baseConfig: PgConfig) => Promise<T>): Promi
   return withTempPgCluster(fn)
 }
 
-test('PG17 R2-B 集成测试：notes CRUD/分页/多对多真源水合 + 共享附件状态机/宽限期/安全清扫/审计', async () => {
+test('PG17 R2-B 集成测试：notes CRUD/分页/多对多真源水合 + 共享附件状态机/宽限期/安全清扫/审计', realPg, async () => {
   const uploadDir = mkdtempSync(join(tmpdir(), 'pinfolio-pg-att-test-'))
   try {
     await runWithRealPg(async (baseConfig) => {

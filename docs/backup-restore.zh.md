@@ -12,7 +12,8 @@
 
 | 成员 | 内容 | 什么时候有 |
 |---|---|---|
-| `pinboard.db` | 库的一致性快照（`node:sqlite` 的 `backup()`，WAL 下不用停服；含便签、资产、观测项定义与心跳数据） | 每次 |
+| `pinboard.db` | 库的一致性快照（`node:sqlite` 的 `backup()`，WAL 下不用停服；含便签、资产、观测项定义与心跳数据） | SQLite 包 |
+| `pg-snapshot.json` | PostgreSQL 逻辑快照、迁移记录与序列 | PG17 包 |
 | `heartbeats-YYYYMMDD.csv.gz` | 当天打包时已有的观测心跳 | 当天查到心跳时 |
 | `monitors.json` | 观测项定义摘要，含 id、名字、类型、间隔与目标 | 查到观测项时 |
 | `data/metrics.json`、`data/secret.key`（兼容旧文件 `data/kuma-pass.txt`） | 主机采集配置 / **主密钥** | 存在才打 |
@@ -61,6 +62,8 @@ node dist/server.js --backup --remote   # 只传远端库
 
 ## 恢复
 
+以下 A–C 适用于 SQLite 包。PG 包先做 [PG17 恢复演练](#pg17-恢复演练)。
+
 ### A. 整机换机（最常见）
 
 1. 停止目标服务，保留旧数据目录的完整副本。推荐直接运行 `pnpm restore -- --backup <备份包.tar.gz> --target <空目标目录> [--services-file <SERVICES_FILE>]` 校验摘要并解开（会校验各成员 sha256 摘要（含 `pinboard.db`）并清理 WAL/SHM 残留、还原台账并提示旧包缺台账或外部对象桶附件）。
@@ -90,7 +93,7 @@ node dist/server.js --backup --remote   # 只传远端库
 
 1. 备份页点「立即备份」，等状态变绿，记下文件名。
 2. 点「清单」按实际配置核对成员和摘要（主包先原子 rename 落盘，边车 `.manifest.json` 随后最佳努力写入；缺失时自动流式回退只解第一个成员），文件数随附件及配置变化。
-3. 解开到临时目录，用 node 打开快照对比条数：
+3. PG 包按下节执行完整演练。SQLite 包解开到临时目录，用 node 打开快照对比条数：
 
    ```powershell
    node -e "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync('tmp/pinboard.db');console.log(d.prepare('select count(*) c from notes').get())"
@@ -98,6 +101,27 @@ node dist/server.js --backup --remote   # 只传远端库
 
    与备份时的便签总数核对，包含已归档便签。
 4. 若有 CSV，用 CSV 解析器跳过表头，核对记录数与时间范围。
+
+## PG17 恢复演练
+
+在可信的本机用普通用户操作。准备与备份迁移版本匹配的源码、Node 24 和 `pnpm install --frozen-lockfile`。在仓库根开干净终端，使用私有临时目录，确保有空间容纳临时数据库和 WAL。PG 恢复器流式解压本项目生成的包，首成员必须为不超过 16 MiB 的 `manifest.json`。按清单声明的大小加 tar 头、填充与两个结束块计算解压上限，未压缩 tar 最大 1 GiB。拒绝链接、越界成员和多余尾块。已校验成员、解析后的快照和数据库回读数据仍占内存，需预留余量。
+
+本机包直接指定路径。生产包仅使用已完成的只读副本，通过受控渠道带到本机或挂载只读目录，核对独立保存的归档 SHA-256 后再演练。内嵌清单只能校验成员与包内声明相符。勿将生产连接、密钥、数据卷或应用环境带入演练机，无需在生产执行命令。
+
+```powershell
+$archive = 'D:\readonly\pinfolio-pg-sample.tar.gz'
+Get-FileHash -Algorithm SHA256 -LiteralPath $archive
+node --import tsx tools/restore-drill.ts --backup "$archive" --dry-run
+# 预检退出码为 0 后，在同一干净终端运行
+$env:PG_BIN_DIR = 'C:\Program Files\PostgreSQL\17\bin'
+node --import tsx tools/restore-drill.ts --backup "$archive"
+$LASTEXITCODE
+```
+
+- [预检与演练入口](../tools/restore-drill.ts) 只读指定的逻辑包，检查内嵌清单、成员大小及 SHA-256、快照格式、实例与时间、业务表集合、迁移版本及 SQL 摘要。当前要求完整 0001–0003。旧包请按对应代码和恢复手册另行核验。`--dry-run` 不要求安装 PG，也不建库，报告中的行数来自快照。
+- 完整演练要求 `PG_BIN_DIR` 指向含 `postgres`、`initdb`、`pg_ctl` 的 17.x 目录。Linux 可用 `export PG_BIN_DIR=/usr/lib/postgresql/17/bin`。不读取 `.env`，不接受 `--target` 或连接参数，拒绝继承 `DATABASE_URL`、`TEST_DATABASE_URL`、`PGDATA`、`PGHOST` 等目标设置。[临时集群](../tools/drill-cluster.ts) 使用随机回环端口、随机角色、SCRAM 口令和独立 schema，核对版本与目录后才写入。恢复后查实际表集合，回读 29 张业务表比对行数、逐表 SHA-256 和迁移记录，检查 12 条序列按最大 ID 校准。正常退出或检查失败均停库并删临时目录。
+- 成功时 stdout 输出单行 JSON，退出码 `0`。预检与完整演练都返回本次读取的整包摘要 `archiveSha256`，应与独立记录一致。自动验收还应要求 `restored: true`，并检查 `postgres`、`migrations`、`tables`、`counts`、`checksums`、`sequences` 和 `externalObjects`。失败看 stderr 的 `error`，`1` 表示校验、运行或清理失败，`2` 表示参数错误或拒绝外部目标。若遇 `cleanup` 或异常断电，按本次用户、时间及进程目录核对系统临时目录中的 `pinfolio-drill-*` 残留，确认对应临时实例已停止再处理，勿批量清理。报告按敏感数据保管。
+- 本次仅恢复数据库，包内附件、密钥和配置只校验成员摘要。桶内字节、密钥解密、应用登录、物理基备和 WAL/PITR 要分别验证。演练无法发现打包前已经缺失的数据。
 
 ## 常见问题
 

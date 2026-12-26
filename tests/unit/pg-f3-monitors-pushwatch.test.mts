@@ -1,3 +1,4 @@
+import { localPgOnly } from './pg-availability.mts'
 import { Hono } from 'hono'
 import { createLogger } from '../../server/shared/infrastructure/logger.js'
 import { createHttpLoggerMiddleware } from '../../server/shared/interfaces/http-logger.js'
@@ -17,7 +18,7 @@ import { migratePg, PgUnitOfWork } from '../../server/db/pg/index.js'
 import { exportPgSnapshot } from '../../server/contexts/backup/infrastructure/pg-backup-collect.js'
 import { PgMailRepo } from '../../server/contexts/mail/infrastructure/pg-mail-repo.js'
 
-test('PG 邮件清除 NUL，四张大表按完整主键跨页导出', async () => {
+test('PG 邮件清除 NUL，四张大表按完整主键跨页导出', localPgOnly, async () => {
   await withTempPgCluster(config => withTestPgSchema(config, async pool => {
     await migratePg(pool)
     const db = new PgUnitOfWork(pool)
@@ -53,7 +54,7 @@ test('PG 邮件清除 NUL，四张大表按完整主键跨页导出', async () =
   }))
 })
 
-test('PG17 F3：隔离试测、Push 实报与断报、重启去重、逻辑备份独立恢复', async t => {
+test('PG17 F3：隔离试测、Push 实报与断报、重启去重、逻辑备份独立恢复', localPgOnly, async t => {
   const dataDir = mkdtempSync(join(tmpdir(), 'pinfolio-f3-'))
   t.after(() => rmSync(dataDir, { recursive: true, force: true }))
   let hits = 0

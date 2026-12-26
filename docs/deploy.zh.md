@@ -12,6 +12,8 @@
 - **裸机**。按 [环境与命令](../tests/README.md) 安装、构建，先选定数据目录再运行 `pnpm start:dist`。若从源码运行可用 `pnpm start`，静态前端仍需构建。这两条脚本会读仓库根可选的 `.env`，直接运行 `node dist/server.js` 不带同样的加载参数。Windows 自建实例可用 [启动](../start.cmd)、[停止](../stop.cmd) 或 [管理脚本](../tools/pinboard.ps1)，使用前核对脚本端口和实例。
 - **验收**。访问目标实例的 `/api/health` 和 `/api/auth/state`，先在受控网络中完成初始设密，再登录检查数据目录、页面和备份状态。未配置指标源时主机接口可能返回 500，见 [FAQ](faq.zh.md)。镜像的启动与健康检查见 [Dockerfile](../Dockerfile)。
 
+- **PG17 备份验收**。首次备份及升级后，取已完成归档的只读副本，在独立本机执行 [恢复演练](backup-restore.zh.md#pg17-恢复演练)。将退出码和报告随备份记录保管。
+
 ## 运行参数
 
 | 主题 | 变量与行为 | 代码 |

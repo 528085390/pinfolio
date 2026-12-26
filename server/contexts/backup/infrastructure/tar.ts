@@ -117,20 +117,32 @@ function readOctal(buf: Buffer, start: number, len: number): number {
   return s ? parseInt(s, 8) : 0
 }
 
+export function readFileHeader(h: Buffer) {
+  if (h.length !== BLOCK) throw new Error('Incomplete tar header')
+  if (h.every(b => b === 0)) return null
+  if (h[156] !== 0 && h[156] !== 48) throw new Error('Unsupported tar member type')
+  const octal = readString(h, 124, 12).trim()
+  if (!/^[0-7]+$/.test(octal)) throw new Error('Invalid tar member size')
+  const size = parseInt(octal, 8)
+  return { name: readString(h, 0, 100), size, padded: Math.ceil(size / BLOCK) * BLOCK }
+}
+
 export function readTar(buf: Buffer): TarEntry[] {
   const out: TarEntry[] = []
   let off = 0
   while (off + BLOCK <= buf.length) {
     const h = buf.subarray(off, off + BLOCK)
-    if (h.every((b) => b === 0)) break
-    const name = readString(h, 0, 100)
-    const size = readOctal(h, 124, 12)
+    const header = readFileHeader(h)
+    if (!header) break
+    const { name, size, padded } = header
     const mtime = readOctal(h, 136, 12)
-    const type = String.fromCharCode(h[156])
     const dataStart = off + BLOCK
+    if (dataStart + padded > buf.length) {
+      throw new Error('Invalid tar member size')
+    }
     const data = buf.subarray(dataStart, dataStart + size)
-    if (type === '0' || type === '\0') out.push({ name, data: Buffer.from(data), mtime: new Date(mtime * 1000) })
-    off = dataStart + Math.ceil(size / BLOCK) * BLOCK
+    out.push({ name, data: Buffer.from(data), mtime: new Date(mtime * 1000) })
+    off = dataStart + padded
   }
   return out
 }

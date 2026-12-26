@@ -1,3 +1,4 @@
+import { realPg } from './pg-availability.mts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
@@ -45,7 +46,7 @@ async function runWithRealPg<T>(fn: (baseConfig: PgConfig) => Promise<T>): Promi
   return withTempPgCluster(fn)
 }
 
-test('PG17 R2-A 集成测试：identity / assets+F1 / services+F2 全链路实跑与并发验证', async () => {
+test('PG17 R2-A 集成测试：identity / assets+F1 / services+F2 全链路实跑与并发验证', realPg, async () => {
   await runWithRealPg(async (baseConfig) => {
     await withTestPgSchema(baseConfig, async (pool) => {
       await migratePg(pool)

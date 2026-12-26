@@ -6,6 +6,8 @@ Choose [Compose](../docker-compose.yml) or a bare-metal build. Use a dedicated d
 
 For a custom SSH build, use the root [package version](../package.json) in `pinfolio:X.Y.Z-ssh`. The public GHCR image uses `:vX.Y.Z`. Verify the deployed version and commit in **Settings → System status**. See the [release checklist](release.md#版本与镜像).
 
+After the first PostgreSQL backup and after upgrades, run the [PG17 restore drill](backup-restore.md#pg17-restore-drill) on a separate local host using a read-only archive copy. Keep the exit code and JSON report with the backup record.
+
 ## Probe destinations
 
 Both storage engines default to public addresses. Before upgrading, replace redirecting URLs with final endpoints and check local DNS availability, including for SOCKS5h. For a private service or proxy, inject `PINFOLIO_PROBE_ALLOWLIST=worker.internal=10.20.0.6,10.20.0.5` into the application process and restart or recreate the application container. Use only the exact names and addresses needed. A bare IP permits literal targets only. Entries apply to every port. See [deployment and removal](deploy.zh.md#探针目标白名单).
