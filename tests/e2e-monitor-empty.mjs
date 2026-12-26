@@ -191,7 +191,15 @@ try {
   ok('搜索故障直达对应时间线和复盘', await drawer.locator('article strong').innerText() === noteLink)
   await page.keyboard.press('Escape')
   await drawer.waitFor({ state: 'detached' })
+  // 在获焦瞬间记录初值，避免事后读取漏掉先显示旧词、再清空新输入的竞态。
+  await page.evaluate(() => {
+    document.addEventListener('focusin', ({ target }) => {
+      if (target.matches('.palette-input')) target.dataset.queryOnFocus = target.value
+    }, { once: true })
+  })
   await search('F3 job')
+  const queryOnFocus = await page.locator('.palette-input').getAttribute('data-query-on-focus')
+  ok('同词重搜时面板获焦即为空', queryOnFocus === '', JSON.stringify(queryOnFocus))
   await page.locator('.palette-item-label', { hasText: 'F3 job' }).click()
   await page.locator('.monitor-card.flash').waitFor()
   ok('从故障页搜索定位对应观测项', await page.locator('.monitor-card.flash .asset-name').innerText() === 'F3 job')
