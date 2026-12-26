@@ -23,6 +23,9 @@ async function fakePublic(body: unknown) {
   return { url: 'http://127.0.0.1:' + port, close: () => new Promise<void>((r) => srv.close(() => r())) }
 }
 
+// 仅为本文件的回环测试服务器显式放行。
+process.env.PINFOLIO_PROBE_ALLOWLIST = '127.0.0.1'
+
 test('公网地址规范化：去空格与结尾斜杠，保留子路径', () => {
   assert.equal(normalizePublicUrl(' https://example.com/pinfolio/ '), 'https://example.com/pinfolio')
   assert.equal(normalizePublicUrl('http://1.2.3.4'), 'http://1.2.3.4')

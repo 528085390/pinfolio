@@ -1,3 +1,4 @@
+import { redactLogText, redactSecrets } from '../../../secrets/crypto.js'
 import { t } from '../../../i18n.js'
 
 export type PolicyInfo = { name: string; summary: string }
@@ -32,14 +33,19 @@ export function redactUrl(raw: string): string {
     for (const k of [...u.searchParams.keys()]) {
       if (SECRET_PARAM.test(k)) u.searchParams.set(k, '***')
     }
+    u.hash = ''
+    if (/\/api\/push\/|pb_(?:push_|[a-z0-9_-]{43})/i.test(decodeURIComponent(u.pathname))) u.pathname = '/***'
+    for (const [key, value] of u.searchParams) {
+      if (redactSecrets(value) !== value || value.includes('://')) u.searchParams.set(key, '***')
+    }
     return u.toString()
   } catch {
-    return s.replace(/((?:password|passwd|token|secret|api[_-]?key|authorization)\s*[=:]\s*)([^\s&'"]+)/gi, '$1***')
+    return redactLogText(s)
   }
 }
 
 function redactCommand(raw: string, max = 120): string {
-  const s = String(raw || '').replace(/((?:password|passwd|token|secret|api[_-]?key|authorization)\s*[=:]\s*)([^\s&'"]+)/gi, '$1***')
+  const s = redactLogText(raw)
   return s.length > max ? s.slice(0, max) + '…' : s
 }
 

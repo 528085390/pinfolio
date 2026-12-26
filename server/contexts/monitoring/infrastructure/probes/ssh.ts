@@ -1,8 +1,9 @@
 import { t } from '../../../../i18n.js'
+import { probeFailure, resolveProbeHost } from '../probe-target.js'
 import { performance } from 'node:perf_hooks'
 import { Client } from 'ssh2'
 import { DATA_DIR } from '../../../../shared/infrastructure/paths.js'
-import { decryptText, isEncrypted } from '../../../../secrets/crypto.js'
+import { decryptText, isEncrypted, redactLogText } from '../../../../secrets/crypto.js'
 import { loadKey } from '../../../../secrets/key.js'
 import { assertSocksProxy } from '../../domain/outbound.js'
 import { createSocksSocket } from '../outbound-dispatcher.js'
@@ -85,6 +86,8 @@ export async function buildConnectOptions(
     const proxy = assertSocksProxy(outbound.proxy)
     sock = await createSocksSocket(proxy, options.host, options.port, timeoutMs)
     options.sock = sock
+  } else {
+    options.host = await resolveProbeHost(options.host, AbortSignal.timeout(Math.ceil(timeoutMs)))
   }
 
   return { options, sock }
@@ -139,7 +142,7 @@ export async function probeSsh(
         cleanup()
         const ping = Math.round(performance.now() - startTime)
         const errMsg = typeof err === 'string' ? err : err?.message || String(err)
-        resolve({ status: 0, ping, msg: errMsg })
+        resolve({ status: 0, ping, msg: redactLogText(errMsg) })
       }
 
       const succeed = (msg: string) => {
@@ -172,8 +175,8 @@ export async function probeSsh(
             if (stderr.length < MAX_CAPTURE_LENGTH) stderr += data.toString()
           })
           stream.on('close', (code: number, signal?: string) => {
-            const out = shorten(stdout)
-            const errOut = shorten(stderr)
+            const out = shorten(redactLogText(stdout))
+            const errOut = shorten(redactLogText(stderr))
             if (code === 0) {
               succeed(out ? `exit 0: ${out}` : 'exit 0')
             } else {
@@ -200,6 +203,6 @@ export async function probeSsh(
     })
   } catch (err: any) {
     sock?.destroy()
-    return { status: 0, ping: null, msg: err?.message || String(err) }
+    return probeFailure(err, outbound)
   }
 }

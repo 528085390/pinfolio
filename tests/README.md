@@ -43,3 +43,11 @@ CI 的两个作业分别用[启动脚本](with-pg17.mjs)创建临时集群并为
 - `node tests/run.mjs --only=monitor` 使用 runner 自建的临时实例，不设置 E2E_BASE。预置回环 HTTP、Push、策略引用和心跳样例，配方、快照和删除前备份都在临时目录。抽屉写操作拒绝使用外部实例。禁止重启退役 Kuma 或对真实配置运行旧出站用例。
 - F5 用 [双库契约测试](unit/f5-search.test.mts) 验证 SQLite 和 PG17，显式用 `PG_BIN_DIR` 指向 17.x 二进制目录。CI 组覆盖面板、便签、资产、观测、故障、邮件定位和语言切换，服务跳转用 `--only=services`。
 - `pnpm test:mail` 选择 mail 组，先在 [fakeimap](fakeimap/package.json) 目录运行 `npm ci`。默认由 runner 自建隔离实例。若自备已设测试密码的隔离实例，须将 `MAIL_E2E_BASE` 和 `E2E_BASE` 设为该实例同一地址，`PINBOARD_TOKEN` 设为该隔离实例签发的令牌，`PINBOARD_PASSWORD` 仅用测试值。两个地址不一致时 runner 拒绝运行。IMAP 替身只监听回环地址。
+
+## 探针安全专项
+
+在已安装依赖的隔离副本中，从仓库根运行。先按上文清除外部配置，设置 `PINBOARD_DATA` 为临时空目录、`PG_BIN_DIR` 为 PostgreSQL 17 的二进制目录。使用上述启动脚本创建临时集群，F3 另建独立集群。回环服务、代理和 DNS 替身在测试进程中配置，无需放行真实内网地址。
+
+```sh
+node --import tsx tests/with-pg17.mjs node --import tsx --test --test-concurrency=2 tests/unit/probe-target.test.mts tests/unit/monitor-preview.test.mts tests/unit/outbound-guard.test.mts tests/unit/outbound-log-guard.test.mts tests/unit/tunnel.test.mts tests/unit/secrets-hardening.test.mts tests/unit/pg-f3-monitors-pushwatch.test.mts tests/unit/pg-r3a-monitoring-hosts.test.mts tests/unit/ddd-architecture-guard.test.mts tests/unit/i18n-core.test.mts
+```

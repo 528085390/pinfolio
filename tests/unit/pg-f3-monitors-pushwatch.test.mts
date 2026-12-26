@@ -95,12 +95,17 @@ test('PG17 F3：隔离试测、Push 实报与断报、重启去重、逻辑备�
       await send('monitors', { type: 'push', name: 'Bad', graceS: 86401 }, 400)
       await send('monitors', { type: 'push', name: 'Bad', interval: 19 }, 400)
       await send('monitors', { type: 'http', name: 'Bad', url, outboundMode: 'unknown' }, 400)
+      delete process.env.PINFOLIO_PROBE_ALLOWLIST
+      assert.equal((await preview()).outbound.result, 'blocked')
+      assert.equal(hits, 0)
+      process.env.PINFOLIO_PROBE_ALLOWLIST = '127.0.0.1'
+      t.after(() => { delete process.env.PINFOLIO_PROBE_ALLOWLIST })
       assert.equal((await preview()).msg, 'HTTP 200')
       assert.equal((await preview('proxy')).outbound.result, 'blocked')
       await pool.query("INSERT INTO settings(key,value) VALUES ('monitorOutboundMode','proxy'),('monitorOutboundProxy','invalid-json')")
       assert.equal((await preview()).outbound.result, 'blocked')
       await pool.query("DELETE FROM settings WHERE key IN ('monitorOutboundMode','monitorOutboundProxy')")
-      for (let i = 0; i < 7; i++) await preview('proxy')
+      for (let i = 0; i < 6; i++) await preview('proxy')
       const limited = await request('monitors/preview', { type: 'http', url, outboundMode: 'direct' })
       assert.equal(limited.status, 429)
       const retryAfter = Number(limited.headers.get('Retry-After'))
@@ -205,6 +210,16 @@ test('PG17 F3：隔离试测、Push 实报与断报、重启去重、逻辑备�
       const repo = container.monitoring.store
       const counts = await Promise.all([repo.scanMissing(), repo.scanMissing()])
       assert.equal(counts[0] + counts[1], 1)
+      delete process.env.PINFOLIO_PROBE_ALLOWLIST
+      const blocked = await container.monitoring.engine.probeNow(http.monitor.id)
+      assert.equal(blocked.outbound?.result, 'blocked')
+      assert.equal((await repo.getLatestHeartbeat(http.monitor.id))?.outbound_result, 'blocked')
+      assert.equal(hits, 1)
+      process.env.PINFOLIO_PROBE_ALLOWLIST = '127.0.0.1'
+      const allowed = await container.monitoring.engine.probeNow(http.monitor.id)
+      assert.equal(allowed.status, 1)
+      assert.equal(allowed.msg, '200')
+      assert.equal(hits, 2)
     } finally {
       await container.close()
     }

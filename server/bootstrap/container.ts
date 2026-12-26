@@ -10,7 +10,7 @@ import { createReadStream } from 'node:fs'
 import { basename } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { demoInfo } from '../demo.js'
-import { redactSecrets } from '../secrets/crypto.js'
+import { redactLogText } from '../secrets/crypto.js'
 import { scheduleSnapshot } from '../snapshot.js'
 
 // 1. Identity
@@ -162,7 +162,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
     getEngine: getGlobalEngine,
     scheduleSnapshot,
     onRefreshError: (e: any) => {
-      console.warn('[outbound] 切换后重探没启动：' + redactSecrets(e?.message || e))
+      console.warn('[outbound] 切换后重探没启动：' + redactLogText(e?.message || e))
     },
   })
   const scheduler = new Scheduler()

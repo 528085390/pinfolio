@@ -1,4 +1,4 @@
-import { encryptText, isEncrypted, readSecret, redactSecrets } from '../../../secrets/crypto.js'
+import { encryptText, isEncrypted, readSecret, redactLogText } from '../../../secrets/crypto.js'
 import type { QueryExecutor } from '../../../shared/domain/unit-of-work.js'
 import type { MailAccountRepository, MailLocalReadRepository } from '../domain/repositories.js'
 import type { MailAccountRow, NormalizedAccountInput, Security } from '../domain/types.js'
@@ -70,7 +70,7 @@ export class PgMailAccountRepository implements MailAccountRepository, MailLocal
       try {
         base.proxy = readSecret(base.proxy, this.getKey())
       } catch (err) {
-        console.error(`[mail] 账号 ${base.id} 的代理配置解密失败:`, redactSecrets(err))
+        console.error(`[mail] 账号 ${base.id} 的代理配置解密失败:`, redactLogText(err))
         base.proxy = ''
       }
     }
@@ -78,7 +78,7 @@ export class PgMailAccountRepository implements MailAccountRepository, MailLocal
       try {
         base.password = readSecret(base.password, this.getKey())
       } catch (err) {
-        console.error(`[mail] 账号 ${base.id} 的密码解密失败（主密钥可能变了）:`, redactSecrets(err))
+        console.error(`[mail] 账号 ${base.id} 的密码解密失败（主密钥可能变了）:`, redactLogText(err))
         base.password = ''
         base.passwordError = true
       }

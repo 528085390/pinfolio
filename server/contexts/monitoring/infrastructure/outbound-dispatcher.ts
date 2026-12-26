@@ -1,118 +1,124 @@
 import { t } from '../../../i18n.js'
 import { once } from 'node:events'
 import net from 'node:net'
-import tls from 'node:tls'
-import dns from 'node:dns'
 import { SocksClient } from 'socks'
-import { ProxyAgent, Agent } from 'undici'
-import { assertSocksProxy } from '../domain/outbound.js'
+import { Agent, buildConnector, Client, fetch, type RequestInit, type Response } from 'undici'
+import { assertSocksProxy, validateOutboundForProbe } from '../domain/outbound.js'
 import type { ResolvedOutbound } from '../domain/types.js'
+import { ProbeBlocked, resolveProbeHost } from './probe-target.js'
 
-/**
- * Establish a connected TCP socket through a SOCKS5 proxy tunnel.
- */
-export async function createSocksSocket(
-  proxyUrl: string,
-  targetHost: string,
-  targetPort: number,
-  timeoutMs: number = 10000,
-  signal?: AbortSignal,
-): Promise<net.Socket> {
-  const normalized = assertSocksProxy(proxyUrl)
-  const url = new URL(normalized)
-  const protocol = url.protocol.replace(':', '').toLowerCase()
+type Endpoint = { address: string; port: number }
 
-  const port = parseInt(url.port, 10)
-  if (isNaN(port) || port < 1 || port > 65535) {
-    throw new Error(`Invalid proxy port: ${url.port}`)
-  }
-
-  const proxy: any = {
-    host: url.hostname,
-    port,
-    type: 5,
-  }
-
-  if (url.username || url.password) {
-    proxy.userId = decodeURIComponent(url.username || '')
-    proxy.password = decodeURIComponent(url.password || '')
-  }
-
-  let destination = { host: targetHost, port: targetPort }
-  if (protocol === 'socks5') {
-    const { address } = await dns.promises.lookup(targetHost, { family: 0 })
-    destination = { host: address, port: targetPort }
-  }
-
-  // SOCKS 握手期间也要能取消连接，试测自行持有传给库的 socket。
-  let transport: net.Socket | undefined
+async function socksTunnel(url: URL, proxy: Endpoint, target: Endpoint, timeout: number, signal: AbortSignal) {
+  signal.throwIfAborted()
+  const transport = net.createConnection({ host: proxy.address, port: proxy.port, signal })
   try {
-    if (signal) {
-      signal.throwIfAborted()
-      transport = net.createConnection({ host: proxy.host, port, signal })
-      await once(transport, 'connect')
-      signal.throwIfAborted()
-    }
+    await once(transport, 'connect')
+    signal.throwIfAborted()
     const { socket } = await SocksClient.createConnection({
       existing_socket: transport,
-      proxy,
-      destination,
-      command: 'connect',
-      timeout: timeoutMs,
+      proxy: {
+        host: proxy.address, port: proxy.port, type: 5,
+        userId: decodeURIComponent(url.username), password: decodeURIComponent(url.password),
+      },
+      // socks5h 也只发已核验的 IP，不能让代理再次解析。
+      destination: { host: target.address, port: target.port },
+      command: 'connect', timeout,
     })
     return socket
-  } catch (e: any) {
-    transport?.destroy()
-    const message = e?.message || String(e)
-    if (e?.code === 'ETIMEDOUT' || /timed?\s*out/i.test(message)) {
-      throw new Error(t('代理不可用：{protocol} {host}:{port} 连接超时（{timeoutMs}ms）', { protocol, host: proxy.host, port: proxy.port, timeoutMs }))
+  } catch (error) {
+    transport.destroy()
+    signal.throwIfAborted()
+    if (error instanceof Error && /timed?\s*out/i.test(error.message)) {
+      throw new Error(t('SOCKS 代理连接超时（{timeoutMs}ms）', { timeoutMs: timeout }))
     }
-    throw new Error(t('代理不可用：{protocol} {host}:{port} {message}', { protocol, host: proxy.host, port: proxy.port, message }))
+    throw new Error(t('SOCKS 代理连接失败'))
   }
 }
 
-/**
- * Get HTTP dispatcher (undici Agent or ProxyAgent) for native fetch based on resolved outbound.
- */
-export function getHttpDispatcher(outbound: ResolvedOutbound, timeoutMs = 15000, signal?: AbortSignal) {
-  if (outbound.mode !== 'proxy') {
-    return undefined
-  }
-  const raw = String(outbound.proxy ?? '').trim()
-  if (!raw) {
-    throw new Error(t('出站模式为「代理」但还没有配置代理服务器，已阻止直连（请检查 设置 → 出站模式）'))
-  }
-  let protocol: string
+export async function createSocksSocket(
+  proxyUrl: string, targetHost: string, targetPort: number, timeoutMs = 10000,
+  signal = AbortSignal.timeout(Math.ceil(timeoutMs)),
+): Promise<net.Socket> {
+  const url = new URL(assertSocksProxy(proxyUrl))
+  if (!Number(url.port)) throw new Error(t('代理端口必须是 1–65535 的整数'))
+  const address = await resolveProbeHost(targetHost, signal)
+  const proxy = { address: await resolveProbeHost(url.hostname, signal), port: Number(url.port) }
+  return socksTunnel(url, proxy, { address, port: targetPort }, timeoutMs, signal)
+}
+
+// CONNECT 的请求目标和 Host 均用 IP，隧道内的 Host、TLS SNI 和证书校验仍用原域名。
+async function httpTunnel(url: URL, proxy: Endpoint, target: Endpoint, signal: AbortSignal) {
+  const connect = buildConnector({ allowH2: false })
+  const client = new Client(url.origin, {
+    connect: (opts, cb) => connect({ ...opts, hostname: proxy.address }, cb),
+  })
   try {
-    protocol = new URL(raw).protocol.toLowerCase()
-  } catch {
-    throw new Error(t('出站模式为「代理」但代理地址无效，已阻止直连（请检查 设置 → 出站模式）'))
-  }
-  if (protocol === 'socks5:' || protocol === 'socks5h:') {
-    const connector: any = (opts: any, cb: any) => {
-      createSocksSocket(raw, opts.hostname, parseInt(opts.port, 10) || (opts.protocol === 'https:' ? 443 : 80), Math.min(timeoutMs, 15000), signal)
-        .then((sock) => {
-          if (opts.protocol === 'https:') {
-            const tlsSocket = tls.connect({
-              socket: sock,
-              servername: opts.servername || opts.hostname,
-            })
-            tlsSocket.on('error', (err) => cb(err, null))
-            tlsSocket.on('secureConnect', () => cb(null, tlsSocket))
-          } else {
-            cb(null, sock)
-          }
-        })
-        .catch((err) => cb(err, null))
+    const host = net.isIPv6(target.address) ? '[' + target.address + ']' : target.address
+    const path = host + ':' + target.port
+    const headers: Record<string, string> = { host: path }
+    if (url.username || url.password) {
+      const auth = decodeURIComponent(url.username) + ':' + decodeURIComponent(url.password)
+      headers['proxy-authorization'] = 'Basic ' + Buffer.from(auth).toString('base64')
     }
-
-    return new Agent({
-      connect: connector,
-    })
+    const { socket, statusCode } = await client.connect({ path, headers, signal })
+    if (statusCode !== 200 || signal.aborted) {
+      socket.destroy()
+      throw new Error(t('HTTP 代理 CONNECT 失败'))
+    }
+    return socket as net.Socket
+  } finally {
+    void client.destroy().catch(() => {})
   }
+}
 
-  if (protocol === 'http:' || protocol === 'https:') {
-    return new ProxyAgent(raw)
+export async function getHttpDispatcher(
+  outbound: ResolvedOutbound, url: URL, signal: AbortSignal, timeoutMs = 15000,
+) {
+  const check = validateOutboundForProbe(outbound, 'http')
+  if (!check.ok) throw new Error(check.error)
+  const target = {
+    address: await resolveProbeHost(url.hostname, signal),
+    port: Number(url.port) || (url.protocol === 'https:' ? 443 : 80),
   }
-  throw new Error(t('出站模式为「代理」但不支持协议 {protocol}（支持 socks5h / socks5 / http / https），已阻止直连', { protocol: protocol.replace(':', '') }))
+  const connect = buildConnector({ timeout: timeoutMs })
+  let tunnel: (() => Promise<net.Socket>) | undefined
+  if (check.proxy) {
+    const proxyUrl = new URL(check.proxy)
+    const socks = proxyUrl.protocol.startsWith('socks')
+    const port = Number(proxyUrl.port || (socks ? 0 : proxyUrl.protocol === 'https:' ? 443 : 80))
+    if (!port) throw new Error(t('代理端口必须是 1–65535 的整数'))
+    const proxy = { address: await resolveProbeHost(proxyUrl.hostname, signal), port }
+    tunnel = socks
+      ? () => socksTunnel(proxyUrl, proxy, target, timeoutMs, signal)
+      : () => httpTunnel(proxyUrl, proxy, target, signal)
+  }
+  return new Agent({
+    connect(opts, cb) {
+      const pinned = { ...opts, hostname: target.address }
+      if (!tunnel) return connect(pinned, cb)
+      tunnel().then(socket => {
+        if (opts.protocol === 'https:') connect({ ...pinned, httpSocket: socket }, cb)
+        else cb(null, socket)
+      }).catch(error => cb(error, null))
+    },
+  })
+}
+
+// 每次探测独立解析并固定连接地址，响应消费完毕即销毁连接池。
+export async function withProbeResponse<T>(
+  raw: string, options: RequestInit & { signal: AbortSignal }, consume: (res: Response) => Promise<T>,
+  outbound: ResolvedOutbound = { mode: 'direct', proxy: null, reason: 'direct' },
+) {
+  const url = URL.parse(raw)
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.port === '0') {
+    throw new ProbeBlocked()
+  }
+  const dispatcher = await getHttpDispatcher(outbound, url, options.signal)
+  try {
+    const init: RequestInit & { dispatcher: Agent } = { ...options, redirect: 'manual', dispatcher }
+    return await consume(await fetch(url, init))
+  } finally {
+    void dispatcher.destroy().catch(() => {})
+  }
 }

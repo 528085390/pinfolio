@@ -415,7 +415,9 @@ D 全新数据、不设 `KUMA_URL`、本机 3001 有 Kuma → `configured:true, 
 ③ 「读私钥」的 `keyPath` 来自请求体，等于任意文件读取（实测能读 `data/secret.key`）→ 只收真私钥且限 64 KB；
 ④ 畸形 URL 编码让 `decodeURIComponent` 抛错冒到 `onError` 变 500 → 回 400。另加安全响应头（nosniff / X-Frame-Options / Referrer-Policy / Permissions-Policy / CSP 的 frame-ancestors+base-uri / HTTPS 下 HSTS）。
 新增 `tests/unit/auth-ip.test.mts` 3 例、`tests/unit/kuma-provision.test.mts` 2 例，`pnpm test` 395/395 + 7 片段全绿；坑记到 `docs/pitfalls.md` 48–51。
-仍属「已知且接受」的：认证后的 SSRF（公网访问卡的探活、远端库测试连接）、`onError` 把 `err.message` 回给客户端、`GET /api/hosts` 在没有指标源时报错而 `POST` 能写、没有完整 CSP。
+当时「已知且接受」的风险（出站防护后续更新见下文）：认证后的 SSRF（公网访问卡的探活、远端库测试连接）、`onError` 把 `err.message` 回给客户端、`GET /api/hosts` 在没有指标源时报错而 `POST` 能写、没有完整 CSP。
+
+**2026-12-27 出站防护更新**。常规 HTTP、TCP、SSH 探针及试测、代理端点、配方 HTTP 步骤、主机 HTTP 指标采集和公网映射探活现已默认限制目标，逐次校验解析结果并固定连接 IP，HTTP 不再跟随跳转。Push 仍只接收入站心跳。日志、错误及心跳 CSV 加强 URL 与凭据遮罩，历史文件不追溯改写。升级前核对[探针目标白名单](deploy.zh.md#探针目标白名单)。仍需信任显式放行的主机和代理，防火墙应限制其可达范围。远端库连接测试、S3 端点、运维命令、系统 SSH 采集及 SSH 远端执行不受这套地址策略约束，自由文本仍可能携带敏感信息。
 
 **已完成（2026-10-26，服务页 08）**：用户要「加一个服务栏，这个栏位不做观测，只记录服务器和服务的对应关系」——服务器视角看每台机部署了什么，服务视角看每个服务落在哪些机，点名字能跳对应观测。做成第 8 页 `/services`，**数据先用手写的静态样例**（`web/pages/services/sample.ts`：7 台服务器 / 23 个服务 / 37 条部署，全部照 `C:\Users\huang\.dsh\memory\services.md` 与 `E:\services` 抄），**还没接库**，等看过效果再定存储。
 

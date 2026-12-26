@@ -1,3 +1,4 @@
+import { withProbeResponse } from '../contexts/monitoring/infrastructure/outbound-dispatcher.js'
 import { Search } from '../contexts/search/application/search.js'
 import { SqlSearchIndex } from '../contexts/search/infrastructure/sql-index.js'
 import { createSearchRoute } from '../contexts/search/interfaces/http/search-route.js'
@@ -25,7 +26,7 @@ import {
   type PgPoolHandle,
 } from '../db/pg/index.js'
 import { t } from '../i18n.js'
-import { encryptText, isEncrypted, redactSecrets } from '../secrets/crypto.js'
+import { encryptText, isEncrypted, redactLogText } from '../secrets/crypto.js'
 import { loadKey } from '../secrets/key.js'
 import { PgBackgroundJobsStore } from '../shared/infrastructure/pg-background-jobs-store.js'
 import { Scheduler } from '../shared/infrastructure/scheduler.js'
@@ -336,7 +337,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     getEngine: () => monitorEngine,
     scheduleSnapshot: () => {},
     onRefreshError: (e: unknown) => {
-      console.warn('[outbound] 切换后重探没启动：' + redactSecrets((e as Error)?.message || String(e)))
+      console.warn('[outbound] 切换后重探没启动：' + redactLogText((e as Error)?.message || String(e)))
     },
   })
   const incidentsRoute = createIncidentsRoute(new Incidents(new PgIncidents(uow,
@@ -584,7 +585,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
         {
           ready: false,
           reason: 'db_unavailable',
-          error: redactSecrets(err instanceof Error ? err.message : String(err)),
+          error: redactLogText(err instanceof Error ? err.message : String(err)),
         },
         503,
       )
@@ -805,19 +806,18 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     }
     const started = Date.now()
     try {
-      const res = await fetch(url + '/api/health', {
+      const { status, ok, body } = await withProbeResponse(url + '/api/health', {
         signal: AbortSignal.timeout(timeoutMs),
         headers: { 'user-agent': 'pinfolio-tunnel-probe' },
-      })
-      const body = (await res.json().catch(() => null)) as any
+      }, async res => ({ status: res.status, ok: res.ok, body: await res.json().catch(() => null) as any }))
       const latencyMs = Date.now() - started
-      if (!res.ok) throw new Error('HTTP ' + res.status)
+      if (!ok) throw new Error('HTTP ' + status)
       if (!body || body.ok !== true) throw new Error(t('健康检查返回异常'))
       const selfId = await getTunnelInstanceId()
       if (body.id !== selfId) throw new Error(t('公网地址指向的不是这台机器'))
       lastTunnelProbe = { online: true, checkedAt, okAt: checkedAt, latencyMs, error: null }
     } catch (e: any) {
-      const msg = e?.name === 'TimeoutError' ? t('超时（{ms}ms）', { ms: timeoutMs }) : String(e?.message ?? e)
+      const msg = e?.name === 'TimeoutError' ? t('超时（{ms}ms）', { ms: timeoutMs }) : redactLogText(e?.message ?? e)
       lastTunnelProbe = { online: false, checkedAt, okAt: lastTunnelProbe.okAt, latencyMs: null, error: msg }
     }
     return getTunnelStatus()

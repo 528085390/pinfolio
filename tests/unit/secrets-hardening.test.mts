@@ -19,7 +19,7 @@ test('redactSecrets：遮罩 enc:v1 密文、URL 密码与常见凭据键值', (
   assert.equal(safe.includes('abc123'), false)
   assert.equal(safe.includes('xyz'), false)
   assert.equal(safe.includes(enc), false)
-  assert.ok(safe.includes('socks5h://alice:***@127.0.0.1:10808'))
+  assert.ok(safe.includes('socks5h://***@127.0.0.1:10808'))
   assert.ok(safe.includes('enc:***'))
 })
 

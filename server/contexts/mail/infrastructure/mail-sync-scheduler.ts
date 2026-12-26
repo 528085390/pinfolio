@@ -1,4 +1,4 @@
-import { redactSecrets } from '../../../secrets/crypto.js'
+import { redactLogText } from '../../../secrets/crypto.js'
 import type { MailAccountRepository, MailSyncPort } from '../domain/repositories.js'
 
 let activeStop: (() => void) | null = null
@@ -20,18 +20,18 @@ export function createMailSyncScheduler(accounts: MailAccountRepository, sync: M
           try {
             await sync.syncFolder(a, 'INBOX')
           } catch (err) {
-            console.warn('[mail] 定时同步失败 account=' + a.id + ' ' + redactSecrets(err instanceof Error ? err.message : String(err)))
+            console.warn('[mail] 定时同步失败 account=' + a.id + ' ' + redactLogText(err instanceof Error ? err.message : String(err)))
           }
         }
       } catch (err) {
-        console.warn('[mail] 定时同步读取账号失败 ' + redactSecrets(err instanceof Error ? err.message : String(err)))
+        console.warn('[mail] 定时同步读取账号失败 ' + redactLogText(err instanceof Error ? err.message : String(err)))
       } finally {
         running = false
       }
     }
     const runTick = () => {
       void tick().catch((err) => {
-        console.warn('[mail] 定时同步异常 ' + redactSecrets(err instanceof Error ? err.message : String(err)))
+        console.warn('[mail] 定时同步异常 ' + redactLogText(err instanceof Error ? err.message : String(err)))
       })
     }
     const first = setTimeout(runTick, delay)

@@ -13,6 +13,9 @@ function createTestDb(): { db: DatabaseSync; store: MonitorStore } {
   return { db, store }
 }
 
+// 仅为本文件的回环测试服务器显式放行。
+process.env.PINFOLIO_PROBE_ALLOWLIST = '127.0.0.1'
+
 test('MonitorEngine: concurrency pool limits active probe count and hands over slot directly', async () => {
   const { db, store } = createTestDb()
   const engine = new MonitorEngine({

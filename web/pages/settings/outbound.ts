@@ -7,7 +7,7 @@
 import { localeTag, t } from '../../lib/i18n'
 import type { OutboundCfg, OutboundPayload, ProxyProtocol, ProxyView } from '../../lib/api'
 
-/** 只支持这四种（spec §4.5）。socks5h 是默认：DNS 也交给代理解析，避免本机解析泄漏。 */
+/** 只支持这四种（spec §4.5）。默认 socks5h，探针在应用端校验 DNS 后向代理传 IP。 */
 export const PROTOCOLS: ProxyProtocol[] = ['socks5h', 'socks5', 'http', 'https']
 
 export const DEFAULT_PROTOCOL: ProxyProtocol = 'socks5h'

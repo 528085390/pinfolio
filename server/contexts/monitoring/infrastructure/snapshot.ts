@@ -1,4 +1,6 @@
 import { currentLocale, t } from '../../../i18n.js'
+import { redactUrl } from '../domain/redact.js'
+import { redactLogText } from '../../../secrets/crypto.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { parsePolicy, POLICY_PRESETS } from '../domain/policy.js'
@@ -35,25 +37,28 @@ export function cell(v: any): string {
 
 export function formatTarget(m: Partial<MonitorRow>): string {
   if (m.type === 'http') {
-    return (m.url || '') + (m.keyword ? t('　关键词「{keyword}」', { keyword: m.keyword }) : '')
+    const url = redactUrl(m.url || '')
+    // URL 序列化会给裸域名补斜杠，快照沿用录入时的显示格式。
+    const target = url === m.url + '/' ? url.slice(0, -1) : url
+    return target + (m.keyword ? t('　关键词「{keyword}」', { keyword: redactLogText(m.keyword) }) : '')
   }
   if (m.type === 'port') {
-    return (m.hostname || '') + ':' + (m.port || '')
+    return redactLogText(m.hostname) + ':' + (m.port || '')
   }
   if (m.type === 'ssh') {
-    const user = m.ssh_username ? m.ssh_username + '@' : ''
+    const user = m.ssh_username ? redactLogText(m.ssh_username) + '@' : ''
     return (
       user +
-      (m.hostname || '') +
+      redactLogText(m.hostname) +
       ':' +
       (m.port || 22) +
-      (m.ssh_command ? '　' + m.ssh_command : '')
+      (m.ssh_command ? '　' + redactLogText(m.ssh_command) : '')
     )
   }
   if (m.type === 'push') {
     return '—'
   }
-  return m.url || m.hostname || '—'
+  return redactUrl(m.url || '') || m.hostname || '—'
 }
 
 function canon(v: any): string {
@@ -131,8 +136,9 @@ export function renderMonitorSnapshot(
   const grouped = new Map<string, MonitorRow[]>()
   const ungrouped: MonitorRow[] = []
 
-  for (const m of monitors) {
-    const g = (m.group_name || '').trim()
+  for (const row of monitors) {
+    const m = { ...row, name: redactLogText(row.name), description: redactLogText(row.description) }
+    const g = (row.group_name || '').trim()
     if (!g) ungrouped.push(m)
     else {
       if (!grouped.has(g)) grouped.set(g, [])
@@ -140,12 +146,14 @@ export function renderMonitorSnapshot(
     }
   }
 
-  const sortedGroupNames = [...grouped.keys()].sort((a, b) => {
+  const groupKeys = [...grouped.keys()].sort((a, b) => {
     if (a === '本机') return -1
     if (b === '本机') return 1
     return a.localeCompare(b, 'zh-CN')
   })
 
+  // 用原分组键取行，避免两个遮罩后同名的分组被合并。
+  const sortedGroupNames = groupKeys.map(redactLogText)
   const lines: string[] = []
   lines.push(t('# 观测台快照'))
   lines.push('')
@@ -182,8 +190,8 @@ export function renderMonitorSnapshot(
     lines.push('')
   }
 
-  for (const groupName of sortedGroupNames) {
-    const list = grouped.get(groupName) || []
+  for (const [index, groupName] of sortedGroupNames.entries()) {
+    const list = grouped.get(groupKeys[index]) || []
     lines.push(t('## {group}（{n} 项）', { group: groupName, n: list.length }))
     lines.push('')
     appendTable(list)

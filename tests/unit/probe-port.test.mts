@@ -37,6 +37,9 @@ function createBaseMonitor(overrides: Partial<MonitorRow> = {}): MonitorRow {
   }
 }
 
+// 仅为本文件的回环测试服务器显式放行。
+process.env.PINFOLIO_PROBE_ALLOWLIST = '127.0.0.1'
+
 test('probePort: missing hostname or port returns status 0', async () => {
   const outbound = { mode: 'direct' as const, proxy: null, reason: 'follow:global' }
   {

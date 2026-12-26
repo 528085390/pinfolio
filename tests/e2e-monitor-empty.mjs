@@ -60,6 +60,8 @@ const child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
   env: {
     ...process.env,
     PINBOARD_DATA: dataDir,
+    // 此独立实例用自己的 /api/health 试测，只在该子进程放行回环。
+    PINFOLIO_PROBE_ALLOWLIST: '127.0.0.1',
     MONITOR_SNAPSHOT: join(dataDir, 'monitor-snapshot.md'),
     PINBOARD_TEST_MODE: '1',
     PORT: String(port),

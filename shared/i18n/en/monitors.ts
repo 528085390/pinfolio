@@ -63,6 +63,7 @@ export const monitors: Dict = {
   '试测过于频繁，请稍后重试': 'Too many tests. Try again later.',
   '出站配置不可用，已阻止探测': 'Probe blocked because outbound settings are unavailable',
   '连接成功': 'Connected',
+  '目标地址或出站配置受限，已阻止探测': 'Probe blocked by address policy or outbound settings',
   '连接失败或超时': 'Connection failed or timed out',
   '宽限期须为 0–86400 秒的整数': 'Enter a whole number from 0 to 86400 for the grace period',
   '请检查观测类型、名称、分组和周期设置': 'Check the monitor type, name, group and interval',

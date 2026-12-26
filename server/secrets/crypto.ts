@@ -90,17 +90,22 @@ export function readSecret(value: string, key: Buffer): string {
 export function redactSecrets(input: unknown): string {
   let s = String(input ?? '')
   if (!s) return ''
-  s = s.replace(/pb_push_[A-Za-z0-9_-]+/g, '***').replace(/(\/api\/push\/)[^\s?#/]+/gi, '$1***')
-  // 1) 密文串整体遮罩
-  s = s.replace(/enc:v\d+:[A-Za-z0-9+/=:-]+/g, 'enc:***')
-  // 2) URL 里的 user:pass@host 遮罩密码
-  s = s.replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/\s:@]+:)([^@\s/]+)(@)/g, '$1***$3')
-  // 3) Authorization Bearer / 任意 Authorization 头整段遮罩
-  s = s.replace(/(authorization\s*[:=]\s*)(?:bearer\s+)?\S+/gi, '$1***')
-  // 4) 常见凭据键值遮罩（含带引号的含空格口令）
+  s = s.replace(/pb_(?:push_[A-Za-z0-9_-]+|[A-Za-z0-9_-]{43})/g, '***')
+    .replace(/(\/api\/push\/)(?!:token\b)[^\s?#/]+/gi, '$1***')
+    .replace(/enc:v\d+:[A-Za-z0-9+/=:-]+/g, 'enc:***')
+    .replace(/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|$)/g, '***')
+  // 密码可能含未转义的 @，按 authority 中最后一个 @ 切分。
+  s = s.replace(/(\b[a-z][\w+.-]*:\/\/)[^/\s?#]*@/gi, '$1***@')
+  s = s.replace(/(authorization["']?\s*[:=]\s*["']?)(?:(?:bearer|basic)\s+)?[^\s"']+/gi, '$1***')
+    .replace(/\b(Bearer|Basic)\s+[a-z0-9+/_=.-]+/gi, '$1 ***')
   s = s.replace(
-    /((?:password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?key|token|ssh_private_key)\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s"',;}&]+)/gi,
+    /((?:password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?key|token|ssh_private_key|pb_session|signature|credential|sig|auth|cookie|key)["']?\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s"',;}&]+)/gi,
     '$1***',
   )
   return s
+}
+
+/** 日志和心跳审计不需要 URL 细节，路径、参数名和片段都可能携带凭据。 */
+export function redactLogText(input: unknown): string {
+  return redactSecrets(String(input ?? '').replace(/\b(?:https?|socks5h?|ssh|sftp):\/\/[^\s"<>]+/gi, '***'))
 }

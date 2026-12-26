@@ -1,3 +1,5 @@
+import { redactLogText } from './secrets/crypto.js'
+import { withProbeResponse } from './contexts/monitoring/infrastructure/outbound-dispatcher.js'
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { getSetting, setSetting } from './auth/store.js'
@@ -68,18 +70,17 @@ export async function checkTunnel(database: DatabaseSync, timeoutMs = 5000): Pro
   }
   const started = Date.now()
   try {
-    const res = await fetch(url + '/api/health', {
+    const { status, ok, body } = await withProbeResponse(url + '/api/health', {
       signal: AbortSignal.timeout(timeoutMs),
       headers: { 'user-agent': 'pinfolio-tunnel-probe' },
-    })
-    const body = (await res.json().catch(() => null)) as any
+    }, async res => ({ status: res.status, ok: res.ok, body: await res.json().catch(() => null) as any }))
     const latencyMs = Date.now() - started
-    if (!res.ok) throw new Error('HTTP ' + res.status)
+    if (!ok) throw new Error('HTTP ' + status)
     if (!body || body.ok !== true) throw new Error(t('健康检查返回异常'))
     if (body.id !== instanceId(database)) throw new Error(t('公网地址指向的不是这台机器'))
     last = { online: true, checkedAt, okAt: checkedAt, latencyMs, error: null }
   } catch (e: any) {
-    const msg = e?.name === 'TimeoutError' ? t('超时（{ms}ms）', { ms: timeoutMs }) : String(e?.message ?? e)
+    const msg = e?.name === 'TimeoutError' ? t('超时（{ms}ms）', { ms: timeoutMs }) : redactLogText(e?.message ?? e)
     last = { online: false, checkedAt, okAt: last.okAt, latencyMs: null, error: msg }
   }
   return getTunnel(database)

@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process'
 import { t } from '../../../i18n.js'
+import { redactLogText } from '../../../secrets/crypto.js'
+import { withProbeResponse } from '../../monitoring/infrastructure/outbound-dispatcher.js'
 import type {
   HostMetricsCollectorPort,
   HostSamplesRepository,
@@ -89,18 +91,19 @@ export class HostMetricsCollectorAdapter implements HostMetricsCollectorPort {
             if (sshMode) {
               j = JSON.parse(await readViaSsh(sshTargetOf(h), sshDir, h.id, collectFirst))
             } else {
-              const res = await fetch(cfg.base + encodeURIComponent(h.id) + '.json', {
+              j = await withProbeResponse(cfg.base + encodeURIComponent(h.id) + '.json', {
                 signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
                 headers: { 'cache-control': 'no-cache' },
+              }, async res => {
+                if (!res.ok) throw new Error('HTTP ' + res.status)
+                return res.json()
               })
-              if (!res.ok) throw new Error('HTTP ' + res.status)
-              j = await res.json()
             }
             if (!j || typeof j.ts !== 'number' || typeof j.host !== 'string') throw new Error(t('不是指标 JSON'))
             await this.samples.saveSample?.(h.id, Math.floor(j.ts), j)
             return null
           } catch (e: any) {
-            const msg = String(e?.name === 'TimeoutError' ? t('超时') : e?.message || e)
+            const msg = redactLogText(e?.name === 'TimeoutError' ? t('超时') : e?.message || e)
             return { id: h.id, error: msg }
           }
         }),
@@ -110,7 +113,7 @@ export class HostMetricsCollectorAdapter implements HostMetricsCollectorPort {
       try {
         await this.samples.pruneOld?.(30)
       } catch (e) {
-        console.error('[metrics] 清理旧数据失败', e)
+        console.error('[metrics] 清理旧数据失败', redactLogText(e))
       }
       return this.last
     })()
@@ -132,7 +135,7 @@ export class HostMetricsCollectorAdapter implements HostMetricsCollectorPort {
   startPoller(): () => void {
     if (this.timer) return () => this.stopPoller()
     const tick = () => {
-      void this.pollAll().catch((e) => console.error('[metrics] 拉取失败', e))
+      void this.pollAll().catch((e) => console.error('[metrics] 拉取失败', redactLogText(e)))
     }
     this.bootTimer = setTimeout(tick, 3000)
     this.bootTimer.unref?.()

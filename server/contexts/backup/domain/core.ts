@@ -1,3 +1,4 @@
+import { redactLogText } from '../../../secrets/crypto.js'
 import { t } from '../../../i18n.js'
 
 export type HeartbeatRow = {
@@ -97,7 +98,7 @@ export function parseManifest(raw: string): Manifest {
 export function heartbeatCsv(rows: HeartbeatRow[]): string {
   const lines = [HEARTBEAT_HEADER]
   for (const r of rows) {
-    lines.push([csvCell(r.time), csvCell(r.monitor_id), csvCell(r.monitor_name), csvCell(r.status), csvCell(r.msg), csvCell(r.ping)].join(','))
+    lines.push([csvCell(r.time), csvCell(r.monitor_id), csvCell(redactLogText(r.monitor_name)), csvCell(r.status), csvCell(redactLogText(r.msg)), csvCell(r.ping)].join(','))
   }
   return lines.join('\n') + '\n'
 }

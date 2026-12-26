@@ -22,7 +22,7 @@ function createBaseMonitor(overrides: Partial<MonitorRow> = {}): MonitorRow {
     keyword: null,
     invert_keyword: 0,
     accepted_statuscodes: '200-299',
-    hostname: 'test.example.com',
+    hostname: '1.1.1.1',
     port: 22,
     ssh_username: 'deploy',
     ssh_password: 'secret-password',
@@ -98,7 +98,7 @@ test('buildConnectOptions builds options for password and privateKey auth', asyn
   {
     const m = createBaseMonitor({ ssh_auth_method: 'password', ssh_password: 'pwd' })
     const { options } = await buildConnectOptions(m, 5000, outbound)
-    assert.equal(options.host, 'test.example.com')
+    assert.equal(options.host, '1.1.1.1')
     assert.equal(options.port, 22)
     assert.equal(options.username, 'deploy')
     assert.equal(options.password, 'pwd')

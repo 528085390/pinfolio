@@ -2,7 +2,7 @@ import { t } from '../../../i18n.js'
 import { createHash } from 'node:crypto'
 import type { OutboundConfig, ResolvedOutbound } from './types.js'
 
-/** 只支持这四种（socks5h 默认：DNS 也交给代理解，避免本机解析泄漏） */
+/** 只支持这四种（探针统一在本机解析并校验目标 IP） */
 export type ProxyProtocol = 'socks5h' | 'socks5' | 'http' | 'https'
 
 export const PROTOCOLS: readonly string[] = ['socks5h', 'socks5', 'http', 'https']

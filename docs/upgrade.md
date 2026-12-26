@@ -2,6 +2,8 @@
 
 English overview · [Canonical guide in Chinese](upgrade.zh.md) · [Documentation index](README.md)
 
+Review the [outbound checklist](upgrade.zh.md#升级前核对出站目标) and [probe settings](deploy.md#probe-destinations) before switching. Bind private Docker names to their actual addresses and use final URLs.
+
 Preserve the old release and a verified [backup](backup-restore.md). Test the target version on a separate copy. Roll back code and corresponding data together. See the [migration list](upgrade.zh.md#数据库演进).
 
 The 0.6.2 and 0.6.3 SSH images both require PostgreSQL migration 0003 or SQLite v13. Upgrading from 0.6.2 to 0.6.3 requires no additional migration.

@@ -12,6 +12,9 @@ import type { OutboundConfig } from '../../server/monitor/types.ts'
 
 const socks = 'socks5h://127.0.0.1:10808'
 
+// 仅为本文件的回环测试服务器显式放行。
+process.env.PINFOLIO_PROBE_ALLOWLIST = '127.0.0.1'
+
 test('validateOutboundForProbe：出口与协议矩阵', () => {
   const direct: OutboundConfig = { mode: 'direct', proxy: null }
   const proxy: OutboundConfig = { mode: 'proxy', proxy: socks }
@@ -69,10 +72,14 @@ test('outboundConfigVersion：模式或代理变化换版本，凭据变化不�
   assert.ok(a && !a.includes('pw1') && a.length === 12)
 })
 
-test('getHttpDispatcher：固定代理缺地址时抛错，不给 fetch 留直连后门', () => {
-  assert.equal(getHttpDispatcher({ mode: 'direct', proxy: null, reason: 'follow:global' }), undefined)
-  assert.throws(
-    () => getHttpDispatcher({ mode: 'proxy', proxy: null, reason: 'pinned:proxy' }),
+const testUrl = new URL('https://1.1.1.1')
+const signal = new AbortController().signal
+
+test('getHttpDispatcher：固定代理缺地址时抛错，不给 fetch 留直连后门', async () => {
+  const direct = await getHttpDispatcher(resolveOutbound('direct', { mode: 'direct', proxy: null }), testUrl, signal)
+  await direct.destroy()
+  await assert.rejects(
+    () => getHttpDispatcher({ mode: 'proxy', proxy: null, reason: 'pinned:proxy' }, testUrl, signal),
     /已阻止直连/,
   )
 })
@@ -179,12 +186,12 @@ test('代理地址大小写与前导空白：getHttpDispatcher 与矩阵校验�
     assert.equal(validateOutboundForProbe(outbound, 'http').ok, true, raw)
     assert.equal(validateOutboundForProbe(outbound, 'port').ok, true, raw)
     assert.equal(validateOutboundForProbe(outbound, 'ssh').ok, true, raw)
-    assert.ok(getHttpDispatcher(outbound), '应返回 SOCKS dispatcher')
+    await (await getHttpDispatcher(outbound, testUrl, signal)).destroy()
     assert.equal(assertSocksProxy(raw), raw.trim())
   }
   const upperHttp = { mode: 'proxy' as const, proxy: '  HTTP://127.0.0.1:8080  ', reason: 'pinned:proxy' }
   assert.equal(validateOutboundForProbe(upperHttp, 'http').ok, true)
-  assert.ok(getHttpDispatcher(upperHttp))
+  await (await getHttpDispatcher(upperHttp, testUrl, signal)).destroy()
   assert.equal(validateOutboundForProbe(upperHttp, 'port').ok, false)
 
   // probePort / probeSsh 直连调用路径纵深防御：http 代理不得发起 TCP / SSH 连接

@@ -143,6 +143,7 @@ async function startIsolated() {
     cwd: ROOT,
     env: { ...process.env, ...isolatedEnv({ dataDir, port, password: TEST_PASSWORD }),
       SERVICES_FILE: join(dataDir, 'services.json'), PINBOARD_METRICS_BASE: 'http://127.0.0.1:' + port + '/',
+      PINFOLIO_PROBE_ALLOWLIST: '127.0.0.1',
       MONITOR_ACTIONS: join(dataDir, 'actions.json'), MONITOR_SNAPSHOT: join(dataDir, 'monitor-snapshot.md') },
     stdio: ['ignore', fd, fd],
     windowsHide: true,

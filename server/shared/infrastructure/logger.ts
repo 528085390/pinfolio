@@ -1,5 +1,5 @@
 import { redactDatabaseUrl } from '../../db/pg/config.js'
-import { redactSecrets } from '../../secrets/crypto.js'
+import { redactLogText } from '../../secrets/crypto.js'
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 export type LogFormat = 'json' | 'pretty'
@@ -39,10 +39,10 @@ const LEVEL_WEIGHT: Record<LogLevel, number> = {
 }
 
 const SENSITIVE_KEY_RE =
-  /^(?:password|passwd|pwd|passphrase|token|api[-_]?key|access[-_]?key|secret|authorization|private[-_]?key|ssh[-_]?private[-_]?key|cookie|set[-_]?cookie|session[-_]?token|bearer|credential|credentials)$/i
+  /^(?:password|passwd|pwd|passphrase|token|api[-_]?key|access[-_]?key|secret|authorization|private[-_]?key|ssh[-_]?private[-_]?key|cookie|set[-_]?cookie|session[-_]?token|bearer|credential|credentials|pb_session|sig|auth|key|session|proxy)$/i
 
 const SENSITIVE_KEY_SUBSTR_RE =
-  /(?:password|passwd|passphrase|secret|token|authorization|privatekey|private_key|cookie|api[-_]?key|access[-_]?key|credential)/i
+  /(?:password|passwd|passphrase|secret|token|authorization|privatekey|private_key|cookie|api[-_]?key|access[-_]?key|credential|signature|proxyUrl|targetUrl)/i
 
 const DATABASE_URL_RE = /\b(?:postgres(?:ql)?|mysql|redis|socks5h?|https?):\/\/[^\s"'<>]+/gi
 
@@ -65,7 +65,7 @@ export function isSafeRequestId(raw: string | undefined | null): raw is string {
 
 export function sanitizeString(input: string): string {
   if (!input) return ''
-  let s = redactSecrets(input)
+  let s = redactLogText(input)
   s = s.replace(DATABASE_URL_RE, (match) => redactDatabaseUrl(match))
   return s
 }
@@ -82,7 +82,7 @@ export function sanitizeLogValue(value: unknown, depth = 0, seen = new WeakSet<o
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? String(value) : value.toISOString()
   if (value instanceof Error) {
     const errObj: Record<string, unknown> = {
-      name: value.name,
+      name: sanitizeString(value.name),
       message: sanitizeString(value.message),
     }
     try {
@@ -129,7 +129,7 @@ export function sanitizeLogValue(value: unknown, depth = 0, seen = new WeakSet<o
       }
       if (v === undefined) continue
       if (/^(?:database[-_]?url|connection[-_]?string|dsn)$/i.test(k) && typeof v === 'string') {
-        out[k] = redactDatabaseUrl(v)
+        out[k] = sanitizeString(redactDatabaseUrl(v))
       } else {
         out[k] = sanitizeLogValue(v, depth + 1, seen)
       }

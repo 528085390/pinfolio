@@ -38,6 +38,9 @@ function createBaseMonitor(overrides: Partial<MonitorRow> = {}): MonitorRow {
   }
 }
 
+// 仅为本文件的回环测试服务器显式放行。
+process.env.PINFOLIO_PROBE_ALLOWLIST = '127.0.0.1'
+
 test('resolveOutbound routes correctly for direct, proxy, and follow', () => {
   const globalProxy: OutboundConfig = {
     mode: 'proxy',
@@ -159,7 +162,7 @@ test('probeHttp: validates 200 OK, non-200 status, keywords, and timeout', async
       })
       const res = await probeHttp(monitor, outbound)
       assert.equal(res.status, 0)
-      assert.match(res.msg, /unhealthy/i)
+      assert.match(res.msg, /keyword not found/i)
     }
 
     // 6. Invert keyword: success when keyword absent
@@ -182,7 +185,7 @@ test('probeHttp: validates 200 OK, non-200 status, keywords, and timeout', async
       })
       const res = await probeHttp(monitor, outbound)
       assert.equal(res.status, 0)
-      assert.match(res.msg, /healthy/i)
+      assert.match(res.msg, /inverted keyword/i)
     }
 
     // 8. Timeout

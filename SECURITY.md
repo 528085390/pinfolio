@@ -41,3 +41,4 @@ TLS termination belongs to the reverse proxy. The application has one owner and 
 2. Complete setup on a private network and use revocable API tokens for scripts.
 3. Protect the entire [backup](docs/backup-restore.zh.md). It can include both encrypted credentials and the key file, as well as notes and cached mail.
 4. Follow the [upgrade and rollback guide](docs/upgrade.zh.md).
+5. Review the [probe allowlist](docs/deploy.md#probe-destinations) before upgrading. Active HTTP, TCP and SSH monitors, probe proxies, HTTP recipe steps, HTTP metrics sources and tunnel checks restrict destinations by default. HTTP checks stop at the first response. Push remains inbound. Restrict egress independently, especially for trusted proxies, system SSH collection, SSH commands, local scripts, remote database connections and S3 endpoints. Protect historical logs and backups. Redaction cannot identify arbitrary secrets in free text.

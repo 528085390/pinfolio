@@ -1,3 +1,5 @@
+import { withProbeResponse } from './outbound-dispatcher.js'
+import { redactLogText } from '../../../secrets/crypto.js'
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -55,7 +57,7 @@ async function runProbeCheck(
   const result = await engine.probeNow(id)
   return {
     ok: true,
-    detail: statusText(Number(result.status)) + ' · ' + clip(result.msg || t('（无消息）'), 200),
+    detail: statusText(Number(result.status)) + ' · ' + clip(redactLogText(result.msg) || t('（无消息）'), 200),
   }
 }
 
@@ -70,13 +72,9 @@ async function runHttp(step: ActionStep, budgetMs: number): Promise<{ ok: boolea
     if (!Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')) headers['content-type'] = 'application/json'
   }
 
-  const res = await fetch(url, {
-    method,
-    headers,
-    body,
-    signal: AbortSignal.timeout(timeoutOf(step, budgetMs)),
-  })
-  const text = await res.text().catch(() => '')
+  const { status, ok, text } = await withProbeResponse(url, {
+    method, headers, body, signal: AbortSignal.timeout(timeoutOf(step, budgetMs)),
+  }, async res => ({ status: res.status, ok: res.ok, text: await res.text().catch(() => '') }))
   let message = ''
   try {
     const j = JSON.parse(text)
@@ -86,8 +84,8 @@ async function runHttp(step: ActionStep, budgetMs: number): Promise<{ ok: boolea
   } catch {
     // 不是 JSON 就退回原文
   }
-  const detail = 'HTTP ' + res.status + (message ? ' · ' + clip(message, 200) : text ? ' · ' + clip(text, 200) : '')
-  return { ok: res.ok, detail }
+  const detail = 'HTTP ' + status + (message || text ? ' · ' + clip(redactLogText(message || text), 200) : '')
+  return { ok, detail }
 }
 
 function spawnCommand(argv: string[], cwd: string, timeoutMs: number): Promise<{ code: number | null; out: string; err: string; timedOut: boolean; spawnError?: string }> {
@@ -126,11 +124,11 @@ async function runCommandStep(step: ActionStep, budgetMs: number): Promise<{ ok:
   if (!argv.length) return { ok: false, detail: t('配方里没写 argv') }
   const cwd = step.cwd ? join(process.cwd(), String(step.cwd)) : process.cwd()
   const r = await spawnCommand(argv, cwd, timeoutOf(step, budgetMs))
-  if (r.spawnError) return { ok: false, detail: t('命令起不来：{msg}', { msg: clip(r.spawnError, 160) }) }
+  if (r.spawnError) return { ok: false, detail: t('命令起不来：{msg}', { msg: clip(redactLogText(r.spawnError), 160) }) }
   if (r.timedOut) return { ok: false, detail: t('命令超时（{n} 秒）被杀掉', { n: Math.round(timeoutOf(step, budgetMs) / 1000) }) }
   const tail = (r.out.trim() || r.err.trim() || '').split(/\r?\n/).filter(Boolean).slice(-1)[0] || ''
   const ok = r.code === 0
-  const detail = (ok ? t('退出码 0') : t('退出码 {code}', { code: String(r.code) })) + (tail ? ' · ' + clip(tail, 200) : '')
+  const detail = (ok ? t('退出码 0') : t('退出码 {code}', { code: String(r.code) })) + (tail ? ' · ' + clip(redactLogText(tail), 200) : '')
   return { ok, detail }
 }
 
@@ -142,9 +140,10 @@ export async function runRecipe(
   const startedAt = Date.now()
   const steps: StepResult[] = []
   for (const step of recipe.steps) {
+    const label = redactLogText(step.label)
     const remaining = TOTAL_BUDGET_MS - (Date.now() - startedAt)
     if (remaining <= 500) {
-      steps.push({ type: step.type, label: step.label, ok: false, detail: t('整套配方超过 {n} 秒，后面的步骤没跑', { n: TOTAL_BUDGET_MS / 1000 }), ms: 0 })
+      steps.push({ type: step.type, label, ok: false, detail: t('整套配方超过 {n} 秒，后面的步骤没跑', { n: TOTAL_BUDGET_MS / 1000 }), ms: 0 })
       break
     }
     const t0 = Date.now()
@@ -155,9 +154,9 @@ export async function runRecipe(
       else if (step.type === 'command') r = await runCommandStep(step, remaining)
       else r = { ok: false, detail: t('不认识的步骤类型：{type}', { type: step.type }) }
     } catch (e: any) {
-      r = { ok: false, detail: clip(e?.message || e, 240) }
+      r = { ok: false, detail: clip(redactLogText(e?.message || e), 240) }
     }
-    steps.push({ type: step.type, label: step.label, ok: r.ok, detail: r.detail, ms: Date.now() - t0 })
+    steps.push({ type: step.type, label, ok: r.ok, detail: redactLogText(r.detail), ms: Date.now() - t0 })
     if (!r.ok) break
   }
   return { ok: steps.length > 0 && steps.every((s) => s.ok), steps }

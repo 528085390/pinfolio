@@ -18,7 +18,10 @@ async function listen(server: net.Server) {
   return address.port
 }
 
-test('preview stops at relative Push and absolute loopback redirects, scheduled HTTP still follows', async t => {
+// 仅为本文件的回环测试服务器显式放行。
+process.env.PINFOLIO_PROBE_ALLOWLIST = '127.0.0.1'
+
+test('preview stops at relative Push and absolute loopback redirects, scheduled HTTP also stops', async t => {
   const hits: string[] = []
   const server = createServer((req, res) => {
     hits.push(req.url!)
@@ -39,8 +42,9 @@ test('preview stops at relative Push and absolute loopback redirects, scheduled 
   }
   assert.deepEqual(hits, ['/relative', '/absolute'])
   const regular = await probe.probe(row('/absolute'), { mode: 'direct', proxy: null, reason: 'test' })
-  assert.equal(regular.status, 1)
-  assert.equal(hits.at(-1), '/land')
+  assert.equal(regular.status, 0)
+  assert.equal(regular.msg, '302')
+  assert.deepEqual(hits, ['/relative', '/absolute', '/absolute'])
 })
 
 test('preview deadline closes a stalled HTTP request and releases the slot', { timeout: 15000 }, async t => {
@@ -97,7 +101,7 @@ test('port preview cancellation closes a stalled SOCKS handshake', { timeout: 30
   const server = net.createServer()
   const port = await listen(server)
   const controller = new AbortController()
-  const row = parseStandalone({ type: 'port', host: 'example.org', port: 443 }, true).row
+  const row = parseStandalone({ type: 'port', host: '1.1.1.1', port: 443 }, true).row
   const connected = once(server, 'connection')
   const result = probePort(row, {
     mode: 'proxy', proxy: 'socks5h://127.0.0.1:' + port, reason: 'test',

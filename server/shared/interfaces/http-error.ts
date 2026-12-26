@@ -1,6 +1,6 @@
 import type { Context } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
-import { redactSecrets } from '../../secrets/crypto.js'
+import { redactLogText } from '../../secrets/crypto.js'
 import { isDomainError, type DomainError } from '../domain/errors.js'
 
 /**
@@ -14,7 +14,7 @@ export function mapDomainError(
   if (err.headers) {
     for (const [k, v] of Object.entries(err.headers)) c.header(k, v)
   }
-  const safeMsg = redactSecrets(err.message)
+  const safeMsg = redactLogText(err.message)
   const payload = (opts.includeCode ?? err.includeCode)
     ? { error: safeMsg, code: err.code }
     : { error: safeMsg }
@@ -31,7 +31,7 @@ export function handleAppError(err: unknown, c: Context): Response {
     return mapDomainError(c, err)
   }
   const message = err instanceof Error ? err.message : err
-  const safeMsg = redactSecrets(message)
+  const safeMsg = redactLogText(message)
   console.error('[api error]', safeMsg)
   return c.json({ error: safeMsg }, 500)
 }

@@ -1,5 +1,5 @@
 import { DATA_DIR, db } from '../db.js'
-import { redactSecrets } from '../secrets/crypto.js'
+import { redactLogText } from '../secrets/crypto.js'
 import { scheduleSnapshot } from '../snapshot.js'
 import { getGlobalEngine } from '../contexts/monitoring/application/monitor-engine.js'
 import { OutboundUseCases } from '../contexts/monitoring/application/outbound-use-cases.js'
@@ -17,7 +17,7 @@ const useCases = new OutboundUseCases({
   getEngine: getGlobalEngine,
   scheduleSnapshot,
   onRefreshError: (e: any) => {
-    console.warn('[outbound] 切换后重探没启动：' + redactSecrets(e?.message || e))
+    console.warn('[outbound] 切换后重探没启动：' + redactLogText(e?.message || e))
   },
 })
 

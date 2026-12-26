@@ -5,7 +5,7 @@
 [采集脚本](node-metrics.sh) 由 [systemd timer](node-metrics.timer) 每分钟运行一次。[服务端轮询](../../server/metrics/poll.ts) 独立按分钟读取 JSON。按源地址选用以下方式。
 
 - `ssh:/var/lib/node-metrics` 对应采集端 `file:///var/lib/node-metrics`。采集机本地写文件，服务端通过系统 ssh 客户端读取，目标优先用主机 address，其次 id。
-- HTTP 拉取的 base 使用带结尾斜线的 `https://example.org/metrics/<token>/`。采集端向对应的 metrics-ingest 路径 PUT。接收侧参考 [nginx 示例](nginx-metrics.conf)，保护含凭据的命令。
+- HTTP 拉取的 base 使用带结尾斜线的 `https://example.org/metrics/<token>/`。服务端直连拉取且不跟随跳转，内网源先配置[探针目标白名单](../../docs/deploy.zh.md#探针目标白名单)。采集端向对应的 metrics-ingest 路径 PUT。接收侧参考 [nginx 示例](nginx-metrics.conf)，保护含凭据的命令。
 
 ## 安装与验证
 

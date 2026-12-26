@@ -1,3 +1,4 @@
+import { redactSecrets } from '../../../secrets/crypto.js'
 import { countMonitorStates } from '../../../../shared/monitor-status.js'
 import { summarizeWatch, type PushWatchSummary } from '../domain/push-watch.js'
 import { t } from '../../../i18n.js'
@@ -41,7 +42,7 @@ export function toIso(s?: string | null): string | null {
 }
 
 export function clipMsg(m?: string | null): string {
-  const s = String(m || '').trim()
+  const s = redactSecrets(m).trim()
   return s.length > BEAT_MSG_MAX ? s.slice(0, BEAT_MSG_MAX) + '…' : s
 }
 
@@ -57,7 +58,7 @@ export function mapBeat(b: {
   return {
     status: typeof b.status === 'number' ? b.status : null,
     time: toIso(b.time),
-    msg: String(b.msg || '').trim(),
+    msg: redactSecrets(b.msg).trim(),
     ping: typeof b.ping === 'number' ? b.ping : null,
     tone: toneChar(b.msg),
     outboundMode: b.outbound_mode ?? null,
@@ -164,7 +165,7 @@ export function assembleMonitorsPayload(
           status: typeof last?.status === 'number' ? last.status : null,
           time: toIso(last?.time),
           ping: typeof last?.ping === 'number' ? last.ping : null,
-          msg: String(last?.msg || '').trim(),
+          msg: redactSecrets(last?.msg).trim(),
           description: String(m.description || '').trim(),
           showMsg: Boolean((m as any).showMsg || (m as any).show_msg),
           active: Boolean(m.active),

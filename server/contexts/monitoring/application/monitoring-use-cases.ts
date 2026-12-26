@@ -63,7 +63,7 @@ export class MonitorsUseCases {
       const http = row.type === 'http' && /^\d{3}\b/.exec(result.msg)
       const ok = result.status === 1
       const msg = http ? 'HTTP ' + http[0] : ok ? t('连接成功')
-        : result.outbound?.result === 'blocked' ? t('出站配置不可用，已阻止探测') : t('连接失败或超时')
+        : result.outbound?.result === 'blocked' ? t('目标地址或出站配置受限，已阻止探测') : t('连接失败或超时')
       return { ...result, ok, msg }
     } catch {
       return { ok: false, status: 0, ping: null, msg: t('连接失败或超时'),

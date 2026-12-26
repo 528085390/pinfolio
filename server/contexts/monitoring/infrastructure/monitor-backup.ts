@@ -1,3 +1,4 @@
+import { redactLogText } from '../../../secrets/crypto.js'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
@@ -59,10 +60,10 @@ export function refreshMonitorSnapshot(store: MonitorRepository, delay = 1500): 
     try {
       const res = writeMonitorSnapshot(target, store)
       if (res instanceof Promise) {
-        void res.catch((e) => console.warn('[monitor-snapshot] 写入失败：', e))
+        void res.catch((e) => console.warn('[monitor-snapshot] 写入失败：', redactLogText(e)))
       }
     } catch (e) {
-      console.warn('[monitor-snapshot] 写入失败：', e)
+      console.warn('[monitor-snapshot] 写入失败：', redactLogText(e))
     }
   }, delay)
   if ((snapshotTimer as any)?.unref) (snapshotTimer as any).unref()

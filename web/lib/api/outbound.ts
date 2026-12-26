@@ -7,7 +7,7 @@ import { request } from './http'
 //   3. direct 只送 { mode: 'direct' }，不带 proxy
 export type OutboundMode = 'direct' | 'proxy'
 
-/** 与 server/kuma/outbound.ts 的 ProxyProtocol 同一组（socks5h 默认：DNS 也交给代理） */
+/** 与原生探针 ProxyProtocol 同一组，默认 socks5h，应用端解析 DNS */
 export type ProxyProtocol = 'socks5h' | 'socks5' | 'http' | 'https'
 
 /** GET 回来的代理形状：密码只有布尔 */
