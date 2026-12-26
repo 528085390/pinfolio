@@ -462,4 +462,6 @@
 .notify-card .row { flex-wrap: wrap; gap: 8px; }
 .notify-card .sec-hint { overflow-wrap: anywhere; }
 .notify-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); }
+.notify-input { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.notify-input .btn { flex: none; }
 .notify-grid .field, .notify-grid .input { min-width: 0; width: 100%; }

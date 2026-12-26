@@ -1,3 +1,4 @@
+import { redactSecrets } from '../../../secrets/crypto.js'
 import type { BackgroundJobDefinition } from '../../../shared/domain/scheduler.js'
 import { check, config, object, type NotificationStore, type Transport } from '../domain/notifications.js'
 
@@ -34,14 +35,21 @@ export class Notifications {
           try {
             await this.transport.send(task, AbortSignal.any([signal, deadline]))
           } catch {
+            if (signal.aborted && !deadline.aborted) {
+              await this.store.release(delivery)
+              break
+            }
             failure = deadline.aborted ? 'timeout' : 'delivery_failed'
           }
           const retry = failure && delivery.attempts <= channel.retries
           const due = retry ? this.clock() + 30000 * 2 ** (delivery.attempts - 1) : 0
           await this.store.finish(delivery, retry ? 'pending' : failure ? 'failed' : 'sent', due, failure)
         }
-      } catch {
-        throw new Error('Notification queue unavailable')
+      } catch (error) {
+        // 只保留队列错误首行，避免记录 SQL 详情、凭据及目标路径。
+        const summary = redactSecrets(error instanceof Error ? error.message : error)
+          .replace(/\b[a-z][a-z\d+.-]*:\/\/\S+/gi, '***').split(/[\r\n]/, 1)[0].slice(0, 200)
+        throw new Error('Notification queue unavailable: ' + summary)
       }
     } }
   }

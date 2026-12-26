@@ -21,6 +21,7 @@ function ChannelForm({ initial, busy, save, cancel }: {
   initial: Channel; busy: boolean; save: (body: object) => void; cancel: () => void
 }) {
   const [kind, setKind] = useState(initial.kind)
+  const [showUrl, setShowUrl] = useState(false)
   const fields = kind === 'webhook' ? { url: t('Webhook 地址') } : {
     host: t('SMTP 主机（TLS 465）'), user: t('SMTP 用户名'), password: t('SMTP 密码'),
     from: t('发件地址'), to: t('收件地址'),
@@ -36,16 +37,21 @@ function ChannelForm({ initial, busy, save, cancel }: {
   return <form onSubmit={submit} className="set-zone set-stack" autoComplete="off">
     {!initial.id && <div className="row">
       {(['webhook','email'] as const).map(k => <button type="button" key={k}
-        className={'chip' + (kind === k ? ' active' : '')} onClick={() => setKind(k)}>
+        className={'chip' + (kind === k ? ' active' : '')} onClick={() => { setKind(k); setShowUrl(false) }}>
         {k === 'webhook' ? 'Webhook' : t('邮件告警')}</button>)}
     </div>}
     {!!initial.id && <span className="sec-hint">#{initial.id} · {t('目标信息全部留空可保留原配置，更换时请填全。')}</span>}
     <div className="notify-grid">
-      {Object.entries(fields).map(([key,label]) => <label className="field" key={key}>
-        <span className="field-label">{label}</span>
-        <input className="input" name={key} required={!initial.id} type={key === 'password' || key === 'url'
-          ? 'password' : key === 'from' || key === 'to' ? 'email' : 'text'} autoComplete="new-password" />
-      </label>)}
+      {Object.entries(fields).map(([key,label]) => <div className="field" key={key}>
+        <label className="field-label" htmlFor={'notify-' + key}>{label}</label>
+        <div className="notify-input">
+          <input className="input" id={'notify-' + key} name={key} required={!initial.id}
+            type={key === 'password' || (key === 'url' && !showUrl)
+              ? 'password' : key === 'from' || key === 'to' ? 'email' : 'text'} autoComplete="new-password" />
+          {key === 'url' && <button type="button" className="btn btn-sm" aria-controls="notify-url"
+            onClick={() => setShowUrl(v => !v)}>{showUrl ? t('隐藏地址') : t('显示地址')}</button>}
+        </div>
+      </div>)}
     </div>
     <div className="row">
       {notificationEvents.map(event => <label key={event}>

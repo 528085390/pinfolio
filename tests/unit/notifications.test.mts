@@ -200,3 +200,50 @@ test('邮件告警通过独立 SMTP 身份发送，正文只含事件摘要', as
   assert.match(data, /"event":"test"/)
   assert.doesNotMatch(data, /private|sensitive|8\.8\.8\.8/)
 })
+
+test('停机归还在途租约，不消耗最后一次重试，也不占用最小间隔', async t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  migrate(db)
+  const store = new SqlNotifications(async (sql, args) => db.prepare(sql).all(...args))
+  let now = Date.now()
+  const controller = new AbortController()
+  const service = new Notifications(store, {
+    async seal() { return 'sealed' },
+    async send({ delivery }, signal) {
+      if (delivery.attempts === 1) throw Error('transport failure')
+      controller.abort()
+      signal.throwIfAborted()
+    },
+  }, () => now)
+  await service.save({ kind: 'webhook', enabled: true, events: ['down'], gap: 30, retries: 1, timeout: 10, target: {} })
+  await service.test(1)
+  const job = service.job()
+  await job.run(controller.signal)
+  const [failed] = await store.history(100, 1)
+  assert.equal(failed.lastError, 'delivery_failed')
+  now += 30000
+  await job.run(controller.signal)
+  const [released] = await store.history(100, 1)
+  assert.deepEqual(released, { ...failed, status: 'pending', attempts: 1, due: 0, lastError: null, started: null })
+  const task = await store.claim(now)
+  assert.equal(task?.delivery.attempts, 2)
+  const newer = await store.claim(now + 60000)
+  assert.ok(newer && task)
+  await store.release(task.delivery)
+  assert.deepEqual((await store.history(100, 1))[0], newer.delivery)
+})
+
+test('队列错误只保留有界脱敏摘要，不暴露密钥、网址和后续详情', async () => {
+  const store = new SqlNotifications(async () => {
+    throw new Error('pool unavailable password=pw123 token=abc https://notify.invalid/hidden enc:v1:abc:def:ghi ' +
+      'x'.repeat(300) + '\nprivate detail')
+  })
+  const job = new Notifications(store, new NotificationTransport(() => Buffer.alloc(32))).job()
+  await assert.rejects(async () => job.run(new AbortController().signal), (err: Error) => {
+    assert.match(err.message, /^Notification queue unavailable: pool unavailable password=\*\*\* token=\*\*\*/)
+    assert.doesNotMatch(err.message, /pw123|abc|notify\.invalid|hidden|private|ghi/)
+    assert.ok(err.message.length <= 232)
+    return true
+  })
+})

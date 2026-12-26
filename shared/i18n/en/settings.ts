@@ -188,6 +188,8 @@ export const settings: Dict = {
   'SMTP 主机（TLS 465）': 'SMTP host (TLS 465)',
   'SMTP 密码': 'SMTP password',
   'SMTP 用户名': 'SMTP username',
+  '显示地址': 'Show URL',
+  '隐藏地址': 'Hide URL',
   'Webhook 地址': 'Webhook URL',
   '下次重试': 'Next retry',
   'Webhook 建议使用 HTTPS，内网目标需显式加入白名单。邮件告警仅直连公网 IPv4，独立于只读邮箱。': 'Use HTTPS for webhooks. Private destinations require an explicit allowlist entry. Email alerts use direct public IPv4 connections, separate from read-only mail.',

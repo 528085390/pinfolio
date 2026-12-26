@@ -238,7 +238,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     )
   }
 
-  const stops: Array<() => void> = []
+  const stops: Array<() => void | Promise<unknown>> = []
   const server: ServerType = serve({ fetch: app.fetch, port, hostname }, () => {
     if (testMode) {
       stops.push(() => monitorEngine.stop())
@@ -250,7 +250,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     void writeSnapshot()
     container.monitoring.scheduler.start()
     stops.push(
-      () => { void container.monitoring.scheduler.stop() },
+      () => container.monitoring.scheduler.stop(),
       container.hosts.startPoller(),
       startTunnelProbe(),
       startBackupScheduler(db),
@@ -290,7 +290,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     } catch (err) {
       cancelSnapshot()
       for (const stop of stops.splice(0)) {
-        try { stop() } catch { /* ignore */ }
+        try { await stop() } catch { /* ignore */ }
       }
       await new Promise<void>((resolve) => server.close(() => resolve()))
       throw err
@@ -304,7 +304,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     cancelSnapshot()
     try { container.mail.shutdown() } catch { /* ignore */ }
     for (const stop of stops.splice(0)) {
-      try { stop() } catch { /* ignore */ }
+      try { await stop() } catch { /* ignore */ }
     }
     if (desktopAutoLogin) {
       try { clearDesktopSession(db) } catch { /* ignore */ }

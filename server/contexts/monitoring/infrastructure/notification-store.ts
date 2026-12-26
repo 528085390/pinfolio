@@ -67,15 +67,24 @@ export class SqlNotifications implements NotificationStore {
     const [c] = await this.query('SELECT * FROM notification_channels WHERE id=?', [d.channelId])
     if (!c) return null
     if (!c.enabled) {
-      await this.query("UPDATE notification_deliveries SET status='pending',attempts=attempts-1,due=0 WHERE id=?", [d.id])
+      await this.release(d)
       return null
     }
     return { channel: channel(c), ciphertext: String(c.target), delivery: d,
       message: { event: d.event, monitorId: d.monitorId, key: d.channelId + ':' + row.dedup } }
   }
 
+  async release(d: Delivery) {
+    // 只归还当前租约。撤销本次开始时间，避免停机占用渠道最小间隔。
+    await this.query(`UPDATE notification_deliveries
+      SET status='pending', attempts=attempts-1, started=NULL, due=0, last_error=NULL
+      WHERE id=? AND status='sending' AND attempts=? AND started=? RETURNING id`,
+      [d.id, d.attempts, d.started])
+  }
+
   async finish(d: Delivery, status: Delivery['status'], due: number, error: string | null) {
     await this.query(`UPDATE notification_deliveries SET status=?,due=?,last_error=?
-      WHERE id=? AND attempts=? AND status='sending' RETURNING id`, [status,due,error,d.id,d.attempts])
+      WHERE id=? AND status='sending' AND attempts=? AND started=? RETURNING id`,
+      [status, due, error, d.id, d.attempts, d.started])
   }
 }

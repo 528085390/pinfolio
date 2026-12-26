@@ -12,6 +12,7 @@ export interface NotificationStore {
   test(id: number): Promise<Delivery | null>
   history(before: number, limit: number): Promise<Delivery[]>
   claim(now: number): Promise<Task | null>
+  release(d: Delivery): Promise<void>
   finish(d: Delivery, status: Delivery['status'], due: number, error: string | null): Promise<void>
 }
 export interface Transport {

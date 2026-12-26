@@ -48,6 +48,6 @@ The [search adapter](../server/contexts/search/infrastructure/sql-index.ts) uses
 
 monitoring 内部通过两库的故障表触发器，在开单和以 recovered、reported 结束时按订阅写入同一事务。按渠道与事件键唯一，重复更新次数不入队。测试记录单独生成 UUID。两套组合根注册 [notification-delivery](../server/contexts/monitoring/application/notifications.ts)，每 5 秒运行，每轮最多串行处理 20 条。测试模式不启动调度。按渠道先进先出，前一条退避时同渠道后续消息等待。首次重试至少等 30 秒，以后逐次翻倍，同时遵守渠道间隔。
 
-[仓储](../server/contexts/monitoring/infrastructure/notification-store.ts) 条件更新领取，租约 60 秒，按尝试序号确认，网络请求不占用数据库事务。外部已收、进程未确认时可能重投。保存与每次投递重新执行 `resolveProbeHost`，校验所有 DNS 结果。Webhook 使用 `withProbeResponse` 固定连接地址并禁止跟随跳转。内网只允许显式白名单，云平台元数据地址禁止放行。SMTP 仅直连公网 IPv4，用现有 mailparser 锁定的 nodemailer 独立建立 TLS 连接。两者不走探针代理，均不接触 IMAP。
+[仓储](../server/contexts/monitoring/infrastructure/notification-store.ts) 条件更新领取，租约 60 秒，按尝试序号和开始时间确认，网络请求不占用数据库事务。优雅停机中断尚未超时的投递时归还租约，撤销本次尝试并清空错误和等待时间。真实超时或传输失败才消耗重试次数。调度器仅保留脱敏后的队列异常摘要。外部已收、进程未确认时可能重投。保存与每次投递重新执行 `resolveProbeHost`，校验所有 DNS 结果。Webhook 使用 `withProbeResponse` 固定连接地址并禁止跟随跳转。内网只允许显式白名单，云平台元数据地址禁止放行。SMTP 仅直连公网 IPv4，用现有 mailparser 锁定的 nodemailer 独立建立 TLS 连接。两者不走探针代理，均不接触 IMAP。
 
-Both runtimes enqueue incident transitions transactionally. A leased scheduler job retries with exponential backoff. Receivers should deduplicate by source and event key after interrupted delivery. The SMTP adapter is isolated from read-only mail.
+Both runtimes enqueue incident transitions transactionally. A leased scheduler job retries with exponential backoff. Shutdown releases interrupted deliveries without charging a retry unless the deadline has expired. Receivers should deduplicate by source and event key after interrupted delivery. The SMTP adapter is isolated from read-only mail.
