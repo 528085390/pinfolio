@@ -2,13 +2,15 @@ import { BASE } from './env.mjs'
 import { CHROME as exe } from '../tools/chrome-path.mjs';
 import { login } from './login.mjs'
 import { chromium } from 'playwright-core'
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
+import { existsSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 
-// 仓库根：不要再写死 E:\bqj\pinboard 这类绝对路径（别人 clone 下来就废）
-const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
+// 写操作、热读配方与快照断言只允许使用 runner 创建的临时实例。
+const dataDir = process.env.E2E_MONITOR_DIR
+if (!dataDir) throw new Error('Run through tests/run.mjs --only=monitor with no E2E_BASE')
+const ACTIONS = path.join(dataDir, 'actions.json')
+const SNAPSHOT = path.join(dataDir, 'monitor-snapshot.md')
+const BACKUPS = path.join(dataDir, 'backups')
 const B = BASE
 const results = []
 const ok = (name, cond, extra) => results.push((cond ? 'PASS ' : 'FAIL ') + name + (cond || !extra ? '' : '  → ' + extra))
@@ -69,7 +71,7 @@ try {
   ok('抽屉标题是「观测项详情」', (await drawer.locator('.drawer-head').innerText()).includes('观测项'), await drawer.locator('.drawer-head').innerText())
 
   const nameInput = drawer.locator('input[name="name"]')
-  // 抽屉正文要等详情接口回来才渲染，固定 600ms 偶尔不够（详情要问 Kuma，慢起来 1s+）——先等它出现
+  // 抽屉正文要等详情接口回来才渲染，固定 600ms 偶尔不够（慢起来 1s+）——先等它出现
   await nameInput.first().waitFor({ timeout: 8000 }).catch(() => {})
   ok('抽屉里有名称输入框', (await nameInput.count()) === 1)
   ok('名称输入框带出当前名字', (await nameInput.inputValue()) === target.name, await nameInput.inputValue())
@@ -108,11 +110,6 @@ try {
 
 // ================= 阶段 2：写能力（改名 / 频率 / 暂停恢复 / 删除） =================
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const KUMA_DIR = process.env.KUMA_DIR || path.join(ROOT, '..', 'kuma')
-const SNAPSHOT = path.join(KUMA_DIR, 'SNAPSHOT.md')
-const BACKUPS = path.join(KUMA_DIR, 'backups')
-const TMPDIR = path.join(ROOT, 'tmp')
-mkdirSync(TMPDIR, { recursive: true })
 const ID = target.id
 const ORIG_NAME = target.name
 const ORIG_INTERVAL = target.interval
@@ -129,28 +126,23 @@ async function jcall(method, p, body, contentType) {
   try { data = JSON.parse(text) } catch {}
   return { status: res.status, data, text }
 }
-function cli(args) {
-  const r = spawnSync(process.execPath, [path.join(KUMA_DIR, 'tools', 'kuma-monitor.cjs'), ...args], { cwd: KUMA_DIR, encoding: 'utf8' })
-  return { code: r.status, out: ((r.stdout || '') + (r.stderr || '')).trim() }
+async function addProbe(name) {
+  const result = await jcall('POST', '/monitors', { name, type: 'http', url: B + '/api/health' })
+  ok('创建回环观测项 ' + name, result.status === 201, result.text.slice(0, 100))
+}
+async function removeProbe(id, name) {
+  await jcall('DELETE', '/monitors/' + id + '?confirm=' + encodeURIComponent(name))
 }
 const findByName = (pl, name) => (pl?.groups || []).flatMap((g) => g.monitors).find((m) => m.name === name) || null
-function payloadFile(name, tag, active = false) {
-  const p = path.join(TMPDIR, 'e2e-payload-' + tag + '-' + Date.now() + '.json')
-  writeFileSync(p, JSON.stringify({
-    type: 'http', name, url: BASE + '/api/stats', interval: 60, retryInterval: 60,
-    maxretries: 0, timeout: 20, active, upsideDown: false, accepted_statuscodes: ['200-299'], ignoreTls: false,
-  }, null, 2))
-  return p
-}
 
 // ---- 改名 ----
-const snapBefore = statSync(SNAPSHOT).mtimeMs
+const snapBefore = existsSync(SNAPSHOT) ? statSync(SNAPSHOT).mtimeMs : 0
 const rn = await jcall('PATCH', '/monitors/' + ID, { name: ORIG_NAME + ' ·e2e' })
 ok('PATCH 改名返回 200', rn.status === 200, rn.status + ' ' + rn.text.slice(0, 100))
 const dAfter = await jcall('GET', '/monitors/' + ID)
 ok('改名后详情读回新名字', dAfter.data?.monitor?.name === ORIG_NAME + ' ·e2e', JSON.stringify(dAfter.data?.monitor?.name))
 await sleep(2600)
-ok('改名后 kuma/SNAPSHOT.md 被重生成', statSync(SNAPSHOT).mtimeMs > snapBefore, snapBefore + ' -> ' + statSync(SNAPSHOT).mtimeMs)
+ok('改名后临时快照刷新', statSync(SNAPSHOT).mtimeMs > snapBefore && readFileSync(SNAPSHOT, 'utf8').includes(ORIG_NAME + ' ·e2e'), snapBefore + ' -> ' + statSync(SNAPSHOT).mtimeMs)
 const listAfter = await jcall('GET', '/monitors?fresh=1')
 ok('改名后列表显示新名字', !!findByName(listAfter.data, ORIG_NAME + ' ·e2e'), listAfter.status + ' ' + listAfter.text.slice(0, 80))
 const back = await jcall('PATCH', '/monitors/' + ID, { name: ORIG_NAME })
@@ -190,26 +182,15 @@ const dResumed = await jcall('GET', '/monitors/' + ID)
 ok('恢复后 active=true', rs.status === 200 && dResumed.data?.monitor?.active === true, rs.status + ' ' + JSON.stringify(dResumed.data?.monitor?.active))
 
 // ---- 改名保护：被策略按名字引用时拒绝改名 ----
-const GROUP_ID = payload.groups[0].id
 const stamp = Date.now().toString().slice(-5)
-const nameA = 'e2e 临时A ' + stamp
-const nameB = 'e2e 临时B ' + stamp
+const nameC = 'e2e 待删 ' + stamp
 const created = []
 try {
-  const addA = cli(['add', payloadFile(nameA, 'A'), '--group', String(GROUP_ID), '--inactive'])
-  const addB = cli(['add', payloadFile(nameB, 'B'), '--group', String(GROUP_ID), '--inactive'])
-  ok('用 CLI 建了两个临时观测项', addA.code === 0 && addB.code === 0, addA.out + ' | ' + addB.out)
-  const fresh1 = await jcall('GET', '/monitors?fresh=1')
-  const mA = findByName(fresh1.data, nameA)
-  const mB = findByName(fresh1.data, nameB)
-  ok('临时观测项出现在列表里', !!mA && !!mB, JSON.stringify([mA?.id, mB?.id]))
-  if (mA) created.push(mA.id)
-  if (mB) created.push(mB.id)
+  const mA = findByName(payload, 'B-reference')
+  const mB = findByName(payload, 'C-policy')
+  ok('存在按名引用的策略样例', !!mA && !!mB)
   if (mA && mB) {
-    const polFile = path.join(TMPDIR, 'e2e-policy-' + stamp + '.json')
-    writeFileSync(polFile, JSON.stringify({ v: 1, gate: { when: { monitorStatus: { name: nameA, is: 'UP' } }, recheck: 300 }, interval: { default: 600 } }))
-    const pol = cli(['policy', String(mB.id), polFile])
-    ok('给临时 B 配上「按名字引用 A」的策略', pol.code === 0, pol.out)
+    const nameA = mA.name
     const blocked = await jcall('PATCH', '/monitors/' + mA.id, { name: nameA + '-改名' })
     ok('被策略按名字引用时拒绝改名', blocked.status === 409 || blocked.status === 400, blocked.status + ' ' + blocked.text.slice(0, 140))
     const stillA = await jcall('GET', '/monitors/' + mA.id)
@@ -217,9 +198,7 @@ try {
   }
 
   // ---- 删除：名字必须全等 + 删前备份 ----
-  const nameC = 'e2e 待删 ' + stamp
-  const addC = cli(['add', payloadFile(nameC, 'C'), '--group', String(GROUP_ID), '--inactive'])
-  ok('建了一个待删除的临时观测项', addC.code === 0, addC.out)
+  await addProbe(nameC)
   const fresh2 = await jcall('GET', '/monitors?fresh=1')
   const mC = findByName(fresh2.data, nameC)
   ok('待删除项出现在列表里', !!mC, JSON.stringify(mC?.id))
@@ -277,7 +256,7 @@ try {
       ok('删除后详情接口返回 404', gone.status === 404, gone.status + ' ' + gone.text.slice(0, 60))
       const backupsAfter = countBackups()
       const newestAfter = newestBackup()
-      ok('删除前备份了 kuma.db', backupsAfter > backupsBefore || (backupsAfter === backupsBefore && newestAfter !== newestBefore),
+      ok('删除前备份了临时库', backupsAfter > backupsBefore || (backupsAfter === backupsBefore && newestAfter !== newestBefore),
         backupsBefore + ' -> ' + backupsAfter + '（最新：' + newestBefore + ' -> ' + newestAfter + '）')
       ok('删除流程无 console / page 错误', errs2.length === 0, errs2.join(' | '))
       created.splice(created.indexOf(mC.id), 1)
@@ -288,7 +267,7 @@ try {
 } catch (e) {
   results.push('FAIL 阶段2 异常: ' + e.message)
 } finally {
-  for (const cid of created) cli(['del', String(cid)])
+  for (const cid of created) await removeProbe(cid, nameC)
 }
 
 // ---- 抽屉里改名字 / 暂停恢复（UI） ----
@@ -343,23 +322,21 @@ try {
 }
 
 // ================= 阶段 3：立即观测（配方 + 步骤执行器） =================
-const ACTIONS = process.env.MONITOR_ACTIONS || path.join(ROOT, 'monitor-actions.json')
 const actionsBackup = existsSync(ACTIONS) ? readFileSync(ACTIONS, 'utf8') : null
 const stamp3 = Date.now().toString().slice(-5)
 const nameD = 'e2e 立即 ' + stamp3
 const created3 = []
 try {
-  // 立即观测要真在跑的观测项：payload 里 active 必须是 true（CLI 只会因为 --inactive 把它改成 false）
-  const addD = cli(['add', payloadFile(nameD, 'D', true), '--group', String(GROUP_ID)])
+  await addProbe(nameD)
   const fresh3 = await jcall('GET', '/monitors?fresh=1')
   const mD = findByName(fresh3.data, nameD)
-  ok('建了一个用于立即观测的临时项', addD.code === 0 && !!mD, addD.out + ' ' + JSON.stringify(mD?.id))
+  ok('建了一个用于立即观测的临时项', !!mD, JSON.stringify(mD?.id))
   if (mD) created3.push(mD.id)
 
   if (mD) {
-    // ---- 默认配方：让 Kuma 立刻探一次 ----
+    // ---- 默认配方：原生探针立即探测 ----
     const d0 = await jcall('GET', '/monitors/' + mD.id)
-    ok('没配配方时默认是「让 Kuma 立刻探测一次」', d0.data?.action?.source === 'default' && d0.data?.action?.steps?.[0]?.type === 'kuma-check', JSON.stringify(d0.data?.action))
+    ok('没配配方时默认是「原生探针立即探测」', d0.data?.action?.source === 'default' && d0.data?.action?.steps?.[0]?.type === 'kuma-check', JSON.stringify(d0.data?.action))
     ok('默认配方可以直接点（没有置灰原因）', d0.data?.action?.disabledReason === null, JSON.stringify(d0.data?.action?.disabledReason))
 
     const c0 = await jcall('POST', '/monitors/' + mD.id + '/check', {})
@@ -424,7 +401,7 @@ try {
 } catch (e) {
   results.push('FAIL 阶段3 异常: ' + e.message)
 } finally {
-  for (const cid of created3) cli(['del', String(cid)])
+  for (const cid of created3) await removeProbe(cid, nameD)
   if (actionsBackup === null) { if (existsSync(ACTIONS)) unlinkSync(ACTIONS) }
   else writeFileSync(ACTIONS, actionsBackup)
 }

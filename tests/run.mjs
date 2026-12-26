@@ -4,7 +4,7 @@
 //   node tests/run.mjs                 # core + monitor：自己起一个空库隔离实例，跑完删
 //   node tests/run.mjs --only=core     # 只跑便签/资产/路由
 //   node tests/run.mjs --only=ci       # CI 用：core 全部 + 影响查询 + 空观测页（不需要邮箱/采集端）
-//   node tests/run.mjs --only=mail     # 邮件套件，另需 MAIL_E2E_BASE 指向隔离实例
+//   node tests/run.mjs --only=mail     # 邮件套件，使用本机假 IMAP
 //   node tests/run.mjs --only=all
 //   node tests/run.mjs --keep          # 保留临时数据目录，排查用
 //   E2E_BASE=http://127.0.0.1:7791 PINBOARD_TOKEN=... node tests/run.mjs
@@ -85,8 +85,9 @@ if (unknown.length) {
   process.exit(2)
 }
 
-if (groups.includes('mail') && !process.env.MAIL_E2E_BASE) {
-  console.error('[run] mail 套件必须指向隔离实例：先设置 MAIL_E2E_BASE（见 tests/README.md）')
+// 允许自建临时实例。外部邮件测试必须和已验证的目标完全一致。
+if (groups.includes('mail') && (process.env.MAIL_E2E_BASE || '') !== (process.env.E2E_BASE || '')) {
+  console.error('[run] MAIL_E2E_BASE must match E2E_BASE')
   process.exit(2)
 }
 
@@ -141,7 +142,8 @@ async function startIsolated() {
   const child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
     cwd: ROOT,
     env: { ...process.env, ...isolatedEnv({ dataDir, port, password: TEST_PASSWORD }),
-      SERVICES_FILE: join(dataDir, 'services.json'), PINBOARD_METRICS_BASE: '' },
+      SERVICES_FILE: join(dataDir, 'services.json'), PINBOARD_METRICS_BASE: 'http://127.0.0.1:' + port + '/',
+      MONITOR_ACTIONS: join(dataDir, 'actions.json'), MONITOR_SNAPSHOT: join(dataDir, 'monitor-snapshot.md') },
     stdio: ['ignore', fd, fd],
     windowsHide: true,
   })
@@ -238,6 +240,26 @@ if (external) {
   health = { isolated: true, testMode: true }
   console.log('[run] 空库隔离实例 ' + base + '（数据 ' + instance.dataDir + '，跑完删除）')
   token = makeToken(join(instance.dataDir, 'pinboard.db'))
+  if (groups.includes('monitor')) {
+    // 只给 runner 新建的库注入样例。卡片、心跳提示和抽屉共用同一组回环数据。
+    const db = new DatabaseSync(join(instance.dataDir, 'pinboard.db'))
+    try {
+      const add = db.prepare(`INSERT INTO monitors
+        (name, type, group_name, url, description, show_msg, policy_json, created_at, updated_at)
+        VALUES (?, ?, 'E2E', ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
+      const beat = db.prepare('INSERT INTO heartbeats(monitor_id,status,time,ping,msg) VALUES (?,1,?,?,?)')
+      const policy = JSON.stringify({ v: 1, gate: { when: { monitorStatus: { name: 'B-reference', is: 'UP' } }, recheck: 300 } })
+      for (const [name, type, desc, show, rule] of [
+        ['A-local', 'http', 'Local probe', 1, null],
+        ['B-reference', 'http', 'Reference probe', 0, null],
+        ['C-policy', 'http', '', 0, policy],
+        ['D-push', 'push', '', 0, null],
+      ]) {
+        const { lastInsertRowid } = add.run(name, type, type === 'http' ? base + '/api/health' : null, desc, show, rule)
+        for (let n = 12; n > 0; n--) beat.run(lastInsertRowid, new Date(Date.now() - n * 60000).toISOString(), 20 + n, 'sample ' + n)
+      }
+    } finally { db.close() }
+  }
   if (seedImpact) {
     const db = new DatabaseSync(join(instance.dataDir, 'pinboard.db'))
     try {
@@ -259,6 +281,8 @@ const shim = pathToFileURL(join(ROOT, 'tests', 'auth-shim.mjs')).href
 const env = {
   ...process.env,
   E2E_BASE: base,
+  MAIL_E2E_BASE: groups.includes('mail') ? base : '',
+  E2E_MONITOR_DIR: instance && groups.includes('monitor') ? instance.dataDir : '',
   E2E_IMPACT_FIXTURE: instance && seedImpact ? '1' : '',
   ALERT_E2E_BASE: process.env.ALERT_E2E_BASE || base,
   PINBOARD_TOKEN: token,

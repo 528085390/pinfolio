@@ -102,6 +102,6 @@ export async function startFakeImap(count = 120) {
     id: { name: 'hoodiecrow', version: '3.3.1' },
     storage: buildStorage(count),
   })
-  await new Promise((res) => server.listen(0, res))
+  await new Promise((res) => server.listen(0, '127.0.0.1', res))
   return { server, port: server.address().port, close: () => new Promise((res) => server.close(res)) }
 }
