@@ -146,18 +146,37 @@ export class HostsUseCases {
     if (!r.ok) {
       return { ok: false as const, status: (r.error.startsWith(t('已经有这台主机：')) ? 409 : 400) as 400 | 409, error: r.error }
     }
-    await this.deps.config.saveHosts(r.hosts)
     const host = r.hosts.find((h) => h.id === String(body?.id ?? '').trim()) || r.hosts[r.hosts.length - 1]
 
     let provision: Record<string, unknown> | null = null
-    if (wantsMonitors) {
-      const p = await this.deps.monitors.provisionMonitors(host, host.address || address, templates)
-      if (p.ok) {
-        const tagged = patchHost((await this.deps.config.getConfig()).hosts, host.id, { monitors: p.monitors.map((m) => m.id) })
-        if (tagged.ok) await this.deps.config.saveHosts(tagged.hosts)
+    if (wantsMonitors && this.deps.config.saveHostWithMonitors) {
+      // PG 单事务原子路径：写主机配置 + 建关联探针 + 回填 host.monitors 同事务提交，失败全回滚
+      let provResult: Record<string, unknown> | null = null
+      try {
+        await this.deps.config.saveHostWithMonitors(host, async (targetHost) => {
+          const p = await this.deps.monitors.provisionMonitors(targetHost, targetHost.address || address, templates)
+          if (!p.ok) {
+            throw new Error(p.error)
+          }
+          provResult = p
+          return p.monitors.map((m) => m.id)
+        })
         await this.deps.monitors.refreshSchedule()
+        provision = provResult
+      } catch (e: any) {
+        return { ok: false as const, status: 500 as const, error: String(e?.message || e) }
       }
-      provision = p
+    } else {
+      await this.deps.config.saveHosts(r.hosts)
+      if (wantsMonitors) {
+        const p = await this.deps.monitors.provisionMonitors(host, host.address || address, templates)
+        if (p.ok) {
+          const tagged = patchHost((await this.deps.config.getConfig()).hosts, host.id, { monitors: p.monitors.map((m) => m.id) })
+          if (tagged.ok) await this.deps.config.saveHosts(tagged.hosts)
+          await this.deps.monitors.refreshSchedule()
+        }
+        provision = p
+      }
     }
 
     await this.deps.collector.pollAll(true).catch(() => {})

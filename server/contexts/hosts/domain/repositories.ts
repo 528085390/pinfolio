@@ -16,6 +16,10 @@ export type HostTemplates = {
 export interface HostsConfigRepository {
   getConfig(): MaybePromise<MetricsConfig>
   saveHosts(hosts: HostMeta[]): MaybePromise<HostMeta[]>
+  saveHostWithMonitors?(
+    host: HostMeta,
+    createMonitors: (host: HostMeta) => Promise<number[]>,
+  ): Promise<{ host: HostMeta; monitorIds: number[] }>
   saveBase?(base: string): MaybePromise<void>
   exportMetricsConfigJson?(): MaybePromise<string>
   importMetricsConfigJson?(raw: string): MaybePromise<MetricsConfig>

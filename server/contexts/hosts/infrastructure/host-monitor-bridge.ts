@@ -13,6 +13,7 @@ export class HostMonitorBridgeAdapter implements HostMonitorBridgePort {
     private readonly monitorStore: MonitorRepository,
     private readonly getEngine: () => MonitorEnginePort | null,
     private readonly serviceRules: HostServiceRulesRepository,
+    private readonly opts: { autoRollback?: boolean } = {},
   ) {}
 
   async getAllMonitors(): Promise<HostProbeMonitorRow[]> {
@@ -78,7 +79,15 @@ export class HostMonitorBridgeAdapter implements HostMonitorBridgePort {
           created.push({ id, name: p.name, unit: p.unit })
         }
       } catch (e) {
-        for (const m of created) await this.monitorStore.deleteMonitor(m.id)
+        if (!this.opts.autoRollback) {
+          for (const m of created) {
+            try {
+              await this.monitorStore.deleteMonitor(m.id)
+            } catch {
+              // 忽略补偿删除错误，避免覆盖原始异常
+            }
+          }
+        }
         throw e
       }
       const additions = created
