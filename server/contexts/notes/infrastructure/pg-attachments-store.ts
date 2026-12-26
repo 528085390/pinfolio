@@ -22,7 +22,7 @@ import {
   ORPHAN_TTL_DAYS,
   UPLOAD_DIR,
   UPLOAD_IDLE_TIMEOUT_MS,
-} from '../../../attachments/store.js'
+} from '../../../attachments/constants.js'
 
 export {
   AttachmentEmptyError,

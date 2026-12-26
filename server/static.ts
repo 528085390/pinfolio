@@ -1,7 +1,7 @@
 import type { Context, Hono } from 'hono'
 import { readFile } from 'node:fs/promises'
 import { extname, join, normalize } from 'node:path'
-import { ROOT } from './db.js'
+import { ROOT } from './shared/infrastructure/paths.js'
 import { demoBootPrefs } from './demo.js'
 import type { DemoBootPrefs } from './demo.js'
 import { t } from './i18n.js'

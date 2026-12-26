@@ -18,7 +18,8 @@ import {
   type PgPoolHandle,
 } from '../db/pg/index.js'
 import { t } from '../i18n.js'
-import { redactSecrets } from '../secrets/crypto.js'
+import { encryptText, isEncrypted, redactSecrets } from '../secrets/crypto.js'
+import { loadKey } from '../secrets/key.js'
 import { PgBackgroundJobsStore } from '../shared/infrastructure/pg-background-jobs-store.js'
 import { Scheduler } from '../shared/infrastructure/scheduler.js'
 import { isIsolatedDataDir } from '../snapshot/target.js'
@@ -82,7 +83,7 @@ import {
 } from '../contexts/monitoring/infrastructure/pg-monitor-repository.js'
 import { PgOutboundRepository } from '../contexts/monitoring/infrastructure/pg-outbound-repository.js'
 import { DefaultMonitorProbeAdapter } from '../contexts/monitoring/infrastructure/probes/index.js'
-import { DataDirSecretEncryptor } from '../contexts/monitoring/infrastructure/sqlite-outbound-repository.js'
+import type { SecretEncryptorPort } from '../contexts/monitoring/domain/repositories.js'
 import { createMonitorsRouteFromUseCases } from '../contexts/monitoring/interfaces/http/monitors-route.js'
 import { createOutboundRouteFromUseCases } from '../contexts/monitoring/interfaces/http/outbound-route.js'
 import { createPushRouteFromUseCases } from '../contexts/monitoring/interfaces/http/push-route.js'
@@ -298,7 +299,12 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     uow,
     opts.secretKey ? getKey : undefined,
   )
-  const secretEncryptor = new DataDirSecretEncryptor(dataDir)
+  const secretEncryptor: SecretEncryptorPort = {
+    encryptIfNeeded(plain: string): string {
+      if (!plain || isEncrypted(plain)) return plain
+      return encryptText(plain, loadKey(dataDir))
+    },
+  }
   const monitorMetadata = new FileMonitorMetadataAdapter()
   const monitorBackup = new PgMonitorBackupAdapter()
   const monitorProbe = new DefaultMonitorProbeAdapter()

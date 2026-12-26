@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks'
 import { Client } from 'ssh2'
-import { DATA_DIR } from '../../../../db.js'
+import { DATA_DIR } from '../../../../shared/infrastructure/paths.js'
 import { decryptText, isEncrypted } from '../../../../secrets/crypto.js'
 import { loadKey } from '../../../../secrets/key.js'
 import { assertSocksProxy } from '../../domain/outbound.js'
