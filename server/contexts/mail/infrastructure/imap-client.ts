@@ -131,7 +131,7 @@ export class ReadOnlyImapClientAdapter implements MailReadOnlyImapPort {
     opts: { fresh?: boolean; needAttachments?: boolean } = {},
   ): Promise<BodyEntry> {
     const key = bodyKey(a.id, folder, uid)
-    const currentUidValidity = this.repo.getState(a.id, folder)?.uid_validity ?? ''
+    const currentUidValidity = (await this.repo.getState(a.id, folder))?.uid_validity ?? ''
     const hit = bodyCache.get(key)
     const versionOk = !hit?.uidValidity || !currentUidValidity || hit.uidValidity === currentUidValidity
     const hasAllBytes = !!hit && hit.attachments.length >= hit.message.attachments.length
@@ -141,7 +141,7 @@ export class ReadOnlyImapClientAdapter implements MailReadOnlyImapPort {
       return hit
     }
     if (!opts.fresh && !opts.needAttachments) {
-      const stored = this.repo.getBody(a.id, folder, uid)
+      const stored = await this.repo.getBody(a.id, folder, uid)
       if (stored) {
         const entry: BodyEntry = { at: Date.now(), message: stored, attachments: [], uidValidity: currentUidValidity }
         bodyCache.set(key, entry)
@@ -151,13 +151,13 @@ export class ReadOnlyImapClientAdapter implements MailReadOnlyImapPort {
     }
     const epoch = folderEpoch(a.id, folder)
     const entry = await fetchBodyFromImap(a, folder, uid)
-    if (folderEpoch(a.id, folder) !== epoch || !this.repo.hasMessage(a.id, folder, uid)) {
+    if (folderEpoch(a.id, folder) !== epoch || !(await this.repo.hasMessage(a.id, folder, uid))) {
       return entry
     }
-    const nextUidValidity = this.repo.getState(a.id, folder)?.uid_validity ?? currentUidValidity
+    const nextUidValidity = (await this.repo.getState(a.id, folder))?.uid_validity ?? currentUidValidity
     const tagged: BodyEntry = { ...entry, uidValidity: nextUidValidity }
     try {
-      this.repo.putBody(tagged.message)
+      await this.repo.putBody(tagged.message)
     } catch (err) {
       console.warn('[mail] 正文落库失败 account=' + a.id + ' uid=' + uid + ' ' + String(err))
     }

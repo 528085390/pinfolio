@@ -10,36 +10,38 @@ import type {
   UidFlag,
 } from './types.js'
 
+export type MaybePromise<T> = T | Promise<T>
+
 export interface MailAccountRepository {
-  listAccounts(includeDisabled?: boolean): MailAccountRow[]
-  getAccount(id: number): MailAccountRow | undefined
-  createAccount(v: NormalizedAccountInput): MailAccountRow
-  updateAccount(id: number, v: Partial<NormalizedAccountInput>): MailAccountRow | undefined
-  deleteAccount(id: number): boolean
+  listAccounts(includeDisabled?: boolean): MaybePromise<MailAccountRow[]>
+  getAccount(id: number): MaybePromise<MailAccountRow | undefined>
+  createAccount(v: NormalizedAccountInput): MaybePromise<MailAccountRow>
+  updateAccount(id: number, v: Partial<NormalizedAccountInput>): MaybePromise<MailAccountRow | undefined>
+  deleteAccount(id: number): MaybePromise<boolean>
 }
 
 export interface MailLocalReadRepository {
-  localReadKeys(accountIds: number[], folder: string): Set<string>
-  markLocalRead(accountId: number, folder: string, uid: number): void
-  unmarkLocalRead(accountId: number, folder: string, uid: number): void
-  clearLocalRead(accountId?: number): void
-  deleteLocalRead(accountId: number, folder: string, uids?: number[]): number
-  localReadCount(): number
+  localReadKeys(accountIds: number[], folder: string): MaybePromise<Set<string>>
+  markLocalRead(accountId: number, folder: string, uid: number): MaybePromise<void>
+  unmarkLocalRead(accountId: number, folder: string, uid: number): MaybePromise<void>
+  clearLocalRead(accountId?: number): MaybePromise<void>
+  deleteLocalRead(accountId: number, folder: string, uids?: number[]): MaybePromise<number>
+  localReadCount(): MaybePromise<number>
 }
 
 export interface MailMessageRepository {
-  insertRows(accountId: number, folder: string, rows: MailRow[]): number
-  deleteRows(accountId: number, folder: string, uids?: number[]): number
-  uidFlags(accountId: number, folder: string): UidFlag[]
-  applyFlags(accountId: number, folder: string, changes: UidFlag[]): number
-  hasMessage(accountId: number, folder: string, uid: number): boolean
-  countRows(accountId: number, folder: string): number
-  pageRows(accountIds: number[], folder: string, offset: number, limit: number): { items: MailRow[]; total: number }
-  putBody(message: MailMessage): void
-  getBody(accountId: number, folder: string, uid: number): MailMessage | undefined
-  deleteBodies(accountId: number, folder?: string, uids?: number[]): number
-  getState(accountId: number, folder: string): SyncStateRow | undefined
-  listStates(): SyncStateRow[]
+  insertRows(accountId: number, folder: string, rows: MailRow[]): MaybePromise<number>
+  deleteRows(accountId: number, folder: string, uids?: number[]): MaybePromise<number>
+  uidFlags(accountId: number, folder: string): MaybePromise<UidFlag[]>
+  applyFlags(accountId: number, folder: string, changes: UidFlag[]): MaybePromise<number>
+  hasMessage(accountId: number, folder: string, uid: number): MaybePromise<boolean>
+  countRows(accountId: number, folder: string): MaybePromise<number>
+  pageRows(accountIds: number[], folder: string, offset: number, limit: number): MaybePromise<{ items: MailRow[]; total: number }>
+  putBody(message: MailMessage): MaybePromise<void>
+  getBody(accountId: number, folder: string, uid: number): MaybePromise<MailMessage | undefined>
+  deleteBodies(accountId: number, folder?: string, uids?: number[]): MaybePromise<number>
+  getState(accountId: number, folder: string): MaybePromise<SyncStateRow | undefined>
+  listStates(): MaybePromise<SyncStateRow[]>
   saveState(v: {
     accountId: number
     folder: string
@@ -52,11 +54,15 @@ export interface MailMessageRepository {
     error: string
     lastSyncAt: string | null
     ms: number
-  }): void
-  markStatus(accountId: number, folder: string, status: string, error?: string): void
-  setProgress(accountId: number, folder: string, done: number, total: number): void
-  purgeAccount(accountId: number): void
-  folderCounts(accountIds: number[], folder: string): Record<number, { unseen: number; total: number }>
+  }): MaybePromise<void>
+  markStatus(accountId: number, folder: string, status: string, error?: string): MaybePromise<void>
+  setProgress(accountId: number, folder: string, done: number, total: number): MaybePromise<void>
+  purgeAccount(accountId: number): MaybePromise<void>
+  folderCounts(accountIds: number[], folder: string): MaybePromise<Record<number, { unseen: number; total: number }>>
+  /** 可选原子批次提交：在同一短事务内写入邮件头并更新同步进度（PG17 路径使用）。 */
+  commitBatch?(accountId: number, folder: string, rows: MailRow[], done: number, total: number): MaybePromise<void>
+  /** 可选原子重置：在同一短事务内清空某账号+文件夹的 messages/bodies/local_read/sync_state。 */
+  resetFolder?(accountId: number, folder: string): MaybePromise<void>
 }
 
 export interface MailCachePort {

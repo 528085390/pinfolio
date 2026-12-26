@@ -14,7 +14,7 @@ export function createMailSyncScheduler(accounts: MailAccountRepository, sync: M
       if (stopped || running) return
       running = true
       try {
-        for (const a of accounts.listAccounts(false)) {
+        for (const a of await accounts.listAccounts(false)) {
           if (stopped) break
           try {
             await sync.syncFolder(a, 'INBOX')

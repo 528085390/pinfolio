@@ -4,9 +4,9 @@ import { mapDomainError } from '../../../../shared/interfaces/http-error.js'
 import type { MailUseCases } from '../../application/mail-use-cases.js'
 import { attachmentHeaders } from '../../domain/params.js'
 
-function handle<T>(c: Context, fn: () => T): T | Response {
+async function handle<T>(c: Context, fn: () => T | Promise<T>): Promise<T | Response> {
   try {
-    return fn()
+    return await fn()
   } catch (err) {
     if (isDomainError(err)) return mapDomainError(c, err)
     throw err
@@ -16,24 +16,24 @@ function handle<T>(c: Context, fn: () => T): T | Response {
 export function createMailRouteFromUseCases(useCases: MailUseCases): Hono {
   const app = new Hono()
 
-  app.get('/accounts', (c) => {
-    return c.json(useCases.listAccountsWithCounts(c.req.query('folder'), c.req.query('counts') === '1'))
+  app.get('/accounts', async (c) => {
+    return c.json(await useCases.listAccountsWithCounts(c.req.query('folder'), c.req.query('counts') === '1'))
   })
 
   app.post('/accounts', async (c) => {
     const body: any = await c.req.json().catch(() => ({}))
-    return handle(c, () => c.json(useCases.createAccount(body), 201))
+    return handle(c, async () => c.json(await useCases.createAccount(body), 201))
   })
 
   app.put('/accounts/:id', async (c) => {
     const id = Number(c.req.param('id'))
     const body: any = await c.req.json().catch(() => ({}))
-    return handle(c, () => c.json(useCases.updateAccount(id, body)))
+    return handle(c, async () => c.json(await useCases.updateAccount(id, body)))
   })
 
   app.delete('/accounts/:id', (c) => {
     const id = Number(c.req.param('id'))
-    return handle(c, () => c.json(useCases.deleteAccount(id)))
+    return handle(c, async () => c.json(await useCases.deleteAccount(id)))
   })
 
   app.post('/accounts/test', async (c) => {
@@ -79,14 +79,14 @@ export function createMailRouteFromUseCases(useCases: MailUseCases): Hono {
 
   app.post('/local-read', async (c) => {
     const body: any = await c.req.json().catch(() => ({}))
-    return handle(c, () => c.json(useCases.markLocalRead(body)))
+    return handle(c, async () => c.json(await useCases.markLocalRead(body)))
   })
 
-  app.delete('/local-read', (c) => {
-    return c.json(useCases.clearLocalRead(c.req.query()))
+  app.delete('/local-read', async (c) => {
+    return c.json(await useCases.clearLocalRead(c.req.query()))
   })
 
-  app.get('/status', (c) => c.json(useCases.getStatus()))
+  app.get('/status', async (c) => c.json(await useCases.getStatus()))
 
   return app
 }

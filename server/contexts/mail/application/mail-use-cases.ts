@@ -60,9 +60,9 @@ export class MailUseCases {
     }))
   }
 
-  private syncInfo(ids: number[], folder: string) {
-    const allAccounts = this.deps.accounts.listAccounts()
-    const states = this.deps.messages.listStates().filter((s) => s.folder === folder && ids.includes(Number(s.account_id)))
+  private async syncInfo(ids: number[], folder: string) {
+    const allAccounts = await this.deps.accounts.listAccounts()
+    const states = (await this.deps.messages.listStates()).filter((s) => s.folder === folder && ids.includes(Number(s.account_id)))
     const errors = states
       .filter((s) => s.status === 'error')
       .map((s) => {
@@ -79,47 +79,47 @@ export class MailUseCases {
     }
   }
 
-  listAccountsWithCounts(folderRaw?: string, withCounts = false) {
-    const accounts = this.deps.accounts.listAccounts()
+  async listAccountsWithCounts(folderRaw?: string, withCounts = false) {
+    const accounts = await this.deps.accounts.listAccounts()
     const folder = folderRaw || DEFAULT_FOLDER
     const enabledIds = accounts.filter((a) => a.enabled === 1).map((a) => a.id)
-    const counts = withCounts ? this.deps.messages.folderCounts(enabledIds, folder) : {}
-    const { errors } = this.syncInfo(enabledIds, folder)
+    const counts = withCounts ? await this.deps.messages.folderCounts(enabledIds, folder) : {}
+    const { errors } = await this.syncInfo(enabledIds, folder)
     return { accounts: mergeAccountCounts(accounts.map((a) => publicAccount(a)), counts, errors) }
   }
 
-  createAccount(body: AccountInput) {
+  async createAccount(body: AccountInput) {
     const parsed = normalizeAccountInput(body)
     if ('error' in parsed) throw new ValidationError(parsed.error)
     if (!parsed.value.password) throw new ValidationError(t('请填写密码 / 授权码'))
-    const row = this.deps.accounts.createAccount(parsed.value)
+    const row = await this.deps.accounts.createAccount(parsed.value)
     this.deps.sync.syncInBackground(row, DEFAULT_FOLDER)
     return publicAccount(row)
   }
 
-  updateAccount(id: number, body: AccountInput) {
-    const prev = this.deps.accounts.getAccount(id)
+  async updateAccount(id: number, body: AccountInput) {
+    const prev = await this.deps.accounts.getAccount(id)
     if (!prev) throw new NotFoundError(t('账号不存在'))
     const parsed = normalizeAccountInput(body)
     if ('error' in parsed) throw new ValidationError(parsed.error)
-    const row = this.deps.accounts.updateAccount(id, parsed.value)!
+    const row = (await this.deps.accounts.updateAccount(id, parsed.value))!
     this.deps.imap.dropConnection(id)
     this.deps.cache.clearAccountCaches(id)
     this.deps.sync.invalidateAccountSync(id)
     if (!sameMailboxIdentity(prev, row)) {
-      this.deps.messages.purgeAccount(id)
-      this.deps.localRead.clearLocalRead(id)
+      await this.deps.messages.purgeAccount(id)
+      await this.deps.localRead.clearLocalRead(id)
     }
     this.deps.sync.syncInBackground(row, DEFAULT_FOLDER)
     return publicAccount(row)
   }
 
-  deleteAccount(id: number) {
-    const ok = this.deps.accounts.deleteAccount(id)
+  async deleteAccount(id: number) {
+    const ok = await this.deps.accounts.deleteAccount(id)
     this.deps.imap.dropConnection(id)
     this.deps.cache.clearAccountCaches(id)
     this.deps.sync.invalidateAccountSync(id)
-    this.deps.messages.purgeAccount(id)
+    await this.deps.messages.purgeAccount(id)
     if (!ok) throw new NotFoundError(t('账号不存在'))
     return { ok: true }
   }
@@ -127,7 +127,7 @@ export class MailUseCases {
   async testConnection(body: any): Promise<{ ok: true; server: string; folders: number; encrypted: boolean } | { ok: false; status: 400 | 404; error: string }> {
     let input = testInputFrom(body)
     if (body?.id) {
-      const acc = this.deps.accounts.getAccount(Number(body.id))
+      const acc = await this.deps.accounts.getAccount(Number(body.id))
       if (!acc) return { ok: false, status: 404, error: t('账号不存在') }
       input = fillTestInput(input, body, acc)
     }
@@ -141,7 +141,7 @@ export class MailUseCases {
   }
 
   async listFolders(accountId: number, fresh = false) {
-    const acc = this.deps.accounts.getAccount(accountId)
+    const acc = await this.deps.accounts.getAccount(accountId)
     if (!acc) throw new NotFoundError(t('账号不存在'))
     try {
       return { ok: true as const, folders: await this.deps.imap.listFolders(acc, fresh) }
@@ -151,7 +151,7 @@ export class MailUseCases {
   }
 
   async listMessages(query: Record<string, string | undefined>) {
-    const accounts = this.deps.accounts.listAccounts().filter((a) => a.enabled === 1)
+    const accounts = (await this.deps.accounts.listAccounts()).filter((a) => a.enabled === 1)
     const { which, folder, limit, offset, fresh } = parseListQuery(query)
     if (!accounts.length) {
       return {
@@ -165,15 +165,18 @@ export class MailUseCases {
     const target = pickTargets(accounts, which)
     if (!target.length) return { ok: false as const, status: 404 as const, error: t('账号不存在或已停用') }
 
-    const needSync = target.filter((a) => !this.deps.messages.getState(a.id, folder))
+    const needSync: MailAccountRow[] = []
+    for (const a of target) {
+      if (!(await this.deps.messages.getState(a.id, folder))) needSync.push(a)
+    }
     if (fresh) await this.pullFresh(target, folder)
     else if (needSync.length) await this.pullFresh(needSync, folder, Number(process.env.MAIL_SYNC_FIRST_GRACE_MS || 1500))
 
     const ids = target.map((a) => a.id)
-    const { items, total } = this.deps.messages.pageRows(ids, folder, offset, limit)
-    const marks = this.deps.localRead.localReadKeys(ids, folder)
-    const counts = this.deps.messages.folderCounts(ids, folder)
-    const info = this.syncInfo(ids, folder)
+    const { items, total } = await this.deps.messages.pageRows(ids, folder, offset, limit)
+    const marks = await this.deps.localRead.localReadKeys(ids, folder)
+    const counts = await this.deps.messages.folderCounts(ids, folder)
+    const info = await this.syncInfo(ids, folder)
     const unseen = Object.values(counts).reduce((n, v) => n + v.unseen, 0)
     return {
       ok: true as const,
@@ -192,7 +195,7 @@ export class MailUseCases {
   }
 
   async getMessage(accountId: number, folderRaw: string | undefined, uidRaw: string | undefined) {
-    const acc = this.deps.accounts.getAccount(accountId)
+    const acc = await this.deps.accounts.getAccount(accountId)
     if (!acc) return { ok: false as const, status: 404 as const, error: t('账号不存在') }
     const folder = (folderRaw || DEFAULT_FOLDER).trim() || DEFAULT_FOLDER
     const uid = posInt(uidRaw)
@@ -206,7 +209,7 @@ export class MailUseCases {
   }
 
   async getAttachment(accountId: number, query: Record<string, string | undefined>) {
-    const acc = this.deps.accounts.getAccount(accountId)
+    const acc = await this.deps.accounts.getAccount(accountId)
     if (!acc) return { ok: false as const, status: 404 as const, error: t('账号不存在') }
     const q = parseAttachmentQuery(query)
     if ('error' in q) return { ok: false as const, status: 400 as const, error: q.error }
@@ -221,34 +224,34 @@ export class MailUseCases {
     }
   }
 
-  markLocalRead(body: any) {
+  async markLocalRead(body: any) {
     const parsed = parseMarkBody(body)
     if ('error' in parsed) throw new ValidationError(parsed.error)
-    if (!this.deps.accounts.getAccount(parsed.account)) throw new NotFoundError(t('账号不存在'))
-    this.deps.localRead.markLocalRead(parsed.account, parsed.folder, parsed.uid)
-    return { ok: true, marked: this.deps.localRead.localReadCount() }
+    if (!(await this.deps.accounts.getAccount(parsed.account))) throw new NotFoundError(t('账号不存在'))
+    await this.deps.localRead.markLocalRead(parsed.account, parsed.folder, parsed.uid)
+    return { ok: true, marked: await this.deps.localRead.localReadCount() }
   }
 
-  clearLocalRead(query: Record<string, string | undefined>) {
+  async clearLocalRead(query: Record<string, string | undefined>) {
     const q = parseClearQuery(query)
     if (q.mode === 'all') {
-      this.deps.localRead.clearLocalRead()
+      await this.deps.localRead.clearLocalRead()
       return { ok: true, cleared: 'all' }
     }
     if (q.mode === 'account') {
-      this.deps.localRead.clearLocalRead(q.account)
+      await this.deps.localRead.clearLocalRead(q.account)
       return { ok: true, cleared: q.account }
     }
-    this.deps.localRead.unmarkLocalRead(q.account, q.folder, q.uid)
+    await this.deps.localRead.unmarkLocalRead(q.account, q.folder, q.uid)
     return { ok: true }
   }
 
-  getStatus() {
+  async getStatus() {
     return {
-      marked: this.deps.localRead.localReadCount(),
-      accounts: this.deps.accounts.listAccounts().length,
+      marked: await this.deps.localRead.localReadCount(),
+      accounts: (await this.deps.accounts.listAccounts()).length,
       syncing: this.deps.sync.anySyncing(),
-      states: this.deps.messages.listStates(),
+      states: await this.deps.messages.listStates(),
     }
   }
 
