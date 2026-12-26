@@ -1,7 +1,11 @@
 import { execFile } from 'node:child_process'
 import { t } from '../../../i18n.js'
-import type { HostMetricsCollectorPort, HostsConfigRepository, PollResult } from '../domain/repositories.js'
-import type { SqliteHostSamplesRepository } from './sqlite-host-samples-repo.js'
+import type {
+  HostMetricsCollectorPort,
+  HostSamplesRepository,
+  HostsConfigRepository,
+  PollResult,
+} from '../domain/repositories.js'
 
 const POLL_MS = 60 * 1000
 const MIN_GAP_MS = 45 * 1000
@@ -57,7 +61,7 @@ export class HostMetricsCollectorAdapter implements HostMetricsCollectorPort {
 
   constructor(
     private readonly config: HostsConfigRepository,
-    private readonly samples: SqliteHostSamplesRepository,
+    private readonly samples: HostSamplesRepository,
   ) {}
 
   lastPoll(): PollResult {
@@ -66,7 +70,7 @@ export class HostMetricsCollectorAdapter implements HostMetricsCollectorPort {
 
   async pollAll(force = false, collectFirst = false): Promise<PollResult> {
     if (this.inflight) return this.inflight
-    const cfg = this.config.getConfig()
+    const cfg = await this.config.getConfig()
     if (!cfg.base) {
       this.last = { at: Date.now(), ok: 0, failed: [{ id: '*', error: t('没配指标源 base（data/metrics.json）') }] }
       return this.last
@@ -93,7 +97,7 @@ export class HostMetricsCollectorAdapter implements HostMetricsCollectorPort {
               j = await res.json()
             }
             if (!j || typeof j.ts !== 'number' || typeof j.host !== 'string') throw new Error(t('不是指标 JSON'))
-            this.samples.saveSample(h.id, Math.floor(j.ts), j)
+            await this.samples.saveSample?.(h.id, Math.floor(j.ts), j)
             return null
           } catch (e: any) {
             const msg = String(e?.name === 'TimeoutError' ? t('超时') : e?.message || e)
@@ -104,7 +108,7 @@ export class HostMetricsCollectorAdapter implements HostMetricsCollectorPort {
       const failed = results.filter((r): r is { id: string; error: string } => r !== null)
       this.last = { at: Date.now(), ok: active.length - failed.length, failed }
       try {
-        this.samples.pruneOld(30)
+        await this.samples.pruneOld?.(30)
       } catch (e) {
         console.error('[metrics] 清理旧数据失败', e)
       }

@@ -29,8 +29,8 @@ export function createHostsRouteFromUseCases(useCases: HostsUseCases): Hono {
     return c.json(res.data)
   })
 
-  app.get('/:id/onboard', (c) => {
-    const res = useCases.getOnboardInfo(c.req.param('id'), new URL(c.req.url).origin)
+  app.get('/:id/onboard', async (c) => {
+    const res = await useCases.getOnboardInfo(c.req.param('id'), new URL(c.req.url).origin)
     if (!res.ok) return c.json({ error: res.error }, res.status)
     return c.json(res.data)
   })

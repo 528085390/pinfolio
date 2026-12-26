@@ -15,12 +15,12 @@ export class HostMonitorBridgeAdapter implements HostMonitorBridgePort {
     private readonly serviceRules: HostServiceRulesRepository,
   ) {}
 
-  getAllMonitors(): HostProbeMonitorRow[] {
-    return this.monitorStore.getAllMonitors()
+  async getAllMonitors(): Promise<HostProbeMonitorRow[]> {
+    return await this.monitorStore.getAllMonitors()
   }
 
-  getRecentHeartbeats(monitorId: number, limit: number): HostProbeBeatRow[] {
-    return this.monitorStore.getRecentHeartbeats(monitorId, limit)
+  async getRecentHeartbeats(monitorId: number, limit: number): Promise<HostProbeBeatRow[]> {
+    return await this.monitorStore.getRecentHeartbeats(monitorId, limit)
   }
 
   readTemplates(body: any): HostTemplates {
@@ -53,11 +53,11 @@ export class HostMonitorBridgeAdapter implements HostMonitorBridgePort {
     return { port, http, services }
   }
 
-  provisionMonitors(
+  async provisionMonitors(
     host: HostMeta,
     address: string,
     templates: HostTemplates,
-  ): { ok: true; groupName: string; monitors: { id: number; name: string; unit?: string }[] } | { ok: false; error: string } {
+  ): Promise<{ ok: true; groupName: string; monitors: { id: number; name: string; unit?: string }[] } | { ok: false; error: string }> {
     try {
       const groupName = groupNameFor(host)
       const planned = planMonitors({
@@ -71,31 +71,31 @@ export class HostMonitorBridgeAdapter implements HostMonitorBridgePort {
       const created: { id: number; name: string; unit?: string }[] = []
       try {
         for (const p of planned) {
-          const id = this.monitorStore.insertMonitor({
+          const id = await this.monitorStore.insertMonitor({
             ...p.payload,
             group_name: groupName,
           })
           created.push({ id, name: p.name, unit: p.unit })
         }
       } catch (e) {
-        for (const m of created) this.monitorStore.deleteMonitor(m.id)
+        for (const m of created) await this.monitorStore.deleteMonitor(m.id)
         throw e
       }
       const additions = created
         .filter((m) => m.unit)
         .map((m) => ({ host: host.id, unit: m.unit as string, monitor: m.id }))
-      if (additions.length) this.serviceRules.save(mergeServiceRules(this.serviceRules.load(), additions))
+      if (additions.length) await this.serviceRules.save(mergeServiceRules(await this.serviceRules.load(), additions))
       return { ok: true, groupName, monitors: created }
     } catch (e: any) {
       return { ok: false, error: String(e?.message || e) }
     }
   }
 
-  deleteMonitor(id: number): void {
-    this.monitorStore.deleteMonitor(id)
+  async deleteMonitor(id: number): Promise<void> {
+    await this.monitorStore.deleteMonitor(id)
   }
 
-  refreshSchedule(): void {
-    this.getEngine()?.refreshSchedule()
+  async refreshSchedule(): Promise<void> {
+    await this.getEngine()?.refreshSchedule()
   }
 }
