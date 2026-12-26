@@ -349,6 +349,16 @@
 - **`schema_migrations`**：记录已应用的 PG 迁移 `version`、`checksum` 与 `applied_at`。
 - **`background_jobs`**：记录后台周期任务（备份、邮件增量同步、附件清扫、探测调度）的 `status`、`lease_owner`、`lease_expires_at`、最近成功/失败时间与错误摘要。
 
+## PG17 底座与运行时约定（R1）
+
+1. **连接与 TLS 模式**：`PGSSLMODE` 支持 `disable`、`no-verify`（显式跳过证书校验）、`require` / `verify-ca` / `verify-full`（默认 `rejectUnauthorized: true`）；`prefer` / `allow` 因 `node-postgres` 不支持静默降级握手而显式报错拒绝。日志/报错统一通过 `redactDatabaseUrl()` 脱敏（兼容标准 URI、含未编码 `@` 的畸形 URI 及 libpq `key=value`）。
+2. **连接健康销毁**：`withClient()` 在回调抛错或显式调用 `markBroken(err)` 时必须将真实 `Error` 传入 `pg-pool` 的 `client.release(err)` 触发销毁，严禁将破损连接或持锁连接放回空闲池。`pool.on('error')` 回调做异常隔离。
+3. **UnitOfWork 事务语义**：
+   - 顶层 `withTransaction` 使用 `BEGIN` / `COMMIT` / `ROLLBACK`；`COMMIT` 或 `ROLLBACK` 失败时强制 `markBroken` 销毁连接。
+   - 嵌套 `withTransaction` 自动降级为 `SAVEPOINT sp_N`；同一上下文严禁并发开启多个子保存点（如 `Promise.all`），命中即抛错。
+   - 瞬态并发冲突（`40001` / `40P01`）仅在顶层事务按 `maxRetries`（默认 `0`，钳制至 `[0, 10]`，忽略 `NaN`/`Infinity`）执行带抖动指数退避重试，并支持 `AbortSignal` 取消。
+4. **迁移器与咨询锁**：同一连接获取并释放会话级 `pg_advisory_lock(hashtext('pinfolio_schema_migrations'))`，`finally` 中校验 `pg_advisory_unlock(...) === true`；解锁抛错或返回 `false` 时无论是否存在业务异常都必须 `markBroken` 销毁连接。SQL 校验和统一将 `CRLF` / `CR` 归一化为 `LF` 后计算 SHA-256。Docker runtime 阶段必须随 `dist/` 同步复制 `server/db/pg/migrations/`。
+
 ## 序列校准 SQL（迁库后必跑）
 
 ```sql
