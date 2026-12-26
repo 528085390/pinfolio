@@ -1,3 +1,4 @@
+import { ImpactButton } from '../../components/ImpactDrawer'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Activity,
@@ -269,6 +270,7 @@ export function HostCard({ h, busy, onTogglePause, onDelete, onOnboard, onEdit, 
             {stateLabel}
           </span>
           <div className="hm-ops">
+            <ImpactButton kind="host" id={h.id} icon />
             {sshCmd ? (
               <button
                 type="button"

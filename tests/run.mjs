@@ -3,7 +3,7 @@
 //
 //   node tests/run.mjs                 # core + monitor：自己起一个空库隔离实例，跑完删
 //   node tests/run.mjs --only=core     # 只跑便签/资产/路由
-//   node tests/run.mjs --only=ci       # CI 用：core 全部 + 空观测页（不需要邮箱/采集端）
+//   node tests/run.mjs --only=ci       # CI 用：core 全部 + 影响查询 + 空观测页（不需要邮箱/采集端）
 //   node tests/run.mjs --only=mail     # 邮件套件，另需 MAIL_E2E_BASE 指向隔离实例
 //   node tests/run.mjs --only=all
 //   node tests/run.mjs --keep          # 保留临时数据目录，排查用
@@ -51,8 +51,8 @@ const CORE = [
 const SUITES = {
   core: CORE,
   services: [['e2e-services', 'e2e-services.mjs']],
-  // CI 只跑「不依赖外部服务」的那批：core 全部 + 空观测页。
-  ci: [...CORE, ['e2e-monitor-empty', 'e2e-monitor-empty.mjs']],
+  // CI 只跑「不依赖外部服务」的那批：core 全部 + 影响查询 + 空观测页。
+  ci: [...CORE, ['e2e-impact', 'e2e-impact.mjs'], ['e2e-monitor-empty', 'e2e-monitor-empty.mjs']],
   monitor: [
     ['e2e-monitor-note', 'e2e-monitor-note.mjs'],
     ['e2e-monitor-beat-tip', 'e2e-monitor-beat-tip.mjs'],

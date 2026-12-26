@@ -11,6 +11,8 @@ import { OnboardModal } from './hosts/OnboardModal'
 import { t } from '../lib/i18n'
 
 type HostsPageProps = {
+  focusId?: string
+  onFocusDone?: () => void
   onSummary?: (s: HostSummary) => void
   onOpenAsset?: (id: number) => void
 }
@@ -21,7 +23,7 @@ export function HostsPage(props: HostsPageProps) {
   return <HostsPageReal {...props} />
 }
 
-function HostsPageReal({ onSummary, onOpenAsset }: HostsPageProps) {
+function HostsPageReal({ onSummary, onOpenAsset, focusId, onFocusDone }: HostsPageProps) {
   const H = useHosts({ onSummary })
   const hosts = H.data?.hosts ?? []
   const online = H.summary.online
@@ -34,6 +36,12 @@ function HostsPageReal({ onSummary, onOpenAsset }: HostsPageProps) {
   const [addOpen, setAddOpen] = useState(false)
   const [delHost, setDelHost] = useState<Host | null>(null)
   const [editHost, setEditHost] = useState<Host | null>(null)
+  useEffect(() => {
+    if (!focusId || (!H.data && !H.error)) return
+    const host = hosts.find(h => h.id === focusId)
+    if (host) setEditHost(host)
+    onFocusDone?.()
+  }, [focusId, H.data, H.error, hosts, onFocusDone])
   const [busyId, setBusyId] = useState('')
   const [opErr, setOpErr] = useState('')
   const [onboardId, setOnboardId] = useState<string | null>(null)

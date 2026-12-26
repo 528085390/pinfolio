@@ -83,7 +83,9 @@ function ServiceCard({ g, ops }: { g: ServiceGroup; ops: OpsCtx }) {
   )
 }
 
-export function ServicesPage(_props: {
+export function ServicesPage({ focusId, onFocusDone }: {
+  focusId?: string
+  onFocusDone?: () => void
   /** 点观测标签 → 观测台定位那一项（保留接口签名以兼容 App 传参） */
   onOpenMonitor?: (id: number) => void
 }) {
@@ -96,6 +98,12 @@ export function ServicesPage(_props: {
   // 三个抽屉 + 一个删除确认框：这一页就是 data/services.json 的编辑器
   const [srvEdit, setSrvEdit] = useState<{ open: boolean; rec: ServerRec | null }>({ open: false, rec: null })
   const [svcEdit, setSvcEdit] = useState<{ open: boolean; rec: ServiceRec | null }>({ open: false, rec: null })
+  useEffect(() => {
+    if (!focusId || (!data && !error)) return
+    const rec = data?.services.find(s => s.id === focusId)
+    if (rec) setSvcEdit({ open: true, rec })
+    onFocusDone?.()
+  }, [focusId, data, error, onFocusDone])
   const [depEdit, setDepEdit] = useState<{
     open: boolean
     rec: DeployRec | null

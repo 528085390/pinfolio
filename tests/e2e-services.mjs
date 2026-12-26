@@ -131,9 +131,31 @@ try {
     await alphaDetails.getByRole('button', { name: '复制路径' }).count() === 1 &&
     await alphaDetails.getByRole('button', { name: '复制端口' }).count() === 1)
 
+  const impact = page.locator('dialog.impact')
+  const trigger = alphaDetails.getByRole('button', { name: '查看影响', exact: true })
+  await trigger.click()
+  await impact.locator('.impact-row').waitFor()
+  const body = await text(impact)
+  ok('影响抽屉显示部署、单副本风险与未知信号', body.includes('/opt/e2e-alpha') &&
+    body.includes('8080') && body.includes('单副本风险') && await impact.locator('.impact-signal.unknown').count() === 1)
+  await impact.locator('summary').click()
+  ok('未注册指标的主机可定位', (await text(impact)).includes('unknown_host'))
+  await page.keyboard.press('Escape')
+  await impact.waitFor({ state: 'detached' })
+  ok('Esc 恢复焦点', await trigger.evaluate(el => el === document.activeElement))
+  await alphaDetails.getByText('查看主机影响').click()
+  await impact.locator('.impact-row').waitFor()
+  ok('按宿主机查询', (await text(impact.locator('header'))).includes('E2E 节点 A'))
+  await impact.getByRole('button', { name: '关闭' }).click()
+
   // 5. 编辑抽屉并验证落盘
   await page.locator(`button.svc-op[title="编辑「${SVC_A_NAME}」"]`).click()
   await page.waitForSelector('.drawer', { timeout: 8000 })
+  await page.locator('.drawer').getByText('查看影响').click()
+  await impact.locator('.impact-row').waitFor()
+  await page.keyboard.press('Escape')
+  await impact.waitFor({ state: 'detached' })
+  ok('Esc 保留下层编辑抽屉', await page.locator('.drawer[data-state="open"]').count() === 1)
   const updatedSummary = '已更新说明 Alpha'
   await page.locator('.drawer').getByPlaceholder('例如 WorkBuddy 网关（OpenAI 兼容）').fill(updatedSummary)
   await page.locator('.drawer').getByRole('button', { name: '保存' }).click()

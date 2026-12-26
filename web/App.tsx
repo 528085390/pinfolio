@@ -1,4 +1,6 @@
-import { Suspense, lazy } from 'react'
+import { ImpactDrawer, OpenImpact } from './components/ImpactDrawer'
+import type { ImpactQuery } from '../server/contexts/services/domain/impact'
+import { Suspense, lazy, useState } from 'react'
 import { NotesPage } from './pages/NotesPage'
 import { AssetsPage } from './pages/AssetsPage'
 import { MonitorsPage } from './pages/MonitorsPage'
@@ -21,13 +23,24 @@ const BackupPage = lazy(() => import('./pages/BackupPage').then((m) => ({ defaul
 // 组合层：外壳状态在 useShell，侧栏与顶栏是纯展示，页面按 URL 选。
 export function App() {
   const s = useShell()
+  const [impact, setImpact] = useState<ImpactQuery | null>(null)
+  const [focus, setFocus] = useState<ImpactQuery | null>(null)
+  function jump(query: ImpactQuery) {
+    setImpact(null)
+    if (query.kind === 'monitor') return s.openMonitor(Number(query.id))
+    if (query.kind === 'asset') return s.openAsset(Number(query.id))
+    setFocus(query)
+    s.setPage(query.kind === 'host' ? 'hosts' : 'services')
+  }
   // 语言切换的唯一订阅点：这里重渲染 → 整棵树跟着换文案（子组件不用各自订阅）
   useLocale()
   // 主题生效后由 useShell 的 effect 写到 <html data-theme>，这里只读一次决定图标
   const dark = document.documentElement.dataset.theme === 'dark'
 
   return (
+    <OpenImpact.Provider value={setImpact}>
     <div className="app">
+      {impact && <ImpactDrawer query={impact} close={() => setImpact(null)} jump={jump} />}
       {/* 折射滤镜定义：0×0 的 SVG，absolute 定位，不参与布局；只渲染一次，不随状态重渲染 */}
       <GlassDefs />
 
@@ -76,9 +89,9 @@ export function App() {
           ) : s.page === 'monitors' ? (
             <MonitorsPage onSummary={s.setMon} focusId={s.focusMonitorId} onFocusDone={() => s.setFocusMonitorId(null)} onOpenAsset={s.openAsset} />
           ) : s.page === 'hosts' ? (
-            <HostsPage onSummary={s.setHost} onOpenAsset={s.openAsset} />
+            <HostsPage focusId={focus?.kind === 'host' ? focus.id : undefined} onFocusDone={() => setFocus(null)} onSummary={s.setHost} onOpenAsset={s.openAsset} />
           ) : s.page === 'services' ? (
-            <ServicesPage onOpenMonitor={s.openMonitor} />
+            <ServicesPage focusId={focus?.kind === 'service' ? focus.id : undefined} onFocusDone={() => setFocus(null)} onOpenMonitor={s.openMonitor} />
           ) : s.page === 'settings' ? (
             <SettingsPage
               tags={s.tags}
@@ -111,6 +124,7 @@ export function App() {
         onOpenAsset={(id) => { s.setPage('assets'); s.setOpenAssetId(id) }}
       />
     </div>
+    </OpenImpact.Provider>
   )
 }
 

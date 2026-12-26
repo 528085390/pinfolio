@@ -25,6 +25,6 @@
 
 ## 分组
 
-- `pnpm test:e2e` 默认 core + monitor，`--only=ci` 是 core 加空观测场景。`--only=services` 已按当前服务台账 UI 重写，在 CI 中作为独立步骤运行。具体名单只维护在 [CORE 与 SUITES](run.mjs)。
+- `pnpm test:e2e` 默认 core + monitor，`--only=ci` 是 core 加主机影响抽屉、空观测场景。`--only=services` 已按当前服务台账 UI 重写，在 CI 中作为独立步骤运行。具体名单只维护在 [CORE 与 SUITES](run.mjs)。
 - 旧 monitor、outbound 测试中的外部依赖需逐项检查，禁止为此重启退役 Kuma 或对真实配置运行旧出站用例。
 - `pnpm test:mail` 选择 mail 组，先在 [fakeimap](fakeimap/package.json) 目录运行 `npm ci`。准备已设测试密码的隔离实例，将 `MAIL_E2E_BASE` 和 `E2E_BASE` 设为该实例同一地址，`PINBOARD_TOKEN` 设为该隔离实例签发的令牌，`PINBOARD_PASSWORD` 仅用测试值。否则 [鉴权注入](auth-shim.mjs) 的令牌可能与目标库不匹配。

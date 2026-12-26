@@ -1,3 +1,4 @@
+import { ImpactButton } from '../../components/ImpactDrawer'
 import { useEffect, useRef, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { cx } from '../../lib/cx'
@@ -64,9 +65,11 @@ export function DeploymentDetails({ rows }: { rows: ServiceRow[] }) {
     <details className="svc-details">
       <summary>{t('部署详情（{n}）', { n: visible.length })}</summary>
       <div className="svc-details-body">
+        <ImpactButton kind="service" id={visible[0].service} />
         {visible.map(({ server, srv, path, port }) => (
           <div key={server} className="svc-details-row">
             <strong className="svc-details-srv">{srv.name}</strong>
+            <ImpactButton kind="host" id={server} label={t('查看主机影响')} />
             {path.trim() && <CopyValue key={'path:' + path} value={path} label={t('复制路径')} />}
             {port?.trim() && <CopyValue key={'port:' + port} value={port} label={t('复制端口')} />}
           </div>

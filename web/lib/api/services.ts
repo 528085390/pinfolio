@@ -1,3 +1,4 @@
+import type { ImpactQuery, ImpactResult } from '../../../server/contexts/services/domain/impact'
 import { request } from './http'
 
 /** 部署的种类：项目 / 系统服务 / 站点 / 脚本 / 定时任务 */
@@ -98,6 +99,8 @@ const enc = encodeURIComponent
 export const deployKey = (server: string, service: string) => server + ':' + service
 
 export const servicesApi = {
+  impact: (query: ImpactQuery, signal: AbortSignal) =>
+    request<ImpactResult>('/services/impact?' + new URLSearchParams(query), { signal }),
   get: () => request<ServicesPayload>('/services'),
 
   // 写接口都返回整份 payload：页面拿到直接替换，不用再拉一次

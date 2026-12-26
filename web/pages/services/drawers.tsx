@@ -1,3 +1,4 @@
+import { ImpactButton } from '../../components/ImpactDrawer'
 import { useEffect, useMemo, useState } from 'react'
 import { Trash2 } from 'lucide-react'
 import { FormDrawer } from '../../components/FormDrawer'
@@ -284,6 +285,7 @@ export function ServiceDrawer({ open, editing, onClose, onSaved }: {
       saveDisabled={!id.trim() || !name.trim()}
       size="md"
     >
+      {editing && <ImpactButton kind="service" id={editing.id} />}
       <div className="svc-drawer-section">
         <div className="svc-drawer-heading">{t('基础标识')}</div>
         <div className="form-grid">

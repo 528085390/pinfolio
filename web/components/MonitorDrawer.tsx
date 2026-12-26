@@ -1,3 +1,4 @@
+import { ImpactButton } from './ImpactDrawer'
 import { ExternalLink } from 'lucide-react'
 import { FormDrawer } from './FormDrawer'
 import { NowSection } from './monitor-drawer/NowSection'
@@ -54,6 +55,7 @@ export function MonitorDrawer({ id, flavor = 'fork', onClose, onChanged, assets,
       saving={saving}
       saveDisabled={!canSave}
     >
+      {id !== null && <ImpactButton kind="monitor" id={String(id)} />}
       {detail && m ? (
         <>
           <NowSection detail={detail} m={m} />

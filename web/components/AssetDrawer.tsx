@@ -1,3 +1,4 @@
+import { ImpactButton } from './ImpactDrawer'
 import { useEffect, useState } from 'react'
 import { Trash2 } from 'lucide-react'
 import { api, type Asset, type FieldDef, type Note, type Tag } from '../lib/api'
@@ -156,6 +157,7 @@ export function AssetDrawer({ open, assetId, fields, tags, onClose, onSaved }: {
       />
 
       {open && currentId !== null && <RenewalHistory key={currentId} id={currentId} />}
+      {currentId !== null && <ImpactButton kind="asset" id={String(currentId)} />}
 
       <LinkedTelemetry
         form={form}
