@@ -18,6 +18,7 @@ export function workbench(rows: Candidate[], today: string, filter: string, limi
       !Number.isSafeInteger(limit) || limit < 1 || !Number.isSafeInteger(offset) || offset < 0)
     throw new ValidationError(t('续费筛选参数无效'))
   const items = []
+  let total = 0
   const subtotals: Record<string, number> = Object.create(null)
   let missingPrice = 0
   let pending = 0
@@ -32,16 +33,22 @@ export function workbench(rows: Candidate[], today: string, filter: string, limi
     else subtotals[currency] = (subtotals[currency] ?? 0) + row.price
     const remind = bucket !== 'invalid' && !row.shownAt && (!row.snoozeUntil || row.snoozeUntil <= today)
     if (remind) pending++
-    items.push({ ...row, days, bucket, remind })
+    if (total >= offset && items.length < limit) items.push({ ...row, days, bucket, remind })
+    total++
   }
   return { today, counts, next30: counts.week + counts.month, subtotals, missingPrice, pending,
-    total: items.length, items: items.slice(offset, offset + limit) }
+    total, items }
 }
 
 export type Input = Record<string, unknown>
-export function command(assetId: number, input: Input) {
+export function parameters(assetId: number, input: Input) {
   const { requestId, expectedDue, newDue, amountMinor = null, currency = null, paidAt = null, noteContent = null } = input
-  if (typeof requestId !== 'string' || !requestId.trim() || requestId.length > 128 ||
+  return { assetId, requestId, expectedDue, newDue, amountMinor, currency, paidAt, noteContent }
+}
+
+export function command(params: ReturnType<typeof parameters>) {
+  const { assetId, requestId, expectedDue, newDue, amountMinor, currency, paidAt, noteContent } = params
+  if (!Number.isSafeInteger(assetId) || assetId <= 0 || typeof requestId !== 'string' || !requestId.trim() || requestId.length > 128 ||
       !validDay(expectedDue) || !validDay(newDue) || newDue <= expectedDue ||
       (paidAt !== null && !validDay(paidAt)) ||
       (amountMinor !== null && (typeof amountMinor !== 'number' || !Number.isSafeInteger(amountMinor) || amountMinor < 0 || !currency)) ||

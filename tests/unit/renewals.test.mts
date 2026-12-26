@@ -36,6 +36,9 @@ test('隔离库续费分页、原子提醒、幂等、便签失败回滚', async
   const expectedDue = '2020-01-01'
   for (let i = 1; i <= 501; i++)
     run("INSERT INTO assets(name,kind,expires_at,created_at,updated_at) VALUES (?,'other',?,'a','a')", 'a' + i, expectedDue)
+  run("INSERT INTO assets(name,kind,status,expires_at,created_at,updated_at) VALUES ('old','other','retired',?,'a','a')", expectedDue)
+  run("INSERT INTO assets(name,kind,created_at,updated_at) VALUES ('none','other','a','a')")
+  assert.equal((await (await app.request('/renewals')).json()).total, 501)
   for (const offset of [50, 500]) {
     const page = await (await app.request('/renewals?bucket=overdue&offset=' + offset)).json()
     assert.equal(page.items[0].id, offset + 1)
@@ -62,6 +65,8 @@ test('隔离库续费分页、原子提醒、幂等、便签失败回滚', async
   assert.equal(get('SELECT count(*) n FROM notes WHERE asset_id=1').n, 1)
   assert.equal(get('SELECT count(*) n FROM renewal_reminders').n, 0)
   assert.deepEqual(await (await app.request('/assets/1/renewals')).json(), [record])
-  for (const change of [{ noteContent: 'other' }, { requestId: 'stale' }, { amountMinor: 2 }])
+  run("UPDATE notes SET content='edited' WHERE id=?", record.noteId)
+  assert.deepEqual(await (await send(data)).json(), record)
+  for (const change of [{ newDue: 'bad' }, { noteContent: 'other' }, { requestId: 'stale' }, { amountMinor: 2 }])
     assert.equal((await clean.request('/assets/1/renewals', { method: 'POST', body: JSON.stringify({ ...data, ...change }) })).status, 409)
 })

@@ -1,7 +1,7 @@
 import { ConflictError, ValidationError } from '../../../shared/domain/errors.js'
 import { t } from '../../../i18n.js'
 import { daysFrom, shanghaiDay, validDay } from '../domain/expiry.js'
-import { checkReplay, command, workbench, type Input, type RenewalStore } from '../domain/renewals.js'
+import { checkReplay, command, parameters, workbench, type Input, type RenewalStore } from '../domain/renewals.js'
 
 export class Renewals {
   constructor(private store: RenewalStore, private writeNote: (assetId: number, content: string) => number,
@@ -31,13 +31,14 @@ export class Renewals {
   register(id: number, input: Input) {
     return this.store.transaction(() => {
       const previous = typeof input.requestId === 'string' ? this.store.lookup(input.requestId) : undefined
-      const cmd = command(id, input)
-      const hash = this.digest(JSON.stringify(cmd))
+      const params = parameters(id, input)
+      const hash = this.digest(JSON.stringify(params))
       if (previous) {
         const { hash: saved, ...record } = previous
         checkReplay(saved, hash)
         return record
       }
+      const cmd = command(params)
       const name = this.store.advance(id, cmd.expectedDue, cmd.newDue)
       if (name === undefined) throw new ConflictError(t('资产到期日已变化，请刷新'))
       const renewal = this.store.insert(cmd, name, shanghaiDay(), hash)
