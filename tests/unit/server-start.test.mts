@@ -85,6 +85,8 @@ test("startServer：Web 形态未登录仍是 401", async () => {
   const h = await startServer({ port: 0, hostname: "127.0.0.1" })
   const res = await fetch(h.url + "/api/notes")
   assert.equal(res.status, 401)
+  const impact = await fetch(h.url + "/api/services/impact?kind=host&id=test")
+  assert.equal(impact.status, 401)
   await h.close()
 })
 

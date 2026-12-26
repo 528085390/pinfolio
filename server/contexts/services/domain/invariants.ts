@@ -306,6 +306,7 @@ function readDeploy(data: ServicesData, b: Record<string, unknown>, base: Deploy
     : base?.autostart
   return {
     rec: {
+      ...base,
       server: srv.id,
       service: svc.id,
       path,

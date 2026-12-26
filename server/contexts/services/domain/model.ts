@@ -11,6 +11,8 @@ export type DeployKind = 'project' | 'service' | 'site' | 'script' | 'task'
 export const DEPLOY_KINDS: DeployKind[] = ['project', 'service', 'site', 'script', 'task']
 
 export type ServerRec = {
+  assetId?: number
+  monitorId?: number
   id: string
   /** 卡片标题：与观测台组名、主机页一致的那截短名 */
   name: string
@@ -26,6 +28,8 @@ export type ServerRec = {
 }
 
 export type ServiceRec = {
+  assetId?: number
+  monitorId?: number
   id: string
   name: string
   kind: DeployKind
@@ -34,6 +38,8 @@ export type ServiceRec = {
 }
 
 export type DeployRec = {
+  assetId?: number
+  monitorId?: number
   /** ServerRec.id */
   server: string
   /** ServiceRec.id */
@@ -92,7 +98,7 @@ function text(v: unknown, max: number): string {
 }
 
 /** id 只认 [A-Za-z0-9._-]：它是行 key 与卡片锚点（svc-card-srv-<id>）的一部分。 */
-function ident(v: unknown): string {
+export function ident(v: unknown): string {
   const s = text(v, LEN.id)
   return /^[A-Za-z0-9._-]+$/.test(s) ? s : ''
 }
@@ -109,6 +115,12 @@ function ids(v: unknown): number[] {
     if (Number.isInteger(n) && n > 0) out.add(n)
   }
   return [...out].sort((a, b) => a - b)
+}
+
+function references(r: Record<string, unknown>) {
+  const [assetId] = ids([r.assetId])
+  const [monitorId] = ids([r.monitorId])
+  return { ...(assetId && { assetId }), ...(monitorId && { monitorId }) }
 }
 
 function optional(v: unknown, max: number): string | undefined {
@@ -131,6 +143,7 @@ export function parseServices(input: unknown): ServicesData {
     if (!name) continue
     seenServer.add(id)
     servers.push({
+      ...references(r),
       id,
       name,
       vendor: text(r.vendor, LEN.vendor),
@@ -154,6 +167,7 @@ export function parseServices(input: unknown): ServicesData {
     seenService.add(id)
     const kind = text(r.kind, 20) as DeployKind
     services.push({
+      ...references(r),
       id,
       name,
       kind: DEPLOY_KINDS.includes(kind) ? kind : 'service',
@@ -171,6 +185,7 @@ export function parseServices(input: unknown): ServicesData {
     // 指向没登记的服务器 / 服务就没有可跳转的两端，留着只会渲染出一张空气卡
     if (!seenServer.has(server) || !seenService.has(service)) continue
     deploys.push({
+      ...references(r),
       server,
       service,
       path: text(r.path, LEN.path),

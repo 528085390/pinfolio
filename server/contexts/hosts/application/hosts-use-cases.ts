@@ -19,7 +19,7 @@ import type {
 } from '../domain/repositories.js'
 import { removeServiceRules, resolveUnitMonitors, type MonitorRef } from '../domain/services.js'
 
-const STALE_SEC = 180
+export const STALE_SEC = 180
 const SERIES_SEC = 86400
 
 export interface HostsUseCasesDeps {

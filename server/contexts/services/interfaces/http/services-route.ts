@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono'
 import { t } from '../../../../i18n.js'
 import { isDomainError } from '../../../../shared/domain/errors.js'
 import { mapDomainError } from '../../../../shared/interfaces/http-error.js'
+import type { QueryImpact } from '../../application/impact.js'
 import type { ServicesUseCases } from '../../application/services-use-cases.js'
 
 function isJsonContentType(ct?: string | null): boolean {
@@ -38,10 +39,19 @@ function param(c: Context, name: string): string {
   }
 }
 
-export function createServicesRoute(useCases: ServicesUseCases): Hono {
+export function createServicesRoute(useCases: ServicesUseCases, impact?: QueryImpact): Hono {
   const servicesRoute = new Hono()
 
   servicesRoute.get('/', (c) => c.json(useCases.getLedger()))
+
+  if (impact) servicesRoute.get('/impact', (c) => {
+    const kind = c.req.query('kind')
+    const id = c.req.query('id')?.trim()
+    if (!id || (kind !== 'host' && kind !== 'service' && kind !== 'monitor' && kind !== 'asset')) {
+      return c.json({ error: 'invalid_impact_query' }, 400)
+    }
+    return c.json(impact.execute({ kind, id }))
+  })
 
   servicesRoute.post('/servers', async (c) => {
     const body = await bodyOf(c)

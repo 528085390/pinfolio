@@ -12,6 +12,7 @@ import { createAuthMiddleware } from '../contexts/identity/interfaces/http/auth-
 import { createAuthRoute } from '../contexts/identity/interfaces/http/auth-route.js'
 
 // 2. Services
+import { QueryImpact } from '../contexts/services/application/impact.js'
 import { ServicesUseCases } from '../contexts/services/application/services-use-cases.js'
 import { JsonServicesRepository } from '../contexts/services/infrastructure/json-services-repository.js'
 import { createServicesRoute } from '../contexts/services/interfaces/http/services-route.js'
@@ -23,6 +24,7 @@ import { createNotesRoute } from '../contexts/notes/interfaces/http/notes-route.
 
 // 4. Assets
 import { createHash } from 'node:crypto'
+import { readAssetLinks } from '../contexts/assets/infrastructure/asset-links.js'
 import { Renewals } from '../contexts/assets/application/renewals.js'
 import { SqliteRenewals } from '../contexts/assets/infrastructure/sqlite-renewals.js'
 import { createRenewalsRoute } from '../contexts/assets/interfaces/http/renewals-route.js'
@@ -70,7 +72,7 @@ import { SqliteMailMessageRepository } from '../contexts/mail/infrastructure/sql
 import { createMailRouteFromUseCases } from '../contexts/mail/interfaces/http/mail-route.js'
 
 // 7. Hosts
-import { HostsUseCases } from '../contexts/hosts/application/hosts-use-cases.js'
+import { HostsUseCases, STALE_SEC } from '../contexts/hosts/application/hosts-use-cases.js'
 import { HostMetricsCollectorAdapter } from '../contexts/hosts/infrastructure/host-metrics-collector.js'
 import { HostMonitorBridgeAdapter } from '../contexts/hosts/infrastructure/host-monitor-bridge.js'
 import { JsonHostsConfigRepository } from '../contexts/hosts/infrastructure/json-hosts-config-repo.js'
@@ -105,7 +107,6 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   // 2. Services
   const servicesRepo = new JsonServicesRepository()
   const servicesUseCases = new ServicesUseCases(servicesRepo)
-  const servicesRoute = createServicesRoute(servicesUseCases)
 
   // 3. Notes
   const notesRepo = new SqliteNotesRepository()
@@ -195,6 +196,25 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
     monitors: hostMonitorBridge,
   })
   const hostsRoute = createHostsRouteFromUseCases(hostsUseCases)
+
+  const servicesRoute = createServicesRoute(servicesUseCases, new QueryImpact(servicesRepo, {
+    readCache(now) {
+      const samples = hostSamplesRepo.latestSamples()
+      const beats = monitorStore.getLatestHeartbeats()
+      return {
+        hosts: hostsConfigRepo.cachedHosts().map(h => {
+          const ts = samples.get(h.id)?.ts
+          const age = Math.floor(now / 1000) - (ts ?? 0)
+          return { id: h.id, name: h.label || h.id, monitors: h.monitors,
+            fresh: !h.paused && age >= 0 && age <= STALE_SEC }
+        }),
+        monitors: monitorStore.getAllMonitors().map(m => ({
+          id: m.id, name: m.name, active: m.active === 1, status: beats.get(m.id)?.status,
+        })),
+        assets: readAssetLinks(db),
+      }
+    },
+  }))
 
   // 8. Backup
   const backupUseCases = new BackupUseCases({
