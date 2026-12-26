@@ -1,4 +1,7 @@
 import test from 'node:test'
+import { DatabaseSync } from 'node:sqlite'
+import { migrate } from '../../server/migrations.js'
+import { migrateSqliteToPg } from '../../server/db/pg/migrate-from-sqlite.js'
 import type { IncidentDetail, IncidentPage } from '../../shared/incidents.js'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
@@ -133,5 +136,31 @@ test('PG17 F4 事件并发、游标、复盘与独立恢复', async t => {
     } finally {
       await container.close()
     }
+  }))
+})
+
+test('SQLite v13 迁入 PG17 保留复盘回链、监视行和消费游标', async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'pinfolio-f4-sqlite-'))
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }))
+  const sqlitePath = join(dataDir, 'fixture.db')
+  const db = new DatabaseSync(sqlitePath)
+  try {
+    migrate(db)
+    db.exec(`INSERT INTO monitors(name,type,created_at,updated_at) VALUES('job','push',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+      INSERT INTO notes(content,created_at,updated_at) VALUES('summary',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+      INSERT INTO push_watch(monitor_id,armed_at) VALUES(1,CURRENT_TIMESTAMP);
+      INSERT INTO incident_cursor(monitor_id,heartbeat_id) VALUES(1,48);
+      INSERT INTO incidents(id,monitor_id,kind,opened_at,last_at,note_id)
+        VALUES(60,1,'down',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1),(72,1,'missing',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,NULL)`)
+  } finally { db.close() }
+  await withTempPgCluster(config => withTestPgSchema(config, async pool => {
+    const report = await migrateSqliteToPg({ pool, dataDir, sqlitePath, batchSize: 1 })
+    assert.equal(report.tableCounts.incidents, 2)
+    assert.equal(report.tableCounts.push_watch, 1)
+    assert.equal(Number((await pool.query('SELECT heartbeat_id FROM incident_cursor')).rows[0].heartbeat_id), 48)
+    assert.equal((await pool.query('SELECT content FROM notes n JOIN incidents i ON n.id=i.note_id')).rows[0].content, 'summary')
+    const next = await pool.query(`INSERT INTO incidents(monitor_id,kind,opened_at,last_at)
+      VALUES (2,'down',now(),now()) RETURNING id`)
+    assert.equal(Number(next.rows[0].id), 73)
   }))
 })

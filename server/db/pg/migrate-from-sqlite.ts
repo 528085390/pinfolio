@@ -456,7 +456,7 @@ function sanitizeServicesJsonFks(
 }
 
 /**
- * 离线 SQLite v11（兼容 v10）→ PostgreSQL 17 全量迁库引擎。
+ * 离线 SQLite v10 至 v13→ PostgreSQL 17 全量迁库引擎。
  * - 严格只读打开源 SQLite（非空 WAL 自动在隔离临时副本打开）；
  * - 按 rowid 游标分批读取与短事务写入，避免 193 MB 大库 OOM；
  * - 全量外键孤儿过滤与可空悬空外键置 NULL 诊断。
@@ -587,14 +587,18 @@ export async function migrateSqliteToPg(
     }
 
     for (const { table, columns } of extra) {
-      const query = sqlite.prepare(`SELECT ${columns} FROM ${table} ORDER BY rowid`)
+      const query = sqlite.prepare(`SELECT rowid AS cursor_id, ${columns} FROM ${table}
+        WHERE rowid > ? ORDER BY rowid LIMIT ?`)
       const fields = columns.split(', ')
-      await uow.withTransaction(async tx => {
-        for (const row of query.iterate()) {
-          await tx.query(`INSERT INTO ${table} (${columns}) VALUES (${fields.map((_, i) => '$' + (i + 1))})`,
-            fields.map(field => row[field]))
-        }
-      })
+      let cursor = 0
+      for (;;) {
+        const rows = query.all(cursor, batchSize)
+        if (!rows.length) break
+        const params: unknown[] = []
+        const values = rows.map(row => '(' + fields.map(field => '$' + params.push(row[field])).join(',') + ')')
+        await pool.query(`INSERT INTO ${table} (${columns}) VALUES ${values.join(',')}`, params)
+        cursor = Number(rows.at(-1)!.cursor_id)
+      }
     }
     if (userVersion < 13) {
       await pool.query(`INSERT INTO incident_cursor(monitor_id, heartbeat_id)
