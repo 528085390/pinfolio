@@ -67,7 +67,7 @@ function serializePgParam(value: unknown): unknown {
 /**
  * 独立 PG17 备份恢复验证器：
  * 1. 严格校验 manifest.json 与全部成员 SHA-256（任何不符立即中止，绝不触碰目标库）；
- * 2. 在单事务内按拓扑顺序恢复全部 27 张业务表并校准全部 11 张 IDENTITY 序列；
+ * 2. 在单事务内按拓扑顺序恢复全部 29 张业务表并校准全部 12 张 IDENTITY 序列；
  * 3. 可选将本地 uploads/ 与兼容配置文件解包到独立目录。
  */
 export async function restorePgBackup(
