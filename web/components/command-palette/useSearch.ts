@@ -8,6 +8,7 @@ export function useSearch(term: string, mail: boolean) {
   const [groups, setGroups] = useState<Group[]>([])
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const generation = useRef(0)
 
   useEffect(() => {
@@ -27,7 +28,11 @@ export function useSearch(term: string, mail: boolean) {
       }
     }, 170)
     return () => { ++generation.current; clearTimeout(timer) }
-  }, [term, mail])
+  }, [term, mail, attempt])
+
+  function retry() {
+    if (failed && !loading) setAttempt(n => n + 1)
+  }
 
   async function loadMore({ scope, nextCursor, more }: Group) {
     if (!nextCursor || more === 'loading') return
@@ -45,5 +50,5 @@ export function useSearch(term: string, mail: boolean) {
       patch(g => ({ ...g, more: 'error' }))
     }
   }
-  return { groups, loading, failed, loadMore }
+  return { groups, loading, failed, retry, loadMore }
 }

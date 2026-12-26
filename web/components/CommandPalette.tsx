@@ -18,7 +18,7 @@ export function CommandPalette({ open, onClose, onNavigate, onOpenAsset, onResul
   const [q, setQ] = useState('')
   const [sel, setSel] = useState(0)
   const [mail, setMail] = useState(false)
-  const { groups, loading, failed, loadMore } = useSearch(open ? q.trim() : '', mail)
+  const { groups, loading, failed, retry, loadMore } = useSearch(open ? q.trim() : '', mail)
   const trigger = useRef<HTMLElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
@@ -113,11 +113,12 @@ export function CommandPalette({ open, onClose, onNavigate, onOpenAsset, onResul
         e.preventDefault()
         const it = items[sel]
         if (it) activate(it)
+        else if (failed) retry()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, items, sel, onClose])
+  }, [open, items, sel, onClose, failed, retry])
 
   useEffect(() => {
     const el = listRef.current?.querySelector('[data-sel="1"]') as HTMLElement | null
@@ -150,7 +151,13 @@ export function CommandPalette({ open, onClose, onNavigate, onOpenAsset, onResul
         </label>
         <div className="palette-list" ref={listRef}>
           {loading ? <div className="palette-group">{t('搜索中…')}</div> : null}
-          {hint.empty ? <div className="palette-group" role="status">{hint.empty}</div> : null}
+          {hint.empty && <div className="palette-group">
+            <span role="status">{hint.empty}</span>
+            {failed && <button type="button" className="btn btn-sm btn-ghost" onClick={() => {
+              retry()
+              inputRef.current?.focus()
+            }}>{t('重试')}</button>}
+          </div>}
           {!q.trim() && hint.group ? <div className="palette-group">{hint.group}</div> : null}
           {items.map((it, i) => (
             <Fragment key={it.key}>

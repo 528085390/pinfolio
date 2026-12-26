@@ -115,6 +115,7 @@ try {
     let release
     const delayed = new Promise((resolve) => { release = resolve })
     const queries = []
+    let attempts = 0
     const mailCalls = []
     const folder = '归档/2026 & A'
     const slow = r => r.url().endsWith('/api/search/query') && r.postDataJSON().q === 'slow'
@@ -122,8 +123,10 @@ try {
       const body = route.request().postDataJSON()
       const { q, cursor, scopes } = body
       if (q === 'slow') await delayed
-      if (q === 'error') return route.abort()
+      if (q === 'error' && ++attempts === 1) return route.abort()
       const groups = []
+      if (q === 'error') groups.push({ scope: 'notes', nextCursor: null,
+        items: [{ kind: 'note', id: 3, label: 'retry-ok' }] })
       if (q === 'slow') groups.push({ scope: 'assets', items: [{ kind: 'asset', id: 1, label: 'old' }], nextCursor: null })
       if (q === 'pages') {
         if (!cursor || cursor === 'n') groups.push({ scope: 'notes', nextCursor: cursor ? null : 'n',
@@ -148,8 +151,14 @@ try {
     await done
     await page.waitForTimeout(100)
     ok('旧响应不覆盖新查询', await page.getByText('没有找到「none」').isVisible())
+    await page.locator('.palette-mail input').check()
     await input.fill('error')
     await page.getByText('搜索失败，请稍后重试').waitFor()
+    await page.getByRole('button', { name: '重试', exact: true }).click()
+    await page.getByText('retry-ok').waitFor()
+    ok('首屏重试保留查询词和范围，成功后恢复输入焦点', attempts === 2 && queries.at(-1).scopes?.includes('mail') &&
+      JSON.stringify(queries.at(-1)) === JSON.stringify(queries.at(-2)) &&
+      await input.inputValue() === 'error' && await input.evaluate(el => el === document.activeElement))
     await input.fill(' ')
     await page.locator('.palette-item').first().waitFor()
     await input.press('Escape')
