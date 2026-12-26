@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,7 +8,7 @@ import test from 'node:test'
 import { createPgHonoApp } from '../../server/bootstrap/pg-app.js'
 import { createPgAppContainer } from '../../server/bootstrap/pg-container.js'
 import { createPgPool, type PgConfig } from '../../server/db/pg/index.js'
-import { generateSecret, deriveKey } from '../../server/secrets/crypto.js'
+import { generateSecret, deriveKey, redactSecrets } from '../../server/secrets/crypto.js'
 import {
   APP_VERSION,
   checkProductionDatabaseConfig,
@@ -111,6 +111,49 @@ test('R5-1: 结构化日志 JSON/pretty 格式与敏感字段全量脱敏', () =
   const sql = summarizeSql("SELECT * FROM users WHERE password = 'plain-password-value' AND id = $1")
   assert.ok(!sql.includes('plain-password-value'))
   assert.ok(sql.includes('***'))
+
+  // P2-1: 自由文本中的 Authorization: Bearer <jwt> 与带引号含空格口令
+  const bearerText = 'request failed with Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig and password="my secret pass" pwd=\'other secret\''
+  const redactedBearer = redactSecrets(bearerText)
+  assert.ok(!redactedBearer.includes('eyJhbGciOiJIUzI1NiJ9'))
+  assert.ok(!redactedBearer.includes('my secret pass'))
+  assert.ok(!redactedBearer.includes('other secret'))
+  assert.ok(redactedBearer.includes('Authorization: ***'))
+  assert.ok(redactedBearer.includes('password=***'))
+  assert.ok(redactedBearer.includes('pwd=***'))
+
+  // P3-1 & P3-2: 共享对象不误判环引用、真环引用可拦截、抛错 getter 不崩日志、accessKey/credential 遮蔽
+  const shared = { ok: true }
+  const circular: Record<string, unknown> = { name: 'root' }
+  circular.self = circular
+  const throwingObj: Record<string, unknown> = { safe: 'yes' }
+  Object.defineProperty(throwingObj, 'boom', {
+    enumerable: true,
+    get() {
+      throw new Error('getter exploded')
+    },
+  })
+  const edgeLines: string[] = []
+  const edgeLog = createLogger({
+    format: 'json',
+    write: (line) => edgeLines.push(line),
+  })
+  edgeLog.info('edge.case', {
+    a: shared,
+    b: shared,
+    circular,
+    throwingObj,
+    accessKey: 'AKIAEXAMPLE',
+    myCredential: 'cred-123',
+  })
+  const edgeParsed = JSON.parse(edgeLines[0]!) as Record<string, any>
+  assert.deepEqual(edgeParsed.a, { ok: true })
+  assert.deepEqual(edgeParsed.b, { ok: true })
+  assert.equal(edgeParsed.circular.self, '[Circular]')
+  assert.equal(edgeParsed.throwingObj.safe, 'yes')
+  assert.equal(edgeParsed.throwingObj.boom, '[Unreadable]')
+  assert.equal(edgeParsed.accessKey, '***')
+  assert.equal(edgeParsed.myCredential, '***')
 })
 
 test('R5-2: Scheduler 任务日志与连续失败 3 次升级 error 告警', async () => {
@@ -188,6 +231,33 @@ test('R5-3: 构建身份 0.6.0 与生产环境拒绝静默回落 SQLite', () => 
   )
   assert.notEqual(res.status, 0, '生产模式无 DATABASE_URL 必须拒绝启动')
   assert.match(res.stderr, /Refusing to silently fall back to SQLite/)
+
+  // P1-1 回归：NODE_ENV=production 下执行 --backup --local CLI 不应被生产防回落守卫误拦
+  const cliDataDir = mkdtempSync(join(tmpdir(), 'pinfolio-r5-cli-sqlite-'))
+  try {
+    const cliRes = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', 'server/index.ts', '--backup', '--local'],
+      {
+        cwd: ROOT,
+        env: {
+          ...process.env,
+          NODE_ENV: 'production',
+          DATABASE_URL: '',
+          PINFOLIO_ALLOW_SQLITE_FALLBACK: '',
+          PINBOARD_DATA: cliDataDir,
+          BACKUP_DIR: join(cliDataDir, 'backups'),
+        },
+        encoding: 'utf8',
+      },
+    )
+    assert.equal(cliRes.status, 0, `SQLite --backup --local 在生产模式下不应被守卫误拦: ${cliRes.stderr}`)
+    assert.ok(!cliRes.stderr.includes('Refusing to silently fall back to SQLite'))
+    const files = readdirSync(join(cliDataDir, 'backups'))
+    assert.ok(files.some((f) => f.endsWith('.tar.gz')), '应生成本地 .tar.gz 备份')
+  } finally {
+    rmSync(cliDataDir, { recursive: true, force: true })
+  }
 })
 
 test('R5-4: ErrorBoundary Chunk 错误识别与 dist/migrate-sqlite-to-pg.js 独立运行', () => {
@@ -245,7 +315,7 @@ test('R5-6: PG17 实库验证 /api/system/status、/api/system/jobs、X-Request-
 
   try {
     await runWithRealPg(async (baseConfig) => {
-      await withTestPgSchema(baseConfig, async (pool) => {
+      await withTestPgSchema(baseConfig, async (pool, schemaName) => {
         // 1) 验证慢 SQL 日志绝不输出参数值
         const poolLogs: LogEntry[] = []
         const slowPool = createPgPool(baseConfig, {
@@ -346,6 +416,44 @@ test('R5-6: PG17 实库验证 /api/system/status、/api/system/jobs、X-Request-
           assert.ok(String(failing.lastError ?? '').includes('***'))
         } finally {
           await container.close()
+        }
+
+        // P1-2 回归：真实 PG17 集群下执行 dist/server.js --backup --local（必须生成有效 tar.gz + manifest 并退出码 0，不启动 HTTP 服务）
+        const bundledServer = join(ROOT, 'dist', 'server.js')
+        if (existsSync(bundledServer)) {
+          const pgCliDir = mkdtempSync(join(tmpdir(), 'pinfolio-r5-cli-pg-'))
+          const pgBackupDir = join(pgCliDir, 'backups')
+          const baseUrl = baseConfig.connectionString
+            ?? `postgres://${encodeURIComponent(baseConfig.user ?? 'postgres')}:${encodeURIComponent(baseConfig.password ?? '')}@${baseConfig.host ?? '127.0.0.1'}:${baseConfig.port ?? 5432}/${encodeURIComponent(baseConfig.database ?? 'postgres')}`
+          const parsedDbUrl = new URL(baseUrl)
+          parsedDbUrl.searchParams.set('options', `-c search_path=${schemaName}`)
+          const dbUrl = parsedDbUrl.toString()
+          try {
+            const cliRes = spawnSync(
+              process.execPath,
+              [bundledServer, '--backup', '--local'],
+              {
+                cwd: ROOT,
+                env: {
+                  ...process.env,
+                  NODE_ENV: 'production',
+                  DATABASE_URL: dbUrl,
+                  PINBOARD_DATA: pgCliDir,
+                  BACKUP_DIR: pgBackupDir,
+                },
+                encoding: 'utf8',
+                timeout: 15_000,
+              },
+            )
+            assert.equal(cliRes.status, 0, `PG17 dist/server.js --backup --local 失败: ${cliRes.stderr}`)
+            assert.ok(!cliRes.stdout.includes('服务已启动'), 'PG17 --backup 不得启动 HTTP 服务')
+            const files = readdirSync(pgBackupDir)
+            const tarName = files.find((f) => f.endsWith('.tar.gz'))
+            assert.ok(tarName, 'PG17 --backup --local 应生成 .tar.gz')
+            assert.ok(existsSync(join(pgBackupDir, `${tarName}.manifest.json`)), '应同时生成 .manifest.json sidecar')
+          } finally {
+            rmSync(pgCliDir, { recursive: true, force: true })
+          }
         }
       })
     })
