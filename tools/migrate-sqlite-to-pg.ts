@@ -86,10 +86,13 @@ async function main(): Promise<void> {
 
     if (!skipVerify && secretKey) {
       console.log('[verify] 开始跨引擎零差异对账...')
-      const hasCleaning = result.orphans.totalSkipped > 0 || result.orphans.totalNullified > 0
+      const hasCleaning =
+        result.orphans.totalSkipped > 0 ||
+        result.orphans.totalNullified > 0 ||
+        (result.strippedNulFields ?? 0) > 0
       if (hasCleaning) {
         console.log(
-          `[verify] 已按清洗口径对账（跳过孤儿行 ${result.orphans.totalSkipped} 条，置空悬空 FK ${result.orphans.totalNullified} 处）`,
+          `[verify] 已按清洗口径对账（跳过孤儿行 ${result.orphans.totalSkipped} 条，置空悬空 FK ${result.orphans.totalNullified} 处，清理 NUL 字段 ${result.strippedNulFields ?? 0} 处）`,
         )
       }
       const opened = openSqliteSafely(sqlitePath, (msg) => console.log(msg))

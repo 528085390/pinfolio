@@ -98,6 +98,12 @@ export interface MigrateSqliteToPgResult {
   servicesDiagnostics?: ServicesMigrationDiagnostics
   metricsImported: boolean
   metricsHostsCount?: number
+  strippedNulFields?: number
+}
+
+function stripNul(input: string): { value: string; stripped: boolean } {
+  if (!input.includes('\0')) return { value: input, stripped: false }
+  return { value: input.replaceAll('\0', ''), stripped: true }
 }
 
 function toPgValue(
@@ -105,6 +111,7 @@ function toPgValue(
   col: string,
   raw: unknown,
   type: CanonicalColumnType,
+  onNulStripped?: () => void,
 ): unknown {
   if (raw === null || raw === undefined) {
     if (table === 'mail_sync_state' && col === 'uid_validity') return '0'
@@ -114,11 +121,11 @@ function toPgValue(
     case 'boolean':
       return raw === true || raw === 1 || raw === '1' || raw === 'true'
     case 'json': {
-      if (typeof raw === 'string') {
-        const parsed = JSON.parse(raw)
-        return JSON.stringify(parsed)
-      }
-      return JSON.stringify(raw)
+      const rawJson = typeof raw === 'string' ? raw : JSON.stringify(raw)
+      const cleaned = stripNul(rawJson)
+      if (cleaned.stripped) onNulStripped?.()
+      const parsed = JSON.parse(cleaned.value)
+      return JSON.stringify(parsed)
     }
     case 'timestamptz': {
       const d = raw instanceof Date ? raw : new Date(String(raw))
@@ -142,8 +149,11 @@ function toPgValue(
       const n = Number(raw)
       return Object.is(n, -0) ? 0 : n
     }
-    case 'text':
-      return String(raw)
+    case 'text': {
+      const cleaned = stripNul(String(raw))
+      if (cleaned.stripped) onNulStripped?.()
+      return cleaned.value
+    }
   }
 }
 
@@ -519,6 +529,7 @@ export async function migrateSqliteToPg(
     }
 
     // 游标分页拓扑迁入 21 张核心业务表
+    let strippedNulFields = 0
     for (const table of MIGRATION_TOPOLOGICAL_ORDER) {
       const colTypes = TABLE_COLUMN_TYPES[table]
       const baseCols = Object.keys(colTypes)
@@ -540,7 +551,9 @@ export async function migrateSqliteToPg(
           const rowPlaceholders: string[] = []
           for (const col of baseCols) {
             rowPlaceholders.push(`$${pIdx++}`)
-            params.push(toPgValue(table, col, row[col], colTypes[col]))
+            params.push(toPgValue(table, col, row[col], colTypes[col], () => {
+              strippedNulFields += 1
+            }))
           }
           if (table === 'attachments') {
             rowPlaceholders.push(`$${pIdx++}`)
@@ -633,6 +646,10 @@ export async function migrateSqliteToPg(
     }
     log(`[migrate] 已校准 ${sequencesCalibrated.length} 张 IDENTITY 表序列`)
 
+    if (strippedNulFields > 0) {
+      warnings.push(`已清理 ${strippedNulFields} 个字段中的 UTF-8 非法 NUL 字节 (0x00)（PG17 禁止 UTF-8 0x00）`)
+    }
+
     return {
       dryRun: false,
       userVersion,
@@ -645,6 +662,7 @@ export async function migrateSqliteToPg(
       servicesDiagnostics,
       metricsImported,
       metricsHostsCount,
+      strippedNulFields,
     }
   } finally {
     opened.cleanup()

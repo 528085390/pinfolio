@@ -111,6 +111,15 @@ export function extractSqliteV11Digest(
       ? sanitizedSelectSql(table, meta.orderBy)
       : `SELECT * FROM ${table} ${whereClause} ORDER BY ${meta.orderBy}`
     const rows = db.prepare(sql).all() as Array<Record<string, unknown>>
+    const canonicalInputRows = sanitized
+      ? rows.map((r) => {
+          const clean: Record<string, unknown> = {}
+          for (const [k, v] of Object.entries(r)) {
+            clean[k] = typeof v === 'string' && v.includes('\0') ? v.replaceAll('\0', '') : v
+          }
+          return clean
+        })
+      : rows
     let maxId: number | null = null
     if (meta.idCol) {
       if (sanitized) {
@@ -131,7 +140,7 @@ export function extractSqliteV11Digest(
       table,
       rowCount: rows.length,
       maxId,
-      sha256: hashCanonicalRows(table, rows),
+      sha256: hashCanonicalRows(table, canonicalInputRows),
     }
   }
 
