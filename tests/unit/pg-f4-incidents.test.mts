@@ -1,4 +1,5 @@
 import test from 'node:test'
+import type { IncidentDetail, IncidentPage } from '../../shared/incidents.js'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -41,7 +42,7 @@ test('PG17 F4 事件并发、游标、复盘与独立恢复', async t => {
       cookie = setup.headers.get('set-cookie')!.split(';')[0]
       const { store, engine } = container.monitoring
       const { monitor: { id }, pushToken } = await send('monitors', { type: 'push', name: 'batch' }, 201)
-      const list = (state = 'all') => send('incidents?state=' + state)
+      const list = (state = 'all'): Promise<IncidentPage> => send('incidents?state=' + state)
       const beat = async (status: number) => {
         const payload = { monitor_id: id, status, ping: null, msg: 'private signal', duration: 0, down_count: 1,
           time: new Date().toISOString() }
@@ -59,7 +60,7 @@ test('PG17 F4 事件并发、游标、复盘与独立恢复', async t => {
         VALUES ($1,'down',now(),now())`, [id]), { code: '23505' })
       await beat(2)
       await beat(1)
-      const detail = await send(path)
+      const detail: IncidentDetail = await send(path)
       assert.deepEqual(detail.timeline.map(e => e.event), ['opened', 'last', 'recovered'])
       assert.ok(!JSON.stringify(detail).includes('private signal'))
       for (const body of [{ msg: 'raw', content: 'example-f4-summary' }, { content: 'probe private signal' },
@@ -113,7 +114,7 @@ test('PG17 F4 事件并发、游标、复盘与独立恢复', async t => {
           snapshot.data = Buffer.from(JSON.stringify(data))
           const manifest = entries.find(e => e.name === 'manifest.json')!
           const meta = JSON.parse(manifest.data.toString())
-          const member = meta.members.find(m => m.name === snapshot.name)
+          const member = meta.members.find((m: { name: string }) => m.name === snapshot.name)
           member.sha256 = createHash('sha256').update(snapshot.data).digest('hex')
           member.size = snapshot.data.length
           manifest.data = Buffer.from(JSON.stringify(meta))
