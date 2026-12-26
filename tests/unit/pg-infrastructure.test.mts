@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { buildSync } from 'esbuild'
 import {
   computeSqlChecksum,
   DEFAULT_PG_CONNECTION_TIMEOUT_MS,
@@ -501,20 +502,17 @@ test('零导入副作用 & 模拟 Docker runtime 打包态迁移目录定位', (
     writeFileSync(join(runtimeDir, 'server', 'db', 'pg', 'migrations', '0001_initial.sql'), 'SELECT 1;')
 
     const outBundle = join(runtimeDir, 'dist', 'pg-check.mjs')
-    execFileSync(
-      process.execPath,
-      [
-        join(ROOT, 'node_modules', 'esbuild', 'bin', 'esbuild'),
-        join(ROOT, 'server', 'db', 'pg', 'migrator.ts'),
-        '--bundle',
-        '--platform=node',
-        '--format=esm',
-        '--target=node24',
-        '--packages=external',
-        `--outfile=${outBundle}`,
-      ],
-      { cwd: ROOT, stdio: 'pipe' },
-    )
+    // Linux 安装后的 bin/esbuild 可能是原生可执行文件，由 esbuild API 选择平台二进制。
+    buildSync({
+      absWorkingDir: ROOT,
+      entryPoints: ['server/db/pg/migrator.ts'],
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      target: 'node24',
+      packages: 'external',
+      outfile: outBundle,
+    })
 
     const resolved = execFileSync(
       process.execPath,
@@ -532,9 +530,10 @@ const pgProbe = await probeTestPg()
 
 test(
   '真实 PG 集成：0001_initial.sql 建表、咨询锁幂等、UnitOfWork 与跨引擎 SHA-256 零差异',
-  { skip: pgProbe.available ? false : pgProbe.reason },
+  { skip: !pgProbe.available && pgProbe.source === 'none' ? pgProbe.reason : false },
   async () => {
-    await withTestPgSchema(pgProbe.baseConfig!, async (pool) => {
+    assert.ok(pgProbe.baseConfig, pgProbe.reason)
+    await withTestPgSchema(pgProbe.baseConfig, async (pool) => {
       // 1. 首次迁移应用 0001_initial.sql
       const r1 = await migratePg(pool)
       assert.ok(r1.applied.includes('0001_initial'))

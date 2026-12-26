@@ -17,7 +17,13 @@ test('isTestMode：只认显式开关，缺省关闭', () => {
 test('isIsolatedDataDir：只有 <root>/data 算个人库，其它目录都是隔离实例', () => {
   assert.equal(isIsolatedDataDir({ root: '/app', dataDir: '/app/data' }), false)
   assert.equal(isIsolatedDataDir({ root: '/app', dataDir: '/app/data/' }), false)
-  assert.equal(isIsolatedDataDir({ root: 'C:\\app', dataDir: 'c:\\APP\\DATA\\' }), false)
+  // Windows 折叠大小写并识别反斜杠，POSIX 路径区分大小写且反斜杠是普通字符。
+  if (process.platform === 'win32') {
+    assert.equal(isIsolatedDataDir({ root: 'C:\\app', dataDir: 'c:\\APP\\DATA\\' }), false)
+  } else {
+    assert.equal(isIsolatedDataDir({ root: '/app', dataDir: '/app/DATA/' }), true)
+    assert.equal(isIsolatedDataDir({ root: '/app', dataDir: '/app\\data' }), true)
+  }
   assert.equal(isIsolatedDataDir({ root: '/app', dataDir: '/tmp/pinfolio-e2e-1' }), true)
   assert.equal(isIsolatedDataDir({ root: '/app', dataDir: '/app/tests/e2e-data' }), true)
 })

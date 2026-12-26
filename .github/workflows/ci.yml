@@ -21,8 +21,11 @@ env:
 jobs:
   test:
     name: typecheck + unit tests + build
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # TEST_DATABASE_URL 和独立临时集群都由同一套宿主机工具启动。
+    env: &pg-env
+      PG_BIN_DIR: /usr/lib/postgresql/17/bin
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -33,31 +36,68 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test
+      - &pg-source
+        name: Resolve PG17 packages
+        id: pg17
+        shell: bash
+        run: |
+          if [[ -x "$PG_BIN_DIR/postgres" ]]; then
+            exit 0
+          fi
+          # 让每个步骤和 PGDG 脚本内部的 apt 都继承重试配置。
+          echo 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/99pinfolio-ci
+          setup=/usr/share/postgresql-common/pgdg/apt.postgresql.org.sh
+          if [[ ! -x "$setup" ]]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-common
+          fi
+          # 源配置还可能用 curl 下载密钥，单独限制脚本的重试次数。
+          for attempt in 1 2 3; do
+            if sudo "$setup" -y; then break; fi
+            if (( attempt == 3 )); then
+              echo "::error::PGDG setup failed after 3 attempts"
+              exit 1
+            fi
+            sleep "$((attempt * 5))"
+          done
+          version=$(LC_ALL=C apt-cache policy postgresql-17 | awk '/Candidate:/ {print $2}')
+          [[ -n "$version" && "$version" != '(none)' ]] || { echo "::error::No PG17 package in PGDG"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - &pg-cache
+        name: Cache PG17 packages
+        if: steps.pg17.outputs.version
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pg17/*.deb
+          key: pg17-noble-${{ runner.arch }}-${{ steps.pg17.outputs.version }}
+      - &pg-install
+        name: Install and verify local PostgreSQL 17 tools
+        shell: bash
+        run: |
+          if [[ ! -x "$PG_BIN_DIR/postgres" ]]; then
+            # 只安装工具，由测试在随机回环端口创建集群。
+            echo 'create_main_cluster = false' | sudo tee -a /etc/postgresql-common/createcluster.conf
+            mkdir -p "$HOME/.cache/pg17"
+            sudo apt-get -o Dir::Cache::archives="$HOME/.cache/pg17" \
+              install -y --no-install-recommends postgresql-17
+          fi
+          for tool in initdb pg_ctl postgres; do
+            "$PG_BIN_DIR/$tool" --version | grep -E 'PostgreSQL\) 17\.' || {
+              echo "::error::Missing or wrong PG17 tool: $PG_BIN_DIR/$tool"
+              exit 1
+            }
+          done
+      - name: Run pnpm test
+        run: node --import tsx tests/with-pg17.mjs pnpm test
       - run: pnpm build
       - name: Verify bundled migrate CLI runs standalone
         run: node dist/migrate-sqlite-to-pg.js --help
 
   pg-integration:
     name: postgresql 17 integration tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_USER: pinfolio
-          POSTGRES_PASSWORD: pinfolio_ci_password
-          POSTGRES_DB: pinfolio_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U pinfolio -d pinfolio_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      TEST_DATABASE_URL: postgres://pinfolio:pinfolio_ci_password@127.0.0.1:5432/pinfolio_test
+    env: *pg-env
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -68,9 +108,13 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - *pg-source
+      - *pg-cache
+      - *pg-install
       - run: pnpm build
       - name: Run PG17 integration & stability suites
         run: >-
+          node --import tsx tests/with-pg17.mjs
           node --import tsx --test --test-concurrency=1
           tests/unit/pg-infrastructure.test.mts
           tests/unit/pg-r2a-contexts.test.mts
@@ -79,6 +123,9 @@ jobs:
           tests/unit/pg-r3b-mail-scheduler.test.mts
           tests/unit/pg-r4a-e2e-migration.test.mts
           tests/unit/pg-r5-stability.test.mts
+          tests/unit/pg-f3-monitors-pushwatch.test.mts
+          tests/unit/pg-f4-incidents.test.mts
+          tests/unit/f5-search.test.mts
 
   e2e:
     name: e2e (ci group)

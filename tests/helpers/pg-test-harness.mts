@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -158,7 +158,7 @@ export async function withTempPgCluster<T>(
 ): Promise<T> {
   const binDir = findLocalPgBinDir(opts.binDir)
   if (!binDir) {
-    throw new Error('未找到本地 PostgreSQL 二进制目录（initdb / pg_ctl）。可设置 PG_BIN_DIR 或 TEST_DATABASE_URL。')
+    throw new Error('未找到本地 PostgreSQL 工具。请设置 PG_BIN_DIR 指向包含 initdb、pg_ctl 和 postgres 的 PG17 目录，临时集群无法用 TEST_DATABASE_URL 替代。')
   }
   const exeSuffix = process.platform === 'win32' ? '.exe' : ''
   const initdb = join(binDir, `initdb${exeSuffix}`)
@@ -180,14 +180,17 @@ export async function withTempPgCluster<T>(
       throw new Error(`initdb 失败 (exit=${initRes.status}): ${initRes.stderr || initRes.stdout}`)
     }
 
+    // 只走回环 TCP，Linux 普通用户可能无权在发行版默认目录创建 Unix socket。
+    const socketOptions = process.platform === 'win32' ? '' : " -k ''"
     const startRes = spawnSync(
       pgCtl,
-      ['-D', dataDir, '-l', logFile, '-o', `-p ${port} -h 127.0.0.1`, '-w', 'start'],
+      ['-D', dataDir, '-l', logFile, '-o', `-p ${port} -h 127.0.0.1${socketOptions}`, '-w', 'start'],
       // Windows 下必须用 stdio: 'ignore'，否则子进程 postgres.exe 继承管道句柄会导致 spawnSync 永久挂起
       { stdio: 'ignore', windowsHide: true },
     )
     if (startRes.status !== 0) {
-      throw new Error(`pg_ctl start 失败 (exit=${startRes.status})，详见日志 ${logFile}`)
+      const log = existsSync(logFile) ? readFileSync(logFile, 'utf8').trim().slice(-2000) : startRes.error?.message
+      throw new Error(`pg_ctl start 失败 (exit=${startRes.status}): ${log || '无启动日志'}`)
     }
     started = true
 

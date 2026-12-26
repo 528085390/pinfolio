@@ -23,6 +23,20 @@
 3. 显式传入 `E2E_BASE` 时仅允许回环地址，且目标实例必须在 `/api/health` 声明 `isolated:true` 或 `testMode:true`，同时必须自带 `PINBOARD_TOKEN`；runner 绝不回退到本地库发令牌。避免遗留 `ALERT_E2E_BASE`、`E2E_ONLY` 等覆盖。
 4. 检查最终通过数和失败项，另看浏览器日志。结束后确认只清理了本次临时数据。
 
+## PostgreSQL 17
+
+全量单测和 PG 专项以普通用户运行。将 `PG_BIN_DIR` 指向包含 `initdb`、`pg_ctl` 和 `postgres` 的 PG17 目录。[测试助手](helpers/pg-test-harness.mts)在随机回环端口启动临时集群，测试结束后停库并清理目录。
+
+| 实库测试 | 设置 `TEST_DATABASE_URL` | 未设置时 |
+| --- | --- | --- |
+| [基础设施](unit/pg-infrastructure.test.mts) | 使用指定测试库 | 探测本机默认库，探测失败仅跳过这一项 |
+| R2-A、R2-B、R3-A、R3-B、R4-A、R5 | 优先使用指定测试库 | 各自启动临时集群 |
+| [F3](unit/pg-f3-monitors-pushwatch.test.mts)、[F4](unit/pg-f4-incidents.test.mts)、[F5](unit/f5-search.test.mts) | 始终启动独立临时集群 | 同左 |
+
+只允许将 `TEST_DATABASE_URL` 指向专用测试库。使用该连接的套件会创建并删除随机 schema，显式配置后连接失败会报错。
+
+CI 的两个作业分别用[启动脚本](with-pg17.mjs)创建临时集群并为子进程设置 `TEST_DATABASE_URL`。同一作业内所有集群共用 `PG_BIN_DIR` 下的服务端，启动日志显示实际的 17.x 版本。需要安装时，CI 随 PGDG 的 17 系列候选版本更新，按包版本区分缓存。无需同步维护容器标签。
+
 ## 分组
 
 - `pnpm test:e2e` 默认 core + monitor，`--only=ci` 是 core 加主机影响抽屉、空观测场景。`--only=services` 已按当前服务台账 UI 重写，在 CI 中作为独立步骤运行。具体名单只维护在 [CORE 与 SUITES](run.mjs)。
