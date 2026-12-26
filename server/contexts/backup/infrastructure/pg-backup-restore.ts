@@ -124,13 +124,31 @@ export async function restorePgBackup(
     return report
   }
 
-  // 逐成员 SHA-256 与路径安全校验
-  const expected = new Map(manifest.members.map((m) => [String(m.name), m]))
+  // 逐成员 SHA-256、重名、合法大小与路径安全校验
+  const expected = new Map<string, { name: string; size: number; sha256: string }>()
+  for (const m of manifest.members) {
+    const name = String(m.name)
+    if (expected.has(name)) {
+      report.errors.push(`manifest.json 存在重复成员：${name}`)
+      continue
+    }
+    if (!Number.isSafeInteger(m.size) || m.size < 0) {
+      report.errors.push(`manifest.json 成员大小非法：${name} (${String(m.size)})`)
+      continue
+    }
+    expected.set(name, { name, size: m.size, sha256: String(m.sha256) })
+  }
+  if (report.errors.length > 0) return report
+
   const verifiedEntries = new Map<string, Buffer>()
   for (const entry of entries) {
     if (entry.name === 'manifest.json') continue
     if (!safeMember(entry.name)) {
       report.errors.push(`拒绝非法成员路径：${entry.name}`)
+      continue
+    }
+    if (verifiedEntries.has(entry.name)) {
+      report.errors.push(`tar 包存在重复成员：${entry.name}`)
       continue
     }
     const meta = expected.get(entry.name)
@@ -143,6 +161,14 @@ export async function restorePgBackup(
       continue
     }
     verifiedEntries.set(entry.name, entry.data)
+  }
+
+  // 反向校验：manifest.members 中列出的每个非 manifest.json 成员必须真实存在于归档中
+  for (const name of expected.keys()) {
+    if (name === 'manifest.json') continue
+    if (!verifiedEntries.has(name)) {
+      report.errors.push(`备份包缺失清单成员：${name}`)
+    }
   }
   if (report.errors.length > 0) return report
 
