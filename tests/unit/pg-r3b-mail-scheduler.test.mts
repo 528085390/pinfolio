@@ -20,6 +20,7 @@ import {
   clearFolderCaches,
   MemoryMailCacheAdapter,
 } from '../../server/contexts/mail/infrastructure/memory-mail-cache.js'
+import { createMailSyncScheduler } from '../../server/contexts/mail/infrastructure/mail-sync-scheduler.js'
 import { PgMailAccountRepository } from '../../server/contexts/mail/infrastructure/pg-mail-account-repository.js'
 import { PgMailRepo } from '../../server/contexts/mail/infrastructure/pg-mail-repo.js'
 import { PgBackgroundJobsStore } from '../../server/shared/infrastructure/pg-background-jobs-store.js'
@@ -527,4 +528,50 @@ test('PG17 R3-B 集成测试：mail PG17 仓储 + 只读增量同步 + Scheduler
       assert.equal(poolStats.waitingCount, 0, `连接池存在等待队列: waiting=${poolStats.waitingCount}`)
     })
   })
+})
+
+test('P0 回归：createMailSyncScheduler 在 listAccounts() 异步拒绝时不触发 unhandledRejection 且 stop() 正常清理', async () => {
+  const prevDelay = process.env.MAIL_SYNC_START_DELAY_MS
+  const prevEnabled = process.env.MAIL_SYNC
+  process.env.MAIL_SYNC = '1'
+  process.env.MAIL_SYNC_START_DELAY_MS = '10'
+
+  let listCalls = 0
+  let unhandled: unknown = null
+  const onUnhandled = (reason: unknown) => { unhandled = reason }
+  process.once('unhandledRejection', onUnhandled)
+
+  const failingAccounts = {
+    listAccounts: async () => {
+      listCalls += 1
+      throw new Error('simulated pg listAccounts failure password=super-secret')
+    },
+    getAccount: async () => undefined,
+    createAccount: async () => { throw new Error('unused') },
+    updateAccount: async () => undefined,
+    deleteAccount: async () => false,
+  }
+  const unusedSync = {
+    syncFolder: async () => { throw new Error('should not be called') },
+    syncInBackground: () => {},
+    isSyncing: () => false,
+    anySyncing: () => false,
+    invalidateAccountSync: () => {},
+  }
+
+  const startMailSync = createMailSyncScheduler(failingAccounts, unusedSync)
+  const stop = startMailSync()
+  try {
+    await new Promise<void>((resolve) => setTimeout(resolve, 60))
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.ok(listCalls >= 1, '定时 tick 应至少调用一次 listAccounts')
+    assert.equal(unhandled, null, 'listAccounts() 异步拒绝不得触发 unhandledRejection')
+  } finally {
+    stop()
+    process.removeListener('unhandledRejection', onUnhandled)
+    if (prevDelay === undefined) delete process.env.MAIL_SYNC_START_DELAY_MS
+    else process.env.MAIL_SYNC_START_DELAY_MS = prevDelay
+    if (prevEnabled === undefined) delete process.env.MAIL_SYNC
+    else process.env.MAIL_SYNC = prevEnabled
+  }
 })
