@@ -48,7 +48,7 @@ export class PgNotesRepository implements NotesRepository {
     private readonly uow: UnitOfWork,
   ) {}
 
-  private async hydrate(rows: RawNoteRow[]): Promise<NoteView[]> {
+  private async hydrate(rows: readonly RawNoteRow[]): Promise<NoteView[]> {
     if (rows.length === 0) return []
     const noteIds = rows.map((r) => Number(r.id))
     const assetIds = [
