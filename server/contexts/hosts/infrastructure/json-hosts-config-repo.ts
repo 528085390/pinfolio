@@ -41,10 +41,6 @@ export class JsonHostsConfigRepository implements HostsConfigRepository {
     return this.cached
   }
 
-  cachedHosts(): readonly HostMeta[] {
-    return this.cached?.hosts ?? []
-  }
-
   resetConfig(): void {
     this.cached = null
   }

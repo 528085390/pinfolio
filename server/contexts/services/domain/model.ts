@@ -107,12 +107,17 @@ function list(v: unknown): unknown[] {
   return Array.isArray(v) ? v : []
 }
 
+export function referenceId(value: unknown): number | undefined {
+  const n = typeof value === 'string' && value.trim() ? Number(value) : value
+  return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : undefined
+}
+
 /** 观测项 id：正整数、去重、按大小排（同一份数据每次渲染顺序都一致）。 */
 function ids(v: unknown): number[] {
   const out = new Set<number>()
   for (const raw of list(v)) {
-    const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN
-    if (Number.isInteger(n) && n > 0) out.add(n)
+    const n = referenceId(raw)
+    if (n !== undefined) out.add(n)
   }
   return [...out].sort((a, b) => a - b)
 }

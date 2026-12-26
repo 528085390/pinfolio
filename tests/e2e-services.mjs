@@ -33,6 +33,7 @@ const apiJson = async (url, method, body) => {
   return { status: r.status(), body: await r.json().catch(() => ({})) }
 }
 
+const seeded = process.env.E2E_IMPACT_FIXTURE === '1'
 const SRV_A = 'e2e-srv-a'
 const SRV_B = 'e2e-srv-b'
 const SVC_A = 'e2e-svc-alpha'
@@ -77,7 +78,7 @@ try {
   const r3 = await apiJson('/api/services/catalog', 'POST', { id: SVC_A, name: SVC_A_NAME, kind: 'service', summary: '初始说明 Alpha' })
   const r4 = await apiJson('/api/services/catalog', 'POST', { id: SVC_B, name: SVC_B_NAME, kind: 'service', summary: '初始说明 Beta' })
   const r5 = await apiJson('/api/services/deploys', 'POST', {
-    server: SRV_A, service: SVC_A, path: '/opt/e2e-alpha', port: '8080', run: 'systemd',
+    server: SRV_A, service: SVC_A, path: '/opt/e2e-alpha', port: '8080', monitor: seeded ? [1] : [], run: 'systemd',
   })
   ok('合成台账创建成功', [r1, r2, r3, r4, r5].every((r) => r.status === 200 || r.status === 201),
     JSON.stringify([r1.status, r2.status, r3.status, r4.status, r5.status]))
@@ -136,15 +137,24 @@ try {
   await trigger.click()
   await impact.locator('.impact-row').waitFor()
   const body = await text(impact)
-  ok('影响抽屉显示部署、单副本风险与未知信号', body.includes('/opt/e2e-alpha') &&
-    body.includes('8080') && body.includes('单副本风险') && await impact.locator('.impact-signal.unknown').count() === 1)
-  await impact.locator('summary').click()
-  ok('未注册指标的主机可定位', (await text(impact)).includes('unknown_host'))
+  ok('影响抽屉显示部署、单副本风险与观测信号', body.includes('/opt/e2e-alpha') &&
+    body.includes('8080') && body.includes('单副本风险') && await impact.locator(seeded ? '.impact-signal.healthy' : '.impact-signal.unknown').count() === 1)
+  if (seeded) {
+    await impact.locator('summary').click()
+    const issues = impact.locator('details p')
+    ok('只有未配置的 B 主机报 unknown_host', await issues.count() === 1 &&
+      (await text(issues)).includes('unknown_host ' + SRV_B))
+  }
   await page.keyboard.press('Escape')
   await impact.waitFor({ state: 'detached' })
   ok('Esc 恢复焦点', await trigger.evaluate(el => el === document.activeElement))
+  if (seeded) {
+    const patch = await apiJson('/api/services/deploys/' + encodeURIComponent(DEP_KEY), 'PATCH', { monitor: [2] })
+    ok('改绑故障观测', patch.status === 200)
+  }
   await alphaDetails.getByText('查看主机影响').click()
   await impact.locator('.impact-row').waitFor()
+  if (seeded) ok('新鲜样本和失败心跳显示异常', await impact.locator('.impact-signal.down').count() === 1)
   ok('按宿主机查询', (await text(impact.locator('header'))).includes('E2E 节点 A'))
   await impact.getByRole('button', { name: '关闭' }).click()
 

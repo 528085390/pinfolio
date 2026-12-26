@@ -202,7 +202,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
       const samples = hostSamplesRepo.latestSamples()
       const beats = monitorStore.getLatestHeartbeats()
       return {
-        hosts: hostsConfigRepo.cachedHosts().map(h => {
+        hosts: hostsConfigRepo.getConfig().hosts.map(h => {
           const ts = samples.get(h.id)?.ts
           const age = Math.floor(now / 1000) - (ts ?? 0)
           return { id: h.id, name: h.label || h.id, monitors: h.monitors,

@@ -87,11 +87,65 @@ test('HTTP 拒绝空参数与非法类型，查询仅调用只读端口', async 
   const route = createServicesRoute(new ServicesUseCases({
     ...repo, load: assert.fail, save: () => assert.fail(), listBackups: assert.fail,
   }), new QueryImpact(repo, { readCache: () => { reads++; return cache } }))
-  for (const q of ['', 'kind=x&id=a', 'kind=host&id=%20']) {
+  for (const q of ['', 'kind=x&id=a', 'kind=host&id=%20',
+    'kind=monitor&id=01', 'kind=monitor&id=1e2', 'kind=asset&id=0x1', 'kind=asset&id=0',
+    'kind=asset&id=9007199254740992', 'kind=monitor&id=%201']) {
     assert.equal((await route.request('/impact?' + q)).status, 400)
   }
   const res = await route.request('/impact?kind=host&id=a')
   assert.equal(res.status, 200)
   assert.equal((await res.json()).target.name, 'Alpha')
   assert.equal(reads, 1)
+})
+
+test('非规范数字及不存在的目标均不产生关联明细', () => {
+  for (const kind of ['monitor', 'asset'] as const) {
+    for (const id of ['01', '03', '1e2', '0x1', '0', '999']) {
+      const result = serviceImpact({ kind, id }, ledger(raw), cache, 0)
+      assert.equal(result.target, null)
+      assert.ok(result.warnings.includes('target_not_found'))
+      assert.deepEqual([result.deployments, result.alternatives, result.assets], [[], [], []])
+      assert.equal(result.summary.affectedDeployments, 0)
+    }
+  }
+})
+
+test('无效引用随解析器忽略，仅正安全整数缺失时报未知引用', () => {
+  for (const value of [0, -1, '', ' ', '0', '-1', false, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    const input = ledger({ ...raw, deploys: [{ ...deploy, assetId: value, monitorId: value, monitor: [value] }] })
+    const result = serviceImpact(query, input, cache, 0)
+    assert.deepEqual(result.unresolved, [])
+    assert.deepEqual(result.deployments[0].monitorIds, [])
+    assert.deepEqual(result.deployments[0].assetIds, [3])
+    assert.equal(result.deployments[0].status, 'unknown')
+  }
+})
+
+test('组合根首次查询直接读取主机配置和已有样本，不需要轮询预热', async t => {
+  const fs = await import('node:fs')
+  const { join } = await import('node:path')
+  const dir = fs.mkdtempSync(join((await import('node:os')).tmpdir(), 'impact-'))
+  process.env.PINBOARD_DATA = dir
+  process.env.SERVICES_FILE = join(dir, 'services.json')
+  process.env.PINBOARD_TEST_MODE = '1'
+  process.env.PINBOARD_METRICS_BASE = ''
+  fs.writeFileSync(join(dir, 'metrics.json'), JSON.stringify({ hosts: [{ id: 'a', label: 'Alpha' }] }))
+  fs.writeFileSync(process.env.SERVICES_FILE, JSON.stringify(raw))
+  const { db } = await import('../../server/db.js')
+  t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }) })
+  const { createContainer } = await import('../../server/bootstrap/container.js')
+  const route = createContainer({ db, dataDir: dir }).services.route
+  db.exec(`
+    INSERT INTO monitors(id,name,type,created_at,updated_at) VALUES(1,'api','http','a','a'),(2,'beta','http','a','a');
+    INSERT INTO host_metrics(host,ts,data,received_at) VALUES('a',unixepoch(),'{}','a');
+    INSERT INTO heartbeats(monitor_id,status,time) VALUES(1,1,'a'),(2,1,'a');
+  `)
+  for (const status of ['healthy', 'down']) {
+    if (status === 'down') db.exec("INSERT INTO heartbeats(monitor_id,status,time) VALUES(1,0,'b')")
+    db.exec('PRAGMA query_only=ON')
+    const result = await (await route.request('/impact?kind=service&id=api')).json()
+    assert.deepEqual(result.deployments.map((d: { status: string }) => d.status), [status, 'unknown'])
+    assert.deepEqual(result.unresolved, [{ code: 'unknown_host', location: 'servers[1]', ref: 'b' }])
+    db.exec('PRAGMA query_only=OFF')
+  }
 })

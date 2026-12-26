@@ -1,7 +1,11 @@
-import { ident, MAX_DEPLOYS, MAX_SERVERS, MAX_SERVICES, type ServicesLedger } from './model.js'
+import { ident, referenceId, MAX_DEPLOYS, MAX_SERVERS, MAX_SERVICES, type ServicesLedger } from './model.js'
 
 export type ImpactQuery = { kind: 'host' | 'service' | 'monitor' | 'asset'; id: string }
 type Named = { id: number; name: string }
+export function numericImpactId(id: string): number | undefined {
+  return /^[1-9]\d*$/.test(id) ? referenceId(id) : undefined
+}
+
 export interface ImpactCache {
   hosts: { id: string; name: string; fresh: boolean; monitors?: number[] }[]
   monitors: (Named & { active: boolean; status?: number })[]
@@ -38,8 +42,8 @@ function diagnose(raw: string, cache: ImpactCache, issues: Issue[]) {
       }
       if (!row || typeof row !== 'object' || Array.isArray(row)) return report('invalid_row')
       function check(value: unknown, known: Set<number>, code: string) {
-        const n = typeof value === 'string' || typeof value === 'number' ? Number(value) : NaN
-        if (!known.has(n)) report(code, Number.isSafeInteger(n) ? String(n) : undefined)
+        const n = referenceId(value)
+        if (n !== undefined && !known.has(n)) report(code, String(n))
       }
       if (row.assetId != null) check(row.assetId, assets, 'unknown_asset')
       if (row.monitorId != null) check(row.monitorId, monitors, 'unknown_monitor')
@@ -81,10 +85,12 @@ export function serviceImpact(query: ImpactQuery, ledger: ServicesLedger, cache:
   const services = new Map(data?.services.map(s => [s.id, s]))
   const servers = new Map(data?.servers.map(s => [s.id, s]))
   const { kind, id } = query
+  const numericId = numericImpactId(id)
   const entity = kind === 'service' ? services.get(id)
     : kind === 'host' ? hosts.get(id) ?? servers.get(id)
-    : kind === 'asset' ? cache.assets.find(a => String(a.id) === id)
-    : cache.monitors.find(m => String(m.id) === id)
+    : numericId === undefined ? undefined
+    : kind === 'asset' ? cache.assets.find(a => a.id === numericId)
+    : monitors.get(numericId)
   const target = entity ? { kind, id, name: entity.name } : null
   if (!target) warnings.push('target_not_found')
 
@@ -103,7 +109,7 @@ export function serviceImpact(query: ImpactQuery, ledger: ServicesLedger, cache:
     }
   }
   const seen = new Set<string>()
-  const rows = (data?.deploys ?? []).flatMap(d => {
+  const rows = (target ? data?.deploys ?? [] : []).flatMap(d => {
     const key = d.server + ':' + d.service
     if (seen.has(key)) return []
     seen.add(key)
@@ -121,8 +127,8 @@ export function serviceImpact(query: ImpactQuery, ledger: ServicesLedger, cache:
     const status: Signal = !d.path || !host?.fresh || !beats.length ||
       beats.some(m => !m?.active || (m.status !== 0 && m.status !== 1))
       ? 'unknown' : beats.some(m => m?.status === 0) ? 'down' : 'healthy'
-    const affected = !!target && (kind === 'service' ? d.service === id : kind === 'host' ? d.server === id
-      : kind === 'asset' ? assetIds.has(Number(id)) : related.includes(Number(id)))
+    const affected = kind === 'service' ? d.service === id : kind === 'host' ? d.server === id
+      : numericId !== undefined && (kind === 'asset' ? assetIds.has(numericId) : related.includes(numericId))
     return [{ key, service: d.service, serviceName: service.name, server: d.server, hostName: host?.name || server.name,
       path: d.path, port: d.port, monitorIds: [...new Set(related.filter((n): n is number => !!n && monitors.has(n)))], assetIds: [...assetIds], status, affected }]
   })

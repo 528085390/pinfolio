@@ -19,7 +19,7 @@ import { spawn } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createHash, randomBytes } from 'node:crypto'
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
+import { closeSync, writeFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createServer } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
@@ -126,14 +126,22 @@ async function waitHealth(base, child, logPath, timeoutMs = 90000) {
 }
 
 // 起一个干净的空库实例：不读个人 data 目录、不导入历史配置、不挂后台任务。
+const seedImpact = groups.length === 1 && groups[0] === 'services'
+
 async function startIsolated() {
   const dataDir = mkdtempSync(join(tmpdir(), 'pinfolio-e2e-'))
+  if (seedImpact) {
+    writeFileSync(join(dataDir, 'metrics.json'), JSON.stringify({
+      hosts: [{ id: 'e2e-srv-a', label: 'E2E 节点 A' }],
+    }))
+  }
   const port = await freePort()
   const logPath = join(dataDir, 'server.log')
   const fd = openSync(logPath, 'a')
   const child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
     cwd: ROOT,
-    env: { ...process.env, ...isolatedEnv({ dataDir, port, password: TEST_PASSWORD }) },
+    env: { ...process.env, ...isolatedEnv({ dataDir, port, password: TEST_PASSWORD }),
+      SERVICES_FILE: join(dataDir, 'services.json'), PINBOARD_METRICS_BASE: '' },
     stdio: ['ignore', fd, fd],
     windowsHide: true,
   })
@@ -230,6 +238,19 @@ if (external) {
   health = { isolated: true, testMode: true }
   console.log('[run] 空库隔离实例 ' + base + '（数据 ' + instance.dataDir + '，跑完删除）')
   token = makeToken(join(instance.dataDir, 'pinboard.db'))
+  if (seedImpact) {
+    const db = new DatabaseSync(join(instance.dataDir, 'pinboard.db'))
+    try {
+      db.exec(`
+        INSERT INTO monitors(id,name,type,created_at,updated_at) VALUES
+          (1,'up','http',datetime('now'),datetime('now')), (2,'down','http',datetime('now'),datetime('now'));
+        INSERT INTO heartbeats(monitor_id,status,time) VALUES(1,1,datetime('now')),(2,0,datetime('now'));
+        INSERT INTO host_metrics(host,ts,data,received_at) VALUES('e2e-srv-a',unixepoch(),'{}',datetime('now'));
+      `)
+    } finally {
+      db.close()
+    }
+  }
 }
 
 const shim = pathToFileURL(join(ROOT, 'tests', 'auth-shim.mjs')).href
@@ -238,6 +259,7 @@ const shim = pathToFileURL(join(ROOT, 'tests', 'auth-shim.mjs')).href
 const env = {
   ...process.env,
   E2E_BASE: base,
+  E2E_IMPACT_FIXTURE: instance && seedImpact ? '1' : '',
   ALERT_E2E_BASE: process.env.ALERT_E2E_BASE || base,
   PINBOARD_TOKEN: token,
   PINBOARD_PASSWORD: instance ? TEST_PASSWORD : (process.env.PINBOARD_PASSWORD || ''),

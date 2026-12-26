@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono'
 import { t } from '../../../../i18n.js'
 import { isDomainError } from '../../../../shared/domain/errors.js'
 import { mapDomainError } from '../../../../shared/interfaces/http-error.js'
+import { numericImpactId } from '../../domain/impact.js'
 import type { QueryImpact } from '../../application/impact.js'
 import type { ServicesUseCases } from '../../application/services-use-cases.js'
 
@@ -46,7 +47,11 @@ export function createServicesRoute(useCases: ServicesUseCases, impact?: QueryIm
 
   if (impact) servicesRoute.get('/impact', (c) => {
     const kind = c.req.query('kind')
-    const id = c.req.query('id')?.trim()
+    const rawId = c.req.query('id') ?? ''
+    const id = rawId.trim()
+    if ((kind === 'monitor' || kind === 'asset') && numericImpactId(rawId) === undefined) {
+      return c.json({ error: 'invalid_impact_query' }, 400)
+    }
     if (!id || (kind !== 'host' && kind !== 'service' && kind !== 'monitor' && kind !== 'asset')) {
       return c.json({ error: 'invalid_impact_query' }, 400)
     }
