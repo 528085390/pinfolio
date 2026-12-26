@@ -22,6 +22,7 @@ import { encryptText, isEncrypted, redactSecrets } from '../secrets/crypto.js'
 import { loadKey } from '../secrets/key.js'
 import { PgBackgroundJobsStore } from '../shared/infrastructure/pg-background-jobs-store.js'
 import { Scheduler } from '../shared/infrastructure/scheduler.js'
+import { createSystemRoute } from '../shared/interfaces/system-route.js'
 import { isIsolatedDataDir } from '../snapshot/target.js'
 import { ROOT } from '../shared/infrastructure/paths.js'
 import { isTestMode } from '../test-mode.js'
@@ -830,6 +831,32 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
   })
   tunnelRoute.post('/check', async (c) => c.json(await checkTunnelPg()))
 
+  const systemRoute = createSystemRoute({
+    database: 'postgresql',
+    getInstanceId,
+    getSchemaVersion: async () => {
+      const schema = await getPgSchemaStatus(pool)
+      if (!schema.applied.length) return null
+      return schema.applied[schema.applied.length - 1]!.version
+    },
+    getPoolStats: () => pool.stats(),
+    getLastBackup: () => {
+      const files = listLocalInDir()
+      const latest = files[0]
+      if (!latest) return null
+      const ageHours = Math.max(0, (Date.now() - Date.parse(latest.mtime)) / 3_600_000)
+      return {
+        file: latest.name,
+        at: latest.mtime,
+        size: latest.size,
+        ageHours: Number.isFinite(ageHours) ? Number(ageHours.toFixed(1)) : null,
+      }
+    },
+    getJobSnapshots: () => scheduler.getSnapshots(),
+    listPersistedJobs: () => jobsStore.listAll(),
+    backupEnabled: () => process.env.BACKUP !== '0',
+  })
+
   let closed = false
   let bgStopped = false
   let poolClosed = false
@@ -875,6 +902,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     scheduler,
     metaRoute,
     tunnelRoute,
+    systemRoute,
     attachmentsRoute,
     identity: { useCases: identityUseCases, authMiddleware, route: authRoute },
     services: { useCases: servicesUseCases, route: servicesRoute },

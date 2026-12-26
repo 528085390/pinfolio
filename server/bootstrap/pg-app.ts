@@ -8,6 +8,7 @@ import { pickLocale, withLocale } from '../i18n.js'
 import { loadKey } from '../secrets/key.js'
 import { DATA_DIR } from '../shared/infrastructure/paths.js'
 import { handleAppError } from '../shared/interfaces/http-error.js'
+import { createHttpLoggerMiddleware } from '../shared/interfaces/http-logger.js'
 import { mountStatic } from '../static.js'
 import { isTestMode } from '../test-mode.js'
 import { createPgAppContainer, type PgAppContainer } from './pg-container.js'
@@ -41,6 +42,7 @@ export function createPgHonoApp(pgContainer: PgAppContainer): Hono {
   const api = new Hono()
 
   app.use('*', compress())
+  app.use('*', createHttpLoggerMiddleware())
 
   app.use('*', async (c, next) => {
     await next()
@@ -73,6 +75,7 @@ export function createPgHonoApp(pgContainer: PgAppContainer): Hono {
   api.route('/hosts', pgContainer.hosts.route)
   api.route('/services', pgContainer.services.route)
   api.route('/tunnel', pgContainer.tunnelRoute)
+  api.route('/system', pgContainer.systemRoute)
   api.route('/backup', pgContainer.backup.route)
   api.route('/attachments', pgContainer.attachmentsRoute)
   app.route('/api', api)

@@ -24,6 +24,9 @@ import { tunnelRoute } from './routes/tunnel.js'
 import { loadKey } from './secrets/key.js'
 import { migrateSecrets } from './secrets/migrate.js'
 import { handleAppError } from './shared/interfaces/http-error.js'
+import { createHttpLoggerMiddleware } from './shared/interfaces/http-logger.js'
+import { createSystemRoute } from './shared/interfaces/system-route.js'
+import { instanceId } from './tunnel.js'
 import { cancelSnapshot, scheduleSnapshot, writeSnapshot } from './snapshot.js'
 import { shouldScheduleSnapshot } from './snapshot/target.js'
 import { mountStatic } from './static.js'
@@ -89,6 +92,7 @@ type RouteBundle = {
   hosts: { route: Hono }
   services: { route: Hono }
   tunnelRoute?: Hono
+  systemRoute?: Hono
   backup: { route: Hono }
   attachmentsRoute: Hono
 }
@@ -98,6 +102,7 @@ function buildHonoApp(bundle: RouteBundle, opts: { scheduleSnapshots?: boolean }
   const api = new Hono()
 
   app.use('*', compress())
+  app.use('*', createHttpLoggerMiddleware())
 
   app.use('*', async (c, next) => {
     await next()
@@ -137,6 +142,7 @@ function buildHonoApp(bundle: RouteBundle, opts: { scheduleSnapshots?: boolean }
   api.route('/hosts', bundle.hosts.route)
   api.route('/services', bundle.services.route)
   if (bundle.tunnelRoute) api.route('/tunnel', bundle.tunnelRoute)
+  if (bundle.systemRoute) api.route('/system', bundle.systemRoute)
   api.route('/backup', bundle.backup.route)
   api.route('/attachments', bundle.attachmentsRoute)
   app.route('/api', api)
@@ -154,6 +160,20 @@ function buildHonoApp(bundle: RouteBundle, opts: { scheduleSnapshots?: boolean }
 }
 
 export function createApp(): Hono {
+  const systemRoute = createSystemRoute({
+    database: 'sqlite',
+    getInstanceId: () => instanceId(db),
+    getSchemaVersion: () => {
+      const row = db.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined
+      return row?.user_version ?? null
+    },
+    getPoolStats: () => null,
+    getLastBackup: () => null,
+    getJobSnapshots: () => [],
+    listPersistedJobs: async () => [],
+    backupEnabled: () => process.env.BACKUP !== '0',
+  })
+
   return buildHonoApp(
     {
       identity: container.identity,
@@ -165,6 +185,7 @@ export function createApp(): Hono {
       hosts: container.hosts,
       services: container.services,
       tunnelRoute,
+      systemRoute,
       backup: container.backup,
       attachmentsRoute,
     },

@@ -1,9 +1,16 @@
 import { hasPgConnectionTarget, resolvePgConfig } from './db/pg/index.js'
+import { checkProductionDatabaseConfig } from './shared/infrastructure/build-info.js'
 import { t } from './i18n.js'
 
 // 入口按 DATABASE_URL 动态分流：
 // - PG17 模式：仅加载纯 PG 模块（绝不导入 server/db.ts，绝不创建或打开 pinboard.db）
-// - SQLite 过渡模式：保持原有 CLI 与启动行为 100% 兼容
+// - SQLite 过渡模式：仅允许非生产环境或显式 PINFOLIO_ALLOW_SQLITE_FALLBACK=1
+
+const dbCheck = checkProductionDatabaseConfig(process.env)
+if (!dbCheck.ok) {
+  console.error(`[pinboard] ${dbCheck.error}`)
+  process.exit(1)
+}
 
 if (hasPgConnectionTarget(resolvePgConfig(process.env))) {
   const { startPgServer } = await import('./bootstrap/pg-app.js')
