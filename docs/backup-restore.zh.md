@@ -2,6 +2,8 @@
 
 [总控台](README.md) · [打包实现](../server/backup/collect.ts) · [计划任务](../server/backup/schedule.ts) · [远端驱动](../server/backup/remote.ts)
 
+[桌面随手记](desktop.zh.md)未同步的本地草稿不在服务端备份中。
+
 备份包可能同时包含凭据密文和密钥文件，也含邮件缓存与个人内容。按敏感数据保护整个包，不要提交或公开传输。
 
 以包内清单核对具体文件。**标准包已包含有效的服务部署台账（`data/services.json`）**；缺失或损坏时会在清单 `ledger` 字段显式标记未入包，实际位置见 [服务台账配置](deploy.zh.md#运行参数)。使用 `PINBOARD_SECRET` 时仍须另存该密钥。

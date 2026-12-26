@@ -27,6 +27,7 @@ asar: true
 files:
   - dist/**
   - dist-desktop/**
+  - desktop/drafts-preload.cjs
   - package.json
 
 # 托盘图标（Task 9 收尾 P3）：desktop/tray.ts 的第一个候选就是 <resources>/icon.ico，

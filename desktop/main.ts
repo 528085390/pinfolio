@@ -1,4 +1,5 @@
-import { app, BrowserWindow, globalShortcut, screen, shell } from 'electron'
+import { openDrafts } from './drafts.js'
+import { app, safeStorage, session, BrowserWindow, globalShortcut, screen, shell } from 'electron'
 import { createQuickNoteWindow, registerQuickNoteShortcut } from './quick-note.js'
 import type { Tray, WebContents } from 'electron'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
@@ -33,6 +34,7 @@ let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 /** 用户要求退出（托盘「退出」/ 系统关机）：close 事件据此决定「真关」还是「藏起来」 */
 let quitRequested = false
+let drafts: ReturnType<typeof openDrafts> | undefined
 let quickNoteWindow: BrowserWindow | null = null
 
 /**
@@ -178,7 +180,7 @@ export async function createMainWindow(targetUrl: string): Promise<BrowserWindow
 /** 显示 / 隐藏随手记浮动窗口 */
 function toggleQuickNote(targetUrl: string): void {
   if (!quickNoteWindow || quickNoteWindow.isDestroyed()) {
-    quickNoteWindow = createQuickNoteWindow(targetUrl)
+    quickNoteWindow = createQuickNoteWindow(targetUrl, undefined, { drafts })
   }
   if (quickNoteWindow.isVisible() && quickNoteWindow.isFocused()) {
     quickNoteWindow.hide()
@@ -227,6 +229,14 @@ async function boot(): Promise<void> {
 
   await app.whenReady()
 
+  try {
+    drafts = openDrafts(app.getPath('userData'), targetUrl, safeStorage,
+      (url, init) => session.defaultSession.fetch(url, init))
+    void drafts.sync()
+    setInterval(() => void drafts?.sync(), 30_000).unref()
+  } catch {
+    log('[quick-note] 安全存储不可用或草稿文件损坏，已停止写入')
+  }
   mainWindow = await createMainWindow(targetUrl)
 
   // 创建托盘

@@ -1,23 +1,11 @@
-/**
- * 桌面端全局随手记浮窗独立页面（数据 URL 形式）。
- *
- * 极简、独立、无第三方运行时依赖：
- * 1. 采用与 Pinfolio 主题一致的深色底（#111315），配合精致边框与卡片质感；
- * 2. 具备自动对焦的多行输入框、输入时实时提取 #标签 并渲染微型标签胶囊；
- * 3. 底部包含「置顶」勾选框、状态反馈信息以及「保存便签」操作按钮；
- * 4. 键盘事件监听：
- *    - Ctrl+Enter / Cmd+Enter：立即发起保存
- *    - Esc：关闭/隐藏浮窗
- * 5. 提交至 ${targetUrl}/api/notes，采用 credentials: 'include' 携带桌面端会话 Cookie；
- * 6. 保存成功后展示绿勾提示，并在 350ms 后清空内容并调用 window.close() 触发隐藏。
- */
-
-export function getQuickNoteHtml(targetUrl: string): string {
+/** 沙盒随手记。数据只经本窗口的预加载桥接传给主进程。 */
+export function getQuickNoteHtml(_targetUrl: string): string {
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
   <title>随手记便签</title>
   <style>
     * { box-sizing: border-box; }
@@ -94,6 +82,16 @@ export function getQuickNoteHtml(targetUrl: string): string {
       gap: 4px;
       padding: 2px 0;
     }
+    .tag-bar { max-height: 22px; overflow: hidden; }
+    .controls { display: flex; gap: 6px; }
+    .controls > * {
+      background: #202428; color: #ced5dc; border: 1px solid #393f45;
+      border-radius: 5px; font: inherit; font-size: 12px; padding: 4px 7px;
+    }
+    .controls button { cursor: pointer; }
+    #incident { width: 90px; }
+    #queue { margin-left: auto; }
+    #review, #discard { color: #ffbc92; }
     .tag-chip {
       font-size: 11px;
       background: rgba(217, 119, 87, 0.15);
@@ -162,6 +160,14 @@ export function getQuickNoteHtml(targetUrl: string): string {
       <div class="title"><span class="icon">📌</span>随手记便签</div>
       <div class="shortcut-tip">Ctrl+Enter 保存 · Esc 关闭</div>
     </div>
+    <div class="controls">
+      <select id="mode" aria-label="便签类型"><option value="note">普通便签</option><option value="review">故障复盘</option></select>
+      <input id="incident" aria-label="故障编号" inputmode="numeric" placeholder="故障编号" hidden>
+      <button id="queue" title="立即检测并同步">检测中</button>
+      <button id="review" hidden>待核对</button>
+      <button id="later" hidden>稍后</button>
+      <button id="discard" hidden>删除草稿</button>
+    </div>
     <div class="input-wrapper">
       <textarea id="noteInput" autofocus placeholder="随时记一笔... 支持 #标签"></textarea>
     </div>
@@ -177,7 +183,6 @@ export function getQuickNoteHtml(targetUrl: string): string {
   </div>
 
   <script>
-    const TARGET_URL = ${JSON.stringify(targetUrl).replace(/</g, '\\u003c')};
     const noteInput = document.getElementById('noteInput');
     const tagPreview = document.getElementById('tagPreview');
     const pinnedCheckbox = document.getElementById('pinnedCheckbox');
@@ -205,7 +210,11 @@ export function getQuickNoteHtml(targetUrl: string): string {
       return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
-    noteInput.addEventListener('input', updateTagPreview);
+    noteInput.addEventListener('input', () => {
+      updateTagPreview();
+      awaiting = false;
+      if (!editing) message('');
+    });
 
     window.addEventListener('focus', () => {
       noteInput.focus();
@@ -225,58 +234,127 @@ export function getQuickNoteHtml(targetUrl: string): string {
       submitNote();
     });
 
+    const mode = document.getElementById('mode');
+    const incident = document.getElementById('incident');
+    const queue = document.getElementById('queue');
+    const review = document.getElementById('review');
+    const later = document.getElementById('later');
+    const discard = document.getElementById('discard');
+    const reasons = {
+      uncertain: '请先核对服务端，重发可能重复',
+      conflict: '已有不同复盘，请核对后处理',
+      rejected: '服务拒绝，请检查编号并脱敏'
+    };
+    let current = null;
+    let editing = '';
+    let after = '';
+    let awaiting = false;
     let isSubmitting = false;
 
-    async function submitNote() {
-      if (isSubmitting) return;
-      const content = noteInput.value.trim();
-      if (!content) {
-        statusFeedback.className = 'status-feedback error';
-        statusFeedback.innerText = '便签内容不能为空';
-        noteInput.focus();
+    function message(text, style = '') {
+      statusFeedback.className = 'status-feedback ' + style;
+      statusFeedback.innerText = text;
+    }
+
+    function changeMode() {
+      const isReview = mode.value === 'review';
+      incident.hidden = !isReview;
+      pinnedCheckbox.disabled = isReview;
+      noteInput.placeholder = isReview ? '仅填复盘摘要，去除网址、原始消息和令牌（最多 4000 字）' : '随时记一笔... 支持 #标签';
+    }
+
+    async function refresh() {
+      const data = await window.drafts.status(after).catch(() => null);
+      if (!data) {
+        queue.textContent = '本地存储不可用';
         return;
       }
-
-      isSubmitting = true;
-      saveBtn.disabled = true;
-      statusFeedback.className = 'status-feedback';
-      statusFeedback.innerText = '正在保存...';
-
-      try {
-        const cleanBase = TARGET_URL.replace(/\\/+$/, '');
-        const res = await fetch(cleanBase + '/api/notes', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({
-            content,
-            pinned: pinnedCheckbox.checked
-          })
-        });
-
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || ('HTTP ' + res.status));
-        }
-
-        statusFeedback.className = 'status-feedback success';
-        statusFeedback.innerText = '✓ 便签已保存';
-
+      const labels = { unknown: '未检测', online: '在线', offline: '离线或服务异常', login: '请登录非演示实例', storage: '本地写入异常' };
+      queue.textContent = (data.busy ? '同步中' : labels[data.connection]) + ' · 本地 ' + data.count;
+      if (awaiting && !data.count && !editing && !noteInput.value) {
+        awaiting = false;
+        message('✓ 便签已同步', 'success');
         setTimeout(() => {
-          noteInput.value = '';
-          updateTagPreview();
-          pinnedCheckbox.checked = false;
-          statusFeedback.className = 'status-feedback';
-          statusFeedback.innerText = '';
-          saveBtn.disabled = false;
-          isSubmitting = false;
-          window.close();
+          if (!isSubmitting && !editing && !noteInput.value && !incident.value && mode.value === 'note') window.close();
         }, 350);
-      } catch (err) {
-        statusFeedback.className = 'status-feedback error';
-        statusFeedback.innerText = '保存失败：' + (err.message || String(err));
-        saveBtn.disabled = false;
+      }
+      current = data.review;
+      review.hidden = !current || !!editing;
+    }
+
+    mode.onchange = changeMode;
+    review.onclick = () => {
+      if (!current || isSubmitting) return;
+      if (noteInput.value && !confirm('替换当前未保存的输入？')) return;
+      editing = current.id;
+      mode.disabled = true;
+      mode.value = current.incident ? 'review' : 'note';
+      incident.value = current.incident;
+      pinnedCheckbox.checked = current.pinned;
+      noteInput.value = current.content;
+      updateTagPreview();
+      changeMode();
+      review.hidden = true;
+      discard.hidden = later.hidden = false;
+      message(reasons[current.state], 'error');
+      saveBtn.textContent = '重新提交';
+    };
+    function resetForm() {
+      noteInput.value = incident.value = editing = '';
+      mode.value = 'note';
+      mode.disabled = pinnedCheckbox.checked = false;
+      discard.hidden = later.hidden = true;
+      saveBtn.textContent = '保存便签';
+      updateTagPreview();
+      changeMode();
+    }
+    later.onclick = () => {
+      if (!editing || isSubmitting || !confirm('保留原草稿，放弃本次修改？')) return;
+      after = editing;
+      resetForm();
+      message('');
+      noteInput.focus();
+      refresh();
+    };
+    discard.onclick = () => {
+      if (editing && confirm('删除这条本地草稿？服务端便签不受影响。')) submitNote(true);
+    };
+    queue.onclick = () => window.drafts.sync();
+    window.addEventListener('online', () => window.drafts.sync());
+    window.addEventListener('focus', () => window.drafts.sync());
+    window.addEventListener('offline', () => window.drafts.sync());
+    setInterval(() => { if (!document.hidden) refresh(); }, 1000);
+    window.drafts.sync();
+    refresh();
+
+    async function submitNote(remove = false) {
+      if (isSubmitting) return;
+      const content = noteInput.value.trim();
+      const id = mode.value === 'review' ? incident.value.trim() : '';
+      if (!remove) {
+        if (!content) return message('便签内容不能为空', 'error');
+        if (mode.value === 'review' && (!/^[1-9][0-9]*$/.test(id) || !Number.isSafeInteger(Number(id)) || content.length > 4000)) {
+          return message('请检查故障编号和摘要长度', 'error');
+        }
+        if (editing && !confirm('已核对服务端，确认重新提交？普通便签可能重复。')) return;
+      }
+      isSubmitting = true;
+      for (const field of [noteInput, saveBtn, mode, incident, pinnedCheckbox, discard]) field.disabled = true;
+      try {
+        const input = remove ? null : { content, incident: id, pinned: pinnedCheckbox.checked };
+        if (!await window.drafts.save(input, editing)) throw Error();
+        resetForm();
+        awaiting = !remove;
+        message(remove ? '本地草稿已删除' : '草稿已存本地', 'success');
+        await refresh();
+      } catch {
+        message('未能写入本地，请保留输入', 'error');
+      } finally {
         isSubmitting = false;
+        for (const field of [noteInput, saveBtn, incident, discard]) field.disabled = false;
+        mode.disabled = !!editing;
+        changeMode();
+        noteInput.focus();
       }
     }
   </script>

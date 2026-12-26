@@ -1,4 +1,6 @@
 import type { BrowserWindow, BrowserWindowConstructorOptions } from 'electron'
+import type { openDrafts } from './drafts.js'
+import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { getQuickNoteDataUrl } from './quick-note-html.js'
 
@@ -143,6 +145,7 @@ export function registerQuickNoteShortcut(
 }
 
 export interface QuickNoteWindowDeps {
+  drafts?: ReturnType<typeof openDrafts>
   BrowserWindow?: typeof BrowserWindow
   log?: (msg: string) => void
 }
@@ -163,14 +166,35 @@ export function createQuickNoteWindow(
     throw new Error('[quick-note] 当前环境缺少 BrowserWindow 构造器')
   }
 
-  const options = getQuickNoteWindowOptions()
-  const win = new BW(options)
-
-  const baseUrl = targetUrl.endsWith('/') ? targetUrl : targetUrl + '/'
-  win.loadURL(getQuickNoteDataUrl(targetUrl), {
-    baseURLForDataURL: baseUrl,
-  }).catch((err: unknown) => {
-    log(`[quick-note] 加载随手记页面失败: ${err}`)
+  const options = getQuickNoteWindowOptions({
+    webPreferences: { preload: fileURLToPath(new URL('../desktop/drafts-preload.cjs', import.meta.url)) },
+  })
+  const win: BrowserWindow = new BW(options)
+  const page = getQuickNoteDataUrl(targetUrl)
+  const drafts = deps?.drafts
+  const contents = win.webContents
+  contents.on('will-navigate', event => event.preventDefault())
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  // 仅给浮窗本地顶层页面绑定 IPC，远程 Web 主窗口不能调用。
+  function bind(name: string, run: (...args: any[]) => unknown) {
+    contents.ipc.handle('drafts:' + name, (event, ...args) => {
+      if (!drafts || event.senderFrame !== contents.mainFrame || contents.getURL() !== page) return null
+      try {
+        return run(...args)
+      } catch {
+        return null
+      }
+    })
+  }
+  bind('status', after => drafts?.status(after))
+  bind('sync', () => { void drafts?.sync() })
+  bind('save', (input, replace) => {
+    drafts?.save(input, replace)
+    void drafts?.sync()
+    return true
+  })
+  win.loadURL(page).catch(() => {
+    log('[quick-note] 加载随手记页面失败')
   })
 
   // 关窗拦截为隐藏
