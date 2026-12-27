@@ -268,6 +268,31 @@ fn login_demo_rate_limits_and_http_results() {
 }
 
 #[test]
+fn note_limit_preserves_existing_drafts_and_counts_utf16() {
+    use crate::drafts::{Draft, State, MAX_NOTE_UNITS};
+    let dir = tempdir().unwrap();
+    let exact = "📌".repeat(MAX_NOTE_UNITS / 2);
+    let oversized = input("", &(exact.clone() + "x"));
+    let old = Draft {
+        id: uuid::Uuid::new_v4(),
+        state: State::Uncertain,
+        input: oversized.clone(),
+    };
+    let id = old.id;
+    store(&dir).commit(&[old]).unwrap();
+    let q = open(&dir);
+    assert_eq!(view(&q)["maxNoteUnits"], MAX_NOTE_UNITS);
+    assert!(q
+        .lock()
+        .unwrap()
+        .save(Some(oversized), Some(id), false)
+        .is_err());
+    assert_eq!(view(&open(&dir))["review"]["content"], exact.clone() + "x");
+    add(&q, "", &exact);
+    assert_eq!(view(&open(&dir))["pending"]["content"], exact);
+}
+
+#[test]
 fn pending_preview_cannot_delete_inflight_and_validates_utf16() {
     assert!(!input("01", "a").valid());
     assert!(!input("9007199254740992", "a").valid());

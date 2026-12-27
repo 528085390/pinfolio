@@ -1,6 +1,6 @@
 [package]
 name = "pinfolio-rs"
-version = "0.6.5"
+# 非发布 crate 采用 Cargo 默认版本，应用版本只取根 package.json。
 edition = "2021"
 license = "AGPL-3.0-or-later"
 publish = false

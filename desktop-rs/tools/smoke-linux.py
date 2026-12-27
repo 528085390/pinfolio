@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 class Service(BaseHTTPRequestHandler):
     available = False
+    offline_probes = 0
     saved = []
 
     def log_message(self, *args):
@@ -26,6 +27,8 @@ class Service(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if not self.available:
+            if self.path == "/api/auth/state":
+                Service.offline_probes += 1
             self.reply(503, {})
         elif self.path == "/api/auth/state":
             self.reply(200, {"authed": self.headers.get("Cookie") == "pb_session=fixture", "demo": None})
@@ -88,7 +91,8 @@ with tempfile.TemporaryDirectory() as home, ThreadingHTTPServer(("127.0.0.1", 0)
     wm = subprocess.Popen(["openbox"], env=env)
     app = subprocess.Popen([exe], env=env)
     try:
-        time.sleep(5)
+        # 在 30 秒后台轮询之前观测到第二次探测，证明 CSP 允许离线页重试脚本。
+        wait_for(lambda: Service.offline_probes >= 2, 20)
         assert app.poll() is None
         memory(app.pid, "offline")
         x("key", "ctrl+alt+n")

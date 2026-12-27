@@ -36,7 +36,14 @@ fn web_url(url: &Url) -> bool {
 
 fn target(raw: &str) -> io::Result<Url> {
     let mut url = Url::parse(raw.trim()).map_err(|_| io::ErrorKind::InvalidInput)?;
-    if !web_url(&url) {
+    let loopback = match url.host_str() {
+        Some("localhost" | "[::1]") => true,
+        Some(host) => host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_loopback()),
+        _ => false,
+    };
+    if !web_url(&url) || (url.scheme() == "http" && !loopback) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     url.set_query(None);
@@ -272,12 +279,17 @@ fn tray(app: &AppHandle, site: Url) -> tauri::Result<()> {
             }
             "auto" => {
                 let launch = app.autolaunch();
-                let _ = if auto.is_checked().unwrap_or(false) {
-                    launch.enable()
+                // 原生菜单可能已翻转勾选。始终以系统状态决定动作，写完再回读。
+                if let Ok(enabled) = launch.is_enabled() {
+                    let _ = if enabled {
+                        launch.disable()
+                    } else {
+                        launch.enable()
+                    };
+                    let _ = auto.set_checked(launch.is_enabled().unwrap_or(enabled));
                 } else {
-                    launch.disable()
-                };
-                let _ = auto.set_checked(launch.is_enabled().unwrap_or(false));
+                    let _ = auto.set_checked(false);
+                }
             }
             "exit" => app.exit(0),
             _ => {}
@@ -368,7 +380,18 @@ mod tests {
             site.as_str().trim_end_matches('/'),
             "https://example.org/app"
         );
-        for invalid in ["file:///a", "http://user@host/", "http://tauri.localhost"] {
+        for valid in ["http://localhost:7788", "http://127.0.0.2", "http://[::1]"] {
+            assert!(target(valid).is_ok());
+        }
+        for invalid in [
+            "file:///a",
+            "https://user@host/",
+            "https://tauri.localhost",
+            "http://example.org",
+            "http://localhost.example.org",
+            "http://192.168.0.1",
+            "http://[::2]",
+        ] {
             assert!(target(invalid).is_err());
         }
         assert!(!local(&site));

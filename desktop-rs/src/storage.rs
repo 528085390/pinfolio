@@ -136,7 +136,7 @@ impl Store {
             || !data
                 .items
                 .iter()
-                .all(|d| d.input.valid() && ids.insert(d.id))
+                .all(|d| d.input.valid_stored() && ids.insert(d.id))
         {
             return Err(io::ErrorKind::InvalidData.into());
         }

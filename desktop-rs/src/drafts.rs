@@ -8,6 +8,7 @@ use std::{
 use uuid::Uuid;
 
 pub const MAX_ID: u64 = 9_007_199_254_740_991;
+pub const MAX_NOTE_UNITS: usize = 100_000;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Input {
@@ -18,6 +19,13 @@ pub struct Input {
 
 impl Input {
     pub fn valid(&self) -> bool {
+        self.valid_stored()
+            && (!self.incident.is_empty()
+                || self.content.trim().encode_utf16().count() <= MAX_NOTE_UNITS)
+    }
+
+    // 旧版允许更长的普通便签，仍须能打开队列并核对原文。
+    pub fn valid_stored(&self) -> bool {
         let id = &self.incident;
         !self.content.trim().is_empty()
             && (id.is_empty()
@@ -79,6 +87,7 @@ impl Queue {
                 .or(first)
         };
         json!({
+            "maxNoteUnits": MAX_NOTE_UNITS,
             "connection": self.connection, "count": self.items.len(), "sending": self.sending,
             "pending": next(true), "review": next(false),
             "stillPending": self.items.iter().any(|d| Some(d.id) == after && d.state == State::Pending)
@@ -102,6 +111,9 @@ impl Queue {
         pending: bool,
     ) -> io::Result<()> {
         let invalid = io::ErrorKind::InvalidInput;
+        if input.as_ref().is_some_and(|i| !i.valid()) {
+            return Err(invalid.into());
+        }
         let mut next = self.items.clone();
         if let Some(id) = replace {
             let pos = next.iter().position(|d| d.id == id).ok_or(invalid)?;
@@ -119,9 +131,6 @@ impl Queue {
             return Err(invalid.into());
         }
         if let Some(mut input) = input {
-            if !input.valid() {
-                return Err(invalid.into());
-            }
             input.content = input.content.trim().into();
             input.pinned &= input.incident.is_empty();
             next.push(Draft {

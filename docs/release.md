@@ -43,7 +43,7 @@
 | [CI](../.github/workflows/ci.yml) | master、arch、dev 的 push，PR 和手动运行。仅 dev push 在 test、e2e、pg-integration、docker 成功后发布 linux/amd64 的 edge 和提交标签 |
 | [服务发布](../.github/workflows/release.yml) | 推送 `v*.*.*` 构建 amd64、arm64 镜像，发布版本标签和 latest。标签含连字符时 GitHub Release 标为 prerelease，镜像配置仍包含 latest |
 | [桌面发布](../.github/workflows/desktop-release.yml) | 推送 `v*` 标签时发布 Windows x64 NSIS 安装包。手动运行仅打包并上传 Actions 产物 |
-| [Rust 桌面预览](../.github/workflows/desktop-rs.yml) | 相关 PR 或手动运行，验证 Windows 并上传 Actions 产物。无标签触发和发布权限，切换条件见[桌面手册](desktop.zh.md#rust-桌面预览) |
+| [Rust 桌面预览](../.github/workflows/desktop-rs.yml) | 推送 `kettu/33-rust`、相关 PR 或手动运行，验证 Windows 并上传 Actions 产物。无标签触发和发布权限，切换条件见[桌面手册](desktop.zh.md#rust-桌面预览) |
 
 ### 桌面发布验收
 

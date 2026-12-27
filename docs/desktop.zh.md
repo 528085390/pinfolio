@@ -74,6 +74,10 @@
 
 先退出另一个客户端，避免争用 Ctrl+Alt+N。注册失败时从托盘打开浮窗。按[断网随手记](#断网随手记)操作，失焦或 Esc 隐藏浮窗，看到保存成功再退出。两端可并存，切换前在原客户端同步到本地为零并处理待核对项。**不要互拷队列、浏览器配置或 Cookie**。回退时退出预览版，用原 Electron 配置和账户重新启动。
 
+预览版只允许 `localhost`、`127.0.0.0/8` 和 `[::1]` 使用 HTTP，其余目标（含局域网）必须使用 HTTPS。离线页默认禁止加载资源，只放行模板脚本和样式的 SHA-256 摘要。
+
+普通便签去首尾空白后最多 100,000 个 UTF-16 单元，复盘最多 4,000 个。超长时浮窗提示并保留输入，可拆分后保存。[服务端普通便签](../server/contexts/notes/domain/note.ts)只校验非空，普通便签上限由预览端设置以控制加密队列体积。旧版已存的超长便签仍可读取和核对。
+
 ### 实现与本地数据
 
 选用 Tauri 2 和系统 WebView2。主窗口直接加载现有登录页和应用，免去用 egui 或 Slint 重做 Web 表单、编辑器及会话流程。[构建脚本](../desktop-rs/run.mjs)用 Node 24 从现有模板生成两个临时页面，退出时清理。包内仅需浮窗、离线页和图标，无 Node 服务或自带 Chromium。Rust 插件负责单实例、窗口状态、全局快捷键和自启，托盘使用 Tauri 内建接口。只有本地浮窗获准调用[草稿命令](../desktop-rs/src/shell.rs)。
@@ -100,21 +104,32 @@ node run.mjs test --locked
 node run.mjs run --locked
 node run.mjs build --release --locked
 cargo install tauri-cli --version 2.13.1 --locked
-cargo tauri bundle --bundles nsis
+node run.mjs bundle
 ```
 
-开发运行后先从托盘退出再继续打包。[配置](../desktop-rs/tauri.conf.json)从根包取版本。输出见 `target/release/pinfolio-rs.exe` 和 `target/release/bundle/nsis/`。0.6.5 在 Linux ARM64 上用 Rust 1.101.0、cargo-xwin 0.25.0、Tauri CLI 2.13.1 实测如下。
+开发运行后先从托盘退出再继续打包。版本只取根 [package.json](../package.json)，非发布 crate 使用 Cargo 默认版本 0.0.0。升版后重新编译和打包即可。[run.mjs](../desktop-rs/run.mjs)每次都生成临时页面，通过 `TAURI_CONFIG` 注入版本和 `frontendDist`，打包时也把同一份配置传给 Tauri CLI 的 `--config`。输出见 `target/release/pinfolio-rs.exe` 和 `target/release/bundle/nsis/`。
 
-| 产物 | 字节 | MiB |
-| --- | ---: | ---: |
-| Linux ARM64 release 主程序 | 9,512,168 | 9.07 |
-| Windows x64 MSVC 主程序 | 5,711,360 | 5.45 |
-| Windows x64 NSIS 安装包（未签名） | 1,898,612 | 1.81 |
+**以下为 phx-arm 单方记录，待 Windows 工作流复核。** 仅对应提交 `3343d472df49a9172b26ba10db2e64d0ced79666` 的 0.6.5 预览版，环境为 Linux ARM64、Rust 1.101.0、cargo-xwin 0.25.0、Tauri CLI 2.13.1。Windows 尺寸与 SHA-256 以目标提交的[原生工作流](../.github/workflows/desktop-rs.yml)产物 `sizes.txt` 为准，跨平台构建不要求逐字节相同。
+
+| 产物 | 字节 | MiB | SHA-256 |
+| --- | ---: | ---: | --- |
+| Linux ARM64 release 主程序 | 9,512,168 | 9.07 | `4219575d5a11e1529a5adfd60cc2d92a6ef6e6168403c3a8d5ce0dc58ae8805a` |
+| Windows x64 MSVC 主程序 | 5,711,360 | 5.45 | `dfc200739b3a2998a737bc9963e44cfaa3bc19859511f1e7bde1390dc9a8ff82` |
+| Windows x64 NSIS 安装包（未签名） | 1,898,612 | 1.81 | `6b3dee31322cdd32c5c28b5655bd90cc0e69507ac1170a3757dc9fb8bdeede47` |
 
 相对约 125 MB 的 Electron 安装包，预览包下载体积约减少 98.5%。未计系统 WebView2，缺少运行时时安装器需联网下载。Linux 的隔离冒烟中，进程树 PSS 单次采样约为离线 368 MiB、打开浮窗 490 MiB、重启后在线 309 MiB。Xvfb 下的 WebKitGTK 和 Windows WebView2 环境不同，Windows 常驻内存和实际安装仍待同机验收。
 
 ### 验收与发布切换
 
 1. Linux 验证机需 GTK、WebKitGTK 4.1、AppIndicator、OpenSSL 开发库及 Python 3、DBus、Xvfb、xauth、Openbox、xdotool。执行上述测试和 release 编译，再运行 `dbus-run-session -- xvfb-run -a python3 tools/smoke-linux.py`。[脚本](../desktop-rs/tools/smoke-linux.py)使用临时主目录与回环假服务，模拟掉线、快捷键保存、进程重启、HttpOnly 登录和自动补发，核对只写一次。
-2. 相关 PR 或手动触发[独立 Windows 工作流](../.github/workflows/desktop-rs.yml)。核对 DPAPI 测试、主程序、NSIS 和 `sizes.txt` 内的字节数与 SHA-256。用隔离的 Windows 账户安装，按[两轮验收表](#windows-打包与升级验收)替换为 Rust 安装路径、配置目录和 DPAPI，另测托盘、快捷键冲突、登录过期、复盘冲突和卸载回退。两端用相同站点和窗口状态，分别统计整个进程树的内存。
-3. 预览版手动安装新版，暂不自动更新。工作流只上传 Actions 产物。待原生安装、升级、草稿、内存和回退验收通过，再单独确定签名、更新源和资产名，按[发布手册](release.md)切换。当前标签发布和自动更新仍归 Electron。
+2. 推送 `kettu/33-rust` 或相关 PR 可触发独立 Windows 工作流。此工作流的三个 Action 固定到提交 SHA。默认分支已有该工作流后，可按 [GitHub 手动触发条件](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)执行 `gh workflow run desktop-rs.yml --ref kettu/33-rust`。工作流只上传 Actions 产物。
+3. 预览版手动安装新版。下列 Windows 原生项目均须验收，Linux 冒烟与交叉打包不能替代。逐项通过并确定签名、更新源和资产名后，另按[发布手册](release.md)切换。当前标签发布和自动更新仍归 Electron。
+
+#### Windows 原生验收清单
+
+- [ ] 记录 Windows、WebView2 和工作流运行编号。核对 `sizes.txt` 中的提交与版本，用 `Get-FileHash -Algorithm SHA256` 和文件长度复核两个 exe。确认原生 Cargo 测试覆盖 DPAPI 加解密及损坏文件保护。
+- [ ] 用隔离的普通用户和回环测试服务全新安装 NSIS，核对安装路径、快捷方式、二次启动、关窗隐藏、托盘恢复和快捷键被占用时的菜单入口。
+- [ ] 主窗口登录后验证 WebView2 的 HttpOnly 会话能同步。注销或过期后新草稿只落本地，重新登录后自动补发。检查非回环 HTTP 被拒，断网等待页能重试。
+- [ ] 按[两轮验收表](#windows-打包与升级验收)改用 Rust 配置目录和 DPAPI，离线保存便签与复盘，完全退出并重启，再带待发项覆盖升级。核对无明文、同账户解密、断线不重复、复盘冲突保留及超长提示。没有可升级前版时保留待验。
+- [ ] 连续切换两次「开机自启」，每次重开托盘核对勾选态和 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`。启用后条目指向当前 exe，禁用后条目消失。重启应用后仍一致，操作失败时与系统实际状态一致。
+- [ ] 在同机同站点、相同窗口状态下统计两端进程树内存。清空待发和待核对项，卸载预览版，核对自启项和快捷方式，确认 Electron 仍可登录并正常使用。

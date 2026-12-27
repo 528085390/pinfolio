@@ -2,8 +2,12 @@ name: Pinfolio Rust desktop
 
 on:
   workflow_dispatch:
+  # 首次引入时默认分支尚无该工作流，无法直接 dispatch。
+  push:
+    branches: ['kettu/33-rust']
   pull_request:
     paths:
+      - 'package.json'
       - 'desktop-rs/**'
       - 'desktop/quick-note-html.ts'
       - 'desktop/offline-page.ts'
@@ -23,12 +27,13 @@ jobs:
         working-directory: desktop-rs
         shell: pwsh
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
+          package-manager-cache: false
       - name: Select stable MSVC
         run: |
           rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
@@ -45,20 +50,23 @@ jobs:
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version 2.13.1 --locked
       - name: Bundle NSIS without publishing
-        run: cargo tauri bundle --bundles nsis
+        run: node run.mjs bundle
       - name: Measure and hash both files
         run: |
           $exe = Get-Item -LiteralPath target/release/pinfolio-rs.exe
           $setup = @(Get-ChildItem -Path target/release/bundle/nsis/*.exe -File)
           if ($setup.Count -ne 1) { throw 'Expected one NSIS installer' }
-          $report = foreach ($file in $exe, $setup[0]) {
+          $version = (Get-Content ../package.json -Raw | ConvertFrom-Json).version
+          if (!$setup[0].Name.Contains("_${version}_")) { throw 'Unexpected installer version' }
+          $report = @("commit $env:GITHUB_SHA  version $version  Windows x64")
+          foreach ($file in @($exe, $setup[0])) {
             $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
-            '{0}  {1} bytes  {2:N2} MiB  SHA256 {3}' -f $file.Name, $file.Length, ($file.Length / 1MB), $hash
+            $report += '{0}  {1} bytes  {2:N2} MiB  SHA256 {3}' -f $file.Name, $file.Length, ($file.Length / 1MB), $hash
           }
           $report | Set-Content -Path target/release/sizes.txt
           $report | Add-Content -Path $env:GITHUB_STEP_SUMMARY
           $report
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: pinfolio-rust-windows-x64-${{ github.sha }}
           if-no-files-found: error
