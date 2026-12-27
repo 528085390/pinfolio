@@ -115,7 +115,7 @@ export class BackupUseCases {
         try {
           const { file, size } = this.deps.local.publishLocal(pkg)
           publishedPath = file
-          const removed = this.deps.local.pruneLocal(this.deps.local.keepCount())
+          const removed = this.deps.local.pruneLocal(this.deps.local.keepCount(), pkg.name)
           const count = this.deps.local.listLocal().length
           const s: DestState = {
             ok: true,

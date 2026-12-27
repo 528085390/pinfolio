@@ -28,7 +28,7 @@ export interface BackupLocalStoragePort {
   archiveHeartbeats(day: Date, opts?: { overwrite?: boolean }): string | null
   buildPackageFile(date: Date, instanceId: string): Promise<BuiltPackageFile>
   publishLocal(pkg: Pick<BuiltPackageFile, 'name' | 'tmpFile' | 'size' | 'manifest'>): { file: string; size: number }
-  pruneLocal(keep?: number): string[]
+  pruneLocal(keep?: number, current?: string): string[]
   listLocal(): LocalBackup[]
   readManifestAsync(name: string): Promise<Manifest | null>
   backupPath(name: string): string | null

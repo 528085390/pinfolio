@@ -1,7 +1,7 @@
 import { realPg } from './pg-availability.mts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -236,6 +236,9 @@ test('R5-3: 构建身份与包版本一致，生产环境拒绝静默回落 SQLi
   // P1-1 回归：NODE_ENV=production 下执行 --backup --local CLI 不应被生产防回落守卫误拦
   const cliDataDir = mkdtempSync(join(tmpdir(), 'pinfolio-r5-cli-sqlite-'))
   try {
+    const backups = join(cliDataDir, 'backups')
+    mkdirSync(backups)
+    writeFileSync(join(backups, 'pinfolio-20991231-2359.tar.gz'), 'future')
     const cliRes = spawnSync(
       process.execPath,
       ['--import', 'tsx', 'server/index.ts', '--backup', '--local'],
@@ -247,15 +250,18 @@ test('R5-3: 构建身份与包版本一致，生产环境拒绝静默回落 SQLi
           DATABASE_URL: '',
           PINFOLIO_ALLOW_SQLITE_FALLBACK: '',
           PINBOARD_DATA: cliDataDir,
-          BACKUP_DIR: join(cliDataDir, 'backups'),
+          BACKUP_DIR: '',
+          BACKUP_KEEP: '1',
         },
         encoding: 'utf8',
       },
     )
     assert.equal(cliRes.status, 0, `SQLite --backup --local 在生产模式下不应被守卫误拦: ${cliRes.stderr}`)
     assert.ok(!cliRes.stderr.includes('Refusing to silently fall back to SQLite'))
-    const files = readdirSync(join(cliDataDir, 'backups'))
-    assert.ok(files.some((f) => f.endsWith('.tar.gz')), '应生成本地 .tar.gz 备份')
+    const files = readdirSync(backups)
+    const name = files.find((f) => f.endsWith('.tar.gz'))
+    assert.ok(name && name !== 'pinfolio-20991231-2359.tar.gz', '时钟回拨时必须保留本次 SQLite 包')
+    assert.deepEqual(files.sort(), [name, name + '.manifest.json'])
   } finally {
     rmSync(cliDataDir, { recursive: true, force: true })
   }
@@ -419,20 +425,25 @@ test('R5-6: PG17 实库验证 /api/system/status、/api/system/jobs、X-Request-
           await container.close()
         }
 
-        // P1-2 回归：真实 PG17 集群下执行 dist/server.js --backup --local（必须生成有效 tar.gz + manifest 并退出码 0，不启动 HTTP 服务）
+        // 源码默认路径和打包后的 --local 自定义目录都要实际执行清理。
         const bundledServer = join(ROOT, 'dist', 'server.js')
-        if (existsSync(bundledServer)) {
+        for (const bundled of [false, true]) {
+          if (bundled && !existsSync(bundledServer)) continue
           const pgCliDir = mkdtempSync(join(tmpdir(), 'pinfolio-r5-cli-pg-'))
-          const pgBackupDir = join(pgCliDir, 'backups')
+          const pgBackupDir = join(pgCliDir, bundled ? 'custom' : 'backups')
           const baseUrl = baseConfig.connectionString
             ?? `postgres://${encodeURIComponent(baseConfig.user ?? 'postgres')}:${encodeURIComponent(baseConfig.password ?? '')}@${baseConfig.host ?? '127.0.0.1'}:${baseConfig.port ?? 5432}/${encodeURIComponent(baseConfig.database ?? 'postgres')}`
           const parsedDbUrl = new URL(baseUrl)
           parsedDbUrl.searchParams.set('options', `-c search_path=${schemaName}`)
           const dbUrl = parsedDbUrl.toString()
           try {
+            mkdirSync(pgBackupDir)
+            const old = join(pgBackupDir, 'pinfolio-pg-2001-01-01T00-00-00-000Z.tar.gz')
+            writeFileSync(old, 'old')
+            writeFileSync(old + '.manifest.json', '{}')
             const cliRes = spawnSync(
               process.execPath,
-              [bundledServer, '--backup', '--local'],
+              bundled ? [bundledServer, '--backup', '--local'] : ['--import', 'tsx', 'server/index.ts', '--backup'],
               {
                 cwd: ROOT,
                 env: {
@@ -440,15 +451,19 @@ test('R5-6: PG17 实库验证 /api/system/status、/api/system/jobs、X-Request-
                   NODE_ENV: 'production',
                   DATABASE_URL: dbUrl,
                   PINBOARD_DATA: pgCliDir,
-                  BACKUP_DIR: pgBackupDir,
+                  BACKUP_DIR: bundled ? pgBackupDir : '',
+                  BACKUP_KEEP: '1',
                 },
                 encoding: 'utf8',
                 timeout: 15_000,
               },
             )
-            assert.equal(cliRes.status, 0, `PG17 dist/server.js --backup --local 失败: ${cliRes.stderr}`)
+            assert.equal(cliRes.status, 0, `PG17 --backup 失败 (bundled=${bundled}): ${cliRes.stderr}`)
             assert.ok(!cliRes.stdout.includes('服务已启动'), 'PG17 --backup 不得启动 HTTP 服务')
             const files = readdirSync(pgBackupDir)
+            assert.equal(files.length, 2, '只保留新 PG 包及配套清单')
+            assert.ok(!existsSync(old) && !existsSync(old + '.manifest.json'))
+            assert.ok(!existsSync(join(pgCliDir, 'pinboard.db')))
             const tarName = files.find((f) => f.endsWith('.tar.gz'))
             assert.ok(tarName, 'PG17 --backup --local 应生成 .tar.gz')
             assert.ok(existsSync(join(pgBackupDir, `${tarName}.manifest.json`)), '应同时生成 .manifest.json sidecar')

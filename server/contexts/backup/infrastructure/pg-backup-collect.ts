@@ -16,6 +16,7 @@ import type { PgPoolHandle } from '../../../db/pg/pool.js'
 import {
   dayStamp,
   heartbeatCsv,
+  pgBackupFileName,
   SERVICES_MEMBER,
   type HeartbeatRow,
   type Manifest,
@@ -417,8 +418,7 @@ export async function collectPgBackup(opts: CollectPgBackupOptions): Promise<{
   sha256: string
 }> {
   mkdirSync(opts.outputDir, { recursive: true })
-  const stamp = opts.date.toISOString().replace(/[:.]/g, '-')
-  const finalName = opts.fileName ?? `pinfolio-pg-${stamp}.tar.gz`
+  const finalName = opts.fileName ?? pgBackupFileName(opts.date)
   const finalFile = join(opts.outputDir, finalName)
   const manifestFile = finalFile + '.manifest.json'
   const tmpFile = join(opts.outputDir, `.tmp-pg-${process.pid}-${randomUUID()}.tar.gz`)

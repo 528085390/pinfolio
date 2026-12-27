@@ -4,9 +4,10 @@ import { join, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { createGzip, gunzipSync, gzipSync } from 'node:zlib'
 import { DATA_DIR } from '../../../db.js'
-import { backupFileName, dayStamp, heartbeatCsv, isSafeBackupFileName, isWeeklySnapshot, pickExpired, type Manifest } from '../domain/core.js'
+import { backupFileName, dayStamp, heartbeatCsv, isSafeBackupFileName, isWeeklySnapshot, type Manifest } from '../domain/core.js'
 import type { BackupLocalStoragePort, BuiltPackageFile, LocalBackup } from '../domain/repositories.js'
 import { collectEntries, collectStreamEntries, readHeartbeats } from './collect.js'
+import { pruneBackupDir } from './local-retention.js'
 import { createTar, readManifestEntryFromTarGz, readTar, writeTarStream } from './tar.js'
 
 export const BACKUP_DIR = process.env.BACKUP_DIR ? resolve(process.env.BACKUP_DIR) : join(DATA_DIR, 'backups')
@@ -131,9 +132,9 @@ export function writeLocal(pkg: { name: string; data: Buffer; manifest?: Manifes
 
 export function listLocal(): LocalBackup[] {
   if (!existsSync(BACKUP_DIR)) return []
-  return readdirSync(BACKUP_DIR)
-    .filter((n) => n.endsWith('.tar.gz') && !n.startsWith('.'))
-    .map((name) => {
+  return readdirSync(BACKUP_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.tar.gz') && !entry.name.startsWith('.'))
+    .map(({ name }) => {
       const st = statSync(join(BACKUP_DIR, name))
       return { name, size: st.size, mtime: st.mtime.toISOString() }
     })
@@ -186,10 +187,8 @@ export function deleteLocal(name: string): boolean {
   return true
 }
 
-export function pruneLocal(keep = KEEP): string[] {
-  const expired = pickExpired(listLocal().map((b) => b.name), keep)
-  for (const name of expired) deleteLocal(name)
-  return expired
+export function pruneLocal(keep = KEEP, current?: string): string[] {
+  return pruneBackupDir(BACKUP_DIR, keep, current)
 }
 
 export class LocalBackupStorageAdapter implements BackupLocalStoragePort {
@@ -207,8 +206,8 @@ export class LocalBackupStorageAdapter implements BackupLocalStoragePort {
     return publishLocal(pkg)
   }
 
-  pruneLocal(keep?: number): string[] {
-    return pruneLocal(keep)
+  pruneLocal(keep?: number, current?: string): string[] {
+    return pruneLocal(keep, current)
   }
 
   listLocal(): LocalBackup[] {

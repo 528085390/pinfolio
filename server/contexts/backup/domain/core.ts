@@ -34,7 +34,28 @@ export function isWeeklySnapshot(d: Date): boolean {
   return d.getDay() === 0
 }
 
-const BACKUP_RE = /^pinfolio-\d{8}-\d{4}\.tar\.gz$/
+export function pgBackupFileName(d: Date): string {
+  return 'pinfolio-pg-' + d.toISOString().replace(/[:.]/g, '-') + '.tar.gz'
+}
+
+const SQLITE_BACKUP_RE = /^pinfolio-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})\.tar\.gz$/
+const PG_BACKUP_RE = /^pinfolio-pg-(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})-(\d{3})Z\.tar\.gz$/
+
+// SQLite 写本地时间，PG 写 UTC。按原格式回写，排除 Date 自动进位的非法日期和 24:00。
+function backupTime(name: string): number | null {
+  const local = SQLITE_BACKUP_RE.exec(name)
+  if (local) {
+    const [, year, month, day, hour, minute] = local
+    const date = new Date(`${year}-${month}-${day}T${hour}:${minute}`)
+    return backupFileName(date) === name ? date.getTime() : null
+  }
+  const pg = PG_BACKUP_RE.exec(name)
+  if (!pg || pg[1].startsWith('0000')) return null
+  const [, dateHour, minute, second, ms] = pg
+  const date = new Date(`${dateHour}:${minute}:${second}.${ms}Z`)
+  return Number.isFinite(date.getTime()) && pgBackupFileName(date) === name ? date.getTime() : null
+}
+
 const SAFE_BACKUP_NAME_RE = /^[A-Za-z0-9._-]+\.tar\.gz$/
 
 export function isSafeBackupFileName(name: string): boolean {
@@ -47,11 +68,20 @@ export function safeMember(name: string): boolean {
   return !name.split('/').some((seg) => seg === '..' || seg === '.' || seg === '')
 }
 
-export function pickExpired(names: string[], keep: number): string[] {
-  if (keep <= 0) return []
-  const backups = names.filter((n) => BACKUP_RE.test(n)).sort()
+export function pickExpired(names: string[], keep: number, current?: string): string[] {
+  if (!Number.isFinite(keep) || keep <= 0) return []
+  const backups = []
+  for (const name of names) {
+    const time = backupTime(name)
+    if (time !== null) backups.push({ name, time })
+  }
+  // 本次发布占一个名额，即使时钟回拨也保留。无法确认新包时不清理。
+  if (current !== undefined && !backups.some((b) => b.name === current)) return []
   if (backups.length <= keep) return []
-  return backups.slice(0, backups.length - keep)
+  return backups.filter((b) => b.name !== current)
+    .sort((a, b) => a.time - b.time || a.name.localeCompare(b.name))
+    .slice(0, backups.length - keep)
+    .map((b) => b.name)
 }
 
 export function csvCell(v: unknown): string {

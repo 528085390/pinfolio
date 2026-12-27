@@ -25,6 +25,39 @@ test('保留策略不碰迁移前快照', () => {
   assert.deepEqual(pickExpired(names, 1), [])
 })
 
+test('PG 默认归档按 UTC 毫秒保留，混合目录按时间而非前缀排序', () => {
+  const first = 'pinfolio-pg-2024-02-29T23-59-59-998Z.tar.gz'
+  const next = 'pinfolio-pg-2024-02-29T23-59-59-999Z.tar.gz'
+  const sqlite = backupFileName(new Date('2024-03-01T00:00:00Z'))
+  assert.deepEqual(pickExpired([next, first], 1), [first])
+  assert.deepEqual(pickExpired([sqlite, next, first], 1), [first, next])
+  assert.deepEqual(pickExpired([first, sqlite], 2), [])
+})
+
+test('非法日期、越界时分秒和近似文件名不占保留名额', () => {
+  const names = [
+    'pinfolio-20230229-1200.tar.gz', 'pinfolio-20261002-2400.tar.gz',
+    'pinfolio-20260101-0060.tar.gz', 'pinfolio-20261301-0000.tar.gz',
+    'pinfolio-pg-2026-02-29T12-00-00-000Z.tar.gz', 'pinfolio-pg-2026-01-01T24-00-00-000Z.tar.gz',
+    'pinfolio-pg-2026-01-01T00-00-60-000Z.tar.gz', 'pinfolio-pg-2026-01-01T00-00-00Z.tar.gz',
+    '../pinfolio-20260101-0000.tar.gz', '.tmp-pg-1.tar.gz', 'pinfolio-20260101-0000.tar.gz.bak',
+    'pinfolio-pg-2026-01-01T00-00-00-000Z.tar.gz.manifest.json', 'other.tar.gz',
+    'pinfolio-20261201-0000.tar.gz',
+  ]
+  assert.deepEqual(pickExpired(names, 1), [])
+})
+
+test('本次发布优先保留，时间相同也不受目录顺序影响', () => {
+  const pg = 'pinfolio-pg-2026-01-01T00-00-00-000Z.tar.gz'
+  const local = backupFileName(new Date('2026-01-01T00:00:00Z'))
+  const names = [local, pg]
+  assert.deepEqual(pickExpired(names, 1, local), [pg])
+  assert.deepEqual(pickExpired(names, 1, pg), [local])
+  assert.deepEqual(pickExpired(names, 1), pickExpired([pg, local], 1))
+  assert.deepEqual(pickExpired(names, 1, 'pinfolio-20000101-0100.tar.gz'), [])
+  for (const keep of [0, -1, NaN, Infinity]) assert.deepEqual(pickExpired(names, keep), [])
+})
+
 test('CSV 单元格会转义引号与换行', () => {
   assert.equal(csvCell('a"b'), '"a""b"')
   assert.equal(csvCell('a,b'), '"a,b"')

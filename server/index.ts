@@ -1,4 +1,3 @@
-import { existsSync, readdirSync, unlinkSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { hasPgConnectionTarget, resolvePgConfig } from './db/pg/index.js'
 import { checkProductionDatabaseConfig } from './shared/infrastructure/build-info.js'
@@ -59,7 +58,7 @@ if (hasPgConnectionTarget(pgConfig)) {
         } else {
           const { DATA_DIR } = await import('./shared/infrastructure/paths.js')
           const { collectPgBackup } = await import('./contexts/backup/infrastructure/pg-backup-collect.js')
-          const { pickExpired } = await import('./contexts/backup/domain/core.js')
+          const { pruneBackupDir } = await import('./contexts/backup/infrastructure/local-retention.js')
           const dataDir = process.env.PINBOARD_DATA ? resolve(process.env.PINBOARD_DATA) : DATA_DIR
           const backupDir = process.env.BACKUP_DIR ? resolve(process.env.BACKUP_DIR) : join(dataDir, 'backups')
           const keep = Math.max(1, Number(process.env.BACKUP_KEEP ?? 14) || 14)
@@ -74,16 +73,7 @@ if (hasPgConnectionTarget(pgConfig)) {
             instanceId,
             outputDir: backupDir,
           })
-          // 复用保留策略清理过期本地备份与 manifest sidecar
-          if (existsSync(backupDir)) {
-            const names = readdirSync(backupDir)
-              .filter((n) => n.endsWith('.tar.gz') && !n.startsWith('.'))
-            for (const name of pickExpired(names, keep)) {
-              const target = join(backupDir, name)
-              try { unlinkSync(target) } catch { /* ignore */ }
-              try { unlinkSync(target + '.manifest.json') } catch { /* ignore */ }
-            }
-          }
+          pruneBackupDir(backupDir, keep, basename(res.file))
           console.log('  ' + t('本机文件') + '  ->  ' + t('成功：') + `${basename(res.file)} (${res.size} B)`)
           process.exitCode = 0
         }

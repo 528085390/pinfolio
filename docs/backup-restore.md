@@ -2,6 +2,8 @@
 
 English overview · [Canonical guide in Chinese](backup-restore.zh.md) · [Documentation index](README.md)
 
+After a local SQLite backup or a PostgreSQL CLI backup (`--backup` with or without `--local`), `BACKUP_KEEP` counts both default archive formats in the same directory. The new archive takes one slot. Older archives expire by filename timestamp together with their manifest files. Use separate directories for independent retention. See [local retention](backup-restore.zh.md#本机归档保留) for naming, exclusions and configuration.
+
 Standard archives now include a valid service ledger (`data/services.json`) when present; inspect the manifest before restoring into a clean directory, keep the matching key and object store separately, and check older archives for missing ledger warnings. Follow the [recovery procedure](backup-restore.zh.md#恢复) and verify the restored data before switching instances.
 
 For **PostgreSQL 17** (`0.6.0` / R4-A), logical snapshots (`pg-snapshot.json`) are exported inside a single `REPEATABLE READ READ ONLY` transaction without requiring external `pg_dump` binaries, packaged with compatible `data/services.json` and `data/metrics.json` ledgers, local `uploads/`, and `.manifest.json` SHA-256 verification. Production WAL archiving (`archive_timeout = 900` for RPO ≤ 15 min) and PITR recovery templates live under `deploy/pg17/`.
