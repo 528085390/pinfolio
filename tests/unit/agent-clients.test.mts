@@ -21,7 +21,7 @@ test('CLI and MCP stdio use one isolated HTTP server, authorization and write re
   const server = serve({ fetch: async req => {
     const res = await app.fetch(req)
     if (res.status === 201 && lost.delete(req.headers.get('idempotency-key') ?? '')) {
-      return new Response('{', { status: 201 })
+      return new Response(req.url.includes('/attachments') ? '{}' : '{', { status: 201 })
     }
     return res
   }, port: 0, hostname: '127.0.0.1' })
@@ -90,7 +90,7 @@ test('CLI and MCP stdio use one isolated HTTP server, authorization and write re
   writeFileSync(inputFile, data)
   const upload = ['attachments', 'upload', inputFile, '--key', 'file-1']
   const uncertain = await run(upload, writer)
-  assert.equal(uncertain.code, 1)
+  assert.equal(uncertain.code, 5)
   assert.equal(JSON.parse(uncertain.err).code, 'unconfirmed')
   const staged = JSON.parse((await run(upload, writer)).out)
   assert.deepEqual(JSON.parse((await run(upload, writer)).out), staged)

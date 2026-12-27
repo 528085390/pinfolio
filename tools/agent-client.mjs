@@ -182,7 +182,22 @@ export async function call(name, args) {
     delete input.base64
   }
   try {
-    return await request(method, endpoint, input, key, data)
+    const result = await request(method, endpoint, input, key, data)
+    if (key) {
+      const lookup = name === 'operation_status'
+      if (lookup && result?.state === 'unconfirmed') return { state: 'unconfirmed' }
+      const action = lookup ? result?.action : name
+      const validId = value => Number.isSafeInteger(value) && value > 0
+      const valid = action === 'attachment_upload'
+        ? validId(result?.bytes) && /^[a-f0-9]{64}$/.test(result.sha256) && result.url === '/api/attachments/' + result.id &&
+          (!data || (data.length === result.bytes && createHash('sha256').update(data).digest('hex') === result.sha256))
+        : ['note_create', 'note_update'].includes(action) && validId(result?.version) &&
+          Number.isFinite(Date.parse(result.updatedAt)) && (!id || result.id === id)
+      if (!validId(result?.id) || !valid || (lookup && result.state !== 'committed')) {
+        throw new ClientError('unconfirmed', 'Incomplete or inconsistent receipt. Check operation status.', 5)
+      }
+    }
+    return result
   } catch (err) {
     if (key && method !== 'GET' && (!(err instanceof ClientError) || err.exit === 1)) {
       throw new ClientError('unconfirmed', 'Outcome unknown. Query operation_status with the same key before retrying.', 1)
