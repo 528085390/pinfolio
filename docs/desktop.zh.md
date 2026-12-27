@@ -2,7 +2,7 @@
 
 [总控台](README.md) · [服务端部署](deploy.zh.md) · [构建与测试](../tests/README.md) · [发布](release.md)
 
-客户端用 Electron 连接已有 Web 服务。先验证目标站点能登录，再运行与发布版本匹配的 Windows 安装包。应用数据由目标服务保管，换机时按 [恢复手册](backup-restore.zh.md) 处理服务端数据。
+正式版用 Electron 连接已有 Web 服务。[Rust 桌面预览](#rust-桌面预览)独立安装，沿用选址和随手记操作。先验证目标站点能登录，再运行与发布版本匹配的 Windows 安装包。换机时按 [恢复手册](backup-restore.zh.md) 处理服务端数据，并单独核对两端的本地草稿。[English overview](desktop.md)
 
 ## 选择目标
 
@@ -65,3 +65,56 @@
 - 主进程持有单实例锁。先在托盘找回隐藏窗口，完全退出请使用退出操作。窗口状态见 [window-state](../desktop/window-state.ts)，托盘见 [tray](../desktop/tray.ts)。
 - 离线时核查目标 URL 与网络，再查 [离线页](../desktop/offline-page.ts) 和 [日志](../desktop/log.ts)。外链策略见 [nav](../desktop/nav.ts)，`PINBOARD_NO_OPEN_EXTERNAL=1` 禁止打开外部链接。
 - 快速便签依赖 [全局快捷键](../desktop/quick-note.ts) 注册，若快捷键冲突请检查日志。更新检查由 [updater](../desktop/updater.ts) 负责。
+
+## Rust 桌面预览
+
+### 使用与共存
+
+安装名为 **Pinfolio Rust**。首次使用按[选择目标](#选择目标)设置地址，配置文件改放在 `%LOCALAPPDATA%\com.pinfolio.desktop.rust\client-config.json`。只填服务根地址或部署前缀，远程服务用 HTTPS，不带凭据、查询或片段。配置无效会中止启动。主窗口使用 WebView2 登录，和 Electron 分开保存会话。关闭窗口会隐藏到托盘，再次启动唤回原窗口。托盘提供显示或隐藏、随手记、刷新、浏览器打开、开机自启和退出。新窗口和站外 HTTP(S) 链接交给系统浏览器，设置 `PINBOARD_NO_OPEN_EXTERNAL=1` 可禁用。
+
+先退出另一个客户端，避免争用 Ctrl+Alt+N。注册失败时从托盘打开浮窗。按[断网随手记](#断网随手记)操作，失焦或 Esc 隐藏浮窗，看到保存成功再退出。两端可并存，切换前在原客户端同步到本地为零并处理待核对项。**不要互拷队列、浏览器配置或 Cookie**。回退时退出预览版，用原 Electron 配置和账户重新启动。
+
+### 实现与本地数据
+
+选用 Tauri 2 和系统 WebView2。主窗口直接加载现有登录页和应用，免去用 egui 或 Slint 重做 Web 表单、编辑器及会话流程。[构建脚本](../desktop-rs/run.mjs)用 Node 24 从现有模板生成两个临时页面，退出时清理。包内仅需浮窗、离线页和图标，无 Node 服务或自带 Chromium。Rust 插件负责单实例、窗口状态、全局快捷键和自启，托盘使用 Tauri 内建接口。只有本地浮窗获准调用[草稿命令](../desktop-rs/src/shell.rs)。
+
+后台线程读取目标 URL 匹配的 HttpOnly `pb_session`，用 reqwest 访问 `GET /api/auth/state`，仅在已登录的非演示实例发送。请求超时 10 秒，禁用自动重定向和 HTTP 重试。启动离线时等待页每 3 秒请求重连。正常轮询间隔 30 秒，保存、浮窗聚焦或联网状态变化也会唤醒同步，429 退避优先。
+
+| [队列状态](../desktop-rs/src/drafts.rs) | [同步与恢复](../desktop-rs/src/sync.rs) |
+| --- | --- |
+| `pending` | 待发。401 或 429 保留，发送中的条目禁止删除。 |
+| `uncertain` | 普通便签先持久化此状态，成功后才发 `POST /api/notes`。仅 201 和有效 ID 确认成功。超时、崩溃或清理失败时先人工核对，重启不自动重发。 |
+| `conflict` | 复盘按故障 ID 幂等提交到 `POST /api/incidents/<id>/note`，再 GET 同一故障。关联 ID 与去除默认可忽略字符、NFKC 规范化并去首尾空白后的正文须同时匹配。回读失败可重试，不一致则保留原稿。 |
+| `rejected` | 提交遇到其他 4xx，保留本地供修改、重新提交或删除。 |
+
+[存储](../desktop-rs/src/storage.rs)在配置同目录写 `drafts-v1-<base 的 SHA-256>.bin`，地址计算同[恢复步骤](#草稿文件损坏时恢复)。加密前的 JSON 包含 `version=1`、`base` 和 `items`，每项含 UUID、状态、正文、故障编号和置顶标志，不含会话。先写密文到同目录 `.bin.tmp`，刷盘再替换。Windows 用当前用户 DPAPI。解密或校验失败时停止使用该队列，先保留输入和原文件，用同一账户排障。服务端备份不覆盖这些文件。
+
+Linux 验证环境使用 `$XDG_DATA_HOME/com.pinfolio.desktop.rust`（默认 `~/.local/share/com.pinfolio.desktop.rust`）。XChaCha20-Poly1305 文件以 24 字节随机 nonce 开头，后接带认证标签的密文。同目录的独立 `.key` 文件权限为 0600。能读取密钥和密文的进程可还原内容，丢失密钥将无法恢复。
+
+### 构建与实测
+
+Windows x64 需要 Node 24、stable Rust MSVC、Visual Studio C++ 工具及 Windows SDK、WebView2。进入 `desktop-rs/`，通过下列入口给 Cargo 提供临时页面。首次获取 crate、CLI 和安装工具需联网，预取依赖后测试和编译可追加 `--offline`。
+
+```powershell
+node run.mjs test --locked
+node run.mjs run --locked
+node run.mjs build --release --locked
+cargo install tauri-cli --version 2.13.1 --locked
+cargo tauri bundle --bundles nsis
+```
+
+开发运行后先从托盘退出再继续打包。[配置](../desktop-rs/tauri.conf.json)从根包取版本。输出见 `target/release/pinfolio-rs.exe` 和 `target/release/bundle/nsis/`。0.6.5 在 Linux ARM64 上用 Rust 1.101.0、cargo-xwin 0.25.0、Tauri CLI 2.13.1 实测如下。
+
+| 产物 | 字节 | MiB |
+| --- | ---: | ---: |
+| Linux ARM64 release 主程序 | 9,512,168 | 9.07 |
+| Windows x64 MSVC 主程序 | 5,711,360 | 5.45 |
+| Windows x64 NSIS 安装包（未签名） | 1,898,612 | 1.81 |
+
+相对约 125 MB 的 Electron 安装包，预览包下载体积约减少 98.5%。未计系统 WebView2，缺少运行时时安装器需联网下载。Linux 的隔离冒烟中，进程树 PSS 单次采样约为离线 368 MiB、打开浮窗 490 MiB、重启后在线 309 MiB。Xvfb 下的 WebKitGTK 和 Windows WebView2 环境不同，Windows 常驻内存和实际安装仍待同机验收。
+
+### 验收与发布切换
+
+1. Linux 验证机需 GTK、WebKitGTK 4.1、AppIndicator、OpenSSL 开发库及 Python 3、DBus、Xvfb、xauth、Openbox、xdotool。执行上述测试和 release 编译，再运行 `dbus-run-session -- xvfb-run -a python3 tools/smoke-linux.py`。[脚本](../desktop-rs/tools/smoke-linux.py)使用临时主目录与回环假服务，模拟掉线、快捷键保存、进程重启、HttpOnly 登录和自动补发，核对只写一次。
+2. 相关 PR 或手动触发[独立 Windows 工作流](../.github/workflows/desktop-rs.yml)。核对 DPAPI 测试、主程序、NSIS 和 `sizes.txt` 内的字节数与 SHA-256。用隔离的 Windows 账户安装，按[两轮验收表](#windows-打包与升级验收)替换为 Rust 安装路径、配置目录和 DPAPI，另测托盘、快捷键冲突、登录过期、复盘冲突和卸载回退。两端用相同站点和窗口状态，分别统计整个进程树的内存。
+3. 预览版手动安装新版，暂不自动更新。工作流只上传 Actions 产物。待原生安装、升级、草稿、内存和回退验收通过，再单独确定签名、更新源和资产名，按[发布手册](release.md)切换。当前标签发布和自动更新仍归 Electron。

@@ -15,6 +15,7 @@
 | `node tests/run.mjs --only=ci` | 构建后执行，需 Chromium。playwright-core 不附带浏览器，设置 `CHROME_PATH` 或核对 [候选路径](../tools/chrome-path.mjs) |
 | `pnpm dev:desktop` | 构建网页、主进程和更新依赖后运行 Electron，目标服务需另备 |
 | `pnpm build:desktop`、`pnpm smoke:desktop` | Windows x64 NSIS 打包和独立的 [桌面冒烟脚本](../tools/desktop/smoke.mjs) |
+| 在 `desktop-rs/` 执行 `node run.mjs test --locked` | Rust 草稿与同步测试，另见 [Linux 隔离冒烟与 Windows 验收](../docs/desktop.zh.md#rust-桌面预览) |
 
 ## 隔离要求
 

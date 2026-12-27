@@ -19,7 +19,7 @@
 | 备份变量、打包与恢复 | [备份恢复](backup-restore.zh.md) | [collectEntries](../server/backup/collect.ts)、[runBackup](../server/backup/run.ts)、[调度](../server/backup/schedule.ts)、[PG17 演练](../tools/restore-drill.ts) |
 | Schema 版本、升级回滚 | [升级](upgrade.zh.md) | [MIGRATIONS](../server/migrations.ts)、[表定义](../server/schema/)、[迁移快照](../server/backup/premigrate.ts) |
 | PG17 迁移规格与数据字典 | [PG17 迁移规格](pg-migration-spec.md) | [初始 DDL](../server/db/pg/migrations/0001_initial.sql) |
-| 桌面选址与使用 | [桌面端](desktop.zh.md) | [resolveTargetUrl](../desktop/main.ts) |
+| 桌面选址与使用 | [桌面端](desktop.zh.md) · [English](desktop.md) | [Electron](../desktop/main.ts)、[Rust 预览](../desktop-rs/src/shell.rs)、[Windows 验证](../.github/workflows/desktop-rs.yml) |
 | 主机采集与安装 | [采集端](../tools/node-metrics/README.md) | [采集](../tools/node-metrics/node-metrics.sh)、[接入](../server/metrics/onboard.ts)、[轮询](../server/metrics/poll.ts) |
 | 本地化 | [翻译](i18n.md) | [共享核心](../shared/i18n/core.ts)、[服务端](../server/i18n.ts)、[扫描](../tools/i18n-scan.mjs) |
 | 开发环境、构建与测试 | [测试手册](../tests/README.md) | [脚本](../package.json)、[分组](../tests/run.mjs)、[CI](../.github/workflows/ci.yml) |

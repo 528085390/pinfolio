@@ -1,0 +1,68 @@
+name: Pinfolio Rust desktop
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'desktop-rs/**'
+      - 'desktop/quick-note-html.ts'
+      - 'desktop/offline-page.ts'
+      - 'desktop/assets/icon.ico'
+      - 'web/public/icons/icon-512.png'
+      - '.github/workflows/desktop-rs.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: desktop-rs
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Select stable MSVC
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup override set stable-x86_64-pc-windows-msvc
+      - name: Check documentation links and API inventory
+        working-directory: .
+        run: |
+          python -X utf8 -c "from pathlib import Path; exec(Path('docs/doc-check.md').read_text(encoding='utf8').split(chr(96)*3+'python'+chr(10))[1].split(chr(96)*3)[0])"
+      - name: Test Windows DPAPI and sync
+        run: node run.mjs test --locked
+      - name: Build release binary
+        run: node run.mjs build --locked --release
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version 2.13.1 --locked
+      - name: Bundle NSIS without publishing
+        run: cargo tauri bundle --bundles nsis
+      - name: Measure and hash both files
+        run: |
+          $exe = Get-Item -LiteralPath target/release/pinfolio-rs.exe
+          $setup = @(Get-ChildItem -Path target/release/bundle/nsis/*.exe -File)
+          if ($setup.Count -ne 1) { throw 'Expected one NSIS installer' }
+          $report = foreach ($file in $exe, $setup[0]) {
+            $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+            '{0}  {1} bytes  {2:N2} MiB  SHA256 {3}' -f $file.Name, $file.Length, ($file.Length / 1MB), $hash
+          }
+          $report | Set-Content -Path target/release/sizes.txt
+          $report | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+          $report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pinfolio-rust-windows-x64-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            desktop-rs/target/release/pinfolio-rs.exe
+            desktop-rs/target/release/bundle/nsis/*.exe
+            desktop-rs/target/release/sizes.txt

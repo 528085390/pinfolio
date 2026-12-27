@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Pinfolio Rust",
+  "identifier": "com.pinfolio.desktop.rust",
+  "version": "../package.json",
+  "app": {
+    "windows": [],
+    "security": {
+      "capabilities": [
+        {
+          "identifier": "local-drafts",
+          "windows": ["quick"],
+          "permissions": ["allow-drafts"]
+        }
+      ]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["../desktop/assets/icon.ico", "../web/public/icons/icon-512.png"],
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": { "installMode": "currentUser" }
+    }
+  }
+}
