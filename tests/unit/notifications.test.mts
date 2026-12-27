@@ -15,7 +15,7 @@ import { Notifications } from '../../server/contexts/monitoring/application/noti
 
 test.beforeEach(() => { delete process.env.PINFOLIO_PROBE_ALLOWLIST })
 
-test('Notifications require public IPv4, strict targets and bounded fields', async () => {
+test('Webhook allowlist exceptions do not override the SMTP public IPv4 policy', async () => {
   const transport = new NotificationTransport(() => Buffer.alloc(32))
   for (const ip of ['0.1.2.3','::1','::ffff:127.0.0.1','168.63.129.16','100.64.0.1','172.31.255.255',
     '198.19.1.1','224.0.0.1','192.168.1.1','169.254.169.254']) assert.equal(publicAddress(ip), false)
@@ -29,6 +29,7 @@ test('Notifications require public IPv4, strict targets and bounded fields', asy
   const mail = { host: '8.8.8.8', user: 'user', password: 'sensitive', from: 'a@example.org', to: 'b@example.org' }
   await assert.rejects(transport.seal('email', { ...mail, to: 'a@example.org\r\nBcc:b@example.org' }))
   await assert.rejects(transport.seal('email', { ...mail, host: '127.0.0.1' }))
+  await assert.rejects(transport.seal('email', { ...mail, host: '10.0.0.2' }))
   const sealed = await transport.seal('email', mail)
   assert.ok(!sealed.includes('sensitive'))
   assert.deepEqual(JSON.parse(decryptText(sealed, Buffer.alloc(32))), mail)
@@ -117,7 +118,7 @@ test('Webhook 复查 DNS，固定连接地址，只发送最小 JSON，拒绝跟
   await assert.rejects(transport.seal('webhook', { url }))
   process.env.PINFOLIO_PROBE_ALLOWLIST = '127.0.0.1'
   await assert.rejects(transport.seal('webhook', { url }))
-  process.env.PINFOLIO_PROBE_ALLOWLIST = 'notify.example.org=127.0.0.1'
+  process.env.PINFOLIO_PROBE_ALLOWLIST = 'notify.example.org = 127.0.0.1'
   lookups = 0
   await service.save({ kind: 'webhook', enabled: true, events: ['down'], gap: 0, retries: 0, timeout: 1,
     target: { url } })

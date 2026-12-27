@@ -1,8 +1,9 @@
-import { resolveProbeHost, withProbeResponse } from './notification-probe-compat.js'
 import { once } from 'node:events'
 import { createRequire } from 'node:module'
 import { isIPv4 } from 'node:net'
 import { connect } from 'node:tls'
+import { ProbeBlocked, resolveProbeHost } from './probe-target.js'
+import { withProbeResponse } from './outbound-dispatcher.js'
 import { decryptText, encryptText } from '../../../secrets/crypto.js'
 import { check, InvalidNotification, object, type Target, type Task, type Transport } from '../domain/notifications.js'
 import type { Channel } from '../../../../shared/notifications.js'
@@ -22,7 +23,7 @@ async function smtpAddress(host: string, signal: AbortSignal) {
   check(host.length <= 253 && host.includes('.') && host.split('.').every(label =>
     /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)))
   const address = await resolveProbeHost(host, signal)
-  check(publicAddress(address))
+  if (!publicAddress(address)) throw new ProbeBlocked()
   return address
 }
 
