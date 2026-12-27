@@ -10,7 +10,7 @@
 pinfolio is a self-hosted, single-user dashboard for notes, assets, uptime monitoring, read-only mail, host metrics and service deployments. Since `0.6.0`, pinfolio has supported **PostgreSQL 17** (recommended for production, with structured JSON logging, `/api/ready`, `/api/system/status`, `/api/system/jobs`, and bundled `dist/migrate-sqlite-to-pg.js`) alongside legacy SQLite compatibility mode for local development and tests.
 
 - **Get started** with [deployment](docs/deploy.md), [features](docs/features.md) and the [Windows client and Rust preview](docs/desktop.md). Use the [public demo](https://pinfolio.raylx.xyz) with sample data only.
-- **Upgrading to 0.6.5?** Review [backup retention and outbound rules](docs/upgrade.md). Before the first backup, copy archives you need to keep beyond `BACKUP_KEEP` to a separate directory.
+- **Upgrading to 0.6.6?** Back up before the [PG17 0005 or SQLite v15 migration](docs/upgrade.md). Review Agent permissions, backup retention and outbound rules before switching.
 - **Maintain an instance** with [backup and restore](docs/backup-restore.md), [upgrades](docs/upgrade.md) and [troubleshooting](docs/faq.md).
 - **Contribute** using the [development guide](CONTRIBUTING.md), [tests](tests/README.md), [API reference](docs/api.md) and [security policy](SECURITY.md).
 

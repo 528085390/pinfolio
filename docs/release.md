@@ -6,7 +6,9 @@
 
 根 [package.json](../package.json) 的 `version` 是应用版本，使用不带 `v` 的三段数字。服务端 [构建信息](../server/shared/infrastructure/build-info.ts) 和桌面打包共用该值。版本号表示源码的发布目标，实际部署还需核对提交。
 
-当前目标镜像为 `pinfolio:0.6.5-ssh`。
+当前目标镜像为 `pinfolio:0.6.6-ssh`。
+
+[Rust 预览版配置](../desktop-rs/tauri.conf.json)引用根包，[构建脚本](../desktop-rs/run.mjs)将同一版本传给 `TAURI_CONFIG` 和 NSIS 打包命令。[Cargo.toml](../desktop-rs/Cargo.toml) 中的 crate 不发布，保留 Cargo 默认版本。升版后用目标提交的 Windows 产物 `sizes.txt` 复核应用版本和尺寸。
 
 `deploy/pg17/` 下的示例和模板随当前发布版本更新，与根 `package.json` 保持同步。模板标题统一省略应用版本号，Compose 示例的应用镜像标签使用根包版本。[版本一致性测试](../tests/unit/release-version.test.mts)校验模板标题和镜像标签。
 
@@ -19,20 +21,20 @@
 2. 替换整条 `TODO(pinfolio-release)`，人工选取本次变更，核实迁移和回滚说明。运行 `node --test tests/unit/release-version.test.mts tests/unit/bump-version.test.mts` 和 `node tools/release-notes.mjs vX.Y.Z --for-release` 检查版本与[发布正文](../tools/release-notes.mjs)。发布后按 `## [x.y.z] - YYYY-MM-DD` 记录实际日期，历史日期无法确认时只记已知发布状态。
 3. 按[测试步骤](../tests/README.md)从干净检出执行冻结安装、类型检查、单测、构建、隔离 CI 端到端测试和[文档复检](doc-check.md)。提交 PR，检查 CI 后合入 dev，记录合入提交，等待该提交的分支 CI 通过。标签推送不会重跑分支 CI。
 4. 仅在获准公开发布后，对核准的合入提交执行 `git tag vX.Y.Z <SHA>` 和 `git push origin refs/tags/vX.Y.Z`。服务工作流在推镜像前校验版本、标签和说明，拒绝空正文或遗留占位符。镜像成功后用 gh 创建或更新同标签的 GitHub Release，重跑会覆盖正文。核对双架构镜像、Release 正文与桌面安装包。预发布标签须另有同名日志段落，且仍会更新 latest。
-5. os 单独部署。按[升级清单](upgrade.zh.md)核对内网目标与代理，备妥数据、主密钥及旧镜像。按上文从同一 SHA 构建 SSH 镜像，确认包含 [0004_notifications.sql](../server/db/pg/migrations/0004_notifications.sql)。发布含 Agent 接入的提交时另核对 [0005_agent_access.sql](../server/db/pg/migrations/0005_agent_access.sql)。在部署目录更新应用镜像后执行 `docker compose up -d --no-deps --no-build --pull never pinfolio`，保留 PG 容器并按下节验收。标签工作流不会登录 os。
+5. os 单独部署。按[升级清单](upgrade.zh.md)核对内网目标与代理，备妥数据、主密钥及旧镜像。按上文从同一 SHA 构建 SSH 镜像，确认迁移齐备至 [0005_agent_access.sql](../server/db/pg/migrations/0005_agent_access.sql)。在部署目录更新应用镜像后执行 `docker compose up -d --no-deps --no-build --pull never pinfolio`，保留 PG 容器并按下节验收。标签工作流不会登录 os。
 
 ## Release steps
 
 1. Branch from current dev. With Node 24, run `node tools/bump-version.mjs X.Y.Z --dry-run`, review the targets and rerun without `--dry-run`. Replace the entire `TODO(pinfolio-release)` bullet in [CHANGELOG](../CHANGELOG.md) with the changes and upgrade instructions. Leave unrelated entries under 未发布.
 2. Run `node --test tests/unit/release-version.test.mts tests/unit/bump-version.test.mts` and preview the body with `node tools/release-notes.mjs vX.Y.Z --for-release`. Follow the [test guide](../tests/README.md) and [documentation checks](doc-check.md), open a PR and merge into dev after CI passes. Wait for CI on the merged SHA.
 3. With approval for a public release, run `git tag vX.Y.Z <SHA>` and `git push origin refs/tags/vX.Y.Z`. Tag pushes trigger separate service and desktop workflows. The service validates the tag and notes, publishes amd64 and arm64 images to GHCR under the tag and `latest`, then creates or updates the GitHub Release from that section. Reruns replace the body. Prereleases need a matching section and also update `latest`. Verify both architectures, notes and desktop assets.
-4. Deploy to os separately. Follow the [upgrade guide](upgrade.md), keep backups and the previous image, build the SSH image from the same SHA and recreate only the application container. Verify `/api/health`, PG17 `/api/ready` and authenticated `/api/system/status` (version, commit, UTC build time, database and schema). Check probes, notification delivery and a [restore drill](backup-restore.md#pg17-restore-drill). Record the release date in the changelog.
+4. Deploy to os separately. Follow the [upgrade guide](upgrade.md), keep backups and the previous image, build the SSH image from the same SHA and recreate only the application container. Verify `/api/health`, PG17 `/api/ready` and authenticated `/api/system/status` (version, commit, UTC build time, database and schema). Expect `0005_agent_access` for PG17 or `15` for SQLite. Check probes, notification delivery and all 33 tables and 16 sequences in a [PG17 restore drill](backup-restore.md#pg17-restore-drill). Record the release date in the changelog.
 
 ## 部署验收
 
-1. 确认 `GET /api/health` 返回 200，PG17 还需 `GET /api/ready` 返回 200。登录后查看「设置 → 系统运行状态」或 `GET /api/system/status`，比对 `version` 与根包版本。核对 `database` 和 `schemaVersion`，已发布基线的 PG17 应为 `0004_notifications`，SQLite 应为数字 `14`。含 Agent 接入的本分支对应 `0005_agent_access` 和 `15`。
+1. 确认 `GET /api/health` 返回 200，PG17 还需 `GET /api/ready` 返回 200。登录后查看「设置 → 系统运行状态」或 `GET /api/system/status`，比对 `version` 与根包版本。核对 `database` 和 `schemaVersion`，PG17 应为 `0005_agent_access`，SQLite 应为数字 `15`。
 2. 复查主动探针的真实心跳和 HTTP 指标采集。若启用[通知渠道](api.zh.md#通知渠道)，向受控接收端试发，核对投递记录为 `sent` 且对端收到。试发接口成功只表示已入队。
-3. 检查升级后首份备份。PG17 用只读副本完成[恢复演练](backup-restore.zh.md#pg17-恢复演练)，核实退出码 0、`restored: true` 和归档摘要，确认通知两表回读通过。
+3. 检查升级后首份备份。PG17 用只读副本完成[恢复演练](backup-restore.zh.md#pg17-恢复演练)，核实退出码 0、`restored: true` 和归档摘要，核对 33 张业务表、16 条序列。检查通知队列和 [Agent 授权、审计回执及便签版本](backup-restore.zh.md#agent-恢复)。
 
 自建 SSH 镜像和新版 GHCR 发布镜像均需核对 `commit` 与构建提交一致、`buildTime` 为对应的 UTC 构建时间。公开工作流在检出后执行 `git rev-parse HEAD`，将提交 SHA 和 UTC 时间分别传给 `PINFOLIO_COMMIT` 和 `PINFOLIO_BUILD_TIME`。轻量标签和附注标签均用 `git rev-parse 'vX.Y.Z^{commit}'` 核对提交。若显示 `dev` 或空时间，检查旧镜像、工作流记录及运行时环境覆盖，不能据此确认提交。
 
@@ -42,7 +44,7 @@
 | --- | --- |
 | [CI](../.github/workflows/ci.yml) | master、arch、dev 的 push，PR 和手动运行。仅 dev push 在 test、e2e、pg-integration、docker 成功后发布 linux/amd64 的 edge 和提交标签 |
 | [服务发布](../.github/workflows/release.yml) | 推送 `v*.*.*` 构建 amd64、arm64 镜像，发布版本标签和 latest。标签含连字符时 GitHub Release 标为 prerelease，镜像配置仍包含 latest |
-| [桌面发布](../.github/workflows/desktop-release.yml) | 推送 `v*` 标签时发布 Windows x64 NSIS 安装包。手动运行仅打包并上传 Actions 产物 |
+| [桌面发布](../.github/workflows/desktop-release.yml) | 推送 `v*` 标签时发布 Electron Windows x64 NSIS 安装包。手动运行仅打包并上传 Actions 产物 |
 | [Rust 桌面预览](../.github/workflows/desktop-rs.yml) | 推送 `kettu/33-rust`、相关 PR 或手动运行，验证 Windows 并上传 Actions 产物。无标签触发和发布权限，切换条件见[桌面手册](desktop.zh.md#rust-桌面预览) |
 
 ### 桌面发布验收

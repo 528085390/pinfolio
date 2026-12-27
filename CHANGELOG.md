@@ -61,6 +61,23 @@
 
 - 在线演示站换到 `https://pinfolio.raylx.xyz`（原 `https://raylxpj.us.ci` 随 az 退役失效）：README 两版、`docs/release.md`、CI 的 `edge` job 注释同步。
 
+## [0.6.6] - 待发布 / Pending
+
+- **Rust 轻量桌面预览**。Tauri 2 复用系统 WebView2，支持托盘、快捷键随手记、离线加密草稿和重连自动同步。Windows 使用当前用户的 DPAPI，Linux 验证环境使用 XChaCha20-Poly1305。Windows x64 预览版实测 NSIS 安装包 1.68 MiB、主程序 5.47 MiB，Electron 安装包约 125 MB。预览包不含 WebView2 运行时。独立工作流只上传测试产物，切换前须通过 Windows 原生验收。正式发布和自动更新仍用 Electron。
+- **Lightweight Rust desktop preview**. Tauri 2 uses the system WebView2 runtime. Open Quick Note from the tray or a hotkey, save encrypted drafts offline and sync automatically on reconnect. Windows uses per-user DPAPI and Linux tests use XChaCha20-Poly1305. The Windows x64 preview measured 1.68 MiB for NSIS and 5.47 MiB for the executable, compared with about 125 MB for the Electron installer. WebView2 may require a separate download. A dedicated workflow uploads test artifacts only. Electron still handles releases and updates pending native Windows acceptance checks.
+
+- **Agent 接入基础（#18 P0）**。按客户端签发受限令牌，分别设置 `scopes`、便签 ID 范围和有效期，支持撤销、查看 `last_used_at` 和按身份查审计。默认只给 `notes:read`，已有便签白名单默认为空。`pinfolio` CLI 和 stdio MCP 服务支持搜索、读写便签及按权限查询到期资产、观测状态和服务列表。上传的附件先暂存，在便签正文引用后绑定。下载须有权读取仍关联该附件的便签。
+- **Agent access (#18 P0)**. Issue a token per client with scopes, note IDs and an expiry. Revoke tokens, check `last_used_at` and review each identity’s audit history. The default grants only `notes:read` with an empty allowlist for existing notes. The `pinfolio` CLI and stdio MCP server can search, read and write notes and query expiring assets, monitor status and services as permitted. Uploads are staged until referenced in a saved note. Downloads require access to a note that still links to the file.
+
+- **机器接口与写入回执**。`/api/agent` 统一 JSON 错误和游标分页。更新便签须带 `version`，版本过期返回 409。写便签和上传均要求 `Idempotency-Key`。同身份以原键重放相同请求可取回回执，换输入会返回 409。响应丢失时用原键查询 `GET /api/agent/operation`，`unconfirmed` 表示待核对，勿换键重试。
+- **Machine API and write receipts**. `/api/agent` provides consistent JSON errors and cursor pagination. Note edits require `version` and stale edits return 409. Note writes and uploads require `Idempotency-Key`. Replaying the same request under the same identity and key returns its receipt. Changed input returns 409. If a response is lost, query `GET /api/agent/operation` with the original key. Reconcile `unconfirmed` results before retrying and keep the same key.
+
+- **并发与隐私修正**。Web 切换完成、置顶、归档状态和解除资产关联时携带便签版本。快捷切换遇到冲突只重试所选状态。Agent 名称过滤先脱敏再匹配，审计回执用各自令牌作为密钥，对幂等键和输入计算 HMAC-SHA-256。
+- **Concurrency and privacy fixes**. Web toggles for completion, pinning and archiving now send the note version, as does unlinking a note from an asset. On conflict, a toggle retries only the selected flag. Agent name filters match redacted text. Audit receipts use the individual token to compute HMAC-SHA-256 digests of the idempotency key and input.
+
+- **升级注意**。先备份并验证恢复，再从 0.6.5 升级。PG17 `0005_agent_access` 和 SQLite v15 新增 `agent_tokens`、`agent_audit` 和 `notes.version`，已有便签从版本 1 开始。PG17 逻辑恢复需核对 33 张业务表、16 条序列，并保留便签和附件历史已用 ID 上界，避免旧授权或回执指向新资源。
+- **Before upgrading**. Verify a restorable backup before upgrading from 0.6.5. PostgreSQL 17 migration `0005_agent_access` and SQLite v15 add `agent_tokens`, `agent_audit` and `notes.version`. Existing notes start at version 1. Check all 33 application tables and 16 sequences after a logical PG17 restore. Preserve the high-water marks for note and attachment IDs so old grants or receipts cannot refer to new resources.
+
 ## [0.6.5] - 待发布 / Pending
 
 - **本机备份保留**。SQLite 本机备份和 PG17 命令行备份成功后，`BACKUP_KEEP` 合计保留同目录下两种默认命名的归档。保留份数向下取整，新包占一份。旧包按文件名中的时间排序，同一时刻按文件名排序。删除旧包失败会告警、保留对应清单并继续清理，已完成的备份仍算成功。

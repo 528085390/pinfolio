@@ -2,15 +2,21 @@
 
 [总控台](README.md) · [部署](deploy.zh.md) · [恢复](backup-restore.zh.md)
 
-## 升级到 0.6.5
+## 升级到 0.6.6
 
-从 0.6.4 升级到 `pinfolio:0.6.5-ssh` 无新增迁移，PG17 仍为 `0001`–`0004`，SQLite 仍为 v14。从 0.6.3 直接升级时，启动会执行 [`0004_notifications.sql`](../server/db/pg/migrations/0004_notifications.sql) 或 SQLite v14，新增通知渠道和投递队列，不补发历史事件。保留原主密钥，隔离副本先阻断对外投递。
+**升级前先备份**。先按下文检查归档保留规则，再停写并按[恢复手册](backup-restore.zh.md)备份数据库、配置和附件，单独保管主密钥和旧镜像。在隔离环境阻断通知投递和 Agent 访问，用匹配旧版本的代码验证恢复，再在副本上演练升级。
+
+从 0.6.5 或 0.6.4 升级到 `pinfolio:0.6.6-ssh` 时，启动会执行 PG17 [`0005_agent_access`](../server/db/pg/migrations/0005_agent_access.sql) 或 [SQLite v15](../server/schema/agent-access.ts)，新增 `agent_tokens`、`agent_audit` 和 `notes.version`。已有便签从版本 1 开始，更新时自动递增。从 0.6.3 直接升级会先执行 [PG17 0004](../server/db/pg/migrations/0004_notifications.sql) 或 SQLite v14，新增通知渠道和投递队列，不补发历史事件。
+
+**Agent 授权**。按[接入指南](agent.zh.md)为每个客户端单独签发限时令牌。省略 `scopes` 只给 `notes:read`，省略 `noteIds` 不开放已有便签。写入必须同时授予读写权限。附件下载须核对便签权限和当前关联。受限令牌不能访问邮件、凭据、备份、删除或运维接口。不要向 Agent 提供全权脚本令牌。
+
+**恢复核验**。升级后用首份 PG17 逻辑备份在隔离环境[演练恢复](backup-restore.zh.md#agent-恢复)，核对 33 张业务表、16 条序列，保留便签和附件历史已用 ID 上界。恢复旧备份可能使已撤销令牌重新生效，也可能丢失后续写入与回执。回滚前暂停机器写入并保存撤销清单与回执，复核授权和实际写入结果后再恢复访问与重试。
 
 **首次备份前**核对[本机归档保留规则](backup-restore.zh.md#本机归档保留)，将需要长期保留的归档和清单另存到其他目录。SQLite 本机备份或 PG17 命令行备份成功后，现会合并计算同目录下两种默认命名的归档，清理超额旧包。建议将 `BACKUP_KEEP` 设为正整数，本次新包占一份。PG17 页面和进程内定时备份不触发清理，但其默认命名的归档会在下次命令行备份时计入。
 
 切换后按[每日宿主巡检](deploy.zh.md#每日宿主巡检)核对容器名与备份路径，在 Linux Docker 宿主运行 `bash tools/os-healthcheck.sh --json` 获取只读报告。备份时效检查不能代替恢复演练。
 
-**F6 断网草稿**需要单独更新 [Windows 桌面客户端](desktop.zh.md#断网随手记)。随手记在本机加密保存便签与故障复盘，重连后同步待发项。服务端备份不含本地草稿。换实例、清理客户端数据或回退前，处理「待核对」并确认队列已清空。
+**Windows 桌面端**。正式发布和自动更新仍用 Electron。[Rust 预览版](desktop.zh.md#rust-桌面预览)可独立安装，两端会话和草稿各自保存。切换前处理待核对项、同步清空原队列并退出原客户端，避免争用快捷键。不要互拷队列或 Cookie。服务端备份不含[离线草稿](desktop.zh.md#断网随手记)。
 
 按 [Windows 打包与升级验收](desktop.zh.md#windows-打包与升级验收)在独立测试账户中检查覆盖安装后草稿保留、重连同步与去重。
 
@@ -30,7 +36,7 @@
 
 ## 数据库演进
 
-0.6.2 和 0.6.3 的基线均为 PG17 `0003` 或 SQLite v13。0.6.4 和 0.6.5 均要求 PG17 `0004` 或 SQLite v14。
+0.6.2 和 0.6.3 的基线均为 PG17 `0003` 或 SQLite v13。0.6.4 和 0.6.5 均要求 PG17 `0004` 或 SQLite v14。0.6.6 要求 PG17 `0005_agent_access` 或 SQLite v15。
 
 [db.ts](../server/db.ts) 打开 SQLite 后设置 WAL、外键、busy_timeout=5000，并调用 [migrate](../server/migrations.ts)。版本保存在 `PRAGMA user_version`。迁移按版本递增，单步失败回滚当前事务。只追加迁移，同时检查新库建表和旧库升级。
 
