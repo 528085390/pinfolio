@@ -16,6 +16,35 @@
 
 - **PG17 备份验收**。首次备份及升级后，取已完成归档的只读副本，在独立本机执行 [恢复演练](backup-restore.zh.md#pg17-恢复演练)。将退出码和报告随备份记录保管。
 
+## 每日宿主巡检
+
+在 os 的 Linux 宿主运行[只读脚本](../tools/os-healthcheck.sh)，需要 Bash、GNU coreutils 和 findutils、awk、Docker CLI，以及读取备份目录和访问本机 Docker 的权限。先核对 Docker 上下文、数据盘挂载、容器名和备份落点。脚本不重启服务、不清理文件、不重置 PG 统计，也不发送告警。
+
+```bash
+bash tools/os-healthcheck.sh
+PG_CONTAINER=pinfolio-pg17 BACKUP_DIR=/mnt/backups/pg-base BACKUP_GLOB='pg-base-*.tar.gz' bash tools/os-healthcheck.sh --json
+```
+
+默认输出逐项标注 `OK` 或 `FAIL`，JSON 包含 `ok` 与 `checks` 数组。退出码 0 表示全部通过，1 表示超限、异常或无法采集，2 表示参数或阈值错误。上限取等时通过。默认值见[脚本](../tools/os-healthcheck.sh)。
+
+| 检查 | 可覆盖的环境变量与判定 |
+| --- | --- |
+| 磁盘 | 根目录和 `DATA_PATH=/mnt/data` 所在文件系统已用比例，`MAX_DISK_PCT=85`。df 不验证挂载身份 |
+| 容器 | `pinfolio`、`PG_CONTAINER=pinfolio-pg`、`pinfolio-demo` 均须 running 且 healthy，缺失健康检查也告警。各容器累计重启次数上限 `MAX_RESTARTS=3`。仓库 [PG17 模板](../deploy/pg17/compose.pg17.example.yml) 请改用 `PG_CONTAINER=pinfolio-pg17` |
+| PG | 容器内用 `PG_USER=pinfolio`、`PG_DB=pinfolio` 执行 pg_isready 与只读查询，需支持本地非交互连接。`MAX_WAL_FAILURES=0` 比较 pg_stat_archiver.failed_count 自统计重置以来的累计值。历史失败会持续触发，先核对归档恢复情况，再按已确认基线调整 |
+| 物理备份 | `BACKUP_DIR=/mnt/data/pinfolio-pg/backups` 是示例默认值，按实际完成目录设置。递归取匹配 `BACKUP_GLOB=base.tar.gz` 的最新非空文件修改时间，报告 UTC 与秒数。`MAX_BACKUP_HOURS=36`，未来时间也告警。仅检查时效，不能代替核对配套 WAL、manifest 和[恢复演练](backup-restore.zh.md#pg17-恢复演练) |
+| 镜像与缓存 | docker system df 报告 Images 和 Build Cache 大小，缺项告警。每次 Docker 调用最多等待 30 秒 |
+
+确认手动执行结果后，可将脚本部署到受控目录 `/opt/pinfolio/bin/`，在有相应权限的账号下用 `crontab -e` 设置每日 06:15（宿主时间，按备份完成时间调整）。在任务上方设置所需的环境变量，每行一项。示例只在失败时打印报告，并保留退出码。
+
+```cron
+PATH=/usr/local/bin:/usr/bin:/bin
+BACKUP_DIR=/mnt/data/pinfolio-pg/backups
+15 6 * * * report=$(/bin/bash /opt/pinfolio/bin/os-healthcheck.sh 2>&1) || { rc=$?; echo "$report"; exit "$rc"; }
+```
+
+已配置本机邮件投递时，可在任务上方加 `MAILTO=ops@example.org` 并替换为实际值。也可由现有监控执行 `--json` 并对非零退出码告警。不要在 crontab 中放凭据。
+
 ## 运行参数
 
 | 主题 | 变量与行为 | 代码 |

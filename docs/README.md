@@ -15,7 +15,7 @@
 | 用户功能与行为 | [功能](features.zh.md) | [PATHS](../web/lib/paths.ts)、[页面](../web/pages/) |
 | API、权限与响应 | [HTTP 契约](api.zh.md) | [挂载表](../server/app.ts)、[authMiddleware](../server/auth/middleware.ts)、[鉴权路由](../server/auth/routes.ts) |
 | 录入字段与标签 | [录入](adding-assets.md) | [资产](../server/routes/assets.ts)、[便签](../server/routes/notes.ts)、[extractTags](../server/tags.ts) |
-| 首次部署、服务端变量与存储选择 | [部署](deploy.zh.md) | [Compose](../docker-compose.yml)、[监听](../server/app.ts)、[驱动](../server/storage/config.ts) |
+| 首次部署、服务端变量、存储与巡检 | [部署](deploy.zh.md) | [Compose](../docker-compose.yml)、[监听](../server/app.ts)、[驱动](../server/storage/config.ts)、[宿主巡检](../tools/os-healthcheck.sh) |
 | 备份变量、打包与恢复 | [备份恢复](backup-restore.zh.md) | [collectEntries](../server/backup/collect.ts)、[runBackup](../server/backup/run.ts)、[调度](../server/backup/schedule.ts)、[PG17 演练](../tools/restore-drill.ts) |
 | Schema 版本、升级回滚 | [升级](upgrade.zh.md) | [MIGRATIONS](../server/migrations.ts)、[表定义](../server/schema/)、[迁移快照](../server/backup/premigrate.ts) |
 | PG17 迁移规格与数据字典 | [PG17 迁移规格](pg-migration-spec.md) | [初始 DDL](../server/db/pg/migrations/0001_initial.sql) |
