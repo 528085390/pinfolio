@@ -5,6 +5,7 @@ import { Notifications } from '../contexts/monitoring/application/notifications.
 import { SqlNotifications } from '../contexts/monitoring/infrastructure/notification-store.js'
 import { NotificationTransport } from '../contexts/monitoring/infrastructure/notification-transport.js'
 import { createNotificationsRoute } from '../contexts/monitoring/interfaces/http/notifications-route.js'
+import { attachmentsRoute } from '../routes/attachments.js'
 import { loadKey } from '../secrets/key.js'
 import { Incidents } from '../contexts/monitoring/application/incidents.js'
 import { createIncidentsRoute } from '../contexts/monitoring/interfaces/http/incidents-route.js'
@@ -22,7 +23,6 @@ import { scheduleSnapshot } from '../snapshot.js'
 import { AgentAccess } from '../contexts/identity/application/agent-access.js'
 import { sqliteAgentStore } from '../contexts/identity/infrastructure/agent-store.js'
 import { createAgentRoute } from '../contexts/identity/interfaces/http/agent-route.js'
-import { attachmentIdsIn } from '../contexts/notes/domain/attachments.js'
 import { normalizeCreateNoteInput } from '../contexts/notes/domain/note.js'
 import { withTransaction } from '../db.js'
 import { IdentityUseCases } from '../contexts/identity/application/identity-use-cases.js'
@@ -134,8 +134,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
       ? notesRepo.updateSync(w.resourceId, { content: w.content, version: w.version })
       : notesRepo.createSync(normalizeCreateNoteInput({ content: w.content })),
     () => servicesRepo.loadSync().services)
-  const agents = createAgentRoute(new AgentAccess(agentStore, text => attachmentIdsIn(text).length > 0),
-    identityUseCases, demoInfo)
+  const agents = createAgentRoute(new AgentAccess(agentStore), identityUseCases, demoInfo, attachmentsRoute)
   const notesUseCases = new NotesUseCases(notesRepo)
   const notesRoute = createNotesRoute(notesUseCases)
 

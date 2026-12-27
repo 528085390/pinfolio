@@ -6,9 +6,10 @@ export type NoteRange = number[] | '*'
 export type Agent = { noteIds: NoteRange; id: number; scopes: Scope[]; expiresAt: number; revokedAt: number | null }
 export type Grant = { noteIds: NoteRange; createdAt: number; name: string; description: string; scopes: Scope[]; expiresAt: number }
 export type Action = 'capabilities' | 'search' | 'asset_expiring' | 'monitor_status' | 'service_list' |
-  'note_create' | 'note_update' | 'denied'
+  'note_create' | 'note_update' | 'note_get' | 'attachment_upload' | 'attachment_download' | 'operation' | 'denied'
 export type Audit = { agentId: number; requestId: string; action: Action; resourceId?: number }
-export type Write = Audit & { keyHash: string; inputHash: string; content: string; version?: number }
+export type Intent = Audit & { keyHash: string; inputHash: string }
+export type Write = Intent & { content: string; version?: number }
 export type Receipt = { id: number; version: number; updatedAt: string }
 export type Page = { limit: number; cursor?: string }
 export type Query = Page & { q: string; days: number }
@@ -52,6 +53,9 @@ export function replay(row: Row | undefined, write: Write): Receipt | undefined 
 }
 
 export interface AgentStore {
+  note(agent: Agent, id: number): Promise<Row & { attachments: Row[] }>
+  operation(agentId: number, keyHash: string, inputHash?: string): Promise<Row | undefined>
+  publish(intent: Intent, id: number): Promise<Row>
   issue(grant: Grant, hash: string): Promise<number>
   list(page: Page, audit: boolean, agentId?: number): Promise<Row[]>
   revoke(id: number): Promise<boolean>

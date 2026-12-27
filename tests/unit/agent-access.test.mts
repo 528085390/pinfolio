@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -79,9 +80,12 @@ async function contract(app: Hono, sql: (query: string) => Promise<readonly Reco
   await send(401, search, legacyToken, {})
   await send(403, auth, legacyToken)
   await send(400, auth, '', { ...cfg, scopes: ['*'] })
+  await send(400, auth, '', { ...cfg, noteIds: [999999] })
+  const empty = await send(201, auth, '', { ...cfg, noteIds: undefined })
+  assert.deepEqual((await send(200, notes, empty.token)).items, [])
   const reader = await send(201, auth, '', cfg)
   assert.match(reader.token, /^pfa_[\w-]{43}$/)
-  const stored = (await sql('SELECT * FROM agent_tokens'))[0]
+  const stored = (await sql('SELECT * FROM agent_tokens ORDER BY id DESC'))[0]
   assert.equal(stored.token_hash, hashToken(reader.token))
   assert.equal(stored.last_used_at, null)
   const r = reader.token
@@ -100,7 +104,7 @@ async function contract(app: Hono, sql: (query: string) => Promise<readonly Reco
   await send(403, notes + '/1', w, undefined, '', 'DELETE')
   await send(403, 'monitors/1', w, {}, '', 'PATCH')
   await send(400, notes, w, { content: 'test' })
-  await send(400, notes, w, { content: '/api/attachments/2' }, 'att')
+  await send(403, notes, w, { content: '/api/attachments/2' }, 'att')
   await send(413, notes, w, { content: 'x'.repeat(140000) }, 'big')
   await send(400, search, r, { limit: 51 })
   assert.equal((await send(200, search, r, { q: 'private' })).items.length, 0)
@@ -132,6 +136,95 @@ async function contract(app: Hono, sql: (query: string) => Promise<readonly Reco
   assert.equal((await request(legacy, '', { content: 'human' }, '', 'PATCH')).status, 200)
   await send(409, path, w, { ...patch, version: 2 }, 'race', 'PATCH')
   assert.deepEqual(await create(), created)
+  // 网页上传契约，随后完全使用受限身份。独立 pb_ 客户端核对最终结果。
+  const digest = (data: Uint8Array) => createHash('sha256').update(data).digest('hex')
+  const zip = Buffer.from('UEsDBBQAAAAAAKKRm127pfIbCwAAAAsAAAAHAAAAdGFzay5tZGFnZW50IGlucHV0UEsBAhQAFAAAAAAAopGbXbul8hsLAAAACwAAAAcAAAAAAAAAAAAAAIABAAAAAHRhc2subWRQSwUGAAAAAAEAAQA1AAAAMAAAAAAA', 'base64')
+  const upload = (name: string, data: Buffer, token?: string, key = '') =>
+    app.request('/api/' + (token ? 'agent/' : '') + 'attachments?name=' + name, {
+      method: 'POST', body: new Uint8Array(data), headers: { 'x-pinfolio-upload': '1',
+        ...(token ? { authorization: 'Bearer ' + token, 'idempotency-key': key } : { cookie }) },
+    })
+  async function webNote(name: string) {
+    const file = await (await upload(name, zip)).json() as any
+    return await (await request('notes', '', { content: 'assignment [' + name + '](' + file.url + ')' })).json() as any
+  }
+  const source = await webNote('task.zip')
+  const other = await webNote('other.zip')
+  const sourceFile = source.attachments[0].id
+  const otherFile = other.attachments[0].id
+  const grant = { ...cfg, noteIds: [source.id], scopes: ['notes:read', 'notes:write'] }
+  const scoped = await send(201, auth, '', grant)
+  const client = scoped.token
+  const ro = (await send(201, auth, '', { ...grant, scopes: ['notes:read'] })).token
+  const found = await send(200, notes + '?q=assignment', client)
+  assert.deepEqual(found.items.map((item: any) => item.id), [source.id])
+  assert.equal((await send(200, notes + '/' + source.id, ro)).attachments[0].sha256, digest(zip))
+  const filePath = (file: number, note: number) => 'agent/attachments/' + file + '?noteId=' + note
+  const download = await request(filePath(sourceFile, source.id), client)
+  assert.equal(download.status, 200)
+  assert.equal(download.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(Buffer.from(await download.arrayBuffer()), zip)
+  const partial = await app.request('/api/' + filePath(sourceFile, source.id), {
+    headers: { authorization: 'Bearer ' + ro, range: 'bytes=0-5' },
+  })
+  assert.equal(partial.status, 206)
+  assert.deepEqual(Buffer.from(await partial.arrayBuffer()), zip.subarray(0, 6))
+  for (const token of [ro, client]) {
+    await send(404, notes + '/' + other.id, token)
+    await send(404, filePath(otherFile, other.id), token)
+    await send(404, filePath(otherFile, source.id), token)
+    await send(403, 'attachments/' + otherFile, token)
+    await send(403, 'export', token)
+  }
+  assert.equal((await upload('bad.zip', zip, ro, 'bad')).status, 403)
+  await send(404, notes + '/' + other.id, client, { content: 'blind', version: 1 }, 'blind', 'PATCH')
+  await send(403, notes, client, { content: '/api/attachments/' + otherFile }, 'steal')
+  const query = (key: string) => send(200, 'agent/operation', client, undefined, key)
+  assert.deepEqual(await query('unknown'), { state: 'unconfirmed' })
+  const output = [
+    { name: 'report.pdf', data: Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n') },
+    { name: 'summary.md', data: Buffer.from('# Report\nVerified.') },
+  ]
+  const files = []
+  for (const { name, data } of output) {
+    // 丢弃首次响应，从独立查询和原请求重试获得 ID。
+    await upload(name, data, client, name)
+    const result = await query(name)
+    assert.equal(result.state, 'committed')
+    assert.equal(result.sha256, digest(data))
+    const retry = await upload(name, data, client, name)
+    assert.equal(retry.status, 201)
+    const file = await retry.json() as any
+    assert.equal(file.id, result.id)
+    assert.equal((await upload(name, zip, client, name)).status, 409)
+    await send(404, filePath(file.id, source.id), client)
+    await send(403, notes, w, { content: file.url }, 'steal-' + name)
+    files.push(file)
+  }
+  assert.equal((await sql('SELECT id FROM attachments')).length, 4)
+  const delivery = { content: 'delivery ' + files.map(file => '[' + file.name + '](' + file.url + ')').join(' ') }
+  await request(notes, client, delivery, 'deliver')
+  const saved = await send(201, notes, client, delivery, 'deliver')
+  assert.equal(saved.id, (await query('deliver')).id)
+  assert.equal((await send(200, search, client, { q: 'delivery' })).items.length, 1)
+  assert.equal((await send(200, notes + '/' + saved.id, client)).attachments.length, 2)
+  const external = async (path: string) => app.request('/api/' + path, { headers: { authorization: 'Bearer ' + legacyToken } })
+  const verified = await (await external('notes/' + saved.id)).json() as any
+  assert.equal(verified.content, delivery.content)
+  assert.equal(verified.attachments.length, 2)
+  for (const { data, name } of output) {
+    const { id } = verified.attachments.find((file: any) => file.name === name)
+    const read = await external('attachments/' + id)
+    assert.equal(digest(new Uint8Array(await read.arrayBuffer())), digest(data))
+  }
+  await send(403, notes + '/' + saved.id, client, { content: 'drop', version: 1 }, 'drop', 'PATCH')
+  await send(200, notes + '/' + saved.id, client, { content: delivery.content + ' updated', version: 1 }, 'keep', 'PATCH')
+  await send(403, notes, client, { content: delivery.content }, 'rebind')
+  assert.equal((await request('notes/' + source.id, '', { archived: true }, '', 'PATCH')).status, 200)
+  await send(404, filePath(sourceFile, source.id), client)
+  await send(404, notes + '/' + source.id, ro)
+  await send(200, auth + '/' + scoped.id + '/revoke', '', {})
+  await send(401, filePath(files[0].id, saved.id), client)
   const full = await send(201, auth, '', { ...cfg, scopes: ['assets:read','monitors:read','services:read'] })
   for (const url of ['agent/assets/expiring', 'agent/monitors/status', 'agent/services']) {
     assert.equal((await send(200, url + '?q=hiddenvalue', full.token)).items.length, 0)

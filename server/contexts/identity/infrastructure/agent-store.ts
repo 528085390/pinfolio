@@ -1,11 +1,11 @@
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
-import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError } from '../../../shared/domain/errors.js'
+import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from '../../../shared/domain/errors.js'
 import { redactSecrets } from '../../../secrets/crypto.js'
 import { shanghaiDay } from '../../../../shared/expiry.js'
 import { monitorBucket } from '../../../../shared/monitor-status.js'
 import { summarizeWatch } from '../../monitoring/domain/push-watch.js'
 import { attachmentIdsIn } from '../../notes/domain/attachments.js'
-import { authorize, positive, replay, scopes, type Agent, type AgentStore, type Action, type Audit, type Grant,
+import { authorize, positive, replay, scopes, type Agent, type Intent, type AgentStore, type Action, type Audit, type Grant,
   type Page, type Query, type Receipt, type Row, type Write } from '../domain/agent.js'
 
 type Value = string | number | null
@@ -36,6 +36,11 @@ export class SqlAgentStore implements AgentStore {
 
   async issue(g: Grant, hash: string) {
     const range = g.noteIds === '*' ? ['note:*'] : g.noteIds.map(id => 'note:' + id)
+    if (g.noteIds !== '*' && g.noteIds.length) {
+      const existing = await this.run('SELECT id FROM notes WHERE NOT archived AND id IN (' +
+        g.noteIds.map(() => '?').join(',') + ')', g.noteIds)
+      if (existing.length !== g.noteIds.length) throw new ValidationError('Select existing, unarchived notes')
+    }
     const [row] = await this.run(`INSERT INTO agent_tokens(name,description,token_hash,scopes,created_at,expires_at)
       VALUES (?,?,?,?,?,?) RETURNING id`, [g.name, g.description, hash, [...g.scopes, ...range].join(','), g.createdAt, g.expiresAt])
     return positive(row.id)
@@ -71,11 +76,53 @@ export class SqlAgentStore implements AgentStore {
     await this.run(auditSql, auditValues(call, status))
   }
 
+  async note(agent: Agent, id: number) {
+    const range = visible(agent)
+    const rows = await this.run(`SELECT notes.id,notes.content,notes.version,notes.updated_at,
+      a.id AS file_id,a.name,a.kind,a.mime,a.bytes,a.sha256 FROM notes
+      LEFT JOIN note_attachments link ON link.note_id=notes.id
+      LEFT JOIN attachments a ON a.id=link.attachment_id${this.ledger ? '' : " AND a.state='ready'"}
+      WHERE notes.id=? AND NOT notes.archived AND ${range.sql} ORDER BY a.id`, [id, ...range.args])
+    if (!rows.length) throw new NotFoundError('Note unavailable')
+    const row = rows[0]
+    const text = redactSecrets(row.content)
+    return { id, content: text.slice(0, 16000), truncated: text.length > 16000,
+      updatedAt: iso(row.updated_at), version: row.version,
+      attachments: rows.filter(r => r.file_id != null).map(r => fileInfo(r, positive(r.file_id))) }
+  }
+
+  async operation(agentId: number, keyHash: string, inputHash?: string) {
+    const [row] = await this.run(prior, [agentId, keyHash])
+    if (!row) return
+    if (inputHash && inputHash !== row.input_hash) throw new ConflictError('Idempotency key reused')
+    const id = positive(row.resource_id)
+    if (row.action === 'attachment_upload') {
+      const [file] = await this.run('SELECT name,kind,mime,bytes,sha256 FROM attachments WHERE id=?' +
+        (this.ledger ? '' : " AND state='ready'"), [id])
+      if (!file) throw new ConflictError('Staged file no longer available')
+      return { action: row.action, ...fileInfo(file, id) }
+    }
+    return { action: row.action, id, version: row.note_version, updatedAt: row.note_updated_at }
+  }
+
+  async publish(intent: Intent, id: number) {
+    // 文件本身不可变，回执版本恒为 1。未成功发布的孤立文件沿用原有清扫机制。
+    const result = { id, version: 1, updatedAt: new Date().toISOString() }
+    const values = auditValues(intent, 201, { write: intent, result })
+    const inserted = await this.run(`INSERT INTO agent_audit(agent_id,action,resource_id,occurred_at,status,request_id,
+      key_hash,input_hash,note_version,note_updated_at)
+      SELECT ?,?,?,?,?,?,?,?,?,? FROM agent_tokens WHERE id=? AND revoked_at IS NULL AND expires_at>?
+      ON CONFLICT(agent_id,key_hash) DO NOTHING RETURNING id`, [...values, intent.agentId, Date.now()])
+    if (!inserted.length) {
+      checkAccess((await this.run(access, [intent.agentId]))[0])
+    }
+    const saved = await this.operation(intent.agentId, intent.keyHash, intent.inputHash)
+    if (!saved) throw new ConflictError('Check operation status')
+    return saved
+  }
+
   async read(action: Action, { q, limit, cursor, days }: Query, agent: Agent) {
     const take = limit + 1
-    const pg = !this.ledger
-    const pattern = '%' + q.replace(/[!%_]/g, '!$&') + '%'
-    const match = (field: string) => `${field} ${pg ? 'ILIKE' : 'LIKE'} ? ESCAPE '!'`
     // 按 ID 分块读取，过滤只针对最终可见名称，隐藏字段不影响命中或翻页。
     const matches = (v: unknown) => label(v).toLowerCase().includes(q.toLowerCase())
     const names = async (sql: string, id: string, params: Value[] = []) => {
@@ -101,22 +148,22 @@ export class SqlAgentStore implements AgentStore {
         updatedAt: 'updated_at' in r ? iso(r.updated_at) : null }))
     }
     if (action === 'search') {
-      // SQL 先缩小候选集，脱敏后再匹配。避免用命中与否推测已隐藏的值。
+      // 与名称过滤一样，只对最终返回的脱敏文本匹配。
       const range = visible(agent)
       const results: Row[] = []
       const needle = q.toLowerCase()
       let before = cursor
       while (results.length < take) {
         const rows = await this.run(`SELECT id,content,version,updated_at FROM notes WHERE NOT archived
-          AND ${range.sql} AND ${match('content')}${before ? ' AND id < ?' : ''} ORDER BY id DESC LIMIT ?`,
-          [...range.args, pattern, ...(before ? [before] : []), take])
+          AND ${range.sql}${before ? ' AND id < ?' : ''} ORDER BY id DESC LIMIT 50`,
+          [...range.args, ...(before ? [before] : [])])
         for (const r of rows) {
           const text = redactSecrets(r.content)
           const content = text.slice(0, 16000)
           if (content.toLowerCase().includes(needle)) results.push({ id: positive(r.id), content,
             truncated: text.length > content.length, updatedAt: iso(r.updated_at), version: r.version })
         }
-        if (rows.length < take) break
+        if (rows.length < 50) break
         before = String(rows.at(-1)!.id)
       }
       return results
@@ -145,18 +192,37 @@ export class SqlAgentStore implements AgentStore {
   }
 }
 
+function fileInfo(r: Row, id: number) {
+  return { id, name: label(r.name), kind: r.kind, mime: r.mime, bytes: Number(r.bytes), sha256: r.sha256,
+    url: '/api/attachments/' + id }
+}
+
 const auditSql = `INSERT INTO agent_audit(agent_id,action,resource_id,occurred_at,status,request_id,
   key_hash,input_hash,note_version,note_updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`
-function auditValues(call: Audit, status: number, saved?: { write: Write; result: Receipt }): Value[] {
+function auditValues(call: Audit, status: number, saved?: { write: Intent; result: Receipt }): Value[] {
   return [call.agentId, call.action, saved?.result.id ?? call.resourceId ?? null, Date.now(), status, call.requestId,
     saved?.write.keyHash ?? null, saved?.write.inputHash ?? null, saved?.result.version ?? null, saved?.result.updatedAt ?? null]
 }
 
 const access = 'SELECT id,scopes,expires_at,revoked_at FROM agent_tokens WHERE id=?'
-const prior = 'SELECT resource_id,input_hash,note_version,note_updated_at FROM agent_audit WHERE agent_id=? AND key_hash=?'
-const target = `SELECT content,version,
-  EXISTS(SELECT 1 FROM note_attachments WHERE note_id=notes.id) AS linked
-  FROM notes WHERE id=? AND NOT archived`
+const prior = 'SELECT action,resource_id,input_hash,note_version,note_updated_at FROM agent_audit WHERE agent_id=? AND key_hash=?'
+const target = 'SELECT content,version FROM notes WHERE id=? AND NOT archived'
+const links = 'SELECT attachment_id FROM note_attachments WHERE note_id=?'
+function staged(w: Write, current: readonly Row[], pg: boolean) {
+  const wanted = attachmentIdsIn(w.content)
+  const linked = current.map(r => positive(r.attachment_id))
+  if (linked.some(id => !wanted.includes(id))) throw new ForbiddenError('Cannot remove attachments')
+  const added = wanted.filter(id => !linked.includes(id))
+  if (added.length > 32) throw new ForbiddenError()
+  return {
+    ids: added,
+    sql: `SELECT a.id FROM attachments a WHERE a.id IN (${added.map(() => '?').join(',')})
+      AND EXISTS (SELECT 1 FROM agent_audit own WHERE own.agent_id=? AND own.action='attachment_upload'
+        AND own.key_hash IS NOT NULL AND own.resource_id=a.id)
+      AND NOT EXISTS (SELECT 1 FROM note_attachments link WHERE link.attachment_id=a.id)
+      ${pg ? "AND a.state='ready' ORDER BY a.id FOR UPDATE" : ''}`,
+  }
+}
 
 function checkAccess(row?: Row) {
   if (!row) throw new UnauthorizedError()
@@ -168,7 +234,10 @@ function checkTarget(w: Write, row?: Row) {
   if (!row) throw new NotFoundError('Note unavailable')
   if (w.version !== row.version) throw new ConflictError('Stale note version')
   const text = String(row.content)
-  if (row.linked || attachmentIdsIn(text).length || text.length > 16000 || redactSecrets(text) !== text) throw new ForbiddenError()
+  const wanted = new Set(attachmentIdsIn(w.content))
+  if (text.length > 16000 || redactSecrets(text) !== text || attachmentIdsIn(text).some(id => !wanted.has(id))) {
+    throw new ForbiddenError()
+  }
 }
 function receipt(note: Receipt) {
   return { id: positive(note.id), version: positive(note.version), updatedAt: note.updatedAt }
@@ -185,6 +254,13 @@ export function pgAgentStore(uow: UnitOfWork & QueryExecutor, save: (w: Write) =
     const old = replay((await run(prior, [w.agentId, w.keyHash]))[0], w)
     if (old) return { result: old, replayed: true }
     if (w.resourceId) checkTarget(w, (await run(target + ' AND ' + range.sql + ' FOR UPDATE', [w.resourceId, ...range.args]))[0])
+    const files = staged(w, w.resourceId ? await run(links, [w.resourceId]) : [], true)
+    if (files.ids.length && (await run(files.sql, [...files.ids, w.agentId])).length !== files.ids.length) {
+      throw new ForbiddenError('Attachment unavailable')
+    }
+    // 等待附件行锁时网页可能已经完成绑定，在新语句快照内复核。
+    if (files.ids.length && (await run('SELECT 1 FROM note_attachments WHERE attachment_id IN (' +
+      files.ids.map(() => '?').join(',') + ') LIMIT 1', files.ids)).length) throw new ForbiddenError('Attachment unavailable')
     const result = receipt(await save(w))
     await run(auditSql, auditValues(w, w.resourceId ? 200 : 201, { write: w, result }))
     return { result, replayed: false }
@@ -199,6 +275,10 @@ export function sqliteAgentStore(run: (sql: string, params: Value[]) => Row[], t
     const old = replay(run(prior, [w.agentId, w.keyHash])[0], w)
     if (old) return { result: old, replayed: true }
     if (w.resourceId) checkTarget(w, run(target + ' AND ' + range.sql, [w.resourceId, ...range.args])[0])
+    const files = staged(w, w.resourceId ? run(links, [w.resourceId]) : [], false)
+    if (files.ids.length && run(files.sql, [...files.ids, w.agentId]).length !== files.ids.length) {
+      throw new ForbiddenError('Attachment unavailable')
+    }
     const result = receipt(save(w))
     run(auditSql, auditValues(w, w.resourceId ? 200 : 201, { write: w, result }))
     return { result, replayed: false }

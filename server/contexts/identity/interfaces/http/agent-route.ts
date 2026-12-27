@@ -1,5 +1,6 @@
 import { Hono, type Context } from 'hono'
-import { randomUUID } from 'node:crypto'
+import { cleanFileName } from '../../../notes/domain/attachments.js'
+import { createHash, randomUUID } from 'node:crypto'
 import { DomainError, ForbiddenError, PayloadTooLargeError, UnauthorizedError,
   UnsupportedMediaTypeError, ValidationError } from '../../../../shared/domain/errors.js'
 import type { AgentAccess } from '../../application/agent-access.js'
@@ -12,25 +13,72 @@ async function body(c: Context): Promise<Row> {
   if (c.req.header('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     throw new UnsupportedMediaTypeError()
   }
+  try {
+    const input = JSON.parse((await bytes(c, 128 * 1024)).toString('utf8'))
+    if (input && typeof input === 'object' && !Array.isArray(input)) return input
+  } catch (error) {
+    if (error instanceof DomainError) throw error
+  }
+  throw new ValidationError('Expected JSON object')
+}
+
+async function bytes(c: Context, limit: number) {
   const reader = c.req.raw.body?.getReader()
-  if (!reader) throw new ValidationError('Expected JSON object')
+  if (!reader) throw new ValidationError('Expected request body')
+  const timeout = AbortSignal.timeout(30000)
+  const cancel = () => { void reader.cancel().catch(() => {}) }
+  timeout.addEventListener('abort', cancel, { once: true })
   const chunks: Uint8Array[] = []
   let size = 0
-  for (;;) {
-    const part = await reader.read()
-    if (part.done) break
-    size += part.value.byteLength
-    if (size > 128 * 1024) {
-      await reader.cancel()
-      throw new PayloadTooLargeError('Request too large')
-    }
-    chunks.push(part.value)
-  }
   try {
-    const input = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-    if (input && typeof input === 'object' && !Array.isArray(input)) return input
-  } catch { /* 不转发含原文的解析错误 */ }
-  throw new ValidationError('Expected JSON object')
+    for (;;) {
+      const part = await reader.read()
+      if (timeout.aborted) throw new DomainError('Read timeout', { code: 'timeout', status: 408 })
+      if (part.done) break
+      size += part.value.byteLength
+      if (size > limit) {
+        cancel()
+        throw new PayloadTooLargeError('Request too large')
+      }
+      chunks.push(part.value)
+    }
+  } finally {
+    timeout.removeEventListener('abort', cancel)
+  }
+  return Buffer.concat(chunks)
+}
+
+// 只转发固定子路由和校验后的参数。不转发 Cookie、授权头、noteId 或任意目标路径。
+function fileTransport(c: Context, attachments: Hono) {
+  return {
+    async upload() {
+      if (c.req.header('x-pinfolio-upload') !== '1' || c.req.query('noteId') !== undefined) {
+        throw new ValidationError('Expected staged binary upload')
+      }
+      const name = cleanFileName(c.req.query('name') || c.req.header('x-file-name') || '')
+      if (!name || /pfa_[\w-]{43}/.test(name)) throw new ValidationError('Invalid file name')
+      const data = await bytes(c, 8 * 1024 * 1024)
+      if (!data.length) throw new ValidationError('Empty file')
+      return { name, digest: createHash('sha256').update(data).digest('hex'), async save() {
+        const res = await attachments.request('/?name=' + encodeURIComponent(name), {
+          method: 'POST', body: data, headers: { 'x-pinfolio-upload': '1', 'content-length': String(data.length) },
+        })
+        if (res.status !== 201) throw new DomainError('Upload failed', { code: 'upload_failed', status: res.status })
+        return (await res.json() as { id: number }).id
+      } }
+    },
+    async download(id: number) {
+      const range = c.req.header('range')
+      const res = await attachments.request('/' + id, { headers: range ? { range } : {} })
+      if (!res.ok) {
+        if (res.status === 416) c.header('Content-Range', res.headers.get('Content-Range') ?? '')
+        throw new DomainError('Download failed', { code: 'download_failed', status: res.status })
+      }
+      res.headers.set('Cache-Control', 'no-store')
+      res.headers.set('Content-Disposition', 'attachment; filename="attachment-' + id + '"')
+      return { status: res.status, response: res }
+    },
+  }
 }
 
 async function respond(c: Context, fn: (requestId: string) => Promise<unknown>, status: 200 | 201 = 200) {
@@ -38,7 +86,9 @@ async function respond(c: Context, fn: (requestId: string) => Promise<unknown>, 
   c.header('Cache-Control', 'no-store')
   c.header('X-Request-Id', requestId)
   try {
-    return c.json(await fn(requestId) as Row, status)
+    const result = await fn(requestId)
+    if (result instanceof Response) return result
+    return c.json(result as Row, status)
   } catch (error) {
     const { code, message, status } = error instanceof DomainError ? error
       : { code: 'internal', message: 'Request failed', status: 500 }
@@ -46,17 +96,22 @@ async function respond(c: Context, fn: (requestId: string) => Promise<unknown>, 
   }
 }
 
-export function createAgentRoute(access: AgentAccess, identity: IdentityUseCases, demo: () => unknown) {
+export function createAgentRoute(access: AgentAccess, identity: IdentityUseCases, demo: () => unknown, attachments: Hono) {
   const agents = new Hono()
   const run = (action: Action) => (c: Context) => respond(c, requestId => {
     const token = /^Bearer\s+(\S+)$/i.exec(c.req.header('authorization') ?? '')?.[1] ?? ''
     return access.invoke(token, requestId, action,
       () => c.req.method === 'GET' ? Promise.resolve(c.req.query()) : body(c),
-      c.req.param('id'), c.req.header('idempotency-key'))
-  }, action === 'note_create' ? 201 : 200)
+      c.req.param('id'), c.req.header('idempotency-key'), fileTransport(c, attachments))
+  }, action === 'note_create' || action === 'attachment_upload' ? 201 : 200)
 
   agents.get('/agent/capabilities', run('capabilities'))
   agents.post('/agent/search', run('search'))
+  agents.get('/agent/notes', run('search'))
+  agents.get('/agent/notes/:id', run('note_get'))
+  agents.get('/agent/attachments/:id', run('attachment_download'))
+  agents.post('/agent/attachments', run('attachment_upload'))
+  agents.get('/agent/operation', run('operation'))
   agents.post('/agent/notes', run('note_create'))
   agents.patch('/agent/notes/:id', run('note_update'))
   agents.get('/agent/assets/expiring', run('asset_expiring'))

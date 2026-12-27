@@ -45,7 +45,6 @@ import { storage } from '../storage/index.js'
 import { AgentAccess } from '../contexts/identity/application/agent-access.js'
 import { pgAgentStore } from '../contexts/identity/infrastructure/agent-store.js'
 import { createAgentRoute } from '../contexts/identity/interfaces/http/agent-route.js'
-import { attachmentIdsIn } from '../contexts/notes/domain/attachments.js'
 import { normalizeCreateNoteInput } from '../contexts/notes/domain/note.js'
 import { IdentityUseCases } from '../contexts/identity/application/identity-use-cases.js'
 import { PgIdentityRepository } from '../contexts/identity/infrastructure/pg-identity-repository.js'
@@ -210,8 +209,6 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
   const agentStore = pgAgentStore(uow, w => w.resourceId
     ? notesRepo.update(w.resourceId, { content: w.content, version: w.version })
     : notesRepo.create(normalizeCreateNoteInput({ content: w.content })))
-  const agents = createAgentRoute(new AgentAccess(agentStore, text => attachmentIdsIn(text).length > 0),
-    identityUseCases, demoInfo)
   const notesUseCases = new NotesUseCases(notesRepo)
   const notesRoute = createNotesRoute(notesUseCases)
 
@@ -297,6 +294,8 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     if (parsedRange) headers['Content-Range'] = `bytes ${start}-${end}/${total}`
     return new Response(Readable.toWeb(stream) as ReadableStream, { status, headers })
   })
+
+  const agents = createAgentRoute(new AgentAccess(agentStore), identityUseCases, demoInfo, attachmentsRoute)
 
   // 4. Assets, Tags, Fields, Renewals
   const assetsRepo = new PgAssetsRepository(uow, uow)

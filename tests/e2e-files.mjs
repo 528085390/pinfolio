@@ -102,6 +102,31 @@ ok('卡片上显示文件名', (await zipCard.locator('.attach-name').innerText(
 ok('卡片上显示体积', /B|KB|MB/.test(await zipCard.locator('.attach-size').innerText()))
 ok('视频地址指向附件接口', /\/api\/attachments\/\d+$/.test(await card.locator('.note-body video').getAttribute('src')))
 
+// 从真实网页上传合成 ZIP。Agent 使用独立令牌认证，下载直接比较字节。
+const task = 'agent-zip-' + Date.now()
+const archive = Buffer.from('UEsDBBQAAAAAAKKRm127pfIbCwAAAAsAAAAHAAAAdGFzay5tZGFnZW50IGlucHV0UEsBAhQAFAAAAAAAopGbXbul8hsLAAAACwAAAAcAAAAAAAAAAAAAAIABAAAAAHRhc2subWRQSwUGAAAAAAEAAQA1AAAAMAAAAAAA', 'base64')
+await page.fill('.composer textarea', task + ' ')
+await page.setInputFiles('.composer input[type=file]', { name: 'task.zip', mimeType: 'application/zip', buffer: archive })
+await page.waitForFunction(() => document.querySelector('.composer textarea').value.includes('/api/attachments/'))
+const posted = page.waitForResponse(r => r.url().endsWith('/api/notes') && r.request().method() === 'POST')
+await page.click('.composer button.btn-primary')
+const inputNote = await (await posted).json()
+const admin = page.request
+const grant = await (await admin.post(BASE + '/api/auth/agents', {
+  data: { name: 'task', noteIds: [inputNote.id], expiresAt: new Date(Date.now() + 600000).toISOString() },
+})).json()
+try {
+  const headers = { authorization: 'Bearer ' + grant.token }
+  const found = await (await fetch(BASE + '/api/agent/notes?q=' + task, { headers })).json()
+  ok('仅找到明确授权的网页便签', found.items.length === 1 && found.items[0].id === inputNote.id)
+  const detail = await (await fetch(BASE + '/api/agent/notes/' + inputNote.id, { headers })).json()
+  const response = await fetch(BASE + '/api/agent/attachments/' + detail.attachments[0].id + '?noteId=' + detail.id, { headers })
+  ok('受限令牌回读网页 ZIP 字节一致', Buffer.from(await response.arrayBuffer()).equals(archive))
+} finally {
+  await admin.post(BASE + '/api/auth/agents/' + grant.id + '/revoke', { data: {} })
+  await admin.delete(BASE + '/api/notes/' + inputNote.id)
+}
+
 // ---------- 回收 ----------
 const notes = await (await fetch(BASE + '/api/notes?archived=all')).json()
 const ids = new Set()

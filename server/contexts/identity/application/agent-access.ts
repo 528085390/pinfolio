@@ -1,8 +1,9 @@
-import { DomainError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from '../../../shared/domain/errors.js'
+import { ConflictError, DomainError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from '../../../shared/domain/errors.js'
 import { hashToken, newSessionToken, receiptHash } from '../domain/tokens.js'
 import { authorize, grant, positive, type Action, type AgentStore, type Audit, type Row, type Scope } from '../domain/agent.js'
 
 const required: Record<Exclude<Action, 'capabilities' | 'denied'>, Scope> = {
+  note_get: 'notes:read', attachment_download: 'notes:read', attachment_upload: 'notes:write', operation: 'notes:write',
   search: 'notes:read', note_create: 'notes:write', note_update: 'notes:write',
   asset_expiring: 'assets:read', monitor_status: 'monitors:read', service_list: 'services:read',
 }
@@ -22,7 +23,8 @@ function page(items: Row[], limit: number) {
 }
 
 export class AgentAccess {
-  constructor(private store: AgentStore, private hasAttachments: (content: string) => boolean) {}
+  private uploads = new Set<string>()
+  constructor(private store: AgentStore) {}
 
   async issue(body: Row) {
     const input = grant(body)
@@ -42,7 +44,11 @@ export class AgentAccess {
     return { ok: true }
   }
 
-  async invoke(token: string, requestId: string, action: Action, input: () => Promise<Row>, id?: string, key?: string) {
+  async invoke(token: string, requestId: string, action: Action, input: () => Promise<Row>, id?: string, key?: string,
+    files?: {
+      upload(): Promise<{ name: string; digest: string; save(): Promise<number> }>
+      download(id: number): Promise<{ status: number; response: unknown }>
+    }) {
     if (!/^pfa_[\w-]{43}$/.test(token)) throw new UnauthorizedError()
     const agent = await this.store.identify(hashToken(token))
     if (!agent) throw new UnauthorizedError()
@@ -57,12 +63,49 @@ export class AgentAccess {
         status = 200
         return { scopes: agent.scopes, noteIds: agent.noteIds }
       }
+      if (action === 'note_get') {
+        const note = await this.store.note(agent, positive(id))
+        status = 200
+        return note
+      }
+      if (action === 'attachment_download') {
+        const note = await this.store.note(agent, positive((await input()).noteId))
+        if (!note.attachments.some(file => file.id === call.resourceId)) throw new NotFoundError('Attachment unavailable')
+        const download = await files!.download(positive(id))
+        status = download.status
+        return download.response
+      }
+      if (action === 'attachment_upload' || action === 'operation') {
+        if (!key || !/^[a-zA-Z0-9._:-]{1,128}$/.test(key)) throw new ValidationError('Invalid Idempotency-Key')
+        const keyHash = receiptHash(token, 'key', key)
+        if (action === 'operation') {
+          const result = await this.store.operation(agent.id, keyHash)
+          status = 200
+          return result ? { state: 'committed', ...result } : { state: 'unconfirmed' }
+        }
+        if (this.uploads.has(keyHash)) throw new ConflictError('Upload in progress. Check operation status.')
+        if (this.uploads.size >= 4) throw new DomainError('Upload busy', { code: 'busy', status: 429 })
+        this.uploads.add(keyHash)
+        try {
+          const upload = await files!.upload()
+          const inputHash = receiptHash(token, 'input', JSON.stringify([action, upload.name, upload.digest]))
+          let result = await this.store.operation(agent.id, keyHash, inputHash)
+          if (!result) {
+            const fileId = await upload.save()
+            result = await this.store.publish({ ...call, keyHash, inputHash }, fileId)
+            recorded = true
+          }
+          call.resourceId = positive(result.id)
+          status = 201
+          return result
+        } finally { this.uploads.delete(keyHash) }
+      }
       const args = await input()
       if (action === 'note_create' || action === 'note_update') {
         const update = action === 'note_update'
         const content = typeof args.content === 'string' ? args.content.trim() : ''
         if (!key || !/^[a-zA-Z0-9._:-]{1,128}$/.test(key) || !content || content.length > 16000 || /\0|pfa_[\w-]{43}/.test(content) ||
-            this.hasAttachments(content) || Object.keys(args).some(k => k !== 'content' && !(update && k === 'version'))) {
+            Object.keys(args).some(k => k !== 'content' && !(update && k === 'version'))) {
           throw new ValidationError('Invalid note or Idempotency-Key')
         }
         const version = update ? positive(args.version) : undefined
