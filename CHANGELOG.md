@@ -61,6 +61,23 @@
 
 - 在线演示站换到 `https://pinfolio.raylx.xyz`（原 `https://raylxpj.us.ci` 随 az 退役失效）：README 两版、`docs/release.md`、CI 的 `edge` job 注释同步。
 
+## [0.6.4] - 待发布 / Pending
+
+- **主动通知**。通过 Webhook 或 SMTP 订阅故障、恢复、Push 断报与恢复上报。可试发、查看投递记录和设置重试。PG17 迁移 `0004_notifications.sql` 和 SQLite v14 新增 `notification_channels`、`notification_deliveries`，两表随库备份和恢复，不补发历史事件。
+- **Notifications**. Subscribe to failures, recoveries, missing Push reports and resumed reporting via Webhook or SMTP. Test channels, inspect deliveries and configure retries. PostgreSQL 17 migration `0004_notifications.sql` and SQLite v14 add channel and delivery tables to backups and restores. Existing incidents are not replayed.
+
+- **出站防护与脱敏**。探针、代理、HTTP 配方、映射探活、HTTP 指标源与 Webhook 默认拒绝内网目标。升级前用 `PINFOLIO_PROBE_ALLOWLIST` 逐项放行必要地址。加强日志和心跳导出的凭据脱敏。
+- **SSRF protection and redaction**. Probes, proxies, HTTP recipe steps, tunnel checks, HTTP metrics and Webhooks block private destinations by default. Set `PINFOLIO_PROBE_ALLOWLIST` for required exceptions before upgrading. Logs and heartbeat exports mask additional credentials.
+
+- **F6 桌面断网草稿**。Windows 随手记可在本地加密保存便签和故障复盘，重连后同步待发项。结果不明的草稿留待核对。
+- **F6 offline drafts**. Windows Quick Note encrypts notes and incident reviews locally and syncs pending drafts after reconnection. Unconfirmed submissions stay available for review.
+
+- **PG17 恢复演练**。`tools/restore-drill.ts` 可预检逻辑归档，再在临时集群恢复，回读核对业务表、迁移与序列，覆盖通知渠道和待发记录。
+- **PG17 restore drills**. Preflight a logical archive with `tools/restore-drill.ts` and restore it in a disposable cluster. The drill verifies tables, migrations and sequences, including channels and queued deliveries.
+
+- **翻译、CI 与版本**。补齐界面、服务端诊断和备份工具的中英文提示。CI 在各测试任务中统一使用本地 PG17 工具链。服务端和桌面端共用根包版本，发布检查核对 SSH 镜像标签与更新日志。
+- **Localization, CI and versioning**. Expanded Chinese and English coverage across the UI, server diagnostics and backup tools. Each database test job uses one local PG17 toolchain. Server and desktop builds share the root package version, checked against the SSH image tag and changelog.
+
 ## [0.6.3] - 待发布 / Pending
 
 - **F5 跨模块全局搜索**。按 Ctrl+K 或 ⌘K 分组搜索便签、资产、服务和观测记录，按组加载更多。每次打开可选择包含本地邮件，搜索不访问 IMAP。

@@ -1,4 +1,4 @@
-# Pinfolio 0.6.0 PostgreSQL 17 生产部署模板（ARM64 兼容 + 连续 WAL 归档）
+# Pinfolio PostgreSQL 17 生产部署模板（ARM64 兼容 + 连续 WAL 归档）
 # 使用前请创建 .env 或通过外部 secret 管理注入 POSTGRES_PASSWORD / DATABASE_URL。
 # 绝不要将真实密码提交到版本库！
 
@@ -27,7 +27,7 @@ services:
       - pinfolio-net
 
   pinfolio:
-    image: pinfolio:0.6.0
+    image: pinfolio:0.6.4-ssh
     container_name: pinfolio
     restart: unless-stopped
     depends_on:

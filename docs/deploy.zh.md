@@ -6,7 +6,7 @@
 
 ## 首次部署
 
-自建 SSH 镜像按[发布手册](release.md#版本与镜像)从根包版本确定标签。部署时记录镜像和提交，发布后核对系统运行状态。
+[PG17 示例](../deploy/pg17/compose.pg17.example.yml)使用自建 SSH 镜像 `pinfolio:0.6.4-ssh`。先按[发布手册](release.md#版本与镜像)构建或将镜像导入目标主机。根目录 Compose 使用公开 GHCR 镜像。部署时记录镜像和提交，发布后核对系统运行状态。
 
 - **Compose**。检查 [docker-compose.yml](../docker-compose.yml) 的镜像标签和卷后，在仓库根运行 `docker compose up -d`。容器监听 `0.0.0.0:7788`，宿主只映射 `127.0.0.1:7788`，命名卷挂到 `/data`。`PINBOARD_TAG` 默认 latest，`TZ` 默认 Asia/Shanghai。启用 TLS 时配置域名解析和 `PINBOARD_DOMAIN`，检查 80、443 后用 `docker compose --profile tls up -d` 启动 [Caddy](../deploy/Caddyfile)。额外变量需显式传入服务 environment 或 env_file，Compose 的变量替换与容器环境是两回事。
 - **裸机**。按 [环境与命令](../tests/README.md) 安装、构建，先选定数据目录再运行 `pnpm start:dist`。若从源码运行可用 `pnpm start`，静态前端仍需构建。这两条脚本会读仓库根可选的 `.env`，直接运行 `node dist/server.js` 不带同样的加载参数。Windows 自建实例可用 [启动](../start.cmd)、[停止](../stop.cmd) 或 [管理脚本](../tools/pinboard.ps1)，使用前核对脚本端口和实例。
@@ -34,6 +34,8 @@
 
 SQLite 和 PG17 默认只探测公网单播地址。保存观测项只校验格式，试测、定时执行和立即重探都会重新检查目标及代理。未配置 `PINFOLIO_PROBE_ALLOWLIST` 或留空时拒绝回环、私网、链路本地、共享地址、保留段和本地名称（如 localhost、.local、.internal）。受限目标显示阻断，心跳出口结果为 `blocked`。Push 上报是入站请求，无需为上报端配置例外。
 
+[通知渠道](api.zh.md#通知渠道)的 Webhook 直连且不跟随跳转，保存目标和实际投递时都检查地址。内网 Webhook 与探针共用 `PINFOLIO_PROBE_ALLOWLIST`。SMTP 只允许公网 IPv4，使用 465 端口和隐式 TLS，白名单不能放行内网 SMTP。
+
 公网映射探活、观测配方中的 HTTP 步骤和[主机 HTTP 指标采集](../tools/node-metrics/README.md)始终直连，不读取观测台的全局代理或单项出口设置。这三条路径共用地址校验、DNS 结果固定与禁止跳转策略。内网指标源也需要显式授权，采集被拒时查看主机轮询的失败原因。系统 SSH 采集、运维命令、远端数据库连接和 S3 端点由运维独立管控，请按需限制网络出口。
 
 升级前逐项核对内网服务、本机代理、指标源、映射和依赖跳转的 URL。HTTP 只检查第一跳，3xx 计失败，请直接填写最终地址。包括 socks5h 在内，域名均由应用所在环境解析，代理只收到核验后的数字目标地址。确保应用可以解析目标，HTTP(S) 代理允许 CONNECT 到目标端口。代理专用 DNS 或动态容器地址需要先调整部署。
@@ -46,4 +48,4 @@ environment:
 ```
 
 - 逗号分隔，写标准 IP（IPv6 不带方括号）或小写主机名与 IP 的等式，等号两侧允许空格。裸 IP 只授权字面地址，域名必须单独绑定。绑定后该名称的所有解析结果（含公网地址）都要逐一列出，同名重复即可。任一解析结果不合规，整次探测阻断。通配符、CIDR 和仅写域名无效。
-- 常用元数据端点及 IPv4 映射 IPv6 不能放行，详见[地址策略](../server/contexts/monitoring/infrastructure/probe-target.ts)。例外全局生效，覆盖目标与代理的所有端口。仅信任受控主机，并用出口防火墙限端口。重启后先试测，再核对下一次真实心跳。撤销时删除对应条目并重启。无需数据库迁移。
+- 常用元数据端点及 IPv4 映射 IPv6 不能放行，详见[地址策略](../server/contexts/monitoring/infrastructure/probe-target.ts)。例外全局生效，覆盖目标与代理的所有端口。仅信任受控主机，并用出口防火墙限端口。重启后先试测，再核对下一次真实心跳。撤销时删除对应条目并重启。调整白名单本身无需数据库迁移。

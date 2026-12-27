@@ -2,9 +2,15 @@
 
 [总控台](README.md) · [部署](deploy.zh.md) · [恢复](backup-restore.zh.md)
 
+## 升级到 0.6.4
+
+从 0.6.3 切换到 `pinfolio:0.6.4-ssh` 时，应用启动会执行 PG17 迁移 [`0004_notifications.sql`](../server/db/pg/migrations/0004_notifications.sql) 或 SQLite v14，新增通知渠道和投递队列，不补发历史事件。保留原主密钥，隔离副本先阻断对外投递。
+
+**F6 断网草稿**需要单独更新 [Windows 桌面客户端](desktop.zh.md#断网随手记)。随手记在本机加密保存便签与故障复盘，重连后同步待发项。服务端备份不含本地草稿。换实例、清理客户端数据或回退前，处理「待核对」并确认队列已清空。
+
 ## 升级前核对出站目标
 
-- [ ] 盘点主动观测项、代理服务器、HTTP 配方、公网映射和主机 HTTP 指标源。内网及回环地址默认受限，主动探针会记录 `blocked`。按[部署说明](deploy.zh.md#探针目标白名单)只放行必需目标。
+- [ ] 盘点主动观测项、代理服务器、HTTP 配方、公网映射、主机 HTTP 指标源和通知 Webhook。SSRF 防护默认拒绝内网及回环地址，主动探针会记录 `blocked`。按[部署说明](deploy.zh.md#探针目标白名单)在应用进程设置 `PINFOLIO_PROBE_ALLOWLIST`，只放行必需目标。
 - [ ] 从应用所在网络核实 DNS。Docker 内网域名需绑定实际 IP，例如 `worker=10.20.0.6`。多个解析结果逐一绑定，容器换址后同步更新。SOCKS5h 也依赖应用侧解析。
 - [ ] 将依赖跳转的地址改成最终 URL。HTTP 检查停在第一跳，3xx 计失败。确认 HTTP(S) 代理支持 CONNECT 到目标端口。
 - [ ] 在隔离副本中验证试测、真实心跳和指标采集。切换后复查上述结果及 Push 上报。
@@ -12,13 +18,13 @@
 ## 升级与回滚步骤
 
 1. 记录当前镜像或 Git 提交、数据目录和配置。按恢复手册核实可回滚的数据副本。停止旧写入端，保留旧版本和完整数据，先在隔离副本演练。
-2. Compose 选择目标 `PINBOARD_TAG` 后运行 `docker compose pull pinfolio` 和 `docker compose up -d pinfolio`，保持卷映射。裸机按目标版本的 [构建步骤](../tests/README.md) 准备好新产物再切换，保持数据目录与主密钥一致。
-3. 核对健康和登录、数据条目、已配置的采集与同步、备份清单。若意外进入首次 setup，先查挂载、环境和库路径，避免误初始化。
-4. 回滚时停写，保留失败现场，按 [恢复步骤](backup-restore.zh.md#恢复) 在干净目录恢复同一时点的数据、凭据和文件，再用匹配的旧版本启动。迁移前单库快照不含外部文件。
+2. 自建 SSH 部署先确认本机镜像可用，修改应用服务的 `image`，仅重建应用容器。使用根目录 GHCR Compose 时，选择目标 `PINBOARD_TAG` 后运行 `docker compose pull pinfolio` 和 `docker compose up -d pinfolio`，保持卷映射。裸机按目标版本的 [构建步骤](../tests/README.md) 准备好新产物再切换，保持数据目录与主密钥一致。
+3. 登录后核对数据条目和已配置的同步任务，按[发布验收](release.md#部署验收)核对版本、迁移、采集、通知与升级后的备份。旧 PG 包使用匹配旧迁移的代码验证。若意外进入首次 setup，先查挂载、环境和库路径，避免误初始化。
+4. 回滚时停写并停止投递，保留失败现场和队列副本。按[恢复步骤](backup-restore.zh.md#恢复)在干净目录恢复同一时点的数据、凭据和文件，再用匹配的旧版本启动。迁移前单库快照不含外部文件。若恢复的库含通知队列，按[通知恢复说明](backup-restore.zh.md#通知渠道恢复)核对待发记录后再开放出站，避免重发。
 
 ## 数据库演进
 
-0.6.2 和 0.6.3 的 SSH 镜像都要求 PostgreSQL 迁移到 `0003` 或 SQLite 升级到 `v13`。从 0.6.2 升级到 0.6.3 无需新增迁移。
+0.6.2 和 0.6.3 的基线均为 PG17 `0003` 或 SQLite v13。0.6.4 要求 PG17 `0004` 或 SQLite v14。
 
 [db.ts](../server/db.ts) 打开 SQLite 后设置 WAL、外键、busy_timeout=5000，并调用 [migrate](../server/migrations.ts)。版本保存在 `PRAGMA user_version`。迁移按版本递增，单步失败回滚当前事务。只追加迁移，同时检查新库建表和旧库升级。
 
