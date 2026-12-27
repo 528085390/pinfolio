@@ -34,7 +34,7 @@
 2. 复查主动探针的真实心跳和 HTTP 指标采集。若启用[通知渠道](api.zh.md#通知渠道)，向受控接收端试发，核对投递记录为 `sent` 且对端收到。试发接口成功只表示已入队。
 3. 检查升级后首份备份。PG17 用只读副本完成[恢复演练](backup-restore.zh.md#pg17-恢复演练)，核实退出码 0、`restored: true` 和归档摘要，确认通知两表回读通过。
 
-自建 SSH 镜像和新版 GHCR 发布镜像均需核对 `commit` 与构建提交一致、`buildTime` 为对应的 UTC 构建时间。公开工作流通过 Docker 构建参数传入 `PINFOLIO_COMMIT`（GitHub SHA）和 `PINFOLIO_BUILD_TIME`。若显示 `dev` 或空时间，检查旧镜像、工作流记录及运行时环境覆盖，不能据此确认提交。
+自建 SSH 镜像和新版 GHCR 发布镜像均需核对 `commit` 与构建提交一致、`buildTime` 为对应的 UTC 构建时间。公开工作流在检出后执行 `git rev-parse HEAD`，将提交 SHA 和 UTC 时间分别传给 `PINFOLIO_COMMIT` 和 `PINFOLIO_BUILD_TIME`。轻量标签和附注标签均用 `git rev-parse 'vX.Y.Z^{commit}'` 核对提交。若显示 `dev` 或空时间，检查旧镜像、工作流记录及运行时环境覆盖，不能据此确认提交。
 
 ## 工作流边界
 
@@ -45,3 +45,9 @@
 | [桌面发布](../.github/workflows/desktop-release.yml) | `v*` 标签或手动运行，在 Windows 检查、构建并用 electron-builder 发布 NSIS x64，另上传安装包、blockmap 和 latest.yml 工作流产物 |
 
 版本标签可能同时触发两条发布工作流。发布前分别确认结果要求，发布后核对镜像与安装包是否对应同一提交。
+
+## 发布排障
+
+若桌面工作流先创建了同标签 Release，服务工作流在创建失败后会复查该标签，确认存在才改用 `gh release edit` 更新正文和发布状态，保留已有安装包。若复查或更新仍失败，等桌面任务结束后核对标签、Release 状态和 `github-release` 作业的 `contents: write` 权限，再重跑失败作业。镜像作业只有 `contents: read` 和 `packages: write`。
+
+For lightweight and annotated tags, compare the image commit from the checked-out HEAD with `git rev-parse 'vX.Y.Z^{commit}'`. If the desktop workflow creates the release first, the service confirms the same tag exists and updates its notes and publication status without replacing assets. If this fails, wait for the desktop job, check the tag, release state and the release job's `contents: write` permission, then rerun the failed job.

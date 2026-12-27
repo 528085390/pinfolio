@@ -4,9 +4,7 @@ on:
   push:
     tags: ['v*.*.*']
 
-permissions:
-  contents: write   # create the GitHub Release
-  packages: write   # push to ghcr.io
+permissions: {}
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}
@@ -14,6 +12,9 @@ env:
 jobs:
   image:
     name: multi-arch image
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -27,7 +28,10 @@ jobs:
           node tools/release-notes.mjs "$GITHUB_REF_NAME" --for-release
       - name: Compute build metadata
         id: build_meta
-        run: echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+        run: |
+          commit=$(git rev-parse HEAD)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
@@ -41,7 +45,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           build-args: |
-            PINFOLIO_COMMIT=${{ github.sha }}
+            PINFOLIO_COMMIT=${{ steps.build_meta.outputs.commit }}
             PINFOLIO_BUILD_TIME=${{ steps.build_meta.outputs.build_time }}
           tags: |
             ${{ env.IMAGE }}:${{ github.ref_name }}
@@ -52,6 +56,8 @@ jobs:
   github-release:
     name: GitHub Release
     needs: image
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -63,8 +69,11 @@ jobs:
           notes="$RUNNER_TEMP/notes.md"
           node tools/release-notes.mjs "$GITHUB_REF_NAME" --for-release > "$notes"
           flags=(--notes-file "$notes" --prerelease=${{ contains(github.ref_name, '-') }})
-          if gh release view "$GITHUB_REF_NAME" > /dev/null; then
-            gh release edit "$GITHUB_REF_NAME" --draft=false "${flags[@]}"
-          else
-            gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}"
+          if ! gh release view "$GITHUB_REF_NAME" > /dev/null; then
+            if gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}"; then
+              exit 0
+            fi
+            # 桌面工作流可能抢先创建。只有复查确认同标签已存在才更新。
+            gh release view "$GITHUB_REF_NAME" > /dev/null || exit 1
           fi
+          gh release edit "$GITHUB_REF_NAME" --draft=false "${flags[@]}"
