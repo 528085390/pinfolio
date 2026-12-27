@@ -25,7 +25,7 @@ async function fetchApiResponse(path: string, init?: RequestInit): Promise<Respo
       const j: any = await res.json()
       if (j && j.error) msg = j.error
     } catch {}
-    throw new Error(msg)
+    throw Object.assign(new Error(msg), { status: res.status })
   }
   return res
 }

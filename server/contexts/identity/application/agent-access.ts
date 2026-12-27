@@ -1,5 +1,5 @@
 import { DomainError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from '../../../shared/domain/errors.js'
-import { hashToken, newSessionToken } from '../domain/tokens.js'
+import { hashToken, newSessionToken, receiptHash } from '../domain/tokens.js'
 import { authorize, grant, positive, type Action, type AgentStore, type Audit, type Row, type Scope } from '../domain/agent.js'
 
 const required: Record<Exclude<Action, 'capabilities' | 'denied'>, Scope> = {
@@ -55,7 +55,7 @@ export class AgentAccess {
       if (action === 'denied') throw new ForbiddenError()
       if (action === 'capabilities') {
         status = 200
-        return { scopes: agent.scopes }
+        return { scopes: agent.scopes, noteIds: agent.noteIds }
       }
       const args = await input()
       if (action === 'note_create' || action === 'note_update') {
@@ -66,8 +66,8 @@ export class AgentAccess {
           throw new ValidationError('Invalid note or Idempotency-Key')
         }
         const version = update ? positive(args.version) : undefined
-        const saved = await this.store.write({ ...call, version, content, keyHash: hashToken(key),
-          inputHash: hashToken(JSON.stringify([action, call.resourceId, version, content])) })
+        const saved = await this.store.write({ ...call, version, content, keyHash: receiptHash(token, 'key', key),
+          inputHash: receiptHash(token, 'input', JSON.stringify([action, call.resourceId, version, content])) })
         // 首次成功的审计已与便签原子提交。重放另记一次调用，不占用幂等键。
         recorded = !saved.replayed
         call.resourceId = saved.result.id
@@ -81,14 +81,17 @@ export class AgentAccess {
       if (Object.keys(args).some(k => !allowed.includes(k))) throw new ValidationError('Invalid filter')
       const days = positive(args.days ?? 30)
       if (typeof q !== 'string' || q.includes('\0') || q.length > 200 || days > 3650) throw new ValidationError('Invalid filter')
-      const result = page(await this.store.read(action, { ...p, q, days }), p.limit)
+      const result = page(await this.store.read(action, { ...p, q, days }, agent), p.limit)
       status = 200
       return result
     } catch (err) {
       if (err instanceof DomainError) status = err.status
       throw err
     } finally {
-      if (!recorded) await this.store.audit(call, status)
+      if (!recorded) {
+        try { await this.store.audit(call, status) }
+        catch { console.warn('[agent] audit unavailable', requestId) }
+      }
     }
   }
 }

@@ -126,19 +126,30 @@ export function useNotes(refreshMeta: () => void) {
 
   useEffect(() => { load() }, [load])
 
+  // 快捷操作只重试原来选定的单个布尔值，不把旧正文写回。
+  async function setFlag(n: Note, patch: Partial<Pick<Note, 'done' | 'pinned' | 'archived'>>) {
+    try {
+      return await api.notes.update(n.id, { ...patch, version: n.version })
+    } catch (error) {
+      if ((error as { status?: number }).status !== 409) throw error
+      const fresh = await api.notes.get(n.id)
+      return api.notes.update(n.id, { ...patch, version: fresh.version })
+    }
+  }
+
   async function togglePin(n: Note) {
-    await api.notes.update(n.id, { pinned: !n.pinned })
+    await setFlag(n, { pinned: !n.pinned })
     await reload()
   }
 
   async function archive(n: Note) {
-    await api.notes.update(n.id, { archived: true })
+    await setFlag(n, { archived: true })
     await reload()
     refreshMeta()
   }
 
   async function restore(n: Note) {
-    await api.notes.update(n.id, { archived: false })
+    await setFlag(n, { archived: false })
     await reload()
     refreshMeta()
   }
@@ -157,7 +168,7 @@ export function useNotes(refreshMeta: () => void) {
     // 先本地翻转，卡片不会因为重新排序而跳到别处（双击时尤其重要）
     setNotes((prev) => prev.map((x) => (x.id === n.id ? { ...x, done: next } : x)))
     try {
-      const saved = await api.notes.update(n.id, { done: next })
+      const saved = await setFlag(n, { done: next })
       setNotes(prev => prev.map(x => x.id === n.id && x.version < saved.version ? saved : x))
       // 只有正在按完成状态筛选时，才需要重新拉取让卡片离开/进入列表
       if (doneFilter !== '') await reload()

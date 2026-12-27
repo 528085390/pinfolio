@@ -5,7 +5,7 @@ import { shanghaiDay } from '../../../../shared/expiry.js'
 import { monitorBucket } from '../../../../shared/monitor-status.js'
 import { summarizeWatch } from '../../monitoring/domain/push-watch.js'
 import { attachmentIdsIn } from '../../notes/domain/attachments.js'
-import { authorize, positive, replay, scopes, type AgentStore, type Action, type Audit, type Grant,
+import { authorize, positive, replay, scopes, type Agent, type AgentStore, type Action, type Audit, type Grant,
   type Page, type Query, type Receipt, type Row, type Write } from '../domain/agent.js'
 
 type Value = string | number | null
@@ -16,16 +16,28 @@ const millis = (v: unknown) => v === null ? null : Number(v)
 const label = (v: unknown) => redactSecrets(v).slice(0, 160)
 function identity(row: Row) {
   const stored = String(row.scopes).split(',')
-  return { id: positive(row.id), scopes: scopes.filter(s => stored.includes(s)),
+  const noteIds = stored.filter(s => /^note:[1-9][0-9]*$/.test(s)).map(s => positive(s.slice(5)))
+  return { noteIds: stored.includes('note:*') ? '*' as const : noteIds, id: positive(row.id), scopes: scopes.filter(s => stored.includes(s)),
     expiresAt: Number(row.expires_at), revokedAt: millis(row.revoked_at) }
+}
+
+// ID 仅由正整数校验后的白名单和签发回执决定。内容中出现某个 ID 不授予权限。
+function visible(agent: Agent) {
+  if (agent.noteIds === '*') return { sql: 'TRUE', args: [] }
+  const ids = agent.noteIds
+  const allowed = ids.length ? 'notes.id IN (' + ids.map(() => '?').join(',') + ') OR ' : ''
+  return { sql: '(' + allowed + `EXISTS (SELECT 1 FROM agent_audit own
+    WHERE own.agent_id=? AND own.action='note_create' AND own.key_hash IS NOT NULL AND own.resource_id=notes.id))`,
+    args: [...ids, agent.id] }
 }
 
 export class SqlAgentStore implements AgentStore {
   constructor(private run: Execute, readonly write: AgentStore['write'], private ledger?: () => Service[]) {}
 
   async issue(g: Grant, hash: string) {
+    const range = g.noteIds === '*' ? ['note:*'] : g.noteIds.map(id => 'note:' + id)
     const [row] = await this.run(`INSERT INTO agent_tokens(name,description,token_hash,scopes,created_at,expires_at)
-      VALUES (?,?,?,?,?,?) RETURNING id`, [g.name, g.description, hash, g.scopes.join(','), Date.now(), g.expiresAt])
+      VALUES (?,?,?,?,?,?) RETURNING id`, [g.name, g.description, hash, [...g.scopes, ...range].join(','), g.createdAt, g.expiresAt])
     return positive(row.id)
   }
 
@@ -59,57 +71,68 @@ export class SqlAgentStore implements AgentStore {
     await this.run(auditSql, auditValues(call, status))
   }
 
-  async read(action: Action, { q, limit, cursor, days }: Query) {
+  async read(action: Action, { q, limit, cursor, days }: Query, agent: Agent) {
     const take = limit + 1
     const pg = !this.ledger
     const pattern = '%' + q.replace(/[!%_]/g, '!$&') + '%'
     const match = (field: string) => `${field} ${pg ? 'ILIKE' : 'LIKE'} ? ESCAPE '!'`
-    const seek = (id: string) => cursor ? ' AND ' + id + ' < ?' : ''
-    const end = [...(cursor ? [cursor] : []), take]
+    // 按 ID 分块读取，过滤只针对最终可见名称，隐藏字段不影响命中或翻页。
+    const matches = (v: unknown) => label(v).toLowerCase().includes(q.toLowerCase())
+    const names = async (sql: string, id: string, params: Value[] = []) => {
+      let before = cursor
+      const result: Row[] = []
+      while (result.length < take) {
+        const chunk = await this.run(sql + (before ? ' AND ' + id + ' < ?' : '') +
+          ' ORDER BY ' + id + ' DESC LIMIT 100', [...params, ...(before ? [before] : [])])
+        result.push(...chunk.filter(row => matches(row.name)))
+        if (chunk.length < 100) break
+        before = String(chunk.at(-1)!.id)
+      }
+      return result.slice(0, take)
+    }
     if (action === 'service_list') {
       const key = 'id COLLATE "C"'
       const rows = this.ledger
         ? this.ledger().filter(s => (!cursor || Buffer.compare(Buffer.from(s.id), Buffer.from(cursor)) < 0) &&
-          s.name.toLowerCase().includes(q.toLowerCase()))
+          matches(s.name))
           .sort((a, b) => Buffer.compare(Buffer.from(b.id), Buffer.from(a.id))).slice(0, take)
-        : await this.run(`SELECT id,name,updated_at FROM services WHERE ${match('name')}${seek(key)}
-            ORDER BY ${key} DESC LIMIT ?`, [pattern, ...end])
+        : await names('SELECT id,name,updated_at FROM services WHERE TRUE', key)
       return rows.map(r => ({ id: r.id, name: label(r.name),
         updatedAt: 'updated_at' in r ? iso(r.updated_at) : null }))
     }
     if (action === 'search') {
       // SQL 先缩小候选集，脱敏后再匹配。避免用命中与否推测已隐藏的值。
-      const visible: Row[] = []
+      const range = visible(agent)
+      const results: Row[] = []
       const needle = q.toLowerCase()
       let before = cursor
-      while (visible.length < take) {
+      while (results.length < take) {
         const rows = await this.run(`SELECT id,content,version,updated_at FROM notes WHERE NOT archived
-          AND ${match('content')}${before ? ' AND id < ?' : ''} ORDER BY id DESC LIMIT ?`,
-          [pattern, ...(before ? [before] : []), take])
+          AND ${range.sql} AND ${match('content')}${before ? ' AND id < ?' : ''} ORDER BY id DESC LIMIT ?`,
+          [...range.args, pattern, ...(before ? [before] : []), take])
         for (const r of rows) {
           const text = redactSecrets(r.content)
           const content = text.slice(0, 16000)
-          if (content.toLowerCase().includes(needle)) visible.push({ id: positive(r.id), content,
+          if (content.toLowerCase().includes(needle)) results.push({ id: positive(r.id), content,
             truncated: text.length > content.length, updatedAt: iso(r.updated_at), version: r.version })
         }
         if (rows.length < take) break
         before = String(rows.at(-1)!.id)
       }
-      return visible
+      return results
     }
     if (action === 'asset_expiring') {
       const today = shanghaiDay()
       const until = new Date(Date.parse(today) + days * 86400000).toISOString().slice(0, 10)
-      const rows = await this.run(`SELECT id,name,expires_at,updated_at FROM assets WHERE status='active'
-        AND expires_at BETWEEN ? AND ? AND ${match('name')}${seek('id')} ORDER BY id DESC LIMIT ?`,
-        [today, until, pattern, ...end])
+      const rows = await names(`SELECT id,name,expires_at,updated_at FROM assets WHERE status='active'
+        AND expires_at BETWEEN ? AND ?`, 'id', [today, until])
       return rows.map(r => ({ id: positive(r.id), name: label(r.name), expiresAt: r.expires_at, updatedAt: iso(r.updated_at) }))
     }
     if (action !== 'monitor_status') throw new ForbiddenError()
-    const rows = await this.run(`SELECT m.id,m.name,m.updated_at,m.active,m.interval,w.armed_at,w.last_received_at,w.missing_since,
+    const rows = await names(`SELECT m.id,m.name,m.updated_at,m.active,m.interval,w.armed_at,w.last_received_at,w.missing_since,
       h.status,h.time FROM monitors m LEFT JOIN push_watch w ON w.monitor_id=m.id
       LEFT JOIN heartbeats h ON h.id=(SELECT id FROM heartbeats WHERE monitor_id=m.id ORDER BY time DESC,id DESC LIMIT 1)
-      WHERE ${match('m.name')}${seek('m.id')} ORDER BY m.id DESC LIMIT ?`, [pattern, ...end])
+      WHERE TRUE`, 'm.id')
     return rows.map(r => {
       const active = Boolean(r.active)
       const pushWatch = summarizeWatch({ active, interval: Number(r.interval), watch: !r.armed_at ? undefined : {
@@ -137,7 +160,9 @@ const target = `SELECT content,version,
 
 function checkAccess(row?: Row) {
   if (!row) throw new UnauthorizedError()
-  authorize(identity(row), 'notes:write')
+  const agent = identity(row)
+  authorize(agent, 'notes:write')
+  return visible(agent)
 }
 function checkTarget(w: Write, row?: Row) {
   if (!row) throw new NotFoundError('Note unavailable')
@@ -156,10 +181,10 @@ export function pgAgentStore(uow: UnitOfWork & QueryExecutor, save: (w: Write) =
   }
   return new SqlAgentStore(run, w => uow.withTransaction(async () => {
     // 同一身份串行确认去重键，防止并发重试和撤销穿透。便签另加行锁。
-    checkAccess((await run(access + ' FOR UPDATE', [w.agentId]))[0])
+    const range = checkAccess((await run(access + ' FOR UPDATE', [w.agentId]))[0])
     const old = replay((await run(prior, [w.agentId, w.keyHash]))[0], w)
     if (old) return { result: old, replayed: true }
-    if (w.resourceId) checkTarget(w, (await run(target + ' FOR UPDATE', [w.resourceId]))[0])
+    if (w.resourceId) checkTarget(w, (await run(target + ' AND ' + range.sql + ' FOR UPDATE', [w.resourceId, ...range.args]))[0])
     const result = receipt(await save(w))
     await run(auditSql, auditValues(w, w.resourceId ? 200 : 201, { write: w, result }))
     return { result, replayed: false }
@@ -170,10 +195,10 @@ export function pgAgentStore(uow: UnitOfWork & QueryExecutor, save: (w: Write) =
 export function sqliteAgentStore(run: (sql: string, params: Value[]) => Row[], transaction: <T>(fn: () => T) => T,
   save: (w: Write) => Receipt, ledger: () => Service[]) {
   return new SqlAgentStore(async (sql, args) => run(sql, args), async w => transaction(() => {
-    checkAccess(run(access, [w.agentId])[0])
+    const range = checkAccess(run(access, [w.agentId])[0])
     const old = replay(run(prior, [w.agentId, w.keyHash])[0], w)
     if (old) return { result: old, replayed: true }
-    if (w.resourceId) checkTarget(w, run(target, [w.resourceId])[0])
+    if (w.resourceId) checkTarget(w, run(target + ' AND ' + range.sql, [w.resourceId, ...range.args])[0])
     const result = receipt(save(w))
     run(auditSql, auditValues(w, w.resourceId ? 200 : 201, { write: w, result }))
     return { result, replayed: false }

@@ -2,8 +2,9 @@ import { ConflictError, ForbiddenError, UnauthorizedError, ValidationError } fro
 
 export const scopes = ['notes:read', 'notes:write', 'assets:read', 'monitors:read', 'services:read'] as const
 export type Scope = typeof scopes[number]
-export type Agent = { id: number; scopes: Scope[]; expiresAt: number; revokedAt: number | null }
-export type Grant = { name: string; description: string; scopes: Scope[]; expiresAt: number }
+export type NoteRange = number[] | '*'
+export type Agent = { noteIds: NoteRange; id: number; scopes: Scope[]; expiresAt: number; revokedAt: number | null }
+export type Grant = { noteIds: NoteRange; createdAt: number; name: string; description: string; scopes: Scope[]; expiresAt: number }
 export type Action = 'capabilities' | 'search' | 'asset_expiring' | 'monitor_status' | 'service_list' |
   'note_create' | 'note_update' | 'denied'
 export type Audit = { agentId: number; requestId: string; action: Action; resourceId?: number }
@@ -22,20 +23,25 @@ export function positive(value: unknown): number {
 }
 
 export function grant(body: Row): Grant {
-  const { name, description = '', scopes: list = ['notes:read'], expiresAt } = body
+  const createdAt = Date.now()
+  const { noteIds = [], name, description = '', scopes: list = ['notes:read'], expiresAt } = body
   const expiry = typeof expiresAt === 'string' && /^\d{4}-\d\d-\d\dT.+(?:Z|[+-]\d\d:\d\d)$/.test(expiresAt) ? Date.parse(expiresAt) : NaN
   if (typeof name !== 'string' || !name.trim() || name.length > 80 ||
       typeof description !== 'string' || description.length > 500 ||
-      /\0|pfa_[\w-]{43}/.test(name + description) || Object.keys(body).some(k => !['name', 'description', 'scopes', 'expiresAt'].includes(k)) ||
+      /\0|pfa_[\w-]{43}/.test(name + description) || Object.keys(body).some(k => !['name', 'description', 'scopes', 'expiresAt', 'noteIds'].includes(k)) ||
       !Array.isArray(list) || !list.length || list.length > scopes.length ||
-      list.some(s => !scopes.includes(s)) || !Number.isFinite(expiry) || expiry <= Date.now()) {
+      list.some(s => !scopes.includes(s)) || !Number.isFinite(expiry) || expiry <= createdAt ||
+      (list.includes('notes:write') && !list.includes('notes:read')) ||
+      (noteIds !== '*' && (!Array.isArray(noteIds) || noteIds.length > 200))) {
     throw new ValidationError('Invalid name, description, scopes or expiry')
   }
-  return { name: name.trim(), description, scopes: [...new Set<Scope>(list)], expiresAt: expiry }
+  const range: NoteRange = noteIds === '*' ? '*' : [...new Set<number>(noteIds.map(positive))]
+  return { noteIds: range, createdAt, name: name.trim(), description, scopes: [...new Set<Scope>(list)], expiresAt: expiry }
 }
 
 export function authorize(agent: Agent, scope?: Scope) {
   if (agent.revokedAt !== null || !(agent.expiresAt > Date.now())) throw new UnauthorizedError()
+  if (scope === 'notes:write' && !agent.scopes.includes('notes:read')) throw new ForbiddenError()
   if (scope && !agent.scopes.includes(scope)) throw new ForbiddenError()
 }
 
@@ -51,6 +57,6 @@ export interface AgentStore {
   revoke(id: number): Promise<boolean>
   identify(hash: string): Promise<Agent | undefined>
   audit(call: Audit, status: number): Promise<void>
-  read(action: Action, query: Query): Promise<Row[]>
+  read(action: Action, query: Query, agent: Agent): Promise<Row[]>
   write(command: Write): Promise<{ result: Receipt; replayed: boolean }>
 }

@@ -7,7 +7,7 @@ import { Hono } from 'hono'
 import { localPgOnly } from './pg-availability.mts'
 import { shanghaiDay } from '../../shared/expiry.js'
 import { authorize, grant } from '../../server/contexts/identity/domain/agent.js'
-import { hashToken } from '../../server/contexts/identity/domain/tokens.js'
+import { hashToken, receiptHash } from '../../server/contexts/identity/domain/tokens.js'
 
 test('grant defaults to notes read, fails closed for unknown scopes and expiry', () => {
   const input = { name: 'agent', expiresAt: new Date(Date.now() + 60000).toISOString() }
@@ -37,9 +37,9 @@ const fixture = `
     ('seed password=private',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
     ('seed /api/attachments/5',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
   INSERT INTO assets(name,expires_at,custom,created_at,updated_at)
-    VALUES ('test','${shanghaiDay()}','{"secret":"private"}',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+    VALUES ('test password=hiddenvalue','${shanghaiDay()}','{"secret":"private"}',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
   INSERT INTO monitors(id,name,type,ssh_password,created_at,updated_at)
-    VALUES (1,'test','ssh','private',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+    VALUES (1,'test password=hiddenvalue','ssh','private',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
   INSERT INTO heartbeats(monitor_id,status,msg,time) VALUES (1,0,'private',CURRENT_TIMESTAMP);
 `
 
@@ -68,7 +68,7 @@ async function contract(app: Hono, sql: (query: string) => Promise<readonly Reco
   const search = 'agent/search'
   const notes = 'agent/notes'
   const expiresAt = new Date(Date.now() + 3600000).toISOString()
-  const cfg = { name: 'bot', description: 'test', expiresAt }
+  const cfg = { noteIds: [1, 2], name: 'bot', description: 'test', expiresAt }
   await send(401, auth)
   const setup = await request('auth/setup', '', { password: 'agent-only-test-pass' })
   cookie = setup.headers.get('set-cookie')!.split(';')[0]
@@ -92,9 +92,10 @@ async function contract(app: Hono, sql: (query: string) => Promise<readonly Reco
   await send(403, notes, r, { content: 'forbidden' }, 'new')
   for (const url of [auth, auth + '/audit', 'backup/download', 'assets', 'mail', 'hosts', 'monitors',
     'system/status', 'agent/assets/expiring', 'agent/monitors/status', 'agent/services']) await send(403, url, r)
-  const writer = await send(201, auth, '', { ...cfg, scopes: ['notes:write'] })
+  await send(400, auth, '', { ...cfg, scopes: ['notes:write'] })
+  const writer = await send(201, auth, '', { ...cfg, scopes: ['notes:read', 'notes:write'] })
   const w = writer.token
-  await send(403, search, w, {})
+  await send(200, search, w, {})
   await send(403, 'notes/1', w, undefined, '', 'DELETE')
   await send(403, notes + '/1', w, undefined, '', 'DELETE')
   await send(403, 'monitors/1', w, {}, '', 'PATCH')
@@ -117,7 +118,7 @@ async function contract(app: Hono, sql: (query: string) => Promise<readonly Reco
   const [created, duplicate] = await Promise.all([create(), create()])
   assert.deepEqual(duplicate, created)
   assert.equal(created.version, 1)
-  assert.equal((await send(200, search, r, { q: content })).items.length, 1)
+  assert.equal((await send(200, search, w, { q: content })).items.length, 1)
   await send(409, notes, w, { content: 'another' }, 'retry-key')
   const path = notes + '/' + created.id
   const patch = { content: 'second', version: 1 }
@@ -133,6 +134,7 @@ async function contract(app: Hono, sql: (query: string) => Promise<readonly Reco
   assert.deepEqual(await create(), created)
   const full = await send(201, auth, '', { ...cfg, scopes: ['assets:read','monitors:read','services:read'] })
   for (const url of ['agent/assets/expiring', 'agent/monitors/status', 'agent/services']) {
+    assert.equal((await send(200, url + '?q=hiddenvalue', full.token)).items.length, 0)
     const result = await send(200, url + '?q=test', full.token)
     assert.equal(result.items.length, 1)
     assert.doesNotMatch(JSON.stringify(result), /private|ssh_password|custom|summary|msg/)
@@ -161,7 +163,7 @@ test('SQLite agent access and legacy note contract', async t => {
   process.env.PINBOARD_DATA = dir
   process.env.PINBOARD_TEST_MODE = '1'
   process.env.SERVICES_FILE = join(dir, 'services.json')
-  writeFileSync(process.env.SERVICES_FILE, JSON.stringify({ services: [{ id: 'svc', name: 'test', summary: 'private' }] }))
+  writeFileSync(process.env.SERVICES_FILE, JSON.stringify({ services: [{ id: 'svc', name: 'test password=hiddenvalue', summary: 'private' }] }))
   const { DATA_DIR } = await import('../../server/shared/infrastructure/paths.js')
   assert.equal(DATA_DIR, dir)
   const { db } = await import('../../server/db.js')
@@ -183,7 +185,7 @@ test('PG17 agent access and legacy note contract', localPgOnly, async t => {
     assert.ok((await migratePg(pool)).applied.includes('0005_agent_access'))
     const container = await createPgAppContainer({ pool, dataDir, testMode: true, ownsPool: false })
     try {
-      await pool.query(fixture + "INSERT INTO services(id,name,summary) VALUES ('svc','test','private')")
+      await pool.query(fixture + "INSERT INTO services(id,name,summary) VALUES ('svc','test password=hiddenvalue','private')")
       const { revoked, content, created } = await contract(createPgHonoApp(container),
         async query => (await pool.query(query)).rows)
       const { collectPgBackup } = await import('../../server/contexts/backup/infrastructure/pg-backup-collect.js')
@@ -206,7 +208,7 @@ test('PG17 agent access and legacy note contract', localPgOnly, async t => {
             body: JSON.stringify({ content }) })
           assert.equal(res.status, 401)
           const row = (await dest.query('SELECT resource_id,note_version FROM agent_audit WHERE key_hash=$1',
-            [hashToken('retry-key')])).rows[0]
+            [receiptHash(revoked, 'key', 'retry-key')])).rows[0]
           assert.equal(Number(row.resource_id), created.id)
           assert.equal(row.note_version, created.version)
         } finally { await copy.close() }

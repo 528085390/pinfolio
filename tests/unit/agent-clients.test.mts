@@ -31,7 +31,7 @@ test('CLI and MCP stdio use one isolated HTTP server, authorization and write re
   async function issue(scopes?: string[]) {
     const res = await app.request('/api/auth/agents', { method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: setup.headers.get('set-cookie')!.split(';')[0] },
-      body: JSON.stringify({ scopes, expiresAt: new Date(Date.now() + 600000).toISOString(), name: 'client' }) })
+      body: JSON.stringify({ noteIds: '*', scopes, expiresAt: new Date(Date.now() + 600000).toISOString(), name: 'client' }) })
     assert.equal(res.status, 201)
     return (await res.json() as { token: string }).token
   }
