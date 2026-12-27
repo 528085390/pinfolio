@@ -109,7 +109,16 @@ node run.mjs bundle
 
 开发运行后先从托盘退出再继续打包。版本只取根 [package.json](../package.json)，非发布 crate 使用 Cargo 默认版本 0.0.0。升版后重新编译和打包即可。[run.mjs](../desktop-rs/run.mjs)每次都生成临时页面，通过 `TAURI_CONFIG` 注入版本和 `frontendDist`，打包时也把同一份配置传给 Tauri CLI 的 `--config`。输出见 `target/release/pinfolio-rs.exe` 和 `target/release/bundle/nsis/`。
 
-**以下为 phx-arm 单方记录，待 Windows 工作流复核。** 仅对应提交 `3343d472df49a9172b26ba10db2e64d0ced79666` 的 0.6.5 预览版，环境为 Linux ARM64、Rust 1.101.0、cargo-xwin 0.25.0、Tauri CLI 2.13.1。Windows 尺寸与 SHA-256 以目标提交的[原生工作流](../.github/workflows/desktop-rs.yml)产物 `sizes.txt` 为准，跨平台构建不要求逐字节相同。
+**Windows x64 原生实测（0.6.5）**。[`desktop-rs.yml` 运行 52103107654](https://github.com/528085390/pinfolio/actions/runs/52103107654) 在提交 `06d841446efd3d0fd4e5cd5a89ee881a4b471143` 上生成的 `sizes.txt` 记录了以下两份文件。Electron 安装包约 125 MB。Rust 安装包不含系统 WebView2，缺少运行时时需联网下载。
+
+| Windows x64 产物 | 字节 | MiB | SHA-256 |
+| --- | ---: | ---: | --- |
+| `Pinfolio Rust_0.6.5_x64-setup.exe`（NSIS） | 1,765,718 | 1.68 | `DFC90D67895F5C4E495D0781268876C44F1D395B2181FB0CFDEC1E80E86867F1` |
+| `pinfolio-rs.exe` | 5,731,840 | 5.47 | `819D224458A8D79BB21B20701E881CFFA459F98C235742CEB41C736E4C9CD621` |
+
+本次升版至 0.6.6 未重新打包 Rust 预览版。核对其他提交时，按[发布手册](release.md#rust-预览版复核)取得对应的 Windows 原生工作流产物，以提交和版本均匹配的 `sizes.txt` 为准。
+
+**phx-arm 历史记录（0.6.5）**。下表对应更早的提交 `3343d472df49a9172b26ba10db2e64d0ced79666`，环境为 Linux ARM64、Rust 1.101.0、cargo-xwin 0.25.0、Tauri CLI 2.13.1。两项 Windows 产物均在 Linux 上交叉构建。
 
 | 产物 | 字节 | MiB | SHA-256 |
 | --- | ---: | ---: | --- |
@@ -117,12 +126,12 @@ node run.mjs bundle
 | Windows x64 MSVC 主程序 | 5,711,360 | 5.45 | `dfc200739b3a2998a737bc9963e44cfaa3bc19859511f1e7bde1390dc9a8ff82` |
 | Windows x64 NSIS 安装包（未签名） | 1,898,612 | 1.81 | `6b3dee31322cdd32c5c28b5655bd90cc0e69507ac1170a3757dc9fb8bdeede47` |
 
-相对约 125 MB 的 Electron 安装包，预览包下载体积约减少 98.5%。未计系统 WebView2，缺少运行时时安装器需联网下载。Linux 的隔离冒烟中，进程树 PSS 单次采样约为离线 368 MiB、打开浮窗 490 MiB、重启后在线 309 MiB。Xvfb 下的 WebKitGTK 和 Windows WebView2 环境不同，Windows 常驻内存和实际安装仍待同机验收。
+Linux 的隔离冒烟中，进程树 PSS 单次采样约为离线 368 MiB、打开浮窗 490 MiB、重启后在线 309 MiB。Xvfb 下的 WebKitGTK 和 Windows WebView2 环境不同，Windows 常驻内存和实际安装仍待同机验收。
 
 ### 验收与发布切换
 
 1. Linux 验证机需 GTK、WebKitGTK 4.1、AppIndicator、OpenSSL 开发库及 Python 3、DBus、Xvfb、xauth、Openbox、xdotool。执行上述测试和 release 编译，再运行 `dbus-run-session -- xvfb-run -a python3 tools/smoke-linux.py`。[脚本](../desktop-rs/tools/smoke-linux.py)使用临时主目录与回环假服务，模拟掉线、快捷键保存、进程重启、HttpOnly 登录和自动补发，核对只写一次。
-2. 推送 `kettu/33-rust` 或相关 PR 可触发独立 Windows 工作流。此工作流的三个 Action 固定到提交 SHA。默认分支已有该工作流后，可按 [GitHub 手动触发条件](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)执行 `gh workflow run desktop-rs.yml --ref kettu/33-rust`。工作流只上传 Actions 产物。
+2. 按[发布手册](release.md#rust-预览版复核)核对 Windows 原生工作流的触发条件和目标提交。工作流将三个 Action 固定到提交 SHA，只上传 Actions 产物。
 3. 预览版手动安装新版。下列 Windows 原生项目均须验收，Linux 冒烟与交叉打包不能替代。逐项通过并确定签名、更新源和资产名后，另按[发布手册](release.md)切换。当前标签发布和自动更新仍归 Electron。
 
 #### Windows 原生验收清单

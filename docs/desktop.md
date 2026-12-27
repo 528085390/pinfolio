@@ -14,8 +14,25 @@ The preview requires HTTPS except on loopback. New notes are limited to 100,000 
 
 Use Node 24, stable Rust MSVC, Visual Studio C++ tools, the Windows SDK and WebView2. In `desktop-rs/`, run `node run.mjs test --locked` and `node run.mjs run --locked`. Exit the app before building with `node run.mjs build --release --locked`. Install Tauri CLI with `cargo install tauri-cli --version 2.13.1 --locked`, then run `node run.mjs bundle`. Both stages inject the version from the root `package.json` and the temporary frontend directory. Cargo's default 0.0.0 identifies the unpublished crate.
 
-**The [0.6.5 measurements and hashes](desktop.zh.md#构建与实测) come solely from phx-arm at commit `3343d47` and await native Windows verification.** This cross-build measured 5.45 MiB for the x64 executable and 1.81 MiB for unsigned NSIS, roughly 98.5% below the 125 MB Electron installer. WebView2 may require a separate download. Linux ARM64 measured 9.07 MiB for the executable.
+### Build measurements
 
-Use the [Windows workflow](../.github/workflows/desktop-rs.yml) artifact `sizes.txt` for authoritative sizes and SHA-256 hashes for each commit. It runs on pushes to `kettu/33-rust` and relevant pull requests. Manual dispatch requires the workflow on the default branch.
+**Native Windows x64 (0.6.5)**. The following files appear in `sizes.txt` from [`desktop-rs.yml` run 52103107654](https://github.com/528085390/pinfolio/actions/runs/52103107654) at commit `06d841446efd3d0fd4e5cd5a89ee881a4b471143`. The Electron installer is about 125 MB. The Rust installer excludes WebView2 and downloads the runtime if needed.
+
+| Windows x64 artifact | Bytes | MiB | SHA-256 |
+| --- | ---: | ---: | --- |
+| `Pinfolio Rust_0.6.5_x64-setup.exe` (NSIS) | 1,765,718 | 1.68 | `DFC90D67895F5C4E495D0781268876C44F1D395B2181FB0CFDEC1E80E86867F1` |
+| `pinfolio-rs.exe` | 5,731,840 | 5.47 | `819D224458A8D79BB21B20701E881CFFA459F98C235742CEB41C736E4C9CD621` |
+
+The 0.6.6 version bump did not repackage the Rust preview. For another build, follow the [release guide](release.md#rust-preview-verification) and use the native Windows `sizes.txt` matching both the target commit and application version.
+
+**Historical phx-arm measurements (0.6.5)**. The [earlier build](desktop.zh.md#构建与实测) at `3343d472df49a9172b26ba10db2e64d0ced79666` used Linux ARM64 with Rust 1.101.0, cargo-xwin 0.25.0 and Tauri CLI 2.13.1. Both Windows files below were cross-compiled on Linux.
+
+| Artifact | Bytes | MiB | SHA-256 |
+| --- | ---: | ---: | --- |
+| Linux ARM64 release executable | 9,512,168 | 9.07 | `4219575d5a11e1529a5adfd60cc2d92a6ef6e6168403c3a8d5ce0dc58ae8805a` |
+| Windows x64 MSVC executable | 5,711,360 | 5.45 | `dfc200739b3a2998a737bc9963e44cfaa3bc19859511f1e7bde1390dc9a8ff82` |
+| Windows x64 NSIS installer (unsigned) | 1,898,612 | 1.81 | `6b3dee31322cdd32c5c28b5655bd90cc0e69507ac1170a3757dc9fb8bdeede47` |
+
+### Windows acceptance checks
 
 The [Windows release checklist](desktop.zh.md#windows-原生验收清单) requires native DPAPI recovery, WebView2 session reuse, installation, upgrade, memory and rollback tests. Toggle startup twice and compare the tray check mark with the current user's Run registry entry after each change. Linux smoke tests cannot clear these gates. Preview updates are manual. Electron remains the published client.

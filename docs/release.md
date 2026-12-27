@@ -8,7 +8,7 @@
 
 当前目标镜像为 `pinfolio:0.6.6-ssh`。
 
-[Rust 预览版配置](../desktop-rs/tauri.conf.json)引用根包，[构建脚本](../desktop-rs/run.mjs)将同一版本传给 `TAURI_CONFIG` 和 NSIS 打包命令。[Cargo.toml](../desktop-rs/Cargo.toml) 中的 crate 不发布，保留 Cargo 默认版本。升版后用目标提交的 Windows 产物 `sizes.txt` 复核应用版本和尺寸。
+[Rust 预览版配置](../desktop-rs/tauri.conf.json)引用根包，[构建脚本](../desktop-rs/run.mjs)将同一版本传给 `TAURI_CONFIG` 和 NSIS 打包命令。[Cargo.toml](../desktop-rs/Cargo.toml) 中的 crate 不发布，保留 Cargo 默认版本。升版只更新版本来源，Windows 实测按下文[单独复核](#rust-预览版复核)。
 
 `deploy/pg17/` 下的示例和模板随当前发布版本更新，与根 `package.json` 保持同步。模板标题统一省略应用版本号，Compose 示例的应用镜像标签使用根包版本。[版本一致性测试](../tests/unit/release-version.test.mts)校验模板标题和镜像标签。
 
@@ -27,7 +27,7 @@
 
 1. Branch from current dev. With Node 24, run `node tools/bump-version.mjs X.Y.Z --dry-run`, review the targets and rerun without `--dry-run`. Replace the entire `TODO(pinfolio-release)` bullet in [CHANGELOG](../CHANGELOG.md) with the changes and upgrade instructions. Leave unrelated entries under 未发布.
 2. Run `node --test tests/unit/release-version.test.mts tests/unit/bump-version.test.mts` and preview the body with `node tools/release-notes.mjs vX.Y.Z --for-release`. Follow the [test guide](../tests/README.md) and [documentation checks](doc-check.md), open a PR and merge into dev after CI passes. Wait for CI on the merged SHA.
-3. With approval for a public release, run `git tag vX.Y.Z <SHA>` and `git push origin refs/tags/vX.Y.Z`. Tag pushes trigger separate service and desktop workflows. The service validates the tag and notes, publishes amd64 and arm64 images to GHCR under the tag and `latest`, then creates or updates the GitHub Release from that section. Reruns replace the body. Prereleases need a matching section and also update `latest`. Verify both architectures, notes and desktop assets.
+3. With approval for a public release, run `git tag vX.Y.Z <SHA>` and `git push origin refs/tags/vX.Y.Z`. Tag pushes trigger separate service and Electron workflows. The service validates the tag and notes, publishes amd64 and arm64 images to GHCR under the tag and `latest`, then creates or updates the GitHub Release from that section. Reruns replace the body. Prereleases need a matching section and also update `latest`. Verify both architectures, notes and desktop assets.
 4. Deploy to os separately. Follow the [upgrade guide](upgrade.md), keep backups and the previous image, build the SSH image from the same SHA and recreate only the application container. Verify `/api/health`, PG17 `/api/ready` and authenticated `/api/system/status` (version, commit, UTC build time, database and schema). Expect `0005_agent_access` for PG17 or `15` for SQLite. Check probes, notification delivery and all 33 tables and 16 sequences in a [PG17 restore drill](backup-restore.md#pg17-restore-drill). Record the release date in the changelog.
 
 ## 部署验收
@@ -46,6 +46,18 @@
 | [服务发布](../.github/workflows/release.yml) | 推送 `v*.*.*` 构建 amd64、arm64 镜像，发布版本标签和 latest。标签含连字符时 GitHub Release 标为 prerelease，镜像配置仍包含 latest |
 | [桌面发布](../.github/workflows/desktop-release.yml) | 推送 `v*` 标签时发布 Electron Windows x64 NSIS 安装包。手动运行仅打包并上传 Actions 产物 |
 | [Rust 桌面预览](../.github/workflows/desktop-rs.yml) | 推送 `kettu/33-rust`、相关 PR 或手动运行，验证 Windows 并上传 Actions 产物。无标签触发和发布权限，切换条件见[桌面手册](desktop.zh.md#rust-桌面预览) |
+
+### Rust 预览版复核
+
+1. [Windows 原生工作流](../.github/workflows/desktop-rs.yml)只在推送 `kettu/33-rust`、PR 命中路径过滤器或手动运行时执行。修改根 `package.json` 的升版 PR 符合条件。推送 `dev` 或标签不会自动运行。PR 通常构建临时合并提交，结果仅适用于实际构建的 SHA。
+2. 如需复核确切版本，先确认默认分支和目标引用均包含支持 `workflow_dispatch` 的工作流，再针对已有标签执行 `gh workflow run desktop-rs.yml --ref vX.Y.Z`，或将标签换成目标分支名。默认分支尚无该工作流时，先用符合条件的 PR 验证，目标提交的实测保留待验。
+3. 下载该次运行的 `pinfolio-rust-windows-x64-<SHA>`。比对 `sizes.txt` 首行的提交与目标 SHA（标签用 `git rev-parse 'vX.Y.Z^{commit}'`）、版本与该提交的根包版本。两项都匹配后，再核对主程序和 NSIS 安装包的字节数和 SHA-256。工作流只上传 Actions 产物。
+
+### Rust preview verification
+
+1. The [native Windows workflow](../.github/workflows/desktop-rs.yml) runs on pushes to `kettu/33-rust`, PRs matching its path filters (including changes to the root `package.json`), or manual dispatch. Pushing `dev` or a tag does not trigger it. A PR usually builds a temporary merge commit. Its measurements apply only to the SHA built.
+2. For an exact target, confirm that both the default branch and the target ref contain the workflow with `workflow_dispatch`. Run `gh workflow run desktop-rs.yml --ref vX.Y.Z` for an existing tag or substitute a branch name. If the default branch lacks the workflow, use a matching PR for preliminary checks and leave the target SHA pending verification.
+3. Download `pinfolio-rust-windows-x64-<SHA>` from that run. Match the first line of `sizes.txt` against the target SHA (use `git rev-parse 'vX.Y.Z^{commit}'` for a tag) and the root package version at that commit. Then verify the byte sizes and SHA-256 hashes of the executable and NSIS installer. This workflow only uploads Actions artifacts.
 
 ### 桌面发布验收
 

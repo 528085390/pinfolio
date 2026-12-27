@@ -63,8 +63,16 @@
 
 ## [0.6.6] - 待发布 / Pending
 
-- **Rust 轻量桌面预览**。Tauri 2 复用系统 WebView2，支持托盘、快捷键随手记、离线加密草稿和重连自动同步。Windows 使用当前用户的 DPAPI，Linux 验证环境使用 XChaCha20-Poly1305。Windows x64 预览版实测 NSIS 安装包 1.68 MiB、主程序 5.47 MiB，Electron 安装包约 125 MB。预览包不含 WebView2 运行时。独立工作流只上传测试产物，切换前须通过 Windows 原生验收。正式发布和自动更新仍用 Electron。
-- **Lightweight Rust desktop preview**. Tauri 2 uses the system WebView2 runtime. Open Quick Note from the tray or a hotkey, save encrypted drafts offline and sync automatically on reconnect. Windows uses per-user DPAPI and Linux tests use XChaCha20-Poly1305. The Windows x64 preview measured 1.68 MiB for NSIS and 5.47 MiB for the executable, compared with about 125 MB for the Electron installer. WebView2 may require a separate download. A dedicated workflow uploads test artifacts only. Electron still handles releases and updates pending native Windows acceptance checks.
+- **Rust 轻量桌面预览**。Tauri 2 复用系统 WebView2，支持托盘、快捷键随手记、离线加密草稿和重连自动同步。Windows 使用当前用户的 DPAPI，Linux 验证环境使用 XChaCha20-Poly1305。独立工作流只上传测试产物，切换前须通过 Windows 原生验收。正式发布和自动更新仍用 Electron。
+- **Lightweight Rust desktop preview**. Tauri 2 uses the system WebView2 runtime. Open Quick Note from the tray or a hotkey, save encrypted drafts offline and sync automatically on reconnect. Windows uses per-user DPAPI and Linux tests use XChaCha20-Poly1305. A dedicated workflow uploads test artifacts only. Electron still handles releases and updates pending native Windows acceptance checks.
+
+- **Windows x64 实测**。下表取自原生工作流 [`desktop-rs.yml` 运行 52103107654](https://github.com/528085390/pinfolio/actions/runs/52103107654) 的 `sizes.txt`，对应 **0.6.5** 提交 `06d841446efd3d0fd4e5cd5a89ee881a4b471143`。Electron 安装包约 125 MB，Rust 安装包不含 WebView2 运行时。本次升版至 0.6.6 未重新打包 Rust 预览版。后续以匹配路径的 PR 或针对目标分支、标签手动运行生成的 `sizes.txt` 为准，须核对提交和版本。
+- **Windows x64 measurements**. The table comes from `sizes.txt` in native [`desktop-rs.yml` run 52103107654](https://github.com/528085390/pinfolio/actions/runs/52103107654) for **0.6.5** at `06d841446efd3d0fd4e5cd5a89ee881a4b471143`. The Electron installer is about 125 MB. The Rust installer excludes WebView2. The 0.6.6 version bump did not repackage this preview. For new measurements, verify the commit and version in `sizes.txt` from a matching PR or a manual run on the target branch or tag.
+
+| Windows x64 · 0.6.5 | 字节 / Bytes | MiB | SHA-256 |
+| --- | ---: | ---: | --- |
+| NSIS 安装包 / Installer | 1,765,718 | 1.68 | `DFC90D67895F5C4E495D0781268876C44F1D395B2181FB0CFDEC1E80E86867F1` |
+| 主程序 / Executable | 5,731,840 | 5.47 | `819D224458A8D79BB21B20701E881CFFA459F98C235742CEB41C736E4C9CD621` |
 
 - **Agent 接入基础（#18 P0）**。按客户端签发受限令牌，分别设置 `scopes`、便签 ID 范围和有效期，支持撤销、查看 `last_used_at` 和按身份查审计。默认只给 `notes:read`，已有便签白名单默认为空。`pinfolio` CLI 和 stdio MCP 服务支持搜索、读写便签及按权限查询到期资产、观测状态和服务列表。上传的附件先暂存，在便签正文引用后绑定。下载须有权读取仍关联该附件的便签。
 - **Agent access (#18 P0)**. Issue a token per client with scopes, note IDs and an expiry. Revoke tokens, check `last_used_at` and review each identity’s audit history. The default grants only `notes:read` with an empty allowlist for existing notes. The `pinfolio` CLI and stdio MCP server can search, read and write notes and query expiring assets, monitor status and services as permitted. Uploads are staged until referenced in a saved note. Downloads require access to a note that still links to the file.
