@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util'
 import { call, ClientError, failure, login } from './agent-client.mjs'
 
 const commands = new Map([
+  ['inbox add', 'inbox_capture'], ['inbox get', 'inbox_get'], ['inbox list', 'inbox_list'],
   ['notes search', 'note_search'], ['notes get', 'note_get'],
   ['attachments download', 'attachment_download'], ['attachments upload', 'attachment_upload'],
   ['operations status', 'operation_status'], ['notes create', 'note_create'], ['notes update', 'note_update'],
@@ -12,12 +13,13 @@ const commands = new Map([
 ])
 async function main() {
   if (process.argv[2] === 'login' && process.argv.length === 3) return login()
-  const usage = new ClientError('usage', 'Use notes search|get|create|update, attachments upload|download, operations status, assets expiring, monitors status, services list or login')
+  const usage = new ClientError('usage', 'Use inbox add|list|get, notes search|get|create|update, attachments upload|download, operations status, assets expiring, monitors status, services list or login')
   const string = { type: 'string' }
   let parsed
   try {
     parsed = parseArgs({ allowPositionals: true, options: {
       json: { type: 'boolean' }, q: string, days: string, limit: string, cursor: string,
+      title: string, tags: string, priority: string, status: string, tag: string, 'source-type': string, 'source-url': string,
       out: string, note: string, key: string, version: string, content: string,
     } })
   } catch { throw usage }
@@ -25,13 +27,21 @@ async function main() {
   const name = commands.get(group + ' ' + verb)
   if (!name || extra.length) throw usage
   const { json, out, note, ...args } = values
+  for (const field of ['source-type', 'source-url']) {
+    if (args[field] !== undefined) {
+      args[field === 'source-type' ? 'sourceType' : 'sourceUrl'] = args[field]
+      delete args[field]
+    }
+  }
+  if (args.tags !== undefined) args.tags = args.tags.split(',').map(t => t.trim())
   if (name === 'attachment_download') {
     if (!note || !out) throw usage
     args.noteId = note
   } else if (out !== undefined || note !== undefined) throw usage
   if (value !== undefined) {
     if (name === 'note_search' && args.q === undefined) args.q = value
-    else if (['note_update', 'note_get', 'attachment_download'].includes(name)) args.id = value
+    else if (name === 'inbox_capture' && args.content === undefined) args.content = value
+    else if (['inbox_get', 'note_update', 'note_get', 'attachment_download'].includes(name)) args.id = value
     else if (name === 'attachment_upload') {
       const file = await stat(value)
       if (!file.isFile() || file.size > 8 * 1024 * 1024) throw usage

@@ -17,7 +17,7 @@ test('CLI and MCP stdio use one isolated HTTP server, authorization and write re
   const { createApp } = await import('../../server/app.js')
   const app = createApp()
   // 服务端已提交，但客户端第一次拿不到可解析的响应。
-  const lost = new Set(['file-1', 'with-file'])
+  const lost = new Set(['file-1', 'with-file', 'lost-inbox'])
   const server = serve({ fetch: async req => {
     const res = await app.fetch(req)
     if (res.status === 201 && lost.delete(req.headers.get('idempotency-key') ?? '')) {
@@ -153,6 +153,35 @@ test('CLI and MCP stdio use one isolated HTTP server, authorization and write re
   assert.equal(payload(13).base64, data.toString('base64'))
   assert.equal(payload(14).id, staged.id)
   assert.equal(payload(15).state, 'committed')
+  const inbox = await issue(['inbox:read', 'inbox:write'])
+  const add = ['inbox', 'add', 'https://example.org/', '--key', 'lost-inbox', '--tags', 'reference', '--json']
+  assert.equal((await run(add, reader)).code, 3)
+  assert.equal(JSON.parse((await run(add, inbox)).err).code, 'unconfirmed')
+  const saved = JSON.parse((await run(add, inbox)).out)
+  assert.equal(saved.deduplicated, false)
+  assert.equal(JSON.parse((await run(['inbox', 'list', '--tag', 'reference'], inbox)).out).items[0].id, saved.id)
+  assert.equal(JSON.parse((await run(['inbox', 'get', String(saved.id)], inbox)).out).content, add[2])
+  assert.equal(JSON.parse((await run(['operations', 'status', '--key', 'lost-inbox'], inbox)).out).id, saved.id)
+  const messages = [rpc('initialize', 1, { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {} }),
+    rpc('notifications/initialized'), rpc('tools/list', 2),
+    ...[['inbox_capture', { content: 'new', key: 'mcp', tags: ['ref'] }], ['inbox_list', { tag: 'ref' }],
+      ['inbox_get', { id: saved.id }], ['operation_status', { key: 'mcp' }]].map(([name, args], i) =>
+      rpc('tools/call', 3 + i, { name, arguments: args }))].join('\n') + '\n'
+  async function inboxSession() {
+    const result = await run([], inbox, messages, true)
+    assert.equal(result.code, 0)
+    return result.out.trim().split('\n').map(line => JSON.parse(line).result)
+  }
+  const replies = await inboxSession()
+  assert.deepEqual(replies[1].tools.map((tool: any) => tool.name), ['inbox_capture', 'inbox_list', 'inbox_get', 'operation_status'])
+  const [write, list, get, operation] = replies.slice(2).map(reply => JSON.parse(reply.content[0].text))
+  assert.equal(list.items[0].id, write.id)
+  assert.equal(operation.id, write.id)
+  assert.equal(get.id, saved.id)
+  db.exec("UPDATE agent_tokens SET scopes='inbox:read' WHERE scopes LIKE '%inbox:write%'")
+  const restricted = await inboxSession()
+  assert.deepEqual(restricted[1].tools.map((tool: any) => tool.name), ['inbox_list', 'inbox_get'])
+  assert.ok(restricted[2].isError && restricted[5].isError)
   const stale = await run(['notes', 'update', String(id), '--content', 'old', '--version', '1', '--key', 'bad'], writer)
   assert.equal(stale.code, 4)
   assert.equal(JSON.parse(stale.err).code, 'http_409')
