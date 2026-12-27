@@ -14,4 +14,6 @@ Keep the encryption key. Check the first new PG17 backup with the [restore drill
 
 **F6 on Windows** requires an updated [desktop client](desktop.zh.md#断网随手记). Quick Note encrypts drafts locally and syncs pending notes and incident reviews after reconnection. Review uncertain submissions and empty the queue before switching instances or downgrading. Server backups exclude local drafts.
 
+Use the [Windows installer and upgrade checklist](desktop.zh.md#windows-打包与升级验收) in a separate test account. Verify that pending drafts survive an in-place upgrade and sync once after reconnection.
+
 When upgrading from a schema older than PostgreSQL migration 0003 or SQLite v13, the incident migration uses the highest existing heartbeat ID as the starting cursor. Verify [incident history and backup](backup-restore.md) before switching. Rolling back to a previous snapshot drops later incidents and notes.

@@ -41,6 +41,25 @@
 
 从仓库根执行 `node tools/desktop/smoke.mjs --drafts-only`，可追加 `--electron=<路径>` 指定 Electron 可执行文件。脚本在独立 userData 中启动源码浮窗，关停临时回环服务、保存并轮看草稿、删除一条，重开队列并恢复服务，核对剩余普通便签和复盘各提交一次。此命令不需要本地 7788 实例。
 
+### Windows 打包与升级验收
+
+`--drafts-only` 会复制预加载脚本并在同一进程重开队列，追加 `--exe` 也不会改用安装包。打包验收分两轮，第一轮全新安装当前版，第二轮先安装支持草稿的旧版，再带着待发草稿升级。
+
+在 Windows x64 按[测试手册](../tests/README.md)安装依赖，运行 `pnpm build:desktop`。按[打包配置](../electron-builder.yml)核对 `release/pinfolio-Setup-<版本>.exe` 和 `release/win-unpacked/resources/app.asar`。包内入口 `dist-desktop/main.js` 应能解析到 `desktop/drafts-preload.cjs`。
+
+若前面的编译均成功，仅在重编 `cpu-features` 时提示找不到 Visual Studio，可在 PowerShell 运行 `pnpm exec electron-builder --win nsis --x64 --publish never '--config.npmRebuild=false'`，用生成的包做本地草稿验收。记录跳过了原生依赖重编，发布前仍需在具备 C++ 工具链的环境按默认配置构建。
+
+每轮使用干净的 Windows 测试账户和独立回环服务，准备一个未关联便签的故障。清除覆盖地址的环境变量，按[选址顺序](#选择目标)配置 `client-config.json`，登录并留一条已同步的对照便签。每轮内保持同一账户、userData、服务地址和部署路径。
+
+| 步骤 | 预期结果 |
+| --- | --- |
+| 停服务，按 Ctrl+Alt+N，分别保存带唯一标记的置顶便签和该故障的脱敏复盘 | 两次均提示已存本地，「待发」可轮看两条。`drafts-v1-*.bin` 不含明文标记。若用调试器检查，只有浮窗能调用 `window.drafts.status()`，主窗口无此桥 |
+| 从托盘退出，等所有客户端进程结束。仅第二轮在此时运行新版 NSIS 向导，覆盖原安装目录。保持离线，从快捷方式重开 | 快捷方式指向预期目录的新版 `pinfolio.exe`，配置和目标地址保留。两条草稿仍可读，正文、置顶、故障编号无误，验证 [safeStorage 异步加解密](../desktop/drafts.ts)跨进程可用 |
+| 恢复原服务，保持会话有效，不点手动同步，等待一次 30 秒轮询 | 本地归零。核对请求记录，`POST /api/notes` 和 `POST /api/incidents/<编号>/note` 各一次，复盘回读匹配。刷新后对照便签仍在 |
+| 再次检测、完全退出并重开 | 本地仍为零，两处提交计数不增加。若进入「待核对」，按[断网随手记](#断网随手记)核查后再操作 |
+
+记录两端版本和安装方式。仅覆盖解包目录时，单列 NSIS 向导、安装路径和快捷方式为待验。若旧版尚无草稿功能，升级时只检查配置和已有数据，另用支持草稿的版本验证队列保留。
+
 ## 操作与排障
 
 - 主进程持有单实例锁。先在托盘找回隐藏窗口，完全退出请使用退出操作。窗口状态见 [window-state](../desktop/window-state.ts)，托盘见 [tray](../desktop/tray.ts)。
