@@ -47,7 +47,7 @@
 
 在 Windows x64 按[测试手册](../tests/README.md)安装依赖，运行 `pnpm build:desktop`。按[打包配置](../electron-builder.yml)核对 `release/pinfolio-Setup-<版本>.exe` 和 `release/win-unpacked/resources/app.asar`。包内入口 `dist-desktop/main.js` 应能解析到 `desktop/drafts-preload.cjs`。
 
-若前面的编译均成功，仅在重编 `cpu-features` 时提示找不到 Visual Studio，可在 PowerShell 运行 `pnpm exec electron-builder --win nsis --x64 --publish never '--config.npmRebuild=false'`，用生成的包做本地草稿验收。记录跳过了原生依赖重编，发布前仍需在具备 C++ 工具链的环境按默认配置构建。
+编译完成后可用 `pnpm exec electron-builder --win nsis --x64 --publish never` 单独复验打包。配置已统一跳过原生依赖重建，原因和适用范围见[桌面发布验收](release.md#桌面发布验收)。核对 `release/win-unpacked/resources/app-update.yml` 的 GitHub 更新源为 `528085390/pinfolio`。使用独立的 `--user-data-dir` 和回环测试服务启动 `release/win-unpacked/pinfolio.exe`，确认主窗口加载目标站点，断网重开时显示离线页。
 
 每轮使用干净的 Windows 测试账户和独立回环服务，准备一个未关联便签的故障。清除覆盖地址的环境变量，按[选址顺序](#选择目标)配置 `client-config.json`，登录并留一条已同步的对照便签。每轮内保持同一账户、userData、服务地址和部署路径。
 

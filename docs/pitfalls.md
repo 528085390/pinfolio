@@ -160,3 +160,7 @@
 90. **CI 的 PG 测试需要本地服务端工具**（0.6.0）。只提供连接地址无法启动 F3、F4、F5 的独立集群。按[测试手册](../tests/README.md#postgresql-17)让连接库和独立集群使用同一套 PG17 工具，避免小版本不一致。打包测试调用 esbuild API，由它选择平台程序，避免让 Node 将 Linux 原生可执行文件当成 JavaScript 解析。
 
 91. **Windows 桌面发布用 pnpm 调用本地 CLI**（0.6.5）。`npx electron-builder` 在 pnpm 布局下曾从错误的目录加载 `cli.js`。按[桌面发布验收](release.md#桌面发布验收)使用 `pnpm exec electron-builder`，保留单对象更新源并验证 `releaseType` 合并结果。默认草稿模式可能跳过已公开的 Release，重跑时同名旧资产仍在，须核对大小和摘要。仅在查询从 404 变为同标签 Release 时重试，失败保留首次 builder 退出码。
+
+92. **Windows 桌面打包缺少 `buildcheck.gypi`**（0.6.5）。[`allowBuilds`](../pnpm-workspace.yaml) 禁用了 `cpu-features@0.0.10` 的安装脚本，因而没有执行 `node buildcheck.js > buildcheck.gypi`。Electron 重建直接调用 `node-gyp rebuild`，即使装有 C++ 工具链也会因缺少该文件失败。该模块是服务端 `ssh2` 的可选依赖。按[桌面发布验收](release.md#桌面发布验收)在 builder 层跳过重建，保留 Electron 安装脚本。
+
+    **Missing `buildcheck.gypi` in Windows desktop builds** (0.6.5). The [pnpm build policy](../pnpm-workspace.yaml) disables the `cpu-features@0.0.10` install script that runs `node buildcheck.js > buildcheck.gypi`. Electron invokes `node-gyp rebuild` directly, so the missing file breaks the build even with C++ tools installed. This module is optional for the server's `ssh2` dependency. Follow the [desktop release checks](release.md#desktop-release-checks) to skip rebuilds in the builder and keep Electron installation enabled.

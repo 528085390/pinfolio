@@ -5,12 +5,13 @@ import { configureBuildCommand, createYargs, normalizeOptions } from 'electron-b
 
 // 走 builder 自己的参数解析和配置校验，不执行 build 或联网发布。
 for (const releaseType of [undefined, 'release', 'prerelease']) {
-  test(`桌面发布：${releaseType ?? '本地打包'} 保留唯一的 GitHub 更新源`, async () => {
+  test(`桌面发布：${releaseType ?? '本地打包'} 跳过原生重建并保留唯一的 GitHub 更新源`, async () => {
     const args = ['--win', 'nsis', '--x64', '--publish', releaseType ? 'always' : 'never']
     if (releaseType) args.push(`--config.publish.releaseType=${releaseType}`)
     const options = normalizeOptions(configureBuildCommand(createYargs()).parseSync(args))
     const packager = new Packager(options)
     await packager.validateConfig()
+    assert.equal(packager.config.npmRebuild, false)
     const publisher = packager.config.publish
     assert.ok(publisher && typeof publisher === 'object' && !Array.isArray(publisher))
     assert.equal(publisher.provider, 'github')

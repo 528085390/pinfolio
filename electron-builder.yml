@@ -1,7 +1,6 @@
 # electron-builder 打包配置（Task 9：一份代码打 Windows 安装包）。
 #
-# 只挑了三块产物进包（dist/**、dist-desktop/**、package.json）—— 后端已经整体内联在
-# dist-desktop/main.js 里，dist/web 是静态资源，其余源码 / 测试 / 工具都不进 asar。
+# 桌面主进程连接已有 Web 服务，不启动后端。files 同时收录构建产物和草稿预加载脚本。
 #
 # 两个和「更新通道」直接相关的字段，别随手改：
 # - publish 必须是真仓库（528085390/pinfolio），electron-builder 据此生成 <resources>/app-update.yml；
@@ -23,6 +22,10 @@ directories:
   buildResources: desktop/assets
 
 asar: true
+
+# 桌面运行时无需原生扩展。避免重建服务端 ssh2 的可选依赖 cpu-features，
+# 其 buildcheck.gypi 在冻结安装时未生成。引入桌面原生扩展前重新评估此项。
+npmRebuild: false
 
 files:
   - dist/**

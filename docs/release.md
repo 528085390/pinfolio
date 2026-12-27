@@ -52,7 +52,7 @@
 
 **并发与重跑**。仅当发布前查询返回 404、builder 失败且复查确认同标签 Release 已出现时重试一次。限流和服务错误不会当成 404。复查或重试失败保留首次 builder 退出码。重跑前核对提交和已有资产，`EP_GH_IGNORE_TIME=true` 允许向已发布超过两小时的 Release 补传，可能替换同名资产。工作流逐项核对三份本地文件与 GitHub 资产的大小和 SHA-256，记录 `updated_at`，缺失摘要或内容不符会失败。两条工作流结束后核对正文、发布状态和镜像提交。
 
-两种触发都使用 `windows-latest` 的 C++ 工具链，保留 electron-builder 对 `cpu-features` 的默认原生重编。缺少 Visual Studio 时的[本地验收方法](desktop.zh.md#windows-打包与升级验收)仅供本机排查。
+**原生依赖**。手动、标签和本地打包共用 [`npmRebuild: false`](../electron-builder.yml)。保留 `pnpm install --frozen-lockfile` 和 Electron 安装脚本。桌面客户端连接已有 Web 服务，主进程和更新器都不使用服务端 `ssh2` 的可选扩展 `cpu-features`。若日志出现 `buildcheck.gypi not found`，见[坑 92](pitfalls.md#坑清单)。确认 builder 日志含 `skipped dependencies rebuild`，按[本地验收步骤](desktop.zh.md#windows-打包与升级验收)核对更新源和启动行为。此配置跳过所有依赖的原生重建，桌面新增原生模块前须重新评估 Electron ABI 兼容性。
 
 ### Desktop release checks
 
@@ -62,7 +62,7 @@
 
 **Concurrency and reruns.** A failed build retries once only if the initial lookup returned 404 and the same tag now has a release. Rate limits and service errors do not count as 404. A failed recheck or retry preserves the original builder exit code. Check the commit and existing assets before rerunning. `EP_GH_IGNORE_TIME=true` permits uploads after two hours and the builder may replace assets with matching names. For all three files, the workflow compares local sizes and SHA-256 hashes with GitHub assets and logs `updated_at`. Missing digests or mismatches fail the job. Verify the notes, publication status and image commit after both workflows finish.
 
-Both triggers use the C++ toolchain on `windows-latest` and retain the default native rebuild of `cpu-features`. The [workaround for missing Visual Studio](desktop.zh.md#windows-打包与升级验收) is for local checks only.
+**Native dependencies.** Manual, tag and local builds share [`npmRebuild: false`](../electron-builder.yml). Keep `pnpm install --frozen-lockfile` and the Electron install script enabled. The desktop client connects to an existing web service. Neither its main process nor its updater uses the server's optional `ssh2` extension `cpu-features`. For `buildcheck.gypi not found`, see [pitfall 92](pitfalls.md#坑清单). Confirm `skipped dependencies rebuild` in the builder log, then check the update source and startup using the [local verification steps](desktop.zh.md#windows-打包与升级验收). This setting skips native rebuilds for all dependencies. Reassess Electron ABI compatibility before adding a native desktop module.
 
 ## 发布排障
 
