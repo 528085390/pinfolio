@@ -5,6 +5,7 @@ import type { Tag } from './types'
 export type NoteAttachment = { id: number; kind: string; mime: string; name: string; bytes: number }
 
 export type Note = {
+  version: number
   id: number; content: string; pinned: boolean; archived: boolean; done: boolean; assetId: number | null
   createdAt: string; updatedAt: string; tags: Tag[]; asset: { id: number; name: string; kind: string } | null
   attachments: NoteAttachment[]

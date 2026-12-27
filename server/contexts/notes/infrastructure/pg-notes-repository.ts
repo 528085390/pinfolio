@@ -1,3 +1,4 @@
+import { ConflictError } from '../../../shared/domain/errors.js'
 import type { PageParams } from '../../../shared/domain/pagination.js'
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
 import type {
@@ -17,6 +18,7 @@ import {
 } from './pg-attachments-store.js'
 
 type RawNoteRow = {
+  version: number
   id: string | number
   content: string
   pinned: boolean
@@ -131,6 +133,7 @@ export class PgNotesRepository implements NotesRepository {
       return {
         id,
         content: String(r.content),
+        version: r.version,
         pinned: Boolean(r.pinned),
         archived: Boolean(r.archived),
         done: Boolean(r.done),
@@ -209,7 +212,7 @@ export class PgNotesRepository implements NotesRepository {
     const limitPh = push(page.limit)
     const offsetPh = push(page.offset)
     const rowsRes = await this.db.query<RawNoteRow>(
-      `SELECT id, content, pinned, archived, done, asset_id, created_at, updated_at
+      `SELECT id, content, pinned, archived, done, asset_id, created_at, updated_at, version
        FROM notes n${whereSql}
        ORDER BY n.pinned DESC, n.done ASC, n.created_at DESC, n.id DESC
        LIMIT ${limitPh} OFFSET ${offsetPh}`,
@@ -220,7 +223,7 @@ export class PgNotesRepository implements NotesRepository {
 
   async findById(id: number): Promise<NoteView | null> {
     const res = await this.db.query<RawNoteRow>(
-      `SELECT id, content, pinned, archived, done, asset_id, created_at, updated_at
+      `SELECT id, content, pinned, archived, done, asset_id, created_at, updated_at, version
        FROM notes
        WHERE id = $1`,
       [id],
@@ -235,7 +238,7 @@ export class PgNotesRepository implements NotesRepository {
       const res = await this.db.query<RawNoteRow>(
         `INSERT INTO notes (content, pinned, archived, done, asset_id, created_at, updated_at)
          VALUES ($1, $2, $3, $4, $5, $6, $6)
-         RETURNING id, content, pinned, archived, done, asset_id, created_at, updated_at`,
+         RETURNING id, content, pinned, archived, done, asset_id, created_at, updated_at, version`,
         [
           cmd.content,
           toBool(cmd.pinned),
@@ -273,12 +276,12 @@ export class PgNotesRepository implements NotesRepository {
       const res = await this.db.query<RawNoteRow>(
         `UPDATE notes
          SET ${sets.join(', ')}
-         WHERE id = ${idPh}
-         RETURNING id, content, pinned, archived, done, asset_id, created_at, updated_at`,
+         WHERE id = ${idPh}${patch.version === undefined ? '' : ` AND version = ${push(patch.version)}`}
+         RETURNING id, content, pinned, archived, done, asset_id, created_at, updated_at, version`,
         params,
       )
       const row = res.rows[0]
-      if (!row) throw new Error(`Note ${id} not found`)
+      if (!row) throw new ConflictError('Note changed. Reload before saving.')
       if (patch.content !== undefined) {
         await this.syncTagsInTx(id, String(row.content))
         await syncNoteAttachmentsPgInTx(this.db, id, String(row.content), now)

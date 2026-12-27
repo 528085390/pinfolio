@@ -20,6 +20,7 @@ export function useNotes(refreshMeta: () => void) {
   const [doneFilter, setDoneFilter] = useState<DoneFilter>('')
   const [archivedMode, setArchivedMode] = useState(false)
   const [editingId, setEditingId] = useState<number | null>(null)
+  const editingVersion = useRef(0)
   const [editText, setEditText] = useState('')
   const reqSeqRef = useRef(0)
   const mountedRef = useRef(true)
@@ -156,7 +157,8 @@ export function useNotes(refreshMeta: () => void) {
     // 先本地翻转，卡片不会因为重新排序而跳到别处（双击时尤其重要）
     setNotes((prev) => prev.map((x) => (x.id === n.id ? { ...x, done: next } : x)))
     try {
-      await api.notes.update(n.id, { done: next })
+      const saved = await api.notes.update(n.id, { done: next })
+      setNotes(prev => prev.map(x => x.id === n.id && x.version < saved.version ? saved : x))
       // 只有正在按完成状态筛选时，才需要重新拉取让卡片离开/进入列表
       if (doneFilter !== '') await reload()
     } catch (e: any) {
@@ -173,6 +175,7 @@ export function useNotes(refreshMeta: () => void) {
   }
 
   function startEdit(n: Note) {
+    editingVersion.current = n.version
     setEditingId(n.id)
     setEditText(n.content)
   }
@@ -185,7 +188,12 @@ export function useNotes(refreshMeta: () => void) {
     if (editingId === null) return
     const content = editText.trim()
     if (!content) return
-    await api.notes.update(editingId, { content })
+    try {
+      await api.notes.update(editingId, { content, version: editingVersion.current })
+    } catch (error) {
+      setError((error as Error).message)
+      return
+    }
     setEditingId(null)
     await reload()
     refreshMeta()

@@ -6,6 +6,7 @@ export type NoteAssetRef = { id: number; name: string; kind: string }
 export type NoteAttachmentRef = { id: number; kind: string; mime: string; name: string; bytes: number }
 
 export type NoteView = {
+  version: number
   id: number
   content: string
   pinned: boolean
@@ -37,6 +38,7 @@ export type CreateNoteCommand = {
 }
 
 export type UpdateNoteCommand = {
+  version?: number
   content?: string
   pinned?: number
   archived?: number
@@ -67,6 +69,12 @@ export function normalizeCreateNoteInput(input: Record<string, unknown>): Create
 
 export function normalizeUpdateNoteInput(input: Record<string, unknown>): UpdateNoteCommand {
   const patch: UpdateNoteCommand = {}
+  if (input.version !== undefined) {
+    if (typeof input.version !== 'number' || !Number.isSafeInteger(input.version) || input.version < 1) {
+      throw new ValidationError('Invalid note version')
+    }
+    patch.version = input.version
+  }
   if (typeof input.content === 'string') patch.content = normalizeNoteContent(input.content)
   if (input.pinned !== undefined) patch.pinned = toBoolInt(input.pinned)
   if (input.archived !== undefined) patch.archived = toBoolInt(input.archived)

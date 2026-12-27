@@ -1,6 +1,7 @@
 import { all } from './db.js'
 
 export type NoteRow = {
+  version: number
   id: number; content: string; pinned: number; archived: number; done: number
   asset_id: number | null; created_at: string; updated_at: string
 }
@@ -38,6 +39,7 @@ export function hydrateNotes(rows: NoteRow[]) {
   return rows.map((r) => ({
     id: r.id,
     content: r.content,
+    version: r.version,
     pinned: !!r.pinned,
     archived: !!r.archived,
     done: !!r.done,

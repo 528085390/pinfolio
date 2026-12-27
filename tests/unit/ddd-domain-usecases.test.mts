@@ -184,6 +184,7 @@ test('notes: 纯内存仓储覆盖正文校验、空补丁跳过、A1 删除委�
     findById: async (id) => store.get(id) ?? null,
     create: async (cmd) => {
       const view: NoteView = {
+        version: 1,
         id: nextId++,
         content: cmd.content,
         pinned: Boolean(cmd.pinned),

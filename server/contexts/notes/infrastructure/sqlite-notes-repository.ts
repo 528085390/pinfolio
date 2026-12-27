@@ -1,3 +1,4 @@
+import { ConflictError } from '../../../shared/domain/errors.js'
 import { db, all, get, nowIso, run, syncNoteTags, withTransaction } from '../../../db.js'
 import { hydrateNotes, type NoteRow } from '../../../hydrate.js'
 import type { PageParams } from '../../../shared/domain/pagination.js'
@@ -66,6 +67,10 @@ export class SqliteNotesRepository implements NotesRepository {
   }
 
   async update(id: number, patch: UpdateNoteCommand): Promise<NoteView> {
+    return this.updateSync(id, patch)
+  }
+
+  updateSync(id: number, patch: UpdateNoteCommand): NoteView {
     const sets: string[] = []
     const params: any[] = []
     if (patch.content !== undefined) { sets.push('content = ?'); params.push(patch.content) }
@@ -75,15 +80,20 @@ export class SqliteNotesRepository implements NotesRepository {
     if (patch.assetId !== undefined) { sets.push('asset_id = ?'); params.push(patch.assetId) }
     sets.push('updated_at = ?')
     params.push(nowIso(), id)
-    withTransaction(() => {
-      run('UPDATE notes SET ' + sets.join(', ') + ' WHERE id = ?', ...params)
+    const update = () => {
+      if (patch.version !== undefined) params.push(patch.version)
+      const condition = patch.version === undefined ? '' : ' AND version = ?'
+      const result = run('UPDATE notes SET ' + sets.join(', ') + ' WHERE id = ?' + condition, ...params)
+      if (!result.changes) throw new ConflictError('Note changed. Reload before saving.')
       const row = get<NoteRow>('SELECT * FROM notes WHERE id = ?', id)!
       if (patch.content !== undefined) {
         syncNoteTags(id, row.content)
         // 正文删掉的附件解绑（7 天后清扫），新贴进来的附件绑上
         syncNoteAttachmentsInTx(id, row.content)
       }
-    })
+    }
+    if (db.isTransaction) update()
+    else withTransaction(update)
     const row = get<NoteRow>('SELECT * FROM notes WHERE id = ?', id)!
     return hydrateNotes([row])[0] as NoteView
   }
