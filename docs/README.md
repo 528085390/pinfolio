@@ -24,7 +24,7 @@
 | 本地化 | [翻译](i18n.md) | [共享核心](../shared/i18n/core.ts)、[服务端](../server/i18n.ts)、[扫描](../tools/i18n-scan.mjs) |
 | 开发环境、构建与测试 | [测试手册](../tests/README.md) | [脚本](../package.json)、[分组](../tests/run.mjs)、[CI](../.github/workflows/ci.yml) |
 | 截图与样例 | [截图](../tools/screenshots/README.md) | [demo-shots](../tools/screenshots/demo-shots.mjs) |
-| 版本发布 | [发布手册](release.md) | [镜像](../.github/workflows/release.yml)、[桌面](../.github/workflows/desktop-release.yml)、[说明提取](../tools/release-notes.mjs) |
+| 版本发布 | [发布手册](release.md) | [版本同步](../tools/bump-version.mjs)、[镜像](../.github/workflows/release.yml)、[桌面](../.github/workflows/desktop-release.yml)、[说明提取](../tools/release-notes.mjs) |
 | 贡献与提交 | [贡献指南](../CONTRIBUTING.md) | [PR 模板](../.github/pull_request_template.md)、[CI](../.github/workflows/ci.yml) |
 | 文档归属与同步 | [本页清单](#代码变更同步文档检查清单) | [复检方法](doc-check.md)、[PR 模板](../.github/pull_request_template.md) |
 | 安全报告 | [安全政策](../SECURITY.md) | [权限实现](../server/auth/)、[密钥实现](../server/secrets/) |

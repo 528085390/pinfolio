@@ -23,6 +23,18 @@ if (invokedDirectly) {
   const tag = process.argv[2];
   const text = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8');
   const body = extractSection(text, tag);
+  // 本地预览保留占位符，公开构建前另行核对标签、版本和正文。
+  if (process.argv.includes('--for-release')) {
+    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    if (tag?.split('-')[0] !== 'v' + version || !/^v[\d.]+(?:-[\w.-]+)?$/.test(tag)) {
+      console.error('发布标签与根包版本不符，预期 v' + version);
+      process.exit(1);
+    }
+    if (body?.includes('TODO(pinfolio-release)')) {
+      console.error('请先替换 CHANGELOG.md 发布占位符');
+      process.exit(1);
+    }
+  }
   if (!body) {
     console.error('CHANGELOG.md 里没有 [' + (tag || '').replace(/^v/, '') + '] 这一段，先在 CHANGELOG 里补上再发版。');
     process.exit(1);

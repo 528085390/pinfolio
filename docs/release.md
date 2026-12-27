@@ -13,12 +13,20 @@
 - 自建 SSH 镜像使用 `pinfolio:X.Y.Z-ssh`。从同一提交构建 `pinfolio:X.Y.Z-base`，传入 `PINFOLIO_COMMIT` 和 `PINFOLIO_BUILD_TIME`。用部署侧的 `Dockerfile.ssh` 构建时显式指定 `--build-arg BASE_IMAGE=pinfolio:X.Y.Z-base`。[PG17 示例](../deploy/pg17/compose.pg17.example.yml) 使用本地 SSH 镜像，切换前确认目标主机已有对应架构的镜像。
 - 公开发布使用 Git 标签 `vX.Y.Z` 和 GHCR 标签 `:vX.Y.Z`。[服务发布工作流](../.github/workflows/release.yml) 不构建 SSH 层。只部署自建镜像时无需推送 Git 标签。
 
-## 发布前
+## 发版步骤
 
-1. 同步根包版本、本页目标镜像、PG17 示例、双语部署与升级说明、双语 README 和 [CHANGELOG](../CHANGELOG.md) 的首个版本条目。保留独立的「未发布」区。准备中标注待发布，发布后按 `## [x.y.z] - YYYY-MM-DD` 记录实际日期。历史日期无法确认时只记已知发布状态。运行 `node --test tests/unit/release-version.test.mts` 核对版本与镜像，再用 `node tools/release-notes.mjs vX.Y.Z` 预览[发布说明](../tools/release-notes.mjs)。
-2. 从干净检出执行冻结安装、类型检查、单元测试、构建、隔离 CI 端到端测试和 [文档复检](doc-check.md)。检查 CI 镜像构建及涉及的桌面流程，不用生产账户或密码跑测试。
-3. 按[升级清单](upgrade.zh.md)盘点内网目标和代理，备妥迁移前的数据、主密钥及旧镜像。确认镜像包含 [0004_notifications.sql](../server/db/pg/migrations/0004_notifications.sql)。
-4. 核对标签与触发条件。只在明确授权发布后推送目标标签。检查产物、发布说明、安装与回滚，避免把测试标签当作无副作用操作。
+1. 从最新 dev 切出发布分支，在仓库根用 Node 24 执行 `node tools/bump-version.mjs X.Y.Z --dry-run`，确认文件清单后去掉 `--dry-run`。[脚本](../tools/bump-version.mjs)同步根包、本页目标镜像、PG17 示例、双语部署和升级指南、双语 README，并在[日志](../CHANGELOG.md)的「未发布」区之后插入待发布条目。同版本重跑不覆盖正文，降级、前导零和定位失败会报错。
+2. 替换整条 `TODO(pinfolio-release)`，人工选取本次变更，核实迁移和回滚说明。运行 `node --test tests/unit/release-version.test.mts tests/unit/bump-version.test.mts` 和 `node tools/release-notes.mjs vX.Y.Z --for-release` 检查版本与[发布正文](../tools/release-notes.mjs)。发布后按 `## [x.y.z] - YYYY-MM-DD` 记录实际日期，历史日期无法确认时只记已知发布状态。
+3. 按[测试步骤](../tests/README.md)从干净检出执行冻结安装、类型检查、单测、构建、隔离 CI 端到端测试和[文档复检](doc-check.md)。提交 PR，检查 CI 后合入 dev，记录合入提交，等待该提交的分支 CI 通过。标签推送不会重跑分支 CI。
+4. 仅在获准公开发布后，对核准的合入提交执行 `git tag vX.Y.Z <SHA>` 和 `git push origin refs/tags/vX.Y.Z`。服务工作流在推镜像前校验版本、标签和说明，拒绝空正文或遗留占位符。镜像成功后用 gh 创建或更新同标签的 GitHub Release，重跑会覆盖正文。核对双架构镜像、Release 正文与桌面安装包。预发布标签须另有同名日志段落，且仍会更新 latest。
+5. os 单独部署。按[升级清单](upgrade.zh.md)核对内网目标与代理，备妥数据、主密钥及旧镜像。按上文从同一 SHA 构建 SSH 镜像，确认包含 [0004_notifications.sql](../server/db/pg/migrations/0004_notifications.sql)。在部署目录更新应用镜像后执行 `docker compose up -d --no-deps --no-build --pull never pinfolio`，保留 PG 容器并按下节验收。标签工作流不会登录 os。
+
+## Release steps
+
+1. Branch from current dev. With Node 24, run `node tools/bump-version.mjs X.Y.Z --dry-run`, review the targets and rerun without `--dry-run`. Replace the entire `TODO(pinfolio-release)` bullet in [CHANGELOG](../CHANGELOG.md) with the changes and upgrade instructions. Leave unrelated entries under 未发布.
+2. Run `node --test tests/unit/release-version.test.mts tests/unit/bump-version.test.mts` and preview the body with `node tools/release-notes.mjs vX.Y.Z --for-release`. Follow the [test guide](../tests/README.md) and [documentation checks](doc-check.md), open a PR and merge into dev after CI passes. Wait for CI on the merged SHA.
+3. With approval for a public release, run `git tag vX.Y.Z <SHA>` and `git push origin refs/tags/vX.Y.Z`. Tag pushes trigger separate service and desktop workflows. The service validates the tag and notes, publishes amd64 and arm64 images to GHCR under the tag and `latest`, then creates or updates the GitHub Release from that section. Reruns replace the body. Prereleases need a matching section and also update `latest`. Verify both architectures, notes and desktop assets.
+4. Deploy to os separately. Follow the [upgrade guide](upgrade.md), keep backups and the previous image, build the SSH image from the same SHA and recreate only the application container. Verify `/api/health`, PG17 `/api/ready` and authenticated `/api/system/status` (version, commit, UTC build time, database and schema). Check probes, notification delivery and a [restore drill](backup-restore.md#pg17-restore-drill). Record the release date in the changelog.
 
 ## 部署验收
 
@@ -26,10 +34,7 @@
 2. 复查主动探针的真实心跳和 HTTP 指标采集。若启用[通知渠道](api.zh.md#通知渠道)，向受控接收端试发，核对投递记录为 `sent` 且对端收到。试发接口成功只表示已入队。
 3. 检查升级后首份备份。PG17 用只读副本完成[恢复演练](backup-restore.zh.md#pg17-恢复演练)，核实退出码 0、`restored: true` 和归档摘要，确认通知两表回读通过。
 
-按镜像来源核对 `commit`。
-
-- 自建 SSH 镜像的 `commit` 应与构建提交一致，`dev` 无法证明提交一致。
-- 公开 GHCR 镜像由 `release.yml` 构建，工作流未传入 `PINFOLIO_COMMIT`。运行时未覆盖该值时，`commit` 显示 `dev` 属于预期行为。要确认源码提交，请核对发布标签和对应的工作流记录。
+自建 SSH 镜像和新版 GHCR 发布镜像均需核对 `commit` 与构建提交一致、`buildTime` 为对应的 UTC 构建时间。公开工作流通过 Docker 构建参数传入 `PINFOLIO_COMMIT`（GitHub SHA）和 `PINFOLIO_BUILD_TIME`。若显示 `dev` 或空时间，检查旧镜像、工作流记录及运行时环境覆盖，不能据此确认提交。
 
 ## 工作流边界
 

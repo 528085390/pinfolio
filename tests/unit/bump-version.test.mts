@@ -23,7 +23,10 @@ function fixture(t: TestContext) {
     mkdirSync(dirname(join(cwd, path)), { recursive: true })
     copyFileSync(new URL('../../' + path, import.meta.url), join(cwd, path))
   }
-  const run = (...args: string[]) => execFileSync(process.execPath, args, { cwd, encoding: 'utf8', stdio: 'pipe' })
+  // 继承外层 Node 测试上下文会让副本的 --test 静默跳过。
+  const env = { ...process.env }
+  delete env.NODE_TEST_CONTEXT
+  const run = (...args: string[]) => execFileSync(process.execPath, args, { cwd, env, encoding: 'utf8', stdio: 'pipe' })
   const snapshot = () => Object.fromEntries(files.map(path => [path, readFileSync(join(cwd, path), 'utf8')]))
   return { cwd, run, snapshot, bump: (...args: string[]) => run('tools/bump-version.mjs', ...args) }
 }
@@ -43,8 +46,12 @@ test('预演不落盘，升版后原一致性套件通过，重跑保留人工�
   const [pending, history] = before['CHANGELOG.md'].split('## [' + pkg.version + ']')
   assert.ok(changes.startsWith(pending + '## [' + next + ']'))
   assert.ok(changes.endsWith('## [' + pkg.version + ']' + history))
-  run('--test', 'tests/unit/release-version.test.mts')
+  assert.match(run('--test', '--test-reporter=tap', 'tests/unit/release-version.test.mts'), /# pass [1-9]/)
+  const publish = (tag: string) => run('tools/release-notes.mjs', tag, '--for-release')
+  assert.throws(() => publish('v' + pkg.version), /标签与根包版本不符/)
+  assert.throws(() => publish('v' + next), /占位符/)
   writeFileSync(log, changes.replace(/TODO\(pinfolio-release\).*/, '人工补充的说明'))
+  assert.equal(publish('v' + next).trim(), '- 人工补充的说明')
   const edited = snapshot()
   assert.match(bump(next), /0 files/)
   assert.deepEqual(snapshot(), edited)
