@@ -61,6 +61,7 @@ export function createPgHonoApp(pgContainer: PgAppContainer): Hono {
   })
 
   api.use('/search/query', searchNoStore)
+  api.route('/', pgContainer.identity.agents)
   api.use('*', pgContainer.identity.authMiddleware)
 
   api.route('/auth', pgContainer.identity.route)

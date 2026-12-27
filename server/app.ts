@@ -84,7 +84,7 @@ export const monitorStore = container.monitoring.store
 export const monitorEngine = container.monitoring.engine
 
 type RouteBundle = {
-  identity: { authMiddleware: any; route: Hono }
+  identity: { authMiddleware: any; agents: Hono; route: Hono }
   metaRoute: Hono
   searchRoute: Hono
   notes: { route: Hono }
@@ -122,7 +122,6 @@ function buildHonoApp(bundle: RouteBundle, opts: { scheduleSnapshots?: boolean }
   })
 
   api.use('/search/query', searchNoStore)
-  api.use('*', bundle.identity.authMiddleware)
 
   if (opts.scheduleSnapshots) {
     api.use('*', async (c, next) => {
@@ -131,6 +130,8 @@ function buildHonoApp(bundle: RouteBundle, opts: { scheduleSnapshots?: boolean }
     })
   }
 
+  api.route('/', bundle.identity.agents)
+  api.use('*', bundle.identity.authMiddleware)
   api.route('/auth', bundle.identity.route)
   api.route('/', bundle.metaRoute)
   api.route('/search', bundle.searchRoute)

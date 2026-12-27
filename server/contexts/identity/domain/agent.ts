@@ -1,0 +1,56 @@
+import { ConflictError, ForbiddenError, UnauthorizedError, ValidationError } from '../../../shared/domain/errors.js'
+
+export const scopes = ['notes:read', 'notes:write', 'assets:read', 'monitors:read', 'services:read'] as const
+export type Scope = typeof scopes[number]
+export type Agent = { id: number; scopes: Scope[]; expiresAt: number; revokedAt: number | null }
+export type Grant = { name: string; description: string; scopes: Scope[]; expiresAt: number }
+export type Action = 'capabilities' | 'search' | 'asset_expiring' | 'monitor_status' | 'service_list' |
+  'note_create' | 'note_update' | 'denied'
+export type Audit = { agentId: number; requestId: string; action: Action; resourceId?: number }
+export type Write = Audit & { keyHash: string; inputHash: string; content: string; version?: number }
+export type Receipt = { id: number; version: number; updatedAt: string }
+export type Page = { limit: number; cursor?: string }
+export type Query = Page & { q: string; days: number }
+export type Row = Record<string, unknown>
+
+export function positive(value: unknown): number {
+  if (typeof value !== 'number' && typeof value !== 'string') throw new ValidationError('Expected positive integer')
+  const n = Number(value)
+  if (!Number.isSafeInteger(n) ||
+      n < 1 || String(n) !== String(value)) throw new ValidationError('Expected positive integer')
+  return n
+}
+
+export function grant(body: Row): Grant {
+  const { name, description = '', scopes: list = ['notes:read'], expiresAt } = body
+  const expiry = typeof expiresAt === 'string' && /^\d{4}-\d\d-\d\dT.+(?:Z|[+-]\d\d:\d\d)$/.test(expiresAt) ? Date.parse(expiresAt) : NaN
+  if (typeof name !== 'string' || !name.trim() || name.length > 80 ||
+      typeof description !== 'string' || description.length > 500 ||
+      /\0|pfa_[\w-]{43}/.test(name + description) || Object.keys(body).some(k => !['name', 'description', 'scopes', 'expiresAt'].includes(k)) ||
+      !Array.isArray(list) || !list.length || list.length > scopes.length ||
+      list.some(s => !scopes.includes(s)) || !Number.isFinite(expiry) || expiry <= Date.now()) {
+    throw new ValidationError('Invalid name, description, scopes or expiry')
+  }
+  return { name: name.trim(), description, scopes: [...new Set<Scope>(list)], expiresAt: expiry }
+}
+
+export function authorize(agent: Agent, scope?: Scope) {
+  if (agent.revokedAt !== null || !(agent.expiresAt > Date.now())) throw new UnauthorizedError()
+  if (scope && !agent.scopes.includes(scope)) throw new ForbiddenError()
+}
+
+export function replay(row: Row | undefined, write: Write): Receipt | undefined {
+  if (!row) return
+  if (row.input_hash !== write.inputHash) throw new ConflictError('Idempotency key reused')
+  return { id: positive(row.resource_id), version: positive(row.note_version), updatedAt: String(row.note_updated_at) }
+}
+
+export interface AgentStore {
+  issue(grant: Grant, hash: string): Promise<number>
+  list(page: Page, audit: boolean, agentId?: number): Promise<Row[]>
+  revoke(id: number): Promise<boolean>
+  identify(hash: string): Promise<Agent | undefined>
+  audit(call: Audit, status: number): Promise<void>
+  read(action: Action, query: Query): Promise<Row[]>
+  write(command: Write): Promise<{ result: Receipt; replayed: boolean }>
+}

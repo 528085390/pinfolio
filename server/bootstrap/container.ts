@@ -19,6 +19,12 @@ import { redactLogText } from '../secrets/crypto.js'
 import { scheduleSnapshot } from '../snapshot.js'
 
 // 1. Identity
+import { AgentAccess } from '../contexts/identity/application/agent-access.js'
+import { sqliteAgentStore } from '../contexts/identity/infrastructure/agent-store.js'
+import { createAgentRoute } from '../contexts/identity/interfaces/http/agent-route.js'
+import { attachmentIdsIn } from '../contexts/notes/domain/attachments.js'
+import { normalizeCreateNoteInput } from '../contexts/notes/domain/note.js'
+import { withTransaction } from '../db.js'
 import { IdentityUseCases } from '../contexts/identity/application/identity-use-cases.js'
 import { SqliteIdentityRepository } from '../contexts/identity/infrastructure/sqlite-identity-repository.js'
 import { createAuthMiddleware } from '../contexts/identity/interfaces/http/auth-middleware.js'
@@ -123,6 +129,13 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
 
   // 3. Notes
   const notesRepo = new SqliteNotesRepository()
+  const agentStore = sqliteAgentStore((sql, args) => db.prepare(sql).all(...args),
+    withTransaction, w => w.resourceId
+      ? notesRepo.updateSync(w.resourceId, { content: w.content, version: w.version })
+      : notesRepo.createSync(normalizeCreateNoteInput({ content: w.content })),
+    () => servicesRepo.loadSync().services)
+  const agents = createAgentRoute(new AgentAccess(agentStore, text => attachmentIdsIn(text).length > 0),
+    identityUseCases, demoInfo)
   const notesUseCases = new NotesUseCases(notesRepo)
   const notesRoute = createNotesRoute(notesUseCases)
 
@@ -255,7 +268,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   return {
     searchRoute: createSearchRoute(new Search(new SqlSearchIndex('sqlite',
       async (sql, args) => db.prepare(sql).all(...args), () => servicesRepo.loadSync().services))),
-    identity: { useCases: identityUseCases, authMiddleware, route: authRoute },
+    identity: { useCases: identityUseCases, authMiddleware, agents, route: authRoute },
     services: { useCases: servicesUseCases, route: servicesRoute },
     notes: { useCases: notesUseCases, route: notesRoute },
     assets: {

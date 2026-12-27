@@ -42,6 +42,11 @@ import { isTestMode } from '../test-mode.js'
 import { storage } from '../storage/index.js'
 
 // 1. Identity
+import { AgentAccess } from '../contexts/identity/application/agent-access.js'
+import { pgAgentStore } from '../contexts/identity/infrastructure/agent-store.js'
+import { createAgentRoute } from '../contexts/identity/interfaces/http/agent-route.js'
+import { attachmentIdsIn } from '../contexts/notes/domain/attachments.js'
+import { normalizeCreateNoteInput } from '../contexts/notes/domain/note.js'
 import { IdentityUseCases } from '../contexts/identity/application/identity-use-cases.js'
 import { PgIdentityRepository } from '../contexts/identity/infrastructure/pg-identity-repository.js'
 import { createAuthMiddleware } from '../contexts/identity/interfaces/http/auth-middleware.js'
@@ -202,6 +207,11 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
   // 3. Notes & Attachments
   const notesRepo = new PgNotesRepository(uow, uow)
   const attachmentsStore = new PgAttachmentsStore(uow, uow, { uploadDir: join(dataDir, 'uploads') })
+  const agentStore = pgAgentStore(uow, w => w.resourceId
+    ? notesRepo.update(w.resourceId, { content: w.content, version: w.version })
+    : notesRepo.create(normalizeCreateNoteInput({ content: w.content })))
+  const agents = createAgentRoute(new AgentAccess(agentStore, text => attachmentIdsIn(text).length > 0),
+    identityUseCases, demoInfo)
   const notesUseCases = new NotesUseCases(notesRepo)
   const notesRoute = createNotesRoute(notesUseCases)
 
@@ -921,7 +931,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     attachmentsRoute,
     searchRoute: createSearchRoute(new Search(new SqlSearchIndex('pg',
       async (sql, args) => (await uow.query(sql, args)).rows))),
-    identity: { useCases: identityUseCases, authMiddleware, route: authRoute },
+    identity: { useCases: identityUseCases, authMiddleware, agents, route: authRoute },
     services: { useCases: servicesUseCases, route: servicesRoute },
     notes: { useCases: notesUseCases, attachmentsStore, route: notesRoute },
     assets: {

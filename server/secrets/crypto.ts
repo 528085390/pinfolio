@@ -90,7 +90,7 @@ export function readSecret(value: string, key: Buffer): string {
 export function redactSecrets(input: unknown): string {
   let s = String(input ?? '')
   if (!s) return ''
-  s = s.replace(/pb_(?:push_[A-Za-z0-9_-]+|[A-Za-z0-9_-]{43})/g, '***')
+  s = s.replace(/pfa_[\w-]{43}/g, '***').replace(/pb_(?:push_[A-Za-z0-9_-]+|[A-Za-z0-9_-]{43})/g, '***')
     .replace(/(\/api\/push\/)(?!:token\b)[^\s?#/]+/gi, '$1***')
     .replace(/enc:v\d+:[A-Za-z0-9+/=:-]+/g, 'enc:***')
     .replace(/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|$)/g, '***')

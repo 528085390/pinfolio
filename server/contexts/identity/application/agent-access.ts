@@ -1,0 +1,94 @@
+import { DomainError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from '../../../shared/domain/errors.js'
+import { hashToken, newSessionToken } from '../domain/tokens.js'
+import { authorize, grant, positive, type Action, type AgentStore, type Audit, type Row, type Scope } from '../domain/agent.js'
+
+const required: Record<Exclude<Action, 'capabilities' | 'denied'>, Scope> = {
+  search: 'notes:read', note_create: 'notes:write', note_update: 'notes:write',
+  asset_expiring: 'assets:read', monitor_status: 'monitors:read', service_list: 'services:read',
+}
+
+function pagination(input: Row, service = false) {
+  const limit = positive(input.limit ?? 20)
+  const cursor = input.cursor
+  if (limit > 50 || (cursor !== undefined && (typeof cursor !== 'string' || !cursor || cursor.length > 256 || cursor.includes('\0')))) {
+    throw new ValidationError('Invalid page')
+  }
+  if (!service && cursor !== undefined) positive(cursor)
+  return { limit, cursor }
+}
+
+function page(items: Row[], limit: number) {
+  return { items: items.slice(0, limit), nextCursor: items.length > limit ? String(items[limit - 1].id) : null }
+}
+
+export class AgentAccess {
+  constructor(private store: AgentStore, private hasAttachments: (content: string) => boolean) {}
+
+  async issue(body: Row) {
+    const input = grant(body)
+    const token = 'pfa_' + newSessionToken()
+    const id = await this.store.issue(input, hashToken(token))
+    return { id, token }
+  }
+
+  async list(input: Row, audit: boolean) {
+    const p = pagination(input)
+    const id = input.agentId === undefined ? undefined : positive(input.agentId)
+    return page(await this.store.list(p, audit, id), p.limit)
+  }
+
+  async revoke(id: string) {
+    if (!await this.store.revoke(positive(id))) throw new NotFoundError('Unknown agent')
+    return { ok: true }
+  }
+
+  async invoke(token: string, requestId: string, action: Action, input: () => Promise<Row>, id?: string, key?: string) {
+    if (!/^pfa_[\w-]{43}$/.test(token)) throw new UnauthorizedError()
+    const agent = await this.store.identify(hashToken(token))
+    if (!agent) throw new UnauthorizedError()
+    const call: Audit = { agentId: agent.id, action, requestId }
+    let status = 500
+    let recorded = false
+    try {
+      if (id !== undefined) call.resourceId = positive(id)
+      authorize(agent, action === 'denied' || action === 'capabilities' ? undefined : required[action])
+      if (action === 'denied') throw new ForbiddenError()
+      if (action === 'capabilities') {
+        status = 200
+        return { scopes: agent.scopes }
+      }
+      const args = await input()
+      if (action === 'note_create' || action === 'note_update') {
+        const update = action === 'note_update'
+        const content = typeof args.content === 'string' ? args.content.trim() : ''
+        if (!key || !/^[a-zA-Z0-9._:-]{1,128}$/.test(key) || !content || content.length > 16000 || /\0|pfa_[\w-]{43}/.test(content) ||
+            this.hasAttachments(content) || Object.keys(args).some(k => k !== 'content' && !(update && k === 'version'))) {
+          throw new ValidationError('Invalid note or Idempotency-Key')
+        }
+        const version = update ? positive(args.version) : undefined
+        const saved = await this.store.write({ ...call, version, content, keyHash: hashToken(key),
+          inputHash: hashToken(JSON.stringify([action, call.resourceId, version, content])) })
+        // 首次成功的审计已与便签原子提交。重放另记一次调用，不占用幂等键。
+        recorded = !saved.replayed
+        call.resourceId = saved.result.id
+        status = update ? 200 : 201
+        return saved.result
+      }
+      const p = pagination(args, action === 'service_list')
+      const q = args.q ?? ''
+      const allowed = ['cursor', 'limit', 'q']
+      if (action === 'asset_expiring') allowed.push('days')
+      if (Object.keys(args).some(k => !allowed.includes(k))) throw new ValidationError('Invalid filter')
+      const days = positive(args.days ?? 30)
+      if (typeof q !== 'string' || q.includes('\0') || q.length > 200 || days > 3650) throw new ValidationError('Invalid filter')
+      const result = page(await this.store.read(action, { ...p, q, days }), p.limit)
+      status = 200
+      return result
+    } catch (err) {
+      if (err instanceof DomainError) status = err.status
+      throw err
+    } finally {
+      if (!recorded) await this.store.audit(call, status)
+    }
+  }
+}
