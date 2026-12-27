@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -41,15 +43,56 @@ jobs:
       - name: Run unit tests
         run: pnpm test:unit
 
-      - name: Build and package desktop installer
-        run: |
-          pnpm build:icon
-          pnpm build
-          pnpm build:desktop:main
+      - name: Build desktop assets
+        shell: pwsh
+        run: >-
+          pnpm build:icon &&
+          pnpm build &&
+          pnpm build:desktop:main &&
           pnpm build:desktop:vendor
-          npx electron-builder --win nsis --x64 --publish always
+
+      - name: Package Windows installer without publishing
+        if: github.event_name == 'workflow_dispatch'
+        run: pnpm exec electron-builder --win nsis --x64 --publish never
+
+      - name: Package and publish Windows installer
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 允许标签任务重跑时补传已发布超过两小时的 Release。
+          EP_GH_IGNORE_TIME: 'true'
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          node tools/release-notes.mjs $tag --for-release | Out-Null
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+          # builder 按应用版本拼标签，默认的 draft 模式会跳过已公开的 Release。
+          $version = $tag.Substring(1)
+          $releaseType = if ($version.Contains('-')) { 'prerelease' } else { 'release' }
+          function Publish-Installer {
+            pnpm exec electron-builder --win nsis --x64 --publish always `
+              "--config.extraMetadata.version=$version" "--config.publish.releaseType=$releaseType"
+          }
+
+          gh release view $tag --json id 2>$null | Out-Null
+          $existed = $LASTEXITCODE -eq 0
+          Publish-Installer
+          if ($LASTEXITCODE -and !$existed) {
+            # 仅在打包期间出现了同标签 Release 时重试一次，处理并发创建冲突。
+            gh release view $tag --json id | Out-Null
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            Publish-Installer
+          }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+          # builder 跳过上传也可能返回成功，直接检查目标标签的资产。
+          $assets = gh release view $tag --json assets --jq '.assets[].name'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $installer = "pinfolio-Setup-$version.exe"
+          foreach ($file in $installer, "$installer.blockmap", 'latest.yml') {
+            if ($file -notin $assets) { throw "Missing asset on ${tag}: $file" }
+          }
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
@@ -60,4 +103,4 @@ jobs:
             release/pinfolio-Setup-*.exe
             release/pinfolio-Setup-*.exe.blockmap
             release/latest.yml
-          if-no-files-found: warn
+          if-no-files-found: error

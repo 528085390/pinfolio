@@ -158,3 +158,5 @@
 89. **容器/服务脚本别把日志和 cookie 写 `/tmp`——Ubuntu 的 `fs.protected_regular` 会让 root 写不进别人建的同名文件**（2026-11-10 写演示站每日重置脚本时踩的）：`/opt/pinfolio-demo/reset.sh` 第一版用 `docker build … > /tmp/pinfolio-build.log 2>&1` 和 `curl -s -c /tmp/pf-cookie`，而 `/tmp/pinfolio-build.log` 早先是普通用户 `opc` 建的 → root 重定向直接 `Permission denied`（脚本却继续往下跑，用的还是旧镜像），`curl -s` 写 cookie 静默失败 → 后续 `POST /api/seed` 回 `{"error":"unauthorized"}`。改成 `/var/log/pinfolio-demo-{reset,build}.log` 与 `/run/pinfolio-demo-cookie` 后正常。**普适教训**：守护脚本的输出文件要么放自己有权限的私有目录（`/var/log`、`/run`、`/var/lib/<svc>`），要么 `mktemp`；别指望 root 就一定能覆盖别人的 `/tmp` 文件，也别用 `curl -s` 调会写文件的接口（失败完全无声）。
 
 90. **CI 的 PG 测试需要本地服务端工具**（0.6.0）。只提供连接地址无法启动 F3、F4、F5 的独立集群。按[测试手册](../tests/README.md#postgresql-17)让连接库和独立集群使用同一套 PG17 工具，避免小版本不一致。打包测试调用 esbuild API，由它选择平台程序，避免让 Node 将 Linux 原生可执行文件当成 JavaScript 解析。
+
+91. **Windows 桌面发布用 pnpm 调用本地 CLI**（0.6.5）。`npx electron-builder` 在 pnpm 布局下曾从错误的目录加载 `cli.js`。按[桌面发布验收](release.md#桌面发布验收)使用 `pnpm exec electron-builder`，标签发布还要检查同标签 Release 的资产，避免默认草稿模式跳过上传。

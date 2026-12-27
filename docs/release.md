@@ -42,9 +42,19 @@
 | --- | --- |
 | [CI](../.github/workflows/ci.yml) | master、arch、dev 的 push，PR 和手动运行。仅 dev push 在 test、e2e、pg-integration、docker 成功后发布 linux/amd64 的 edge 和提交标签 |
 | [服务发布](../.github/workflows/release.yml) | 推送 `v*.*.*` 构建 amd64、arm64 镜像，发布版本标签和 latest。标签含连字符时 GitHub Release 标为 prerelease，镜像配置仍包含 latest |
-| [桌面发布](../.github/workflows/desktop-release.yml) | `v*` 标签或手动运行，在 Windows 检查、构建并用 electron-builder 发布 NSIS x64，另上传安装包、blockmap 和 latest.yml 工作流产物 |
+| [桌面发布](../.github/workflows/desktop-release.yml) | 推送 `v*` 标签时发布 Windows x64 NSIS 安装包。手动运行仅打包并上传 Actions 产物 |
 
-版本标签可能同时触发两条发布工作流。发布前分别确认结果要求，发布后核对镜像与安装包是否对应同一提交。
+### 桌面发布验收
+
+在 Actions → Desktop Release → Run workflow 选择包含修复的分支（通常为 `dev`）。此版工作流的 `workflow_dispatch` 即使指定标签也走 `--publish never`，发布步骤应跳过。下载 `pinfolio-desktop-windows`，核对 `pinfolio-Setup-<版本>.exe`、同名 `.exe.blockmap` 和 `latest.yml`，检查清单中的版本、路径、大小和 SHA-512。手动执行不会补发旧版 Release 资产。不要选用仍包含旧工作流的标签验证修复。
+
+推送版本标签时，工作流核对根包版本与发布说明，再用 `pnpm exec electron-builder --win nsis --x64 --publish always` 发布。仅该步骤注入 `GH_TOKEN`，使用仓库令牌的 `contents: write` 权限。打包版本取去掉 `v` 的标签名，保留预发布后缀。显式指定 `release` 或 `prerelease`，让 builder 能向已公开的同标签 Release 上传。若打包失败且期间出现了同标签 Release，则重试一次。成功后检查三项资产，另核对服务工作流生成的正文、发布状态和镜像提交。
+
+重跑标签任务前核对提交和已有资产。发布步骤设置 `EP_GH_IGNORE_TIME=true`，允许向已发布超过两小时的 Release 补传，builder 可能替换同名资产。
+
+两种触发都使用 `windows-latest` 的 C++ 工具链，保留 electron-builder 对 `cpu-features` 的默认原生重编。缺少 Visual Studio 时的[本地验收方法](desktop.zh.md#windows-打包与升级验收)仅供本机排查。
+
+Manual Desktop Release runs only upload the three Actions artifacts, even when a tag is selected. A version tag push publishes them to the matching GitHub Release and checks the asset names. Verify the release notes and image commit after both workflows finish.
 
 ## 发布排障
 
