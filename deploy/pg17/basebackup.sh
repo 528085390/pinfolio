@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pinfolio 0.6.0 PostgreSQL 17 物理基础备份（pg_basebackup）每日脚本模板
+# Pinfolio PostgreSQL 17 物理基础备份（pg_basebackup）每日脚本模板
 # 配合连续 WAL 归档（archive_timeout=900）实现决策 B：RPO <= 15 分钟。
 #
 # 用法：

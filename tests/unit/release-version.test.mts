@@ -19,6 +19,23 @@ test('发布手册、PG17 示例和双语部署升级指南指向同一 SSH 镜�
   }
 })
 
+test('PG17 模板标题统一省略应用版本号', () => {
+  for (const file of ['basebackup.sh', 'compose.pg17.example.yml', 'pitr-restore.sh', 'postgresql.conf']) {
+    const title = read(`deploy/pg17/${file}`).split('\n').find(line => line.startsWith('# '))
+    assert.match(title ?? '', /^# Pinfolio PostgreSQL 17 /, file)
+  }
+})
+
+test('双语部署指南说明根 Compose 的公开镜像标签变量和默认值', () => {
+  const image = read('docker-compose.yml').match(/^ +image: ghcr\.io\/[^\s:]+:\$\{(\w+):-([^}]+)\}/m)
+  assert.ok(image, '根 Compose 应使用可配置标签的 GHCR 镜像')
+  const [, variable, fallback] = image
+  for (const path of ['docs/deploy.md', 'docs/deploy.zh.md']) {
+    const line = read(path).split('\n').find(line => line.includes('GHCR') && line.includes(variable))
+    assert.ok(line?.includes('`' + fallback + '`'), path)
+  }
+})
+
 test('双语 README 的升级提示与根包版本一致', () => {
   assert.equal(read('README.md').match(/Upgrading to ([\d.]+)\?/)?.[1], version)
   assert.equal(read('README.zh.md').match(/升级到 ([\d.]+)/)?.[1], version)

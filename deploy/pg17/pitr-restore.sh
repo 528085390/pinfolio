@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pinfolio 0.6.0 PostgreSQL 17 时间点恢复（PITR）与过期 WAL 安全清理脚本
+# Pinfolio PostgreSQL 17 时间点恢复（PITR）与过期 WAL 安全清理脚本
 #
 # 用法：
 #   1) 执行时间点恢复到独立目录：

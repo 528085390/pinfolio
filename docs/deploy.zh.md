@@ -6,9 +6,11 @@
 
 ## 首次部署
 
-[PG17 示例](../deploy/pg17/compose.pg17.example.yml)使用自建 SSH 镜像 `pinfolio:0.6.4-ssh`。先按[发布手册](release.md#版本与镜像)构建或将镜像导入目标主机。根目录 Compose 使用公开 GHCR 镜像。部署时记录镜像和提交，发布后核对系统运行状态。
+`deploy/pg17/` 下的示例和模板随当前发布版本更新。[版本一致性测试](../tests/unit/release-version.test.mts)校验模板标题和 [PG17 示例](../deploy/pg17/compose.pg17.example.yml)的应用镜像标签，标签版本与根 `package.json` 保持同步。部署前按[发布手册](release.md#版本与镜像)构建自建 SSH 镜像 `pinfolio:0.6.4-ssh` 或将其导入目标主机。
 
-- **Compose**。检查 [docker-compose.yml](../docker-compose.yml) 的镜像标签和卷后，在仓库根运行 `docker compose up -d`。容器监听 `0.0.0.0:7788`，宿主只映射 `127.0.0.1:7788`，命名卷挂到 `/data`。`PINBOARD_TAG` 默认 latest，`TZ` 默认 Asia/Shanghai。启用 TLS 时配置域名解析和 `PINBOARD_DOMAIN`，检查 80、443 后用 `docker compose --profile tls up -d` 启动 [Caddy](../deploy/Caddyfile)。额外变量需显式传入服务 environment 或 env_file，Compose 的变量替换与容器环境是两回事。
+根目录 Compose 使用公开 GHCR 镜像，标签由 `PINBOARD_TAG` 指定，默认值为 `latest`。部署时记录镜像和提交，发布后核对系统运行状态。
+
+- **Compose**。检查 [docker-compose.yml](../docker-compose.yml) 的镜像标签和卷后，在仓库根运行 `docker compose up -d`。容器监听 `0.0.0.0:7788`，宿主只映射 `127.0.0.1:7788`，命名卷挂到 `/data`。`TZ` 默认 Asia/Shanghai。启用 TLS 时配置域名解析和 `PINBOARD_DOMAIN`，检查 80、443 后用 `docker compose --profile tls up -d` 启动 [Caddy](../deploy/Caddyfile)。额外变量需显式传入服务 environment 或 env_file，Compose 的变量替换与容器环境是两回事。
 - **裸机**。按 [环境与命令](../tests/README.md) 安装、构建，先选定数据目录再运行 `pnpm start:dist`。若从源码运行可用 `pnpm start`，静态前端仍需构建。这两条脚本会读仓库根可选的 `.env`，直接运行 `node dist/server.js` 不带同样的加载参数。Windows 自建实例可用 [启动](../start.cmd)、[停止](../stop.cmd) 或 [管理脚本](../tools/pinboard.ps1)，使用前核对脚本端口和实例。
 - **验收**。访问目标实例的 `/api/health` 和 `/api/auth/state`，先在受控网络中完成初始设密，再登录检查数据目录、页面和备份状态。未配置指标源时主机接口可能返回 500，见 [FAQ](faq.zh.md)。镜像的启动与健康检查见 [Dockerfile](../Dockerfile)。
 

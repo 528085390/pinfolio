@@ -8,6 +8,8 @@
 
 当前目标镜像为 `pinfolio:0.6.4-ssh`。
 
+`deploy/pg17/` 下的示例和模板随当前发布版本更新，与根 `package.json` 保持同步。模板标题统一省略应用版本号，Compose 示例的应用镜像标签使用根包版本。[版本一致性测试](../tests/unit/release-version.test.mts)校验模板标题和镜像标签。
+
 - 自建 SSH 镜像使用 `pinfolio:X.Y.Z-ssh`。从同一提交构建 `pinfolio:X.Y.Z-base`，传入 `PINFOLIO_COMMIT` 和 `PINFOLIO_BUILD_TIME`。用部署侧的 `Dockerfile.ssh` 构建时显式指定 `--build-arg BASE_IMAGE=pinfolio:X.Y.Z-base`。[PG17 示例](../deploy/pg17/compose.pg17.example.yml) 使用本地 SSH 镜像，切换前确认目标主机已有对应架构的镜像。
 - 公开发布使用 Git 标签 `vX.Y.Z` 和 GHCR 标签 `:vX.Y.Z`。[服务发布工作流](../.github/workflows/release.yml) 不构建 SSH 层。只部署自建镜像时无需推送 Git 标签。
 
