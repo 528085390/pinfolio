@@ -21,3 +21,7 @@ Keep the encryption key. Check the first new PG17 backup with the [restore drill
 Use the [Windows installer and upgrade checklist](desktop.zh.md#windows-打包与升级验收) in a separate test account. Verify that pending drafts survive an in-place upgrade and sync once after reconnection.
 
 When upgrading from a schema older than PostgreSQL migration 0003 or SQLite v13, the incident migration uses the highest existing heartbeat ID as the starting cursor. Verify [incident history and backup](backup-restore.md) before switching. Rolling back to a previous snapshot drops later incidents and notes.
+
+## Agent schema
+
+Upgrading a 0004 or SQLite v14 database to this checkout applies PG17 0005 or SQLite v15. Existing notes start at version 1. Pause clients before rollback and follow the [restore checklist](backup-restore.md#agent-restore) for revocations and receipts.

@@ -380,7 +380,9 @@ BEGIN
     'public.service_revisions',
     'public.incidents',
     'public.notification_channels',
-    'public.notification_deliveries'
+    'public.notification_deliveries',
+    'public.agent_tokens',
+    'public.agent_audit'
   ]
   LOOP
     EXECUTE format(
@@ -397,7 +399,7 @@ BEGIN
 END $$;
 ```
 
-上述动态 `DO` 块覆盖应用 0004 后全部 14 张带 `IDENTITY` 主键的表，迁库完成后必须执行一次。
+上述动态 `DO` 块覆盖应用 0005 后全部 16 张带 `IDENTITY` 主键的表，迁库完成后必须执行一次。
 
 ## 迁库前孤儿行诊断 SQL
 
@@ -419,7 +421,7 @@ SELECT 'mail_local_read' AS tbl, COUNT(*) AS orphans FROM mail_local_read WHERE 
 
 ## R4-A 落地工具与验证清单（阶段 21）
 
-- **离线迁库引擎与 CLI**：[migrate-from-sqlite.ts](../server/db/pg/migrate-from-sqlite.ts) + [tools/migrate-sqlite-to-pg.ts](../tools/migrate-sqlite-to-pg.ts)（从环境变量 `DATABASE_URL` 读取目标连接串，严格只读打开源 SQLite，兼容 v10 至 v14，跳过外键孤儿行并输出诊断，批量拓扑迁入 21 表 + `services.json`/`metrics.json` + 14 张 `IDENTITY` 序列 `current_schema()` 动态校准）。
+- **离线迁库引擎与 CLI**：[migrate-from-sqlite.ts](../server/db/pg/migrate-from-sqlite.ts) + [tools/migrate-sqlite-to-pg.ts](../tools/migrate-sqlite-to-pg.ts)（从环境变量 `DATABASE_URL` 读取目标连接串，严格只读打开源 SQLite，兼容 v10 至 v15，跳过外键孤儿行并输出诊断，批量拓扑迁入 21 表 + `services.json`/`metrics.json` + 增量表 + 16 张 `IDENTITY` 序列 `current_schema()` 动态校准）。
 - **统一跨引擎零差异对账**：[verify-migration.ts](../server/db/pg/verify-migration.ts)（唯一真源，`tests/helpers/migration-verifier.mts` 直接复用导出）实现 `extractPgDigest` 与 `compareMigrationDigests`。
 - **PG17 备份恢复与 WAL 归档模板**：[pg-backup-collect.ts](../server/contexts/backup/infrastructure/pg-backup-collect.ts)、[pg-backup-restore.ts](../server/contexts/backup/infrastructure/pg-backup-restore.ts) 与 `deploy/pg17/`。
 - **PG17 全栈组合根与端到端闭环**：[pg-container.ts](../server/bootstrap/pg-container.ts)（含只读 `GET /api/ready` 探针与优雅排空停机）、[server/app.ts](../server/app.ts) 按 `DATABASE_URL` 选择 PG17 启动（无配置时默认保持 SQLite 零回退），以及端到端黄金实测 [pg-r4a-e2e-migration.test.mts](../tests/unit/pg-r4a-e2e-migration.test.mts)。
@@ -445,3 +447,13 @@ Migration 0003 adds separate open-incident uniqueness per monitor and kind, plus
 [PG17 增量迁移](../server/db/pg/migrations/0004_notifications.sql) 和 [SQLite v14](../server/schema/notifications.ts) 追加 notification_channels（kind、enabled、events、target 密文、gap、retries、timeout）和 notification_deliveries（channel_id 级联引用渠道、event、monitor_id、dedup、status、attempts、due、started、last_error）。主键分别使用 BIGINT IDENTITY 和整数自增。时间按 Unix 毫秒存储，渠道与 dedup 联合唯一，按渠道索引队列与最近尝试。先迁故障和游标，再迁渠道和记录，避免导入时触发历史投递。v13 及更早源库的通知表初始为空。
 
 Migration 0004 adds encrypted destinations and a transactional delivery queue. Import both SQLite v14 tables after incidents and recalibrate all fourteen identity sequences.
+
+## 0005 Agent 授权与审计
+
+[PG17 0005](../server/db/pg/migrations/0005_agent_access.sql) 与 [SQLite v15](../server/schema/agent-access.ts) 为 notes 新增正整数 version，默认 1。PG 在 UPDATE 前递增，SQLite 在 UPDATE 后递增。v15 迁库显式复制版本，旧库使用默认值。
+
+- agent_tokens 使用自增 ID、名称、描述、唯一 SHA-256 摘要、逗号分隔的权限、创建、到期、撤销及最后使用时间。时间为 Unix 毫秒。
+- agent_audit 自增 ID，agent_id 引用身份，按身份和倒序 ID 索引。动作、资源 ID、时间、状态码、请求 ID 构成查询视图。成功写入保存键和输入的 SHA-256、便签版本和 ISO 更新时间。按身份和非空键摘要去重，删除便签保留历史。
+- 两表在通知表后按身份、审计顺序导入和恢复。当前 PG 逻辑备份 33 张业务表、16 条序列。早于 v15 的源没有授权或审计行。
+
+Migration 0005 and SQLite v15 add automatic note versioning, hashed Agent identities and an audit trail with per-identity write receipts. Import tokens before audit rows and preserve v15 versions. Earlier notes start at version 1. Verify all 33 tables and 16 identity sequences.

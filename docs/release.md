@@ -19,7 +19,7 @@
 2. 替换整条 `TODO(pinfolio-release)`，人工选取本次变更，核实迁移和回滚说明。运行 `node --test tests/unit/release-version.test.mts tests/unit/bump-version.test.mts` 和 `node tools/release-notes.mjs vX.Y.Z --for-release` 检查版本与[发布正文](../tools/release-notes.mjs)。发布后按 `## [x.y.z] - YYYY-MM-DD` 记录实际日期，历史日期无法确认时只记已知发布状态。
 3. 按[测试步骤](../tests/README.md)从干净检出执行冻结安装、类型检查、单测、构建、隔离 CI 端到端测试和[文档复检](doc-check.md)。提交 PR，检查 CI 后合入 dev，记录合入提交，等待该提交的分支 CI 通过。标签推送不会重跑分支 CI。
 4. 仅在获准公开发布后，对核准的合入提交执行 `git tag vX.Y.Z <SHA>` 和 `git push origin refs/tags/vX.Y.Z`。服务工作流在推镜像前校验版本、标签和说明，拒绝空正文或遗留占位符。镜像成功后用 gh 创建或更新同标签的 GitHub Release，重跑会覆盖正文。核对双架构镜像、Release 正文与桌面安装包。预发布标签须另有同名日志段落，且仍会更新 latest。
-5. os 单独部署。按[升级清单](upgrade.zh.md)核对内网目标与代理，备妥数据、主密钥及旧镜像。按上文从同一 SHA 构建 SSH 镜像，确认包含 [0004_notifications.sql](../server/db/pg/migrations/0004_notifications.sql)。在部署目录更新应用镜像后执行 `docker compose up -d --no-deps --no-build --pull never pinfolio`，保留 PG 容器并按下节验收。标签工作流不会登录 os。
+5. os 单独部署。按[升级清单](upgrade.zh.md)核对内网目标与代理，备妥数据、主密钥及旧镜像。按上文从同一 SHA 构建 SSH 镜像，确认包含 [0004_notifications.sql](../server/db/pg/migrations/0004_notifications.sql)。发布含 Agent 接入的提交时另核对 [0005_agent_access.sql](../server/db/pg/migrations/0005_agent_access.sql)。在部署目录更新应用镜像后执行 `docker compose up -d --no-deps --no-build --pull never pinfolio`，保留 PG 容器并按下节验收。标签工作流不会登录 os。
 
 ## Release steps
 
@@ -30,7 +30,7 @@
 
 ## 部署验收
 
-1. 确认 `GET /api/health` 返回 200，PG17 还需 `GET /api/ready` 返回 200。登录后查看「设置 → 系统运行状态」或 `GET /api/system/status`，比对 `version` 与根包版本。核对 `database` 和 `schemaVersion`，PG17 应为 `0004_notifications`，SQLite 应为数字 `14`。
+1. 确认 `GET /api/health` 返回 200，PG17 还需 `GET /api/ready` 返回 200。登录后查看「设置 → 系统运行状态」或 `GET /api/system/status`，比对 `version` 与根包版本。核对 `database` 和 `schemaVersion`，已发布基线的 PG17 应为 `0004_notifications`，SQLite 应为数字 `14`。含 Agent 接入的本分支对应 `0005_agent_access` 和 `15`。
 2. 复查主动探针的真实心跳和 HTTP 指标采集。若启用[通知渠道](api.zh.md#通知渠道)，向受控接收端试发，核对投递记录为 `sent` 且对端收到。试发接口成功只表示已入队。
 3. 检查升级后首份备份。PG17 用只读副本完成[恢复演练](backup-restore.zh.md#pg17-恢复演练)，核实退出码 0、`restored: true` 和归档摘要，确认通知两表回读通过。
 

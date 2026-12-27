@@ -197,3 +197,26 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 渠道字段包括 kind（webhook 或 email）、enabled（布尔）、events（down、recovered、missing、reported 的非空无重复数组）、gap（同渠道最短间隔 0–86400 秒）、timeout（每次 1–30 秒）、retries（首次失败后重试 0–5 次）。数字均为整数。Webhook 的 target 仅含 url（HTTP 或 HTTPS，最长 4096 字符，禁止用户信息与片段）。邮件 target 必须同时提供 host、user、password、from、to，每项 1–512 字符，收发各一个地址。Webhook 直连公网，内网仅允许实例环境变量 `PINFOLIO_PROBE_ALLOWLIST` 显式授权的目标，不能从 API 设置。邮件仅直连公网 IPv4，使用 TLS 465。
 
 投递记录含 id、channelId、event、monitorId（测试为 null）、attempts、status（pending、sending、sent、failed）、started（最近开始时间或 null）、due（重试或租约截止时间，无则为 0）和 lastError（null、timeout 或 delivery_failed）。时间为 Unix 毫秒。Webhook POST JSON 与邮件正文只有 event、monitorId、key。Webhook 同时发送 `Idempotency-Key`，接收方应按来源实例和 key 去重。只认 2xx，拒绝跟随重定向。
+
+## Agent 接口
+
+[签发、CLI、MCP 与权限说明](agent.zh.md) · [服务端路由](../server/contexts/identity/interfaces/http/agent-route.ts)
+
+| 方法 | 路径 | 所需权限与契约 |
+| --- | --- | --- |
+| GET/POST | `/auth/agents` | 管理会话。GET 分页，POST 传 name（1–80 字符）、可选 description（≤500）、可选 scopes、未来的 expiresAt（带时区 ISO 时间），201 一次返回 id、token |
+| POST | `/auth/agents/:id/revoke` | 管理会话。传 `{}`，重复撤销保留首次时间 |
+| GET | `/auth/agents/audit` | 管理会话。分页，可按 agentId 过滤 |
+| GET | `/agent/capabilities` | 有效 Agent Bearer 返回 scopes |
+| POST | `/agent/search` | notes:read，JSON 传 q、limit、cursor，搜索未归档正文，省略 q 即列表 |
+| POST | `/agent/notes` | notes:write，传 content，201 新增 |
+| PATCH | `/agent/notes/:id` | notes:write，传 content、version，200 替换 |
+| GET | `/agent/assets/expiring` | assets:read，上海日期今天至 days 天后，含两端，默认 30，范围 1–3650 |
+| GET | `/agent/monitors/status` | monitors:read，安全状态摘要，考虑暂停与 Push 断报 |
+| GET | `/agent/services` | services:read，服务摘要，不返回部署信息 |
+
+仅接受相应身份。机器调用传 `Authorization: Bearer pfa_…`。不接受 Cookie 或旧 pb_ 令牌代替。管理操作只接受会话。正文为 JSON 对象，上限 128 KiB。列表按稳定 ID 降序，limit 默认 20、范围 1–50，返回 `{items,nextCursor}`，下一页原样传回 cursor，null 表示结束。查询参数 q 最长 200 字符，为名称子串，便签按正文搜索。搜索参数放请求体，GET 过滤放查询串。ID 为正整数，服务使用字符串。资源 updatedAt 为 ISO 时间，SQLite 服务为 null。身份和审计时间为 Unix 毫秒。
+
+写便签要求 `Idempotency-Key`（1–128 个英数字、点、下划线、冒号或短横线）。content 去首尾空白后 1–16000 字符，不得带附件引用。不能修改归档、带附件、超长或脱敏的便签。返回 `{id,version,updatedAt}`。同身份同键同操作及内容重放原回执，同键不同输入或旧版本返回 409。普通便签 API 也返回 version，PATCH 可选带 version，旧客户端省略时仍按原行为执行。
+
+响应禁缓存，含 X-Request-Id。错误为 `{error,code,message,requestId}`，error 等于 message。400 参数、401 无效或失效、403 越权、404 目标不可用、409 冲突、413 超限、415 非 JSON、500 内部失败。审计只记录已识别身份，列表请求无单一资源 ID。

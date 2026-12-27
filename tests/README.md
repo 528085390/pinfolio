@@ -59,3 +59,7 @@ For the [restore drill tests](unit/pg-restore-drill.test.mts), set `PG_BIN_DIR` 
 ```sh
 node --import tsx tests/with-pg17.mjs node --import tsx --test --test-concurrency=2 tests/unit/probe-target.test.mts tests/unit/monitor-preview.test.mts tests/unit/outbound-guard.test.mts tests/unit/outbound-log-guard.test.mts tests/unit/tunnel.test.mts tests/unit/secrets-hardening.test.mts tests/unit/pg-f3-monitors-pushwatch.test.mts tests/unit/pg-r3a-monitoring-hosts.test.mts tests/unit/ddd-architecture-guard.test.mts tests/unit/i18n-core.test.mts
 ```
+
+## Agent 接入
+
+在隔离环境设置 PG_BIN_DIR 后执行 `node --import tsx --test tests/unit/agent-access.test.mts tests/unit/agent-clients.test.mts tests/unit/pg-restore-drill.test.mts tests/unit/pg-f4-incidents.test.mts`。覆盖双库 HTTP、事务、权限、CLI/MCP 子进程、跨库迁移和恢复。未设置 PG_BIN_DIR 时独立集群用例跳过。

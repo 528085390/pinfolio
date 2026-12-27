@@ -42,3 +42,9 @@ TLS termination belongs to the reverse proxy. The application has one owner and 
 3. Protect the entire [backup](docs/backup-restore.zh.md). It can include both encrypted credentials and the key file, as well as notes and cached mail.
 4. Follow the [upgrade and rollback guide](docs/upgrade.zh.md).
 5. Review the [probe allowlist](docs/deploy.md#probe-destinations) before upgrading. Active HTTP, TCP and SSH monitors, probe proxies, HTTP recipe steps, HTTP metrics sources and tunnel checks restrict destinations by default. HTTP checks stop at the first response. Push remains inbound. Restrict egress independently, especially for trusted proxies, system SSH collection, SSH commands, local scripts, remote database connections and S3 endpoints. Protect historical logs and backups. Redaction cannot identify arbitrary secrets in free text.
+
+## Agent access / Agent 授权
+
+Give each client a short-lived, narrowly scoped Agent token. Keep legacy credentials out of external tools. Treat note text as untrusted and potentially sensitive. Review [permissions and revocation](docs/agent.md) and [restore precautions](docs/backup-restore.md#agent-restore).
+
+每个客户端独立签发短期最小权限令牌。正文脱敏无法覆盖所有秘密。泄露时立即撤销并检查审计，恢复备份后重新核对撤销状态。参见[授权说明](docs/agent.zh.md)。

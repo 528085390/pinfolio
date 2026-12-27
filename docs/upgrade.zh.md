@@ -50,5 +50,6 @@
 | v12 | 追加 `push_watch` 和断报部分索引，保留旧 Push 的关闭状态。PG17 使用独立迁移 [0002](../server/db/pg/migrations/0002_push_watch.sql) |
 | v13 | [故障记录与消费游标](../server/schema/incidents.ts)，PG17 追加 [0003](../server/db/pg/migrations/0003_incidents.sql)。从已有心跳最大编号继续，旧心跳不补单。下一次扫描会处理仍存在的断报。回滚到升级前副本会丢失之后的新记录与复盘 |
 | v14 | [通知渠道与投递队列](../server/schema/notifications.ts)，PG17 追加 [0004](../server/db/pg/migrations/0004_notifications.sql)。不回填历史通知。回滚前停止投递，保留主密钥与新队列副本 |
+| v15 | [Agent 授权、审计和便签版本](../server/schema/agent-access.ts)，PG17 追加 [0005](../server/db/pg/migrations/0005_agent_access.sql)。回滚前停止机器写入，保留撤销清单和回执，按[恢复说明](backup-restore.zh.md#agent-恢复)复核 |
 
 有待执行步骤且传入数据目录时，[迁移前快照](../server/backup/premigrate.ts) 对旧版本号大于零的库执行 VACUUM INTO。文件在数据目录 backups 下，匹配 `pre-migrate-v<版本>-<时间戳>.db`，默认留 5 份。版本号为零会跳过。快照抛错时中止升级。

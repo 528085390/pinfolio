@@ -51,3 +51,9 @@ monitoring 内部通过两库的故障表触发器，在开单和以 recovered�
 [仓储](../server/contexts/monitoring/infrastructure/notification-store.ts) 条件更新领取，租约 60 秒，按尝试序号和开始时间确认，网络请求不占用数据库事务。优雅停机中断尚未超时的投递时归还租约，撤销本次尝试并清空错误和等待时间。真实超时或传输失败才消耗重试次数。调度器仅保留脱敏后的队列异常摘要。外部已收、进程未确认时可能重投。保存与每次投递重新执行 `resolveProbeHost`，校验所有 DNS 结果。Webhook 使用 `withProbeResponse` 固定连接地址并禁止跟随跳转。内网只允许显式白名单，云平台元数据地址禁止放行。SMTP 仅直连公网 IPv4，用现有 mailparser 锁定的 nodemailer 独立建立 TLS 连接。两者不走探针代理，均不接触 IMAP。
 
 Both runtimes enqueue incident transitions transactionally. A leased scheduler job retries with exponential backoff. Shutdown releases interrupted deliveries without charging a retry unless the deadline has expired. Receivers should deduplicate by source and event key after interrupted delivery. The SMTP adapter is isolated from read-only mail.
+
+## Agent 接入与事务
+
+[身份上下文](../server/contexts/identity/application/agent-access.ts) 执行权限和写入约束。两个组合根都在普通鉴权前挂载独立机器接口与管理会话校验，拦截访问旧路由的 Agent Bearer。CLI 和 stdio 进程只调用 HTTP。查询仅读取获准列，SQLite 服务复用文件台账。便签复用仓储、标签同步与版本触发器。PG 工作单元锁定身份行、检查去重、锁定便签并在同一事务保存回执，SQLite 用同步 BEGIN IMMEDIATE。只读、拒绝、失败及重放另记审计。成功写入的审计行兼作去重凭据，需与便签共同恢复。
+
+Both clients share the [HTTP boundary](agent.md). The identity context enforces scopes and uses narrow projections. PostgreSQL serializes writes per identity with row locks. SQLite uses its synchronous transaction. The note, tags and first successful audit receipt commit together. A version trigger covers legacy writes too.
