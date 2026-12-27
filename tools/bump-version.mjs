@@ -1,9 +1,57 @@
 // 仅更新当前发布目标，保留历史版本、迁移说明和「未发布」内容。
-import { readFileSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, copyFileSync, lstatSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 const root = new URL('../', import.meta.url)
 const read = path => readFileSync(new URL(path, root), 'utf8')
 const valid = /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/
+
+// 每个文件在原目录所在文件系统内准备新旧副本，全部就绪后才逐个替换。
+function applyChanges(changes) {
+  const staged = []
+  const replaced = []
+  try {
+    for (const [path, { before, after }] of changes) {
+      const file = new URL(path, root)
+      const stat = lstatSync(file)
+      if (!stat.isFile()) throw new Error(path + ' 不是普通文件')
+      accessSync(file, constants.W_OK)
+      const dir = mkdtempSync(new URL('.bump-', file))
+      const old = join(dir, 'original')
+      const next = join(dir, 'next')
+      staged.push({ path, file, dir, old, next })
+      copyFileSync(file, old)
+      if (readFileSync(old, 'utf8') !== before) throw new Error(path + ' 已被其他进程修改')
+      writeFileSync(next, after, { mode: stat.mode })
+    }
+    for (const item of staged) {
+      renameSync(item.next, item.file)
+      replaced.push(item)
+    }
+  } catch (error) {
+    console.error('失败前已替换文件：' + (replaced.map(item => item.path).join(', ') || '无'))
+    for (const item of replaced.reverse()) {
+      try {
+        renameSync(item.old, item.file)
+        console.error('已回滚：' + item.path)
+      } catch (rollbackError) {
+        item.keep = true
+        console.error('回滚失败：' + item.path + '，原件保留在 ' + item.old, rollbackError.message)
+      }
+    }
+    throw error
+  } finally {
+    for (const { dir, keep } of staged) {
+      if (keep) continue
+      try {
+        rmSync(dir, { recursive: true, force: true })
+      } catch (error) {
+        console.error('清理临时目录失败：' + dir, error.message)
+        process.exitCode = 1
+      }
+    }
+  }
+}
 
 function bump(args) {
   const dry = args.includes('--dry-run')
@@ -29,7 +77,7 @@ function bump(args) {
       }
       after = after.replace(pattern, match => match.replace(version, target))
     }
-    if (before !== after) changes.set(path, after)
+    if (before !== after) changes.set(path, { before, after })
   }
 
   update('package.json', /^  "version": "([\d.]+)"/gm)
@@ -57,14 +105,12 @@ function bump(args) {
     const at = headings[1].index
     const entry = ['## [' + target + '] - 待发布 / Pending', '',
       '- TODO(pinfolio-release) 补充本次变更与升级注意事项。', '', ''].join(log.includes('\r\n') ? '\r\n' : '\n')
-    changes.set('CHANGELOG.md', log.slice(0, at) + entry + log.slice(at))
+    changes.set('CHANGELOG.md', { before: log, after: log.slice(0, at) + entry + log.slice(at) })
   }
 
+  if (!dry) applyChanges(changes)
   console.log((dry ? '[dry-run] ' : '') + version + ' -> ' + target + ' (' + changes.size + ' files)')
-  for (const [path, content] of changes) {
-    console.log(path)
-    if (!dry) writeFileSync(new URL(path, root), content)
-  }
+  for (const path of changes.keys()) console.log(path)
 }
 
 try {

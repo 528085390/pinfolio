@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test, { type TestContext } from 'node:test'
@@ -69,4 +69,32 @@ test('非法输入、降级和版本漂移均在写入前失败', t => {
   const drift = snapshot()
   assert.throws(() => bump(next), /upgrade.zh.md/)
   assert.deepEqual(snapshot(), drift)
+})
+
+test('升版替换中途失败时列出已改文件并恢复原件，回滚失败时保留可恢复副本', t => {
+  const { cwd, run, snapshot } = fixture(t)
+  const before = snapshot()
+  const temps = () => readdirSync(cwd, { recursive: true, encoding: 'utf8' }).filter(path => path.includes('.bump-'))
+  // 只在副本的子进程注入文件系统故障，第三次替换失败，另测首次回滚也失败。
+  function failAt(calls: number[]) {
+    writeFileSync(join(cwd, 'fault.cjs'), `
+      const fs = require('node:fs')
+      const rename = fs.renameSync
+      let count = 0
+      fs.renameSync = (...args) => {
+        if (${JSON.stringify(calls)}.includes(++count)) throw Error('injected rename failure')
+        return rename(...args)
+      }
+      require('node:module').syncBuiltinESMExports()
+    `)
+    return () => run('--require', './fault.cjs', 'tools/bump-version.mjs', next)
+  }
+  assert.throws(failAt([3]), /失败前已替换文件：package\.json, README\.md[\s\S]+已回滚：package\.json/)
+  assert.deepEqual(snapshot(), before)
+  assert.deepEqual(temps(), [])
+  assert.throws(failAt([3, 4]), /回滚失败：README\.md，原件保留在 .*original/)
+  const original = temps().filter(path => path.endsWith('original'))
+  assert.equal(original.length, 1)
+  assert.equal(readFileSync(join(cwd, original[0]), 'utf8'), before['README.md'])
+  assert.equal(snapshot()['package.json'], before['package.json'])
 })

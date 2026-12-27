@@ -48,6 +48,10 @@
 
 ## 发布排障
 
+升版工具先检查写权限并在各文件旁暂存新旧副本，再逐个替换。遇到写入错误时，核对终端列出的已替换文件与回滚结果。若回滚失败，按报出的 `original` 路径恢复对应原件。异常断电或强制终止可能跳过回滚，重试前检查 `git diff` 和残留的 `.bump-*` 目录，保留手工编辑。
+
+If a version bump fails, review the list of replaced and restored files. Recover any failed rollback from the reported `original` copy. After an interruption, inspect `git diff` and remaining `.bump-*` directories before retrying.
+
 若桌面工作流先创建了同标签 Release，服务工作流在创建失败后会复查该标签，确认存在才改用 `gh release edit` 更新正文和发布状态，保留已有安装包。若复查或更新仍失败，等桌面任务结束后核对标签、Release 状态和 `github-release` 作业的 `contents: write` 权限，再重跑失败作业。镜像作业只有 `contents: read` 和 `packages: write`。
 
 For lightweight and annotated tags, compare the image commit from the checked-out HEAD with `git rev-parse 'vX.Y.Z^{commit}'`. If the desktop workflow creates the release first, the service confirms the same tag exists and updates its notes and publication status without replacing assets. If this fails, wait for the desktop job, check the tag, release state and the release job's `contents: write` permission, then rerun the failed job.
