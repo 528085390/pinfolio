@@ -6,7 +6,7 @@
 
 根 [package.json](../package.json) 的 `version` 是应用版本，使用不带 `v` 的三段数字。服务端 [构建信息](../server/shared/infrastructure/build-info.ts) 和桌面打包共用该值。版本号表示源码的发布目标，实际部署还需核对提交。
 
-当前目标镜像为 `pinfolio:0.6.4-ssh`。
+当前目标镜像为 `pinfolio:0.6.5-ssh`。
 
 `deploy/pg17/` 下的示例和模板随当前发布版本更新，与根 `package.json` 保持同步。模板标题统一省略应用版本号，Compose 示例的应用镜像标签使用根包版本。[版本一致性测试](../tests/unit/release-version.test.mts)校验模板标题和镜像标签。
 

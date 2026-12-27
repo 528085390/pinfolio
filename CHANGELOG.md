@@ -61,6 +61,26 @@
 
 - 在线演示站换到 `https://pinfolio.raylx.xyz`（原 `https://raylxpj.us.ci` 随 az 退役失效）：README 两版、`docs/release.md`、CI 的 `edge` job 注释同步。
 
+## [0.6.5] - 待发布 / Pending
+
+- **本机备份保留**。SQLite 本机备份和 PG17 命令行备份成功后，`BACKUP_KEEP` 合计保留同目录下两种默认命名的归档。保留份数向下取整，新包占一份。旧包按文件名中的时间排序，同一时刻按文件名排序。删除旧包失败会告警、保留对应清单并继续清理，已完成的备份仍算成功。
+- **Local backup retention**. After a local SQLite backup or a PostgreSQL 17 CLI backup succeeds, `BACKUP_KEEP` covers both default archive formats in the same directory. The limit rounds down and includes the new archive. Cleanup orders older archives by timestamp, breaking ties by filename. If deletion fails, cleanup logs a warning, keeps the manifest and continues. The backup still counts as successful.
+
+- **备份目录计数**。页面的 `local.count` 统计所有名称不以点开头的 `.tar.gz` 普通文件，包含不参与自动清理的自定义文件名。补充了混合归档、排序、删除失败和目录计数的回归测试。
+- **Backup directory count**. The page’s `local.count` includes all regular `.tar.gz` files except dot-prefixed names, including custom names excluded from cleanup. Regression tests cover mixed archives, ordering, deletion failures and file counts.
+
+- **发布自动化**。`tools/bump-version.mjs` 支持预演、批量同步版本和写入失败回滚。`release.yml` 校验标签与日志，将提交和 UTC 构建时间通过 `PINFOLIO_COMMIT` 和 `PINFOLIO_BUILD_TIME` 写入 GHCR 镜像。镜像与 GitHub Release 作业分别申请所需权限。镜像发布后自动创建或更新同标签 Release，重跑或桌面工作流抢先创建时保留已有安装包。
+- **Release automation**. `tools/bump-version.mjs` previews version changes, applies them together and attempts rollback on write errors. `release.yml` validates the tag and notes, then passes the commit and UTC build time to GHCR builds via `PINFOLIO_COMMIT` and `PINFOLIO_BUILD_TIME`. Each job requests only the permissions it needs. After publishing the images, the workflow creates or updates the GitHub Release and preserves existing assets on reruns or concurrent desktop releases.
+
+- **只读巡检**。`tools/os-healthcheck.sh` 检查磁盘、容器健康与重启次数、PG17 就绪状态、WAL 归档失败次数和最近备份时间，报告 Docker 镜像与构建缓存用量，支持文本和 JSON 输出。
+- **Read-only host checks**. `tools/os-healthcheck.sh` checks disk space, container health and restarts, PG17 readiness, WAL archive failures and backup age. Text and JSON reports include Docker image and build cache sizes.
+
+- **F6 桌面验收文档**。新增 Windows 打包版随手记验收步骤和 NSIS 人工清单，覆盖全新安装、覆盖升级、快捷方式、跨进程读取离线草稿及重连后仅同步一次。
+- **F6 desktop test guide**. The Windows Quick Note guide adds a manual NSIS checklist for fresh installs, in-place upgrades, shortcuts, reopening offline drafts across processes and syncing each draft once on reconnection.
+
+- **升级注意**。从 0.6.4 升级无新增迁移，PG17 仍为 `0001`–`0004`，SQLite 仍为 v14。首次备份前核对 `BACKUP_KEEP`，将需要长期保留的旧归档和清单另存到其他目录。
+- **Before upgrading**. There are no new migrations since 0.6.4. PostgreSQL 17 stays at `0001`–`0004` and SQLite at v14. Check `BACKUP_KEEP` and copy any archives and manifests you need to keep to a separate directory before the first backup.
+
 ## [0.6.4] - 待发布 / Pending
 
 - **主动通知**。通过 Webhook 或 SMTP 订阅故障、恢复、Push 断报与恢复上报。可试发、查看投递记录和设置重试。PG17 迁移 `0004_notifications.sql` 和 SQLite v14 新增 `notification_channels`、`notification_deliveries`，两表随库备份和恢复，不补发历史事件。

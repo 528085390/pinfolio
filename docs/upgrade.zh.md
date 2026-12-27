@@ -2,9 +2,13 @@
 
 [总控台](README.md) · [部署](deploy.zh.md) · [恢复](backup-restore.zh.md)
 
-## 升级到 0.6.4
+## 升级到 0.6.5
 
-从 0.6.3 切换到 `pinfolio:0.6.4-ssh` 时，应用启动会执行 PG17 迁移 [`0004_notifications.sql`](../server/db/pg/migrations/0004_notifications.sql) 或 SQLite v14，新增通知渠道和投递队列，不补发历史事件。保留原主密钥，隔离副本先阻断对外投递。
+从 0.6.4 升级到 `pinfolio:0.6.5-ssh` 无新增迁移，PG17 仍为 `0001`–`0004`，SQLite 仍为 v14。从 0.6.3 直接升级时，启动会执行 [`0004_notifications.sql`](../server/db/pg/migrations/0004_notifications.sql) 或 SQLite v14，新增通知渠道和投递队列，不补发历史事件。保留原主密钥，隔离副本先阻断对外投递。
+
+**首次备份前**核对[本机归档保留规则](backup-restore.zh.md#本机归档保留)，将需要长期保留的归档和清单另存到其他目录。SQLite 本机备份或 PG17 命令行备份成功后，现会合并计算同目录下两种默认命名的归档，清理超额旧包。建议将 `BACKUP_KEEP` 设为正整数，本次新包占一份。PG17 页面和进程内定时备份不触发清理，但其默认命名的归档会在下次命令行备份时计入。
+
+切换后按[每日宿主巡检](deploy.zh.md#每日宿主巡检)核对容器名与备份路径，在 Linux Docker 宿主运行 `bash tools/os-healthcheck.sh --json` 获取只读报告。备份时效检查不能代替恢复演练。
 
 **F6 断网草稿**需要单独更新 [Windows 桌面客户端](desktop.zh.md#断网随手记)。随手记在本机加密保存便签与故障复盘，重连后同步待发项。服务端备份不含本地草稿。换实例、清理客户端数据或回退前，处理「待核对」并确认队列已清空。
 
@@ -26,7 +30,7 @@
 
 ## 数据库演进
 
-0.6.2 和 0.6.3 的基线均为 PG17 `0003` 或 SQLite v13。0.6.4 要求 PG17 `0004` 或 SQLite v14。
+0.6.2 和 0.6.3 的基线均为 PG17 `0003` 或 SQLite v13。0.6.4 和 0.6.5 均要求 PG17 `0004` 或 SQLite v14。
 
 [db.ts](../server/db.ts) 打开 SQLite 后设置 WAL、外键、busy_timeout=5000，并调用 [migrate](../server/migrations.ts)。版本保存在 `PRAGMA user_version`。迁移按版本递增，单步失败回滚当前事务。只追加迁移，同时检查新库建表和旧库升级。
 

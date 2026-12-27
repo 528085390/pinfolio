@@ -2,9 +2,13 @@
 
 English overview · [Canonical guide in Chinese](upgrade.zh.md) · [Documentation index](README.md)
 
-## Upgrading to 0.6.4
+## Upgrading to 0.6.5
 
-When upgrading from 0.6.3 to `pinfolio:0.6.4-ssh`, startup applies PostgreSQL 17 migration [`0004_notifications.sql`](../server/db/pg/migrations/0004_notifications.sql) or SQLite v14. Both add notification channels and queued deliveries without replaying past incidents.
+Upgrading from 0.6.4 to `pinfolio:0.6.5-ssh` adds no migrations. PostgreSQL 17 still uses `0001`–`0004` and SQLite stays at v14. When upgrading directly from 0.6.3, startup applies [`0004_notifications.sql`](../server/db/pg/migrations/0004_notifications.sql) or SQLite v14 to add notification channels and queued deliveries without replaying past incidents.
+
+**Before the first backup**, review [local retention](backup-restore.md) and copy any archives and manifests you need to keep to another directory. A successful local SQLite backup or PostgreSQL CLI backup now removes excess older archives of both default formats in the same directory. Set `BACKUP_KEEP` to a positive integer. The new archive counts toward the limit. PostgreSQL backups from the UI or in-process scheduler skip cleanup, but the next CLI run counts their default archives.
+
+After switching, follow the [host checklist](deploy.md#daily-host-checks) to confirm container names and backup paths, then run `bash tools/os-healthcheck.sh --json` on the Linux Docker host for a read-only report. Backup age alone cannot verify recovery.
 
 Review the [outbound checklist](upgrade.zh.md#升级前核对出站目标) and [probe settings](deploy.md#probe-destinations) before switching. SSRF checks block private probes, proxies, HTTP metrics and Webhooks by default. Set `PINFOLIO_PROBE_ALLOWLIST` in the application environment for required exceptions. Bind private Docker names to every resolved address and use final URLs.
 
