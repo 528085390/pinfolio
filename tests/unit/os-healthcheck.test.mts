@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test, { type TestContext } from 'node:test'
@@ -38,18 +38,18 @@ function fixture(t: TestContext) {
   const cwd = mkdtempSync(join(tmpdir(), 'pinfolio-health-'))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
   mkdirSync(join(cwd, 'backup sets'))
-  const backup = join(cwd, 'backup sets', 'base.tar.gz')
+  const backup = join(cwd, 'backup sets', 'pinfolio-pg-2026-12-27T02-04-45-820Z.tar.gz')
   writeFileSync(backup, 'sample')
   const run = (env: NodeJS.ProcessEnv = {}, args = ['--json']) =>
     spawnSync(bash, ['--noprofile', '--norc', '-c', harness, script, ...args], {
       cwd, encoding: 'utf8',
       env: {
         ...process.env, DEMO_HEALTH: 'healthy', PG_RC: '0',
-        PG_CONTAINER: 'pinfolio-pg17', BACKUP_DIR: '.', BACKUP_GLOB: 'base.tar.gz',
+        PG_CONTAINER: 'pinfolio-pg17', BACKUP_DIR: '.', BACKUP_GLOB: '',
         MAX_DISK_PCT: '85', MAX_RESTARTS: '3', MAX_WAL_FAILURES: '1', MAX_BACKUP_HOURS: '36', ...env,
       },
     })
-  return { backup, run }
+  return { cwd, backup, run }
 }
 
 test('巡检阈值包含上限，文本和 JSON 给出全部检查', supported, t => {
@@ -76,7 +76,24 @@ test('巡检汇总异常，旁路文件不能掩盖过期或缺失的备份，�
   const missing = run({ BACKUP_GLOB: 'absent', DEMO_HEALTH: 'unhealthy' }, [])
   assert.equal(missing.status, 1)
   assert.match(missing.stdout, /FAIL +pinfolio-demo .*health=unhealthy/)
-  assert.match(missing.stdout, /FAIL +backup +missing/)
+  assert.match(missing.stdout, /FAIL +backup +missing .*BACKUP_GLOB=absent/)
   assert.equal(run({ MAX_DISK_PCT: '101' }).status, 2)
   assert.equal(run({}, ['--bad']).status, 2)
+})
+
+test('巡检跟随入口目录链接，区分逻辑包与物理基备，缺失时安全回显匹配模式', supported, t => {
+  const { cwd, backup, run } = fixture(t)
+  symlinkSync(join(cwd, 'backup sets'), join(cwd, 'linked'), windows ? 'junction' : 'dir')
+  const env = { BACKUP_DIR: 'linked' }
+  assert.equal(run(env).status, 0)
+  rmSync(backup)
+  writeFileSync(join(cwd, 'backup sets', 'pg-base-20261227T030000Z.tar.gz'), 'physical')
+  const missing = run(env)
+  assert.equal(missing.status, 1)
+  assert.ok(missing.stdout.includes('BACKUP_GLOB=pinfolio-*.tar.gz'))
+  assert.equal(run({ ...env, BACKUP_GLOB: 'pg-base-*.tar.gz' }).status, 0)
+  const pattern = 'quote"\\line\n\t\u0001*.gz'
+  const report = JSON.parse(run({ ...env, BACKUP_GLOB: pattern }).stdout)
+  assert.equal(report.checks.find((c: { check: string }) => c.check === 'backup').detail,
+    'missing or unreadable BACKUP_GLOB=' + pattern)
 })

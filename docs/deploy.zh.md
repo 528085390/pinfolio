@@ -22,7 +22,7 @@
 
 ```bash
 bash tools/os-healthcheck.sh
-PG_CONTAINER=pinfolio-pg17 BACKUP_DIR=/mnt/backups/pg-base BACKUP_GLOB='pg-base-*.tar.gz' bash tools/os-healthcheck.sh --json
+PG_CONTAINER=pinfolio-pg17 BACKUP_DIR=/mnt/data/pinfolio-pg/basebackups BACKUP_GLOB='pg-base-*.tar.gz' bash tools/os-healthcheck.sh --json
 ```
 
 默认输出逐项标注 `OK` 或 `FAIL`，JSON 包含 `ok` 与 `checks` 数组。退出码 0 表示全部通过，1 表示超限、异常或无法采集，2 表示参数或阈值错误。上限取等时通过。默认值见[脚本](../tools/os-healthcheck.sh)。
@@ -32,14 +32,16 @@ PG_CONTAINER=pinfolio-pg17 BACKUP_DIR=/mnt/backups/pg-base BACKUP_GLOB='pg-base-
 | 磁盘 | 根目录和 `DATA_PATH=/mnt/data` 所在文件系统已用比例，`MAX_DISK_PCT=85`。df 不验证挂载身份 |
 | 容器 | `pinfolio`、`PG_CONTAINER=pinfolio-pg`、`pinfolio-demo` 均须 running 且 healthy，缺失健康检查也告警。各容器累计重启次数上限 `MAX_RESTARTS=3`。仓库 [PG17 模板](../deploy/pg17/compose.pg17.example.yml) 请改用 `PG_CONTAINER=pinfolio-pg17` |
 | PG | 容器内用 `PG_USER=pinfolio`、`PG_DB=pinfolio` 执行 pg_isready 与只读查询，需支持本地非交互连接。`MAX_WAL_FAILURES=0` 比较 pg_stat_archiver.failed_count 自统计重置以来的累计值。历史失败会持续触发，先核对归档恢复情况，再按已确认基线调整 |
-| 物理备份 | `BACKUP_DIR=/mnt/data/pinfolio-pg/backups` 是示例默认值，按实际完成目录设置。递归取匹配 `BACKUP_GLOB=base.tar.gz` 的最新非空文件修改时间，报告 UTC 与秒数。`MAX_BACKUP_HOURS=36`，未来时间也告警。仅检查时效，不能代替核对配套 WAL、manifest 和[恢复演练](backup-restore.zh.md#pg17-恢复演练) |
+| 备份时效 | 默认检查应用逻辑备份，`BACKUP_DIR=/mnt/data/pinfolio/backups`、`BACKUP_GLOB='pinfolio-*.tar.gz'`。递归取最新匹配的非空文件修改时间，报告 UTC 与秒数。`MAX_BACKUP_HOURS=36`，未来时间也告警。缺失或不可读时报告当前匹配模式 |
 | 镜像与缓存 | docker system df 报告 Images 和 Build Cache 大小，缺项告警。每次 Docker 调用最多等待 30 秒 |
+
+若只检查 [PG17 模板](../deploy/pg17/basebackup.sh)生成的物理基备，按上例设置 `BACKUP_DIR=/mnt/data/pinfolio-pg/basebackups` 和 `BACKUP_GLOB='pg-base-*.tar.gz'`，按实际落点与容器名调整。入口目录可为符号链接，扫描时不跟随其内部链接。时效检查不能代替配套 WAL 核对和[恢复演练](backup-restore.zh.md#pg17-恢复演练)。
 
 确认手动执行结果后，可将脚本部署到受控目录 `/opt/pinfolio/bin/`，在有相应权限的账号下用 `crontab -e` 设置每日 06:15（宿主时间，按备份完成时间调整）。在任务上方设置所需的环境变量，每行一项。示例只在失败时打印报告，并保留退出码。
 
 ```cron
 PATH=/usr/local/bin:/usr/bin:/bin
-BACKUP_DIR=/mnt/data/pinfolio-pg/backups
+BACKUP_DIR=/mnt/data/pinfolio/backups
 15 6 * * * report=$(/bin/bash /opt/pinfolio/bin/os-healthcheck.sh 2>&1) || { rc=$?; echo "$report"; exit "$rc"; }
 ```
 

@@ -10,8 +10,8 @@ if (( $# )); then
   json=true
 fi
 
-: "${DATA_PATH:=/mnt/data}" "${BACKUP_DIR:=/mnt/data/pinfolio-pg/backups}"
-: "${BACKUP_GLOB:=base.tar.gz}" "${PG_CONTAINER:=pinfolio-pg}"
+: "${DATA_PATH:=/mnt/data}" "${BACKUP_DIR:=/mnt/data/pinfolio/backups}"
+: "${BACKUP_GLOB:=pinfolio-*.tar.gz}" "${PG_CONTAINER:=pinfolio-pg}"
 : "${PG_USER:=pinfolio}" "${PG_DB:=pinfolio}"
 : "${MAX_DISK_PCT:=85}" "${MAX_RESTARTS:=3}" "${MAX_WAL_FAILURES:=0}" "${MAX_BACKUP_HOURS:=36}"
 for key in MAX_DISK_PCT MAX_RESTARTS MAX_WAL_FAILURES MAX_BACKUP_HOURS; do
@@ -24,7 +24,18 @@ done
 
 status=0
 rows=()
-# 只输出固定文案、校验过的名称与指标，不回显命令错误、路径或凭据。
+json_escape() {
+  local value=$1 char escaped
+  value=${value//\\/\\\\}
+  value=${value//\"/\\\"}
+  while [[ $value =~ [[:cntrl:]] ]]; do
+    char=${BASH_REMATCH[0]}
+    printf -v escaped '\\u%04x' "'$char"
+    value=${value//"$char"/"$escaped"}
+  done
+  printf '%s' "$value"
+}
+
 report() {
   local ok=true label=OK
   if (( $1 != 0 )); then
@@ -33,7 +44,7 @@ report() {
     status=1
   fi
   if $json; then
-    rows+=("{\"check\":\"$2\",\"ok\":$ok,\"detail\":\"$3\"}")
+    rows+=("{\"check\":\"$(json_escape "$2")\",\"ok\":$ok,\"detail\":\"$(json_escape "$3")\"}")
   else
     printf '%-4s %-20s %s\n' "$label" "$2" "$3"
   fi
@@ -92,14 +103,15 @@ else
 fi
 
 # 只取非空备份文件的 mtime，避免日志、校验和或目录本身掩盖过期备份。
-if latest=$(find "$BACKUP_DIR" -type f -name "$BACKUP_GLOB" -size +0c -printf '%T@\n' 2>/dev/null |
+# -H 只跟随入口目录的符号链接，不越过目录树内的链接。
+if [[ -d $BACKUP_DIR ]] && latest=$(find -H "$BACKUP_DIR" -type f -name "$BACKUP_GLOB" -size +0c -printf '%T@\n' 2>/dev/null |
     awk '$1 > newest {newest=$1} END {printf "%.0f", int(newest)}') &&
    [[ $latest =~ ^[1-9][0-9]*$ ]] && stamp=$(date -u -d "@$latest" +%FT%TZ) && now=$(date +%s); then
   age=$(( now - latest ))
   (( age >= 0 && age <= MAX_BACKUP_HOURS * 3600 ))
   report $? backup "latest=$stamp age_seconds=$age max_hours=$MAX_BACKUP_HOURS"
 else
-  report 1 backup 'missing or unreadable'
+  report 1 backup "missing or unreadable BACKUP_GLOB=$BACKUP_GLOB"
 fi
 
 images= cache=
