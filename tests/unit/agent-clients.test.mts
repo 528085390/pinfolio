@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync, statSync, chmodSync } from 'node:fs'
+import { writeFileSync, readFileSync, mkdtempSync, rmSync, statSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serve } from '@hono/node-server'
@@ -16,7 +16,15 @@ test('CLI and MCP stdio use one isolated HTTP server, authorization and write re
   const { db } = await import('../../server/db.js')
   const { createApp } = await import('../../server/app.js')
   const app = createApp()
-  const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' })
+  // 服务端已提交，但客户端第一次拿不到可解析的响应。
+  const lost = new Set(['file-1', 'with-file'])
+  const server = serve({ fetch: async req => {
+    const res = await app.fetch(req)
+    if (res.status === 201 && lost.delete(req.headers.get('idempotency-key') ?? '')) {
+      return new Response('{', { status: 201 })
+    }
+    return res
+  }, port: 0, hostname: '127.0.0.1' })
   t.after(async () => {
     await new Promise<void>(done => server.close(() => done()))
     db.close()
@@ -76,6 +84,32 @@ test('CLI and MCP stdio use one isolated HTTP server, authorization and write re
     assert.equal((await run(search, undefined)).code, 2)
   }
 
+  const inputFile = join(dir, 'input.md')
+  const outputFile = join(dir, 'output.md')
+  const data = Buffer.from('# Synthetic attachment')
+  writeFileSync(inputFile, data)
+  const upload = ['attachments', 'upload', inputFile, '--key', 'file-1']
+  const uncertain = await run(upload, writer)
+  assert.equal(uncertain.code, 1)
+  assert.equal(JSON.parse(uncertain.err).code, 'unconfirmed')
+  const staged = JSON.parse((await run(upload, writer)).out)
+  assert.deepEqual(JSON.parse((await run(upload, writer)).out), staged)
+  assert.equal((await run(['operations', 'status', '--key', 'unknown'], writer)).code, 5)
+  const op = await run(['operations', 'status', '--key', 'file-1'], writer)
+  assert.equal(JSON.parse(op.out).id, staged.id)
+  const deliver = ['notes', 'create', '--key', 'with-file', '--content', '[file](' + staged.url + ')']
+  assert.equal(JSON.parse((await run(deliver, writer)).err).code, 'unconfirmed')
+  const receipt = await run(['operations', 'status', '--key', 'with-file'], writer)
+  const withFile = JSON.parse((await run(deliver, writer)).out)
+  assert.equal(JSON.parse(receipt.out).id, withFile.id)
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM note_attachments').get()?.n, 1)
+  const detail = await run(['notes', 'get', String(withFile.id)], reader)
+  assert.equal(JSON.parse(detail.out).attachments[0].id, staged.id)
+  const download = await run(['attachments', 'download', String(staged.id), '--note', String(withFile.id),
+    '--out', outputFile], reader)
+  assert.equal(download.code, 0)
+  assert.deepEqual(readFileSync(outputFile), data)
+
   const rpc = (method: string, id?: number, params?: unknown) => JSON.stringify({ jsonrpc: '2.0', method, id, params })
   async function session(token: string) {
     const call = (n: number, name: string, args = {}) => rpc('tools/call', n, { name, arguments: args })
@@ -84,15 +118,19 @@ test('CLI and MCP stdio use one isolated HTTP server, authorization and write re
       rpc('notifications/initialized'), rpc('ping', 2), rpc('tools/list', 3),
       call(4, 'note_create', { content: 'from cli', key: 'once' }),
       call(5, 'note_update', { id, version, content: 'by mcp', key: 'edit' }),
-      call(6, 'search', { q: 'by mcp' }), call(7, 'note_delete'), call(8, 'service_list', { secret: true }),
+      call(6, 'note_search', { q: 'by mcp' }), call(7, 'note_delete'), call(8, 'service_list', { secret: true }),
       call(9, 'asset_expiring'), call(10, 'monitor_status'), call(11, 'service_list'),
+      call(12, 'note_get', { id: withFile.id }),
+      call(13, 'attachment_download', { id: staged.id, noteId: withFile.id }),
+      call(14, 'attachment_upload', { key: 'file-1', name: 'input.md', base64: data.toString('base64') }),
+      call(15, 'operation_status', { key: 'file-1' }),
     ]
     const result = await run([], token, input.join('\n') + '\n', true)
     assert.equal(result.code, 0)
     assert.equal(result.err, '')
     assert.doesNotMatch(result.out, /pfa_/)
     const results = result.out.trim().split('\n').map(line => JSON.parse(line))
-    assert.equal(results.length, 12)
+    assert.equal(results.length, 16)
     assert.equal(results[0].error.code, -32700)
     assert.equal(results[1].result.protocolVersion, '2025-06-18')
     assert.deepEqual(results[2].result, {})
@@ -101,14 +139,20 @@ test('CLI and MCP stdio use one isolated HTTP server, authorization and write re
     return results
   }
   const denied = await session(reader)
-  assert.equal(denied[3].result.tools.length, 1)
+  assert.equal(denied[3].result.tools.length, 3)
   assert.ok(denied[4].result.isError && denied[5].result.isError)
   const granted = await session(writer)
-  assert.equal(granted[3].result.tools.length, 6)
+  assert.equal(granted[3].result.tools.length, 10)
   assert.deepEqual(JSON.parse(granted[4].result.content[0].text), JSON.parse(created.out))
   assert.equal(JSON.parse(granted[5].result.content[0].text).version, 2)
   assert.equal(JSON.parse(granted[6].result.content[0].text).items[0].id, id)
   for (const i of [9, 10, 11]) assert.equal(granted[i].result.isError, false)
+  assert.equal(denied[14].result.isError, true)
+  const payload = (i: number) => JSON.parse(granted[i].result.content[0].text)
+  assert.equal(payload(12).id, withFile.id)
+  assert.equal(payload(13).base64, data.toString('base64'))
+  assert.equal(payload(14).id, staged.id)
+  assert.equal(payload(15).state, 'committed')
   const stale = await run(['notes', 'update', String(id), '--content', 'old', '--version', '1', '--key', 'bad'], writer)
   assert.equal(stale.code, 4)
   assert.equal(JSON.parse(stale.err).code, 'http_409')
