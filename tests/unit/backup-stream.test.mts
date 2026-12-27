@@ -12,7 +12,7 @@ process.env.S3_DRIVER = 'local'
 
 const { db } = await import('../../server/db.js')
 const local = await import('../../server/backup/local.js')
-const { runBackup, isBackupRunning } = await import('../../server/backup/run.js')
+const { runBackup, isBackupRunning, backupStatus } = await import('../../server/backup/run.js')
 const { readManifestEntryFromTarGz } = await import('../../server/backup/tar.js')
 const { restorePackage } = await import('../../server/backup/restore.js')
 
@@ -69,6 +69,22 @@ test('runBackup：并发触发被互斥拒绝，结束后锁释放', async () =>
   assert.equal(okCount, 1)
   assert.equal(busyCount, 1)
   assert.equal(isBackupRunning(), false)
+})
+
+test('SQLite 发布后清理、统计异常只告警，返回和落库都保持成功', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const fail = () => { throw new Error('EACCES: private path') }
+  const proto = local.LocalBackupStorageAdapter.prototype
+  t.mock.method(proto, 'pruneLocal', fail)
+  const list = t.mock.method(proto, 'listLocal', fail)
+  const result = await runBackup(db, { only: 'local', date: new Date('2026-12-25T11:02:00Z') })
+  list.mock.restore()
+  assert.equal(result.local?.ok, true)
+  assert.equal(result.local?.count, undefined)
+  assert.deepEqual(backupStatus(db).local.state, result.local)
+  assert.deepEqual(warn.mock.calls.map(c => c.arguments), [
+    ['[backup] Could not prune local archives'], ['[backup] Could not count local archives'],
+  ])
 })
 
 test('H4：writeTarStream 下游流中途触发 ENOSPC 不崩溃且中断写入；备份失败持久化且释放互斥锁', async () => {

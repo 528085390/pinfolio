@@ -5,8 +5,8 @@ import type { Dict } from '../core'
 export const backup: Dict = {
   // 本机文件
   '本机文件': 'Local files',
-  '每天 03:00 自动打一个包，落在': 'A package is built automatically every day at 03:00 and stored in',
-  '，保留最近 14 份。': ', keeping the latest 14.',
+  '文件数包含备份目录中所有不以点开头的 .tar.gz 普通文件。自动清理只处理符合默认命名规则的归档。':
+    'The count includes all regular .tar.gz files in the backup directory except those starting with a dot. Automatic cleanup only applies to archives with default names.',
   '包里是库快照 + 当天观测心跳（CSV）+ 配置 + 密钥文件 + 有效服务部署台账（data/services.json），恢复时整包解开即可。':
     'The package holds a database snapshot + the monitor heartbeats of that day (CSV) + config + the key file + a valid service deployment ledger (data/services.json); to restore, unpack the whole thing.',
   '对象存储附件不在包里，需另行复制对象桶；旧包请核对清单。':
@@ -66,12 +66,12 @@ export const backup: Dict = {
   '最近一次备份存在异常': 'Latest backup encountered an issue',
   '本机备份状态正常': 'Local backup is healthy',
   '备份与恢复': 'Backup & restore',
-  '本机 {n} 份': (v) => `${v.n} local ${Number(v.n) === 1 ? 'copy' : 'copies'}`,
+  '本机 {n} 个 .tar.gz 文件': (v) => `${v.n} local .tar.gz ${Number(v.n) === 1 ? 'file' : 'files'}`,
   '远程副本 {n} 份': (v) => `${v.n} remote ${Number(v.n) === 1 ? 'copy' : 'copies'}`,
   '未配置远程副本': 'No remote replica configured',
-  '本地留存': 'Local retention',
+  '目录内 .tar.gz 文件数': '.tar.gz files in directory',
   '最近备份': 'Last backup',
-  '计划策略': 'Schedule',
+  '默认策略': 'Default policy',
   '每日 03:00 · 保留 14 份': 'Daily 03:00 · keep 14',
   '安全恢复命令（解包到独立目录，不覆盖线上库）': 'Safe restore command (unpacks to a separate directory without overwriting live data)',
   '压缩包成员（{n}）': (v) => `Archive members (${v.n})`,

@@ -69,7 +69,8 @@ export function safeMember(name: string): boolean {
 }
 
 export function pickExpired(names: string[], keep: number, current?: string): string[] {
-  if (!Number.isFinite(keep) || keep <= 0) return []
+  keep = Math.floor(keep)
+  if (!Number.isSafeInteger(keep) || keep <= 0) return []
   const backups = []
   for (const name of names) {
     const time = backupTime(name)
@@ -79,7 +80,7 @@ export function pickExpired(names: string[], keep: number, current?: string): st
   if (current !== undefined && !backups.some((b) => b.name === current)) return []
   if (backups.length <= keep) return []
   return backups.filter((b) => b.name !== current)
-    .sort((a, b) => a.time - b.time || a.name.localeCompare(b.name))
+    .sort((a, b) => a.time - b.time || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     .slice(0, backups.length - keep)
     .map((b) => b.name)
 }

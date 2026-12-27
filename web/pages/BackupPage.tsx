@@ -226,7 +226,7 @@ export function BackupPage() {
                   : t('备份与恢复')}
             </div>
             <div className="bk-hero-sub">
-              <span>{t('本机 {n} 份', { n: local?.count ?? 0 })}</span>
+              <span>{t('本机 {n} 个 .tar.gz 文件', { n: local?.count ?? 0 })}</span>
               <span>·</span>
               <span>{t('上次 {time}', { time: fmt(local?.state?.at) })}</span>
               <span>·</span>
@@ -284,22 +284,22 @@ export function BackupPage() {
         </div>
 
         <p className="sec-hint bk-scope-callout">
-          {t('每天 03:00 自动打一个包，落在')} <code>data/backups/</code>{t('，保留最近 14 份。')}{' '}
+          {t('文件数包含备份目录中所有不以点开头的 .tar.gz 普通文件。自动清理只处理符合默认命名规则的归档。')}{' '}
           {t('包里是库快照 + 当天观测心跳（CSV）+ 配置 + 密钥文件 + 有效服务部署台账（data/services.json），恢复时整包解开即可。')}{' '}
           {t('对象存储附件不在包里，需另行复制对象桶；旧包请核对清单。')}
         </p>
 
         <div className="bk-kpi-strip">
           <div className="bk-kpi">
-            <span className="bk-kpi-k"><HardDrive size={12} /> {t('本地留存')}</span>
-            <span className="bk-kpi-v"><b>{local?.count ?? 0}</b> {t('份', { n: local?.count ?? 0 })}</span>
+            <span className="bk-kpi-k"><HardDrive size={12} /> {t('目录内 .tar.gz 文件数')}</span>
+            <span className="bk-kpi-v"><b>{local?.count ?? 0}</b></span>
           </div>
           <div className="bk-kpi">
             <span className="bk-kpi-k">{t('最近备份')}</span>
             <span className="bk-kpi-v">{fmt(local?.state?.at)}</span>
           </div>
           <div className="bk-kpi">
-            <span className="bk-kpi-k">{t('计划策略')}</span>
+            <span className="bk-kpi-k">{t('默认策略')}</span>
             <span className="bk-kpi-v">{t('每日 03:00 · 保留 14 份')}</span>
           </div>
         </div>

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { createGzip, gunzipSync, gzipSync } from 'node:zlib'
@@ -7,7 +7,7 @@ import { DATA_DIR } from '../../../db.js'
 import { backupFileName, dayStamp, heartbeatCsv, isSafeBackupFileName, isWeeklySnapshot, type Manifest } from '../domain/core.js'
 import type { BackupLocalStoragePort, BuiltPackageFile, LocalBackup } from '../domain/repositories.js'
 import { collectEntries, collectStreamEntries, readHeartbeats } from './collect.js'
-import { pruneBackupDir } from './local-retention.js'
+import { listBackupDir, pruneBackupDir } from './local-retention.js'
 import { createTar, readManifestEntryFromTarGz, readTar, writeTarStream } from './tar.js'
 
 export const BACKUP_DIR = process.env.BACKUP_DIR ? resolve(process.env.BACKUP_DIR) : join(DATA_DIR, 'backups')
@@ -131,14 +131,7 @@ export function writeLocal(pkg: { name: string; data: Buffer; manifest?: Manifes
 }
 
 export function listLocal(): LocalBackup[] {
-  if (!existsSync(BACKUP_DIR)) return []
-  return readdirSync(BACKUP_DIR, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.tar.gz') && !entry.name.startsWith('.'))
-    .map(({ name }) => {
-      const st = statSync(join(BACKUP_DIR, name))
-      return { name, size: st.size, mtime: st.mtime.toISOString() }
-    })
-    .sort((a, b) => (a.name < b.name ? 1 : -1))
+  return listBackupDir(BACKUP_DIR)
 }
 
 export async function readManifestAsync(name: string): Promise<Manifest | null> {

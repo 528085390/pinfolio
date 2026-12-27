@@ -115,13 +115,22 @@ export class BackupUseCases {
         try {
           const { file, size } = this.deps.local.publishLocal(pkg)
           publishedPath = file
-          const removed = this.deps.local.pruneLocal(this.deps.local.keepCount(), pkg.name)
-          const count = this.deps.local.listLocal().length
+          // 包已发布。清理和统计各自尽力完成，不改变发布结果。
+          let removed = 0
+          try {
+            removed = this.deps.local.pruneLocal(this.deps.local.keepCount(), pkg.name).length
+          } catch {
+            console.warn('[backup] Could not prune local archives')
+          }
           const s: DestState = {
             ok: true,
             at,
-            detail: pkg.name + ' · ' + Math.round(size / 1024) + ' KB' + (removed.length ? t(' · 清理 {n} 份', { n: removed.length }) : ''),
-            count,
+            detail: pkg.name + ' · ' + Math.round(size / 1024) + ' KB' + (removed ? t(' · 清理 {n} 份', { n: removed }) : ''),
+          }
+          try {
+            s.count = this.deps.local.listLocal().length
+          } catch {
+            console.warn('[backup] Could not count local archives')
           }
           this.deps.state.writeState(LOCAL_STATE, s)
           report.local = s

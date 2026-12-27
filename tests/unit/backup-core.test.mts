@@ -53,9 +53,20 @@ test('本次发布优先保留，时间相同也不受目录顺序影响', () =>
   const names = [local, pg]
   assert.deepEqual(pickExpired(names, 1, local), [pg])
   assert.deepEqual(pickExpired(names, 1, pg), [local])
-  assert.deepEqual(pickExpired(names, 1), pickExpired([pg, local], 1))
+  assert.deepEqual(pickExpired(names, 1), [local])
+  assert.deepEqual(pickExpired([pg, local], 1), [local])
   assert.deepEqual(pickExpired(names, 1, 'pinfolio-20000101-0100.tar.gz'), [])
-  for (const keep of [0, -1, NaN, Infinity]) assert.deepEqual(pickExpired(names, keep), [])
+  for (const keep of [0, 0.9, -1, NaN, Infinity]) assert.deepEqual(pickExpired(names, keep), [])
+})
+
+test('保留数向下取整，本次包最旧时也占一份', () => {
+  const current = 'pinfolio-pg-2024-01-01T00-00-00-000Z.tar.gz'
+  const middle = 'pinfolio-20250101-0000.tar.gz'
+  const newest = 'pinfolio-20260101-0000.tar.gz'
+  const names = [newest, current, middle]
+  assert.deepEqual(pickExpired(names, 1.5), [current, middle])
+  assert.deepEqual(pickExpired(names, 1.5, current), [middle, newest])
+  assert.deepEqual(pickExpired(names, 2, current), [middle])
 })
 
 test('CSV 单元格会转义引号与换行', () => {

@@ -427,7 +427,25 @@ test('R5-6: PG17 实库验证 /api/system/status、/api/system/jobs、X-Request-
 
         // 源码默认路径和打包后的 --local 自定义目录都要实际执行清理。
         const bundledServer = join(ROOT, 'dist', 'server.js')
-        for (const bundled of [false, true]) {
+        // 仅在子进程中模拟发布后无法列目录，不依赖操作系统权限模型。
+        const denyListing = `import fs from 'node:fs'
+          import { syncBuiltinESMExports } from 'node:module'
+          import { join } from 'node:path'
+          const read = fs.readdirSync
+          fs.readdirSync = (dir, ...args) => {
+            if (dir === join(process.env.PINBOARD_DATA, 'backups')) throw new Error('EACCES: private path')
+            return read(dir, ...args)
+          }
+          syncBuiltinESMExports()`
+        for (const { bundled, keep, expected, deny } of [
+          { bundled: false, keep: '1', expected: 1 },
+          { bundled: true, keep: '1', expected: 1 },
+          { bundled: false, keep: '0', expected: 14 },
+          { bundled: false, keep: '-2', expected: 1 },
+          { bundled: false, keep: 'invalid', expected: 14 },
+          { bundled: false, keep: '1.5', expected: 1 },
+          { bundled: false, keep: '1', expected: 15, deny: true },
+        ]) {
           if (bundled && !existsSync(bundledServer)) continue
           const pgCliDir = mkdtempSync(join(tmpdir(), 'pinfolio-r5-cli-pg-'))
           const pgBackupDir = join(pgCliDir, bundled ? 'custom' : 'backups')
@@ -438,12 +456,14 @@ test('R5-6: PG17 实库验证 /api/system/status、/api/system/jobs、X-Request-
           const dbUrl = parsedDbUrl.toString()
           try {
             mkdirSync(pgBackupDir)
-            const old = join(pgBackupDir, 'pinfolio-pg-2001-01-01T00-00-00-000Z.tar.gz')
-            writeFileSync(old, 'old')
-            writeFileSync(old + '.manifest.json', '{}')
+            const old = Array.from({ length: 14 }, (_, i) => `pinfolio-pg-${2001 + i}-01-01T00-00-00-000Z.tar.gz`)
+            const pair = (name: string) => [name, name + '.manifest.json']
+            for (const file of old.flatMap(pair)) writeFileSync(join(pgBackupDir, file), 'old')
+            const args = bundled ? [bundledServer, '--backup', '--local'] : ['--import', 'tsx', 'server/index.ts', '--backup']
+            if (deny) args.unshift('--import', 'data:text/javascript,' + encodeURIComponent(denyListing))
             const cliRes = spawnSync(
               process.execPath,
-              bundled ? [bundledServer, '--backup', '--local'] : ['--import', 'tsx', 'server/index.ts', '--backup'],
+              args,
               {
                 cwd: ROOT,
                 env: {
@@ -452,21 +472,24 @@ test('R5-6: PG17 实库验证 /api/system/status、/api/system/jobs、X-Request-
                   DATABASE_URL: dbUrl,
                   PINBOARD_DATA: pgCliDir,
                   BACKUP_DIR: bundled ? pgBackupDir : '',
-                  BACKUP_KEEP: '1',
+                  BACKUP_KEEP: keep,
                 },
                 encoding: 'utf8',
                 timeout: 15_000,
               },
             )
-            assert.equal(cliRes.status, 0, `PG17 --backup 失败 (bundled=${bundled}): ${cliRes.stderr}`)
+            assert.equal(cliRes.status, 0, `PG17 --backup 失败 (bundled=${bundled}, keep=${keep}): ${cliRes.stderr}`)
+            if (deny) {
+              assert.match(cliRes.stderr, /Could not prune local archives/)
+              assert.doesNotMatch(cliRes.stderr, /private path/)
+            }
             assert.ok(!cliRes.stdout.includes('服务已启动'), 'PG17 --backup 不得启动 HTTP 服务')
             const files = readdirSync(pgBackupDir)
-            assert.equal(files.length, 2, '只保留新 PG 包及配套清单')
-            assert.ok(!existsSync(old) && !existsSync(old + '.manifest.json'))
             assert.ok(!existsSync(join(pgCliDir, 'pinboard.db')))
-            const tarName = files.find((f) => f.endsWith('.tar.gz'))
+            const tarName = files.find((f) => f.endsWith('.tar.gz') && !old.includes(f))
             assert.ok(tarName, 'PG17 --backup --local 应生成 .tar.gz')
-            assert.ok(existsSync(join(pgBackupDir, `${tarName}.manifest.json`)), '应同时生成 .manifest.json sidecar')
+            const retained = [...old.slice(old.length + 1 - expected), tarName]
+            assert.deepEqual(files.sort(), retained.flatMap(pair).sort(), `BACKUP_KEEP=${keep}, deny=${!!deny}`)
           } finally {
             rmSync(pgCliDir, { recursive: true, force: true })
           }

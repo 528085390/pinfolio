@@ -73,7 +73,11 @@ if (hasPgConnectionTarget(pgConfig)) {
             instanceId,
             outputDir: backupDir,
           })
-          pruneBackupDir(backupDir, keep, basename(res.file))
+          try {
+            pruneBackupDir(backupDir, keep, basename(res.file))
+          } catch {
+            console.warn('[backup] Could not prune local archives')
+          }
           console.log('  ' + t('本机文件') + '  ->  ' + t('成功：') + `${basename(res.file)} (${res.size} B)`)
           process.exitCode = 0
         }

@@ -12,7 +12,7 @@ import { createIncidentsRoute } from '../contexts/monitoring/interfaces/http/inc
 import { PgIncidents } from '../contexts/monitoring/infrastructure/pg-incidents.js'
 import { pushWatchJob } from '../contexts/monitoring/application/push-watch-job.js'
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, existsSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs'
+import { createReadStream, existsSync, readFileSync, statSync, unlinkSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { Hono } from 'hono'
@@ -125,6 +125,7 @@ import {
   collectPgBackup,
   type CollectPgBackupOptions,
 } from '../contexts/backup/infrastructure/pg-backup-collect.js'
+import { listBackupDir } from '../contexts/backup/infrastructure/local-retention.js'
 import { restorePgBackup } from '../contexts/backup/infrastructure/pg-backup-restore.js'
 import { isSafeBackupFileName } from '../contexts/backup/domain/core.js'
 
@@ -469,16 +470,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     })
   }
 
-  const listLocalInDir = () => {
-    if (!existsSync(backupDir)) return []
-    return readdirSync(backupDir)
-      .filter((n) => n.endsWith('.tar.gz') && !n.startsWith('.'))
-      .map((name) => {
-        const st = statSync(join(backupDir, name))
-        return { name, size: st.size, mtime: st.mtime.toISOString() }
-      })
-      .sort((a, b) => (a.name < b.name ? 1 : -1))
-  }
+  const listLocalInDir = () => listBackupDir(backupDir)
   const safeBackupFile = (name: string): string | null =>
     isSafeBackupFileName(name) ? join(backupDir, name) : null
 
