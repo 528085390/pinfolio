@@ -20,7 +20,7 @@
 1. 从最新 dev 切出发布分支，在仓库根用 Node 24 执行 `node tools/bump-version.mjs X.Y.Z --dry-run`，确认文件清单后去掉 `--dry-run`。[脚本](../tools/bump-version.mjs)同步根包、本页目标镜像、PG17 示例、双语部署和升级指南、双语 README，并在[日志](../CHANGELOG.md)的「未发布」区之后插入待发布条目。同版本重跑不覆盖正文，降级、前导零和定位失败会报错。
 2. 替换整条 `TODO(pinfolio-release)`，人工选取本次变更，核实迁移和回滚说明。运行 `node --test tests/unit/release-version.test.mts tests/unit/bump-version.test.mts` 和 `node tools/release-notes.mjs vX.Y.Z --for-release` 检查版本与[发布正文](../tools/release-notes.mjs)。发布后按 `## [x.y.z] - YYYY-MM-DD` 记录实际日期，历史日期无法确认时只记已知发布状态。
 3. 按[测试步骤](../tests/README.md)从干净检出执行冻结安装、类型检查、单测、构建、隔离 CI 端到端测试和[文档复检](doc-check.md)。提交 PR，检查 CI 后合入 dev，记录合入提交，等待该提交的分支 CI 通过。标签推送不会重跑分支 CI。
-4. 仅在获准公开发布后，对核准的合入提交执行 `git tag vX.Y.Z <SHA>` 和 `git push origin refs/tags/vX.Y.Z`。服务工作流在推镜像前校验版本、标签和说明，拒绝空正文或遗留占位符。镜像成功后用 gh 创建或更新同标签的 GitHub Release，重跑会覆盖正文。核对双架构镜像、Release 正文与桌面安装包。预发布标签须另有同名日志段落，且仍会更新 latest。
+4. 仅在获准公开发布后，对核准的合入提交执行 `git tag vX.Y.Z <SHA>` 和 `git push origin refs/tags/vX.Y.Z`。服务工作流在推镜像前校验版本、标签和说明，拒绝空正文或遗留占位符。镜像成功后由[发布脚本](../tools/github-release.mts)创建或更新同标签的 GitHub Release，重跑会覆盖正文。核对双架构镜像、Release 正文与桌面安装包。预发布标签须另有同名日志段落，且仍会更新 latest。
 5. os 单独部署。按[升级清单](upgrade.zh.md)核对内网目标与代理，备妥数据、主密钥及旧镜像。按上文从同一 SHA 构建 SSH 镜像，确认迁移齐备至 [0005_agent_access.sql](../server/db/pg/migrations/0005_agent_access.sql)。在部署目录更新应用镜像后执行 `docker compose up -d --no-deps --no-build --pull never pinfolio`，保留 PG 容器并按下节验收。标签工作流不会登录 os。
 
 ## Release steps
@@ -61,21 +61,25 @@
 
 ### 桌面发布验收
 
-**手动验收**。在 Actions → Desktop Release → Run workflow 选择含当前工作流的分支（通常为 `dev`）。本版 `workflow_dispatch` 即使指定标签也使用 `--publish never`，不会补发旧版资产。旧标签可能仍使用旧工作流。仅在打包或发布成功后上传 Actions 产物。下载 `pinfolio-desktop-windows`，核对 `pinfolio-Setup-<版本>.exe`、同名 `.exe.blockmap` 和 `latest.yml`，将清单中的版本、路径、大小和 SHA-512 与安装包比对。
+**手动验收**。在 Actions → Desktop Release → Run workflow 选择含当前工作流的分支（通常为 `dev`）。本版 `workflow_dispatch` 即使指定标签也使用 `--publish never`，不会补发旧版资产。旧标签可能仍使用旧工作流。打包成功即上传 Actions 产物。下载 `pinfolio-desktop-windows`，核对 `pinfolio-Setup-<版本>.exe`、同名 `.exe.blockmap` 和 `latest.yml`，将清单中的版本、路径、大小和 SHA-512 与安装包比对。
 
-**标签发布**。推送版本标签时，工作流核对根包版本与发布说明，再用 `pnpm exec electron-builder --win nsis --x64 --publish always` 发布。仅 `build-windows` 作业申请 `contents: write`，仅发布步骤注入 `GH_TOKEN`。版本取去掉 `v` 的标签名，保留预发布后缀。[打包配置](../electron-builder.yml)使用单个 GitHub 发布对象。运行 `node --import tsx --test tests/unit/desktop-release.test.mts`，验证 builder 合并 `--config.publish.releaseType=release` 或 `prerelease` 后仍指向 `528085390/pinfolio`，本地打包不指定发布类型。
+**标签发布**。Windows 构建作业只有 `contents: read`。标签推送时先校验版本与发布说明，通过 `--config.extraMetadata.version` 保留预发布后缀。手动与标签构建都用 `pnpm exec electron-builder --win nsis --x64 --publish never`，保留[单一 GitHub 更新源](../electron-builder.yml)。仅标签推送会进入 `publish` 作业，下载本次运行的产物。仅该作业申请 `contents: write`，仅发布步骤接收 `GH_TOKEN`。
 
-**并发与重跑**。仅当发布前查询返回 404、builder 失败且复查确认同标签 Release 已出现时重试一次。限流和服务错误不会当成 404。复查或重试失败保留首次 builder 退出码。重跑前核对提交和已有资产，`EP_GH_IGNORE_TIME=true` 允许向已发布超过两小时的 Release 补传，可能替换同名资产。工作流逐项核对三份本地文件与 GitHub 资产的大小和 SHA-256，记录 `updated_at`，缺失摘要或内容不符会失败。两条工作流结束后核对正文、发布状态和镜像提交。
+**并发与重跑**。镜像和 Windows 构建可并行。`github-release` 与 `publish` 共用仓库内的[并发组](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) `release-${{ github.ref_name }}`，`cancel-in-progress: false`。等两条工作流结束后再重跑，避免新的等待作业挤掉原有等待作业。两边调用[同一脚本](../tools/github-release.mts)，分页查找标签。首个写入者确认 Git 标签存在后创建带 CHANGELOG 正文的 Release，后一个按 ID 更新标题、正文和发布状态，保留附件。创建遇到 422 仅复查一次，只有唯一匹配才更新。
+
+桌面作业按同一 ID 依次上传 exe、blockmap、`latest.yml`。重跑会跳过状态、大小和 SHA-256 全部匹配的文件，替换有差异的同名文件。上传后复查唯一 ID、正文、发布状态及三份资产的 `uploaded` 状态、大小和 SHA-256。先核对构建提交，优先重跑失败的发布作业以复用原产物。两边结束后对照日志中的 Release ID 和镜像提交。本地运行 `node --import tsx --test tests/unit/desktop-release.test.mts tests/unit/github-release.test.mts`，检查打包配置、两种先后顺序与冲突处理。
 
 **原生依赖**。手动、标签和本地打包共用 [`npmRebuild: false`](../electron-builder.yml)。保留 `pnpm install --frozen-lockfile` 和 Electron 安装脚本。桌面客户端连接已有 Web 服务，主进程和更新器都不使用服务端 `ssh2` 的可选扩展 `cpu-features`。若日志出现 `buildcheck.gypi not found`，见[坑 92](pitfalls.md#坑清单)。确认 builder 日志含 `skipped dependencies rebuild`，按[本地验收步骤](desktop.zh.md#windows-打包与升级验收)核对更新源和启动行为。此配置跳过所有依赖的原生重建，桌面新增原生模块前须重新评估 Electron ABI 兼容性。
 
 ### Desktop release checks
 
-**Manual check.** In Actions → Desktop Release → Run workflow, select a branch with the current workflow (usually `dev`). This version of `workflow_dispatch` uses `--publish never` even for a tag and cannot backfill old releases. Old tags may still use an earlier workflow. Actions artifacts upload only after successful packaging or publishing. Download `pinfolio-desktop-windows` and check `pinfolio-Setup-<version>.exe`, its `.exe.blockmap` and `latest.yml`. Compare the manifest version, path, size and SHA-512 with the installer.
+**Manual check.** In Actions → Desktop Release → Run workflow, select a branch with the current workflow (usually `dev`). This version of `workflow_dispatch` uses `--publish never` even for a tag and cannot backfill old releases. Old tags may still use an earlier workflow. Artifacts upload as soon as packaging succeeds. Download `pinfolio-desktop-windows` and check `pinfolio-Setup-<version>.exe`, its `.exe.blockmap` and `latest.yml`. Compare the manifest version, path, size and SHA-512 with the installer.
 
-**Tag push.** The workflow checks the package version and release notes, then runs `pnpm exec electron-builder --win nsis --x64 --publish always`. Only `build-windows` requests `contents: write`, and only the publishing step receives `GH_TOKEN`. The version drops the leading `v` and keeps any prerelease suffix. The [builder configuration](../electron-builder.yml) uses one GitHub publisher object. Run `node --import tsx --test tests/unit/desktop-release.test.mts` to verify that merging `--config.publish.releaseType=release` or `prerelease` preserves `528085390/pinfolio` and local packaging leaves the release type unset.
+**Tag push.** The read-only Windows job checks the version and notes on tag pushes and preserves prerelease suffixes via `--config.extraMetadata.version`. All builds run `pnpm exec electron-builder --win nsis --x64 --publish never` with the [GitHub update source](../electron-builder.yml). The `publish` job runs only on tag pushes. It downloads this run's artifacts and is the only desktop job with `contents: write`. Only its publishing step receives `GH_TOKEN`.
 
-**Concurrency and reruns.** A failed build retries once only if the initial lookup returned 404 and the same tag now has a release. Rate limits and service errors do not count as 404. A failed recheck or retry preserves the original builder exit code. Check the commit and existing assets before rerunning. `EP_GH_IGNORE_TIME=true` permits uploads after two hours and the builder may replace assets with matching names. For all three files, the workflow compares local sizes and SHA-256 hashes with GitHub assets and logs `updated_at`. Missing digests or mismatches fail the job. Verify the notes, publication status and image commit after both workflows finish.
+**Concurrency and reruns.** Builds can overlap. Both publishing jobs share the repository concurrency group `release-${{ github.ref_name }}` with `cancel-in-progress: false`. Wait for both runs to finish before retrying to avoid replacing a pending job. The [shared script](../tools/github-release.mts) checks every page of releases. Either job can create the release with CHANGELOG notes after verifying the tag. The other updates metadata by ID without modifying assets. A 422 on creation triggers one lookup and requires a unique match.
+
+The desktop job uploads the installer, blockmap and finally `latest.yml` to that ID. Reruns skip identical files and replace mismatched namesakes. The final check requires the same unique ID, notes, publication status and three uploaded assets with matching sizes and SHA-256 digests. Verify the commit and rerun the failed publishing job to reuse the original build. Compare both logged IDs and the image commit. Test locally with `node --import tsx --test tests/unit/desktop-release.test.mts tests/unit/github-release.test.mts`.
 
 **Native dependencies.** Manual, tag and local builds share [`npmRebuild: false`](../electron-builder.yml). Keep `pnpm install --frozen-lockfile` and the Electron install script enabled. The desktop client connects to an existing web service. Neither its main process nor its updater uses the server's optional `ssh2` extension `cpu-features`. For `buildcheck.gypi not found`, see [pitfall 92](pitfalls.md#坑清单). Confirm `skipped dependencies rebuild` in the builder log, then check the update source and startup using the [local verification steps](desktop.zh.md#windows-打包与升级验收). This setting skips native rebuilds for all dependencies. Reassess Electron ABI compatibility before adding a native desktop module.
 
@@ -85,6 +89,14 @@
 
 If a version bump fails, review the list of replaced and restored files. Recover any failed rollback from the reported `original` copy. After an interruption, inspect `git diff` and remaining `.bump-*` directories before retrying.
 
-若桌面工作流先创建了同标签 Release，服务工作流在创建失败后会复查该标签，确认存在才改用 `gh release edit` 更新正文和发布状态，保留已有安装包。若复查或更新仍失败，等桌面任务结束后核对标签、Release 状态和 `github-release` 作业的 `contents: write` 权限，再重跑失败作业。镜像作业只有 `contents: read` 和 `packages: write`。
+### 同标签重复记录 / Duplicate releases
 
-For lightweight and annotated tags, compare the image commit from the checked-out HEAD with `git rev-parse 'vX.Y.Z^{commit}'`. If the desktop workflow creates the release first, the service confirms the same tag exists and updates its notes and publication status without replacing assets. If this fails, wait for the desktop job, check the tag, release state and the release job's `contents: write` permission, then rerun the failed job.
+出现 `Release.tag_name already exists`、`Duplicate releases` 或已上传的 blockmap 缺失时，先等写入结束。在仓库根替换下方标签，列出全部同名 ID（含草稿）。`gh release view` 和按标签查询都可能只显示一条。见[坑 93](pitfalls.md#坑清单)。
+
+```sh
+gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' --jq '.[] | select(.tag_name == "vX.Y.Z") | {id,draft,prerelease,body,assets:[.assets[] | {id,name,state,size,digest}]}'
+```
+
+多条时脚本列出 ID 并停止。先按 ID 备份正文与全部资产，对照核准提交、原 Actions 产物及清单 SHA-512，选定保留 ID。经授权，将同一次构建的完整三件套补到保留记录，核对大小和 SHA-256 后才按 ID 删除多余 Release，保留 Git 标签。确认只剩一条后再补正文、复核发布状态与下载。旧标签重跑仍使用旧工作流，不能靠重跑应用本修复。
+
+For a 422, duplicate IDs or missing assets, wait for writes to finish and list all matches with the command above. A tag lookup can hide duplicates. The script stops on multiple IDs. Back up notes and assets by ID, verify the approved commit, original artifacts and manifest SHA-512, then choose the record to retain. With approval, restore all three files from one build to that ID. Verify sizes and SHA-256 before deleting only the redundant releases by ID. Keep the Git tag. Confirm a single match, restore notes and check publication and downloads. Rerunning an old tag still uses its original workflow.
