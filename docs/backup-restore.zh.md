@@ -118,8 +118,8 @@ node --import tsx tools/restore-drill.ts --backup "$archive"
 $LASTEXITCODE
 ```
 
-- [预检与演练入口](../tools/restore-drill.ts) 只读指定的逻辑包，检查内嵌清单、成员大小及 SHA-256、快照格式、实例与时间、业务表集合、迁移版本及 SQL 摘要。当前要求完整 0001–0003。旧包请按对应代码和恢复手册另行核验。`--dry-run` 不要求安装 PG，也不建库，报告中的行数来自快照。
-- 完整演练要求 `PG_BIN_DIR` 指向含 `postgres`、`initdb`、`pg_ctl` 的 17.x 目录。Linux 可用 `export PG_BIN_DIR=/usr/lib/postgresql/17/bin`。不读取 `.env`，不接受 `--target` 或连接参数，拒绝继承 `DATABASE_URL`、`TEST_DATABASE_URL`、`PGDATA`、`PGHOST` 等目标设置。[临时集群](../tools/drill-cluster.ts) 使用随机回环端口、随机角色、SCRAM 口令和独立 schema，核对版本与目录后才写入。恢复后查实际表集合，回读 29 张业务表比对行数、逐表 SHA-256 和迁移记录，检查 12 条序列按最大 ID 校准。正常退出或检查失败均停库并删临时目录。
+- [预检与演练入口](../tools/restore-drill.ts) 只读指定的逻辑包，检查内嵌清单、成员大小及 SHA-256、快照格式、实例与时间、业务表集合、迁移版本及 SQL 摘要。当前要求完整 0001–0004。旧包请按对应代码和恢复手册另行核验。`--dry-run` 不要求安装 PG，也不建库，报告中的行数来自快照。
+- 完整演练要求 `PG_BIN_DIR` 指向含 `postgres`、`initdb`、`pg_ctl` 的 17.x 目录。Linux 可用 `export PG_BIN_DIR=/usr/lib/postgresql/17/bin`。不读取 `.env`，不接受 `--target` 或连接参数，拒绝继承 `DATABASE_URL`、`TEST_DATABASE_URL`、`PGDATA`、`PGHOST` 等目标设置。[临时集群](../tools/drill-cluster.ts) 使用随机回环端口、随机角色、SCRAM 口令和独立 schema，核对版本与目录后才写入。恢复后查实际表集合，回读包括通知渠道和投递记录在内的 31 张业务表比对行数、逐表 SHA-256 和迁移记录，检查 14 条序列按最大 ID 校准。正常退出或检查失败均停库并删临时目录。
 - 成功时 stdout 输出单行 JSON，退出码 `0`。预检与完整演练都返回本次读取的整包摘要 `archiveSha256`，应与独立记录一致。自动验收还应要求 `restored: true`，并检查 `postgres`、`migrations`、`tables`、`counts`、`checksums`、`sequences` 和 `externalObjects`。失败看 stderr 的 `error`，`1` 表示校验、运行或清理失败，`2` 表示参数错误或拒绝外部目标。若遇 `cleanup` 或异常断电，按本次用户、时间及进程目录核对系统临时目录中的 `pinfolio-drill-*` 残留，确认对应临时实例已停止再处理，勿批量清理。报告按敏感数据保管。
 - 本次仅恢复数据库，包内附件、密钥和配置只校验成员摘要。桶内字节、密钥解密、应用登录、物理基备和 WAL/PITR 要分别验证。演练无法发现打包前已经缺失的数据。
 

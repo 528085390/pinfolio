@@ -31,7 +31,7 @@
 | --- | --- | --- |
 | [基础设施](unit/pg-infrastructure.test.mts) | 使用指定测试库 | 跳过该实库用例，不探测本机默认库 |
 | R2-A、R2-B、R3-A、R3-B、R4-A、R5 | 优先使用指定测试库 | 设置 `PG_BIN_DIR` 时各自启动临时集群，否则跳过实库用例 |
-| [F3](unit/pg-f3-monitors-pushwatch.test.mts)、[F4](unit/pg-f4-incidents.test.mts)、[F5](unit/f5-search.test.mts) | 仅在设置 `PG_BIN_DIR` 时启动独立临时集群 | 同左 |
+| [F3](unit/pg-f3-monitors-pushwatch.test.mts)、[F4](unit/pg-f4-incidents.test.mts)、[F5](unit/f5-search.test.mts)、[通知投递](unit/pg-notifications.test.mts) | 仅在设置 `PG_BIN_DIR` 时启动独立临时集群 | 同左 |
 
 只允许将 `TEST_DATABASE_URL` 指向专用测试库。使用该连接的套件会创建并删除随机 schema，显式配置后连接失败会报错。
 
@@ -39,7 +39,7 @@ CI 的两个作业分别用[启动脚本](with-pg17.mjs)创建临时集群并为
 
 ## PG17 恢复演练测试
 
-在干净终端将 `PG_BIN_DIR` 指向本地 17.x 二进制目录，再运行 `node --import tsx --test tests/unit/pg-restore-drill.test.mts`。[用例](unit/pg-restore-drill.test.mts) 用临时集群的随机 schema 生成归档，另起 CLI 子进程演练。检查临时 SQLite 哨兵库及归档保持不变、拒绝外部目标、识别损坏归档和缺表、迁移漂移、回读摘要差异，以及成功和失败时的清理。未设 `PG_BIN_DIR` 时仅跳过演练实库用例，仍检查 CLI 拒绝路径、恶意 tar、端口重试和停库失败清理。使用真实备份见 [操作手册](../docs/backup-restore.zh.md#pg17-恢复演练)。
+在干净终端将 `PG_BIN_DIR` 指向本地 17.x 二进制目录，再运行 `node --import tsx --test tests/unit/pg-restore-drill.test.mts`。[用例](unit/pg-restore-drill.test.mts) 用临时集群的随机 schema 生成归档，另起 CLI 子进程演练。检查通知渠道和待投递记录的回读摘要、临时 SQLite 哨兵库及归档保持不变、拒绝外部目标、识别损坏归档和缺表、迁移漂移、回读摘要差异，以及成功和失败时的清理。未设 `PG_BIN_DIR` 时仅跳过演练实库用例，仍检查 CLI 拒绝路径、恶意 tar、端口重试和停库失败清理。使用真实备份见 [操作手册](../docs/backup-restore.zh.md#pg17-恢复演练)。
 
 For the [restore drill tests](unit/pg-restore-drill.test.mts), set `PG_BIN_DIR` to the local PostgreSQL 17 binary directory and run the command above. The suite creates its own archive and disposable clusters. Without `PG_BIN_DIR`, the database round trip is skipped. Archive, refusal and cleanup tests still run. See the [English operator guide](../docs/backup-restore.md#pg17-restore-drill).
 

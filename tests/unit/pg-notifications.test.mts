@@ -1,3 +1,4 @@
+import { localPgOnly } from './pg-availability.mts'
 import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -9,7 +10,7 @@ import { createPgHonoApp } from '../../server/bootstrap/pg-app.js'
 import { createPgAppContainer } from '../../server/bootstrap/pg-container.js'
 import { withTempPgCluster, withTestPgSchema } from '../helpers/pg-test-harness.mts'
 
-test('PG17 Push 经统一调度器投递白名单 Webhook，停机归还租约，重启复用幂等键', async t => {
+test('PG17 Push 经统一调度器投递白名单 Webhook，停机归还租约，重启复用幂等键', localPgOnly, async t => {
   const dataDir = mkdtempSync(join(tmpdir(), 'pinfolio-webhook-'))
   const previous = process.env.PINFOLIO_PROBE_ALLOWLIST
   const received = new EventEmitter()
