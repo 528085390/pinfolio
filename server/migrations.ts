@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { snapshotBeforeMigrate } from './backup/premigrate.js'
 import { ATTACHMENTS_SCHEMA } from './schema/attachments.js'
 import { attachmentIdsIn } from './attachments/core.js'
+import { INBOX_SCHEMA } from './schema/inbox.js'
 import { AGENT_ACCESS_SCHEMA } from './schema/agent-access.js'
 import { CORE_SCHEMA } from './schema/core.js'
 import { MAIL_CACHE_SCHEMA, MAIL_SCHEMA } from './schema/mail.js'
@@ -221,6 +222,7 @@ export const MIGRATIONS: Migration[] = [
   { version: 13, up: db => db.exec(INCIDENT_SCHEMA) },
   { version: 14, up: db => db.exec(NOTIFICATION_SCHEMA) },
   { version: 15, up: db => db.exec(AGENT_ACCESS_SCHEMA) },
+  { version: 16, up: db => db.exec(INBOX_SCHEMA) },
 ]
 
 export type MigrateOptions = {

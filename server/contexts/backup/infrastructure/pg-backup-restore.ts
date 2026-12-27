@@ -147,7 +147,7 @@ function serializePgParam(value: unknown): unknown {
 /**
  * 独立 PG17 备份恢复验证器，读取归档前拒绝活跃目录。
  * 1. 严格校验 manifest.json 与全部成员 SHA-256（任何不符立即中止，绝不触碰目标库）；
- * 2. 在单事务内按拓扑顺序恢复全部 33 张业务表并校准全部 16 张 IDENTITY 序列；
+ * 2. 在单事务内按拓扑顺序恢复全部 34 张业务表并校准全部 17 张 IDENTITY 序列；
  * 3. 可选将本地 uploads/ 与兼容配置文件解包到独立目录。
  */
 export async function restorePgBackup(
@@ -231,6 +231,14 @@ async function readPgBackup(opts: Pick<RestorePgBackupOptions, 'file'>) {
       !Array.isArray(snapshot.tables.push_watch)) {
     report.errors.push('PG snapshot is missing push_watch')
     return failure
+  }
+
+  if (snapshot.schemaMigrations?.some(m => m.version === '0006_inbox')) {
+    const seq = snapshot.sequences?.inbox_items
+    if (!Array.isArray(snapshot.tables.inbox_items) || !seq || !/^[1-9]\d{0,18}$/.test(seq.lastValue) || typeof seq.isCalled !== 'boolean') {
+      report.errors.push('PG snapshot is missing inbox_items or its sequence')
+      return failure
+    }
   }
 
   if (snapshot.schemaMigrations?.some(m => m.version === '0005_agent_access')) {
@@ -324,7 +332,7 @@ async function restoreVerified(
       for (const tbl of PG_IDENTITY_TABLES) {
         // 授权和上传回执在资源删除后仍然存在，不能把旧 ID 发给新资源。
         const seq = snapshot.sequences?.[tbl]
-        const floor = (tbl === 'notes' || tbl === 'attachments') && seq?.isCalled ? seq.lastValue : '0'
+        const floor = (tbl === 'notes' || tbl === 'attachments' || tbl === 'inbox_items') && seq?.isCalled ? seq.lastValue : '0'
         await client.query(
           `SELECT setval(
              pg_get_serial_sequence(current_schema() || '.' || $1, 'id'),

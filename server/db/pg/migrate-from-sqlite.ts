@@ -51,6 +51,7 @@ const additionalTables = [
   { version: 14, table: 'notification_deliveries', filter: '1=1', columns: 'id, channel_id, event, monitor_id, dedup, status, attempts, due, started, last_error' },
   { version: 15, table: 'agent_tokens', filter: '1=1', columns: 'id, name, description, token_hash, scopes, created_at, expires_at, revoked_at, last_used_at' },
   { version: 15, table: 'agent_audit', filter: '1=1', columns: 'id, agent_id, action, resource_id, occurred_at, status, request_id, key_hash, input_hash, note_version, note_updated_at' },
+  { version: 16, table: 'inbox_items', filter: '1=1', columns: 'id, title, content, source_type, source_url, normalized_url, content_fingerprint, priority, tags, status, version, space_key, created_by_kind, created_by_id, created_by_name, target_kind, target_id, origin_item_id, captured_at, updated_at, converted_at, dismissed_at' },
 ]
 
 const ALL_TRUNCATE_TABLES = [
@@ -484,7 +485,7 @@ function sanitizeServicesJsonFks(
 }
 
 /**
- * 离线 SQLite v10 至 v15→ PostgreSQL 17 全量迁库引擎。
+ * 离线 SQLite v10 至 v16→ PostgreSQL 17 全量迁库引擎。
  * - 严格只读打开源 SQLite（非空 WAL 自动在隔离临时副本打开）；
  * - 按 rowid 游标分批读取，在同一事务内写入，避免 193 MB 大库 OOM；
  * - 全量外键孤儿过滤与可空悬空外键置 NULL 诊断。
@@ -615,7 +616,8 @@ export async function migrateSqliteToPg(
         log(`[migrate] ${table}: ${insertedTotal} 行`)
       }
 
-      for (const { table, columns, filter } of extra) {
+      for (const { table, columns: base, filter } of extra) {
+        const columns = table === 'agent_audit' && userVersion >= 16 ? base + ', deduplicated' : base
         const fields = columns.split(', ')
         const select = fields.map(field => field === 'note_id'
           ? 'CASE WHEN note_id IN (SELECT id FROM notes) THEN note_id END AS note_id'
@@ -693,11 +695,11 @@ export async function migrateSqliteToPg(
         log(`[migrate] metrics.json 已关系化入库: hosts=${metricsHostsCount}`)
       }
 
-      // 动态校准全部 16 张 IDENTITY 表序列（兼容自定义 search_path schema 与默认 public）
+      // 动态校准全部 17 张 IDENTITY 表序列（兼容自定义 search_path schema 与默认 public）
       const sequencesCalibrated: string[] = []
       for (const tbl of PG_IDENTITY_TABLES) {
         // 保留已删除资源的序列上界，避免迁库后复用授权或上传回执指向的 ID。
-        const floor = userVersion >= 15 && (tbl === 'notes' || tbl === 'attachments')
+        const floor = userVersion >= 15 && (tbl === 'notes' || tbl === 'attachments' || tbl === 'inbox_items')
           ? sqlite.prepare('SELECT CAST(seq AS TEXT) AS n FROM sqlite_sequence WHERE name=?').get(tbl)?.n ?? '0'
           : '0'
         await tx.query(

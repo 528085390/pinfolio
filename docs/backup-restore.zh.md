@@ -142,7 +142,7 @@ $LASTEXITCODE
 ## PostgreSQL 17 逻辑快照与 WAL 归档（0.6.0 / R4-A）
 
 - **断报状态**。导出和还原都在 `monitors` 后处理 `push_watch`。旧快照未包含监视行时保持关闭。声明已应用 0002 的快照若缺失该表，恢复会在清库前拒绝。
-- **零外部二进制依赖的逻辑快照**：[pg-backup-collect.ts](../server/contexts/backup/infrastructure/pg-backup-collect.ts) 在单一 `REPEATABLE READ READ ONLY` 事务中导出全部 33 张 PG17 业务表（21 核心 + 4 张服务台账表 + `host_configs` + `push_watch` + `incidents` + `incident_cursor` + 两张通知表 + 两张 Agent 表）及 16 张 `IDENTITY` 序列状态为 `pg-snapshot.json`，同时附带兼容 `data/services.json`、`data/metrics.json`、当日心跳 CSV、本地 `uploads/` 与 `manifest.json`（逐成员 SHA-256）。
+- **零外部二进制依赖的逻辑快照**：[pg-backup-collect.ts](../server/contexts/backup/infrastructure/pg-backup-collect.ts) 在单一 `REPEATABLE READ READ ONLY` 事务中导出全部 34 张 PG17 业务表（21 核心 + 4 张服务台账表 + `host_configs` + `push_watch` + `incidents` + `incident_cursor` + 两张通知表 + 两张 Agent 表 + `inbox_items`）及 17 张 `IDENTITY` 序列状态为 `pg-snapshot.json`，同时附带兼容 `data/services.json`、`data/metrics.json`、当日心跳 CSV、本地 `uploads/` 与 `manifest.json`（逐成员 SHA-256）。
 - **故障与复盘**。先恢复 notes、monitors 和 push_watch，再恢复 incidents、incident_cursor，最后导入心跳并校准序列。声明 0003 的快照缺少任一新表时拒绝清库。旧快照从恢复的心跳最大编号初始化每项游标。核验故障行数、未结束单唯一性、便签回链和消费进度。SQLite 备份随库包含两表。设置页 JSON 导出不能恢复故障历史。
 - **独立库恢复验证**：[pg-backup-restore.ts](../server/contexts/backup/infrastructure/pg-backup-restore.ts) 先严格校验 `manifest.json` 与全部成员路径/大小/SHA-256，再于单事务内按拓扑顺序恢复并执行 `setval` 序列校准。
 - **生产 WAL 归档与 PITR 模板**（决策 B：RPO ≤ 15 分钟）：位于 `deploy/pg17/`，包含 `postgresql.conf`（`wal_level = replica`、`archive_mode = on`、`archive_timeout = 900`、原子 `archive_command`）、`compose.pg17.example.yml` 与 `pitr-restore.sh`（时间点恢复与过期 WAL 清理）。
@@ -153,7 +153,7 @@ SQLite v14 整库备份含渠道和投递历史。PG 快照声明 0004 时，若
 
 ## Agent 恢复
 
-SQLite v15 整库和 PG17 0005 逻辑包包含 agent_tokens、agent_audit 和 notes.version。声明 0005 却缺表、便签版本或便签与附件序列状态时，恢复在清空目标前拒绝。先恢复身份再恢复审计，校准两表自增序列，保留写入回执与版本。旧源没有身份时从空表开始，便签初始版本为 1。当前完整演练要求 33 表和 16 条序列。客户端明文令牌不随服务端备份。备份本身仍属敏感数据。
+SQLite v15 整库和 PG17 0005 逻辑包包含 agent_tokens、agent_audit 和 notes.version。声明 0005 却缺表、便签版本或便签与附件序列状态时，恢复在清空目标前拒绝。先恢复身份再恢复审计，校准两表自增序列，保留写入回执与版本。旧源没有身份时从空表开始，便签初始版本为 1。SQLite v16 整库与 PG17 0006 包另含收件箱与所有者回执。旧包升级后收件箱为空，不增加旧令牌权限。声明 0006 的包必须包含 inbox_items 与序列，恢复保留已用 ID 上界。当前完整演练要求 34 表和 17 条序列。客户端明文令牌不随服务端备份。备份本身仍属敏感数据。
 
 仅在隔离环境回读。备份之后撤销的令牌可能重新生效，备份之后的写入和回执也可能丢失。重新开放前用管理会话核对身份、有效期、最后使用与审计，撤销不再可信的授权并重新签发。先核对落库结果再恢复自动重试。
 

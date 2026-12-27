@@ -30,7 +30,7 @@ import { writeTarStream, type StreamTarEntry } from './tar.js'
 export const PG_SNAPSHOT_MEMBER = 'pg-snapshot.json'
 export const PG_SNAPSHOT_FORMAT = 'pinfolio-pg17-snapshot-v1'
 
-/** 33 张 PG17 业务表按严格外键依赖拓扑顺序排列（21 核心 + 4 服务台账 + host_configs + push_watch + 故障记录及游标 + 通知渠道及投递记录 + Agent 令牌及审计） */
+/** 34 张 PG17 业务表按严格外键依赖拓扑顺序排列（21 核心 + 4 服务台账 + host_configs + push_watch + 故障记录及游标 + 通知渠道及投递记录 + Agent 令牌及审计 + 收件箱） */
 export const PG_BACKUP_TABLES = [
   'settings',
   'sessions',
@@ -53,6 +53,7 @@ export const PG_BACKUP_TABLES = [
   'notification_deliveries',
   'agent_tokens',
   'agent_audit',
+  'inbox_items',
   'heartbeats',
   'mail_accounts',
   'mail_local_read',
@@ -196,6 +197,7 @@ export async function exportPgSnapshot(
         notification_deliveries: ['id'],
         agent_tokens: ['id'],
         agent_audit: ['id'],
+        inbox_items: ['id'],
         mail_messages: ['account_id', 'folder', 'uid'],
         mail_bodies: ['account_id', 'folder', 'uid'],
         host_metrics: ['host', 'ts'],
@@ -220,7 +222,8 @@ export async function exportPgSnapshot(
           for (;;) {
             const where = cursor.length ? ` WHERE (${columns}) > (${params})` : ''
             const res = await client.query<Record<string, unknown>>(
-              `SELECT ${tbl === 'incidents' ? '*, opened_at::text, last_at::text, ended_at::text' : '*'} FROM ${tbl}${where} ORDER BY ${columns} LIMIT $1`,
+              `SELECT ${tbl === 'incidents' ? '*, opened_at::text, last_at::text, ended_at::text' :
+                tbl === 'inbox_items' ? '*, captured_at::text, updated_at::text, converted_at::text, dismissed_at::text' : '*'} FROM ${tbl}${where} ORDER BY ${columns} LIMIT $1`,
               [PAGE_SIZE, ...cursor],
             )
             for (const row of res.rows) collected.push(normalizeJsonRow(row))
