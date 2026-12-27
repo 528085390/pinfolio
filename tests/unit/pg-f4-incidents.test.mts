@@ -219,6 +219,8 @@ test('SQLite v15 迁入 PG17 保留 Agent、复盘、监视行、消费游标与
       INSERT INTO monitors(name,type,created_at,updated_at) VALUES('job','push',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
       INSERT INTO notes(content,created_at,updated_at) VALUES('summary',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
       UPDATE notes SET content='summary';
+      INSERT INTO notes(id,content,created_at,updated_at) VALUES(21,'removed',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+      DELETE FROM notes WHERE id=21;
       INSERT INTO agent_tokens(name,token_hash,scopes,created_at,expires_at,revoked_at)
         VALUES('test','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','notes:read',1,3,2);
       INSERT INTO agent_audit(agent_id,action,resource_id,occurred_at,status,request_id)
@@ -259,6 +261,7 @@ test('SQLite v15 迁入 PG17 保留 Agent、复盘、监视行、消费游标与
     assert.equal(report.tableCounts.agent_tokens, 1)
     assert.equal(report.tableCounts.agent_audit, 1)
     assert.equal((await pool.query('SELECT version FROM notes')).rows[0].version, 2)
+    assert.equal(Number((await pool.query("SELECT nextval(pg_get_serial_sequence('notes','id')) AS id")).rows[0].id), 22)
     assert.equal(Number((await pool.query('SELECT revoked_at FROM agent_tokens')).rows[0].revoked_at), 2)
     assert.equal(report.tableCounts.notification_channels, 1)
     assert.equal(report.tableCounts.notification_deliveries, 1)

@@ -103,16 +103,18 @@ async function drill({ file, dryRun }: ReturnType<typeof options>) {
       if (checksum !== digest(table, snapshot.tables[table])) throw new CheckFailed('checksum/' + table)
       checksums[table] = checksum
     }
-    // 现有恢复器按已恢复的 MAX(id) 校准，原序列可能因删除或事务回滚而留空号。
+    // 便签和附件的历史授权可能指向已删除 ID，必须同时保留原序列上界。
     for (const table of PG_IDENTITY_TABLES) {
       const seq = actual.sequences[table]
       const rows = actual.tables[table]
-      let max = 1n
+      const original = snapshot.sequences[table]
+      const reserved = (table === 'notes' || table === 'attachments') && original.isCalled
+      let max = reserved ? BigInt(original.lastValue) : 1n
       for (const row of rows) {
         const id = BigInt(String(row.id))
         if (id > max) max = id
       }
-      if (seq?.lastValue !== String(max) || seq.isCalled !== Boolean(rows.length)) {
+      if (seq?.lastValue !== String(max) || seq.isCalled !== (reserved || Boolean(rows.length))) {
         throw new CheckFailed('sequence/' + table)
       }
     }

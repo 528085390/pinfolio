@@ -696,13 +696,17 @@ export async function migrateSqliteToPg(
       // 动态校准全部 16 张 IDENTITY 表序列（兼容自定义 search_path schema 与默认 public）
       const sequencesCalibrated: string[] = []
       for (const tbl of PG_IDENTITY_TABLES) {
+        // 保留已删除资源的序列上界，避免迁库后复用授权或上传回执指向的 ID。
+        const floor = userVersion >= 15 && (tbl === 'notes' || tbl === 'attachments')
+          ? sqlite.prepare('SELECT CAST(seq AS TEXT) AS n FROM sqlite_sequence WHERE name=?').get(tbl)?.n ?? '0'
+          : '0'
         await tx.query(
           `SELECT setval(
              pg_get_serial_sequence(current_schema() || '.' || $1, 'id'),
-             GREATEST(COALESCE((SELECT MAX(id) FROM ${tbl}), 0), 1),
-             (SELECT COUNT(*) > 0 FROM ${tbl})
+             GREATEST(COALESCE((SELECT MAX(id) FROM ${tbl}), 0), 1, $2::bigint),
+             ($2::bigint > 0 OR EXISTS (SELECT 1 FROM ${tbl}))
            )`,
-          [tbl],
+          [tbl, floor],
         )
         sequencesCalibrated.push(tbl)
       }

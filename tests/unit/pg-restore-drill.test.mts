@@ -146,6 +146,7 @@ test('PG17 临时集群演练检查归档、迁移和实际回读，成功或失
       INSERT INTO agent_tokens(name,token_hash,scopes,created_at,expires_at) VALUES ('test',repeat('a',64),'notes:read',1,2);
       INSERT INTO agent_audit(agent_id,action,occurred_at,status,request_id) SELECT MAX(id),'search',1,200,'test' FROM agent_tokens;
       SET TIME ZONE 'Asia/Shanghai';
+      SELECT setval(pg_get_serial_sequence('attachments','id'), 98, true);
       INSERT INTO assets (name, custom, created_at, updated_at)
         VALUES ('asset', '{"z":[1,2],"a":true}', now(), now());
       INSERT INTO notes (id, content, asset_id, created_at, updated_at)
@@ -212,6 +213,8 @@ test('PG17 临时集群演练检查归档、迁移和实际回读，成功或失
   assert.equal(invoke(1, ['--dry-run']).error, 'manifest-mismatch')
   repack(s => { delete s.tables.notes })
   assert.equal(invoke(1).error, 'invalid-archive-or-snapshot')
+  repack(s => { delete s.sequences.attachments })
+  assert.equal(invoke(1, ['--dry-run']).error, 'invalid-archive-or-snapshot')
   for (const table of ['notification_channels', 'notification_deliveries', 'agent_tokens', 'agent_audit'] as const) {
     repack(s => { delete s.tables[table] })
     assert.equal(invoke(1, ['--dry-run']).error, 'invalid-archive-or-snapshot')

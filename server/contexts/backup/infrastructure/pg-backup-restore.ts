@@ -234,6 +234,12 @@ async function readPgBackup(opts: Pick<RestorePgBackupOptions, 'file'>) {
   }
 
   if (snapshot.schemaMigrations?.some(m => m.version === '0005_agent_access')) {
+    for (const table of ['notes', 'attachments']) {
+      const seq = snapshot.sequences?.[table]
+      if (!seq || !/^[1-9]\d{0,18}$/.test(seq.lastValue) || typeof seq.isCalled !== 'boolean') {
+        report.errors.push('PG snapshot is missing a valid sequence for ' + table)
+      }
+    }
     for (const table of ['agent_tokens', 'agent_audit']) {
       if (!Array.isArray(snapshot.tables[table])) report.errors.push('PG snapshot is missing ' + table)
     }
@@ -316,13 +322,16 @@ async function restoreVerified(
       }
 
       for (const tbl of PG_IDENTITY_TABLES) {
+        // 授权和上传回执在资源删除后仍然存在，不能把旧 ID 发给新资源。
+        const seq = snapshot.sequences?.[tbl]
+        const floor = (tbl === 'notes' || tbl === 'attachments') && seq?.isCalled ? seq.lastValue : '0'
         await client.query(
           `SELECT setval(
              pg_get_serial_sequence(current_schema() || '.' || $1, 'id'),
-             GREATEST(COALESCE((SELECT MAX(id) FROM ${tbl}), 0), 1),
-             (SELECT COUNT(*) > 0 FROM ${tbl})
+             GREATEST(COALESCE((SELECT MAX(id) FROM ${tbl}), 0), 1, $2::bigint),
+             ($2::bigint > 0 OR EXISTS (SELECT 1 FROM ${tbl}))
            )`,
-          [tbl],
+          [tbl, floor],
         )
         report.sequencesCalibrated.push(tbl)
       }
