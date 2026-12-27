@@ -65,12 +65,12 @@ Agent 上传和 CLI/MCP 文件传输上限为每个文件 8 MiB，REST 下载可
 | note_create | 读写 | content、key，返回 id、version、updatedAt |
 | attachment_upload | 读写 | name、base64、key，暂存后返回稳定 id、url 和 sha256 |
 | note_update | 读写 | id、version、content、key，须保留已有附件引用 |
-| operation_status | 读写 | key，返回 committed 回执或 unconfirmed |
+| operation_status | 对应操作的读写 | key，返回 committed 回执或 unconfirmed |
 | asset_expiring | assets:read | 按名称和 days 查询到期资产 |
 | monitor_status | monitors:read | 按名称查询当前状态和最后心跳 |
 | service_list | services:read | 按名称查询服务 ID、名称和更新时间 |
 
-通用过滤为可选字符串 q、cursor 和整数 limit。CLI、MCP、HTTP 共用[分页与写入规则](api.zh.md#agent-接口)，工具参数不接受额外字段。搜索只覆盖便签，其他模块按名称过滤。来源链接可放正文，操作者由审计记录追溯。
+通用过滤为可选字符串 q、cursor 和整数 limit。CLI、MCP、HTTP 共用[分页与写入规则](api.zh.md#agent-接口)，工具参数不接受额外字段。便签按正文搜索，箱项按标题、正文和链接搜索，其余模块按名称过滤。来源链接可放正文，操作者由审计记录追溯。
 
 ## 授权边界
 
@@ -79,3 +79,16 @@ Agent 上传和 CLI/MCP 文件传输上限为每个文件 8 MiB，REST 下载可
 管理员用 `GET /api/auth/agents/audit?agentId=7&limit=20` 核对动作、资源 ID、时间、HTTP 结果和请求 ID。无效的未知令牌无法归属，不写入身份审计。审计不保存正文、原始幂等键或变更全文。成功写入记录承担去重，不能独立删掉。恢复旧备份可能使撤销失效，按[恢复手册](backup-restore.zh.md#agent-恢复)复核后再开放访问。
 
 键和输入以随机令牌为密钥计算 HMAC-SHA-256。首次写入回执保留去重依据，重放会另记不带摘要的审计行。建议在反代按客户端限速，按请求 ID 关联、按身份和资源聚合统计，不清除原始回执。非事务审计失败只发固定告警，首次写入回执失败则不确认交付。
+
+## 信息收件箱
+
+在设置的安全与令牌区签发受限 Agent 令牌。inbox:read 和 inbox:write 默认关闭，写入必须同时授权读取。旧令牌保持原范围。网页所有者可整理所有空间。受限身份只可投递、查询自己的资料，不可另存、转换、忽略或删除。相同链接跨身份独立收录，同名标签不授予便签权限。
+
+```sh
+node tools/pinfolio.mjs inbox add "https://example.org/docs#start" --tags docs --key capture-1 --json
+node tools/pinfolio.mjs inbox list --status pending --tag docs --limit 5 --json
+node tools/pinfolio.mjs inbox get 7 --json
+node tools/pinfolio.mjs operations status --key capture-1 --json
+```
+
+stdio 工具 inbox_capture 输入 `{"content":"example","key":"capture-2","tags":["docs"]}`，需两项收件箱权限，输出示例 `{"id":7,"version":1,"updatedAt":"2026-12-01T00:00:00Z","deduplicated":false}`。inbox_list 输入 `{"tag":"docs"}`，输出 items 和 nextCursor。inbox_get 输入 `{"id":7}`，详情含原文。两项查询仅需 inbox:read。原文和链接均不可信。operation_status 用原键查询，仅需相应操作的读写权限。结果不确定时原样重试，勿换键。

@@ -23,3 +23,7 @@ In **Settings → Notification channels**, subscribe a Webhook or independent SM
 ## Agent access
 
 Use the [CLI and MCP tools](agent.md) to search and read selected notes and download their linked files. Add write access to stage files, create notes and edit by version. Expiring assets, monitor status and services each require their own read grant. A stale web edit preserves the draft on conflict. Copy it before refreshing and reconciling changes. Administrators manage grants and inspect audit records via HTTP.
+
+## Inbox
+
+Paste text or a link, review its source and author, filter by status, source or tag, and edit classification. Dismiss and restore items or save a pending item as a regular note. Open the note from its original item. Duplicate captures preserve prior edits. Owners can explicitly save a linked copy. Retry an uncertain write with its original key. [Agents](agent.md#inbox) have separate collection spaces.

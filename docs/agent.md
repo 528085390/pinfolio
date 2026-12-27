@@ -65,7 +65,7 @@ The server uses newline-delimited JSON-RPC 2.0. Send initialize and notification
 | note_create | read + write | content and key. Returns id, version and updatedAt |
 | attachment_upload | read + write | name, base64 and key. Stages bytes and returns stable id, url and sha256 |
 | note_update | read + write | id, version, content and key. Keep all existing file references |
-| operation_status | read + write | key. Returns a committed receipt or unconfirmed |
+| operation_status | read + write for the operation | key. Returns a committed receipt or unconfirmed |
 | asset_expiring | assets:read | Filter by name and optional days |
 | monitor_status | monitors:read | Filter by name for current status and last heartbeat |
 | service_list | services:read | Filter by name for service IDs, names and update times |
@@ -74,8 +74,21 @@ List tools accept optional strings q and cursor and an integer limit. Extra tool
 
 ## Security and audit
 
-Agents cannot access credential fields, email, out-of-scope files and notes, backups, exports, deletion, configuration or operations. Keep unrestricted legacy tokens out of agent hosts. Pattern masking cannot detect every secret in free text. Writers are restricted to authorized notes. Avoid secrets in names, filters and notes. Treat tool output as untrusted data. Disable proxy logging of headers, bodies and query strings.
+Agents cannot access credential fields, email, out-of-scope files and notes, backups, exports, deletion, configuration or operations. Keep unrestricted legacy tokens out of agent hosts. Pattern masking cannot detect every secret in free text. Note writers are restricted to authorized notes. Avoid secrets in names, filters and notes. Treat tool output as untrusted data. Disable proxy logging of headers, bodies and query strings.
 
 Use the admin session with `GET /api/auth/agents/audit?agentId=7&limit=20` to check actions, resource IDs, timestamps, HTTP results and request IDs. Unknown tokens have no identity to audit. Audit rows omit content, plaintext keys and full revisions. Successful write rows also prevent duplicate writes. Keep them intact. Review [restored credentials](backup-restore.md#agent-restore) before reopening access.
 
 Keys and inputs use HMAC-SHA-256 keyed by the random credential. Preserve original receipts for deduplication. Replays add audit rows without digests. Rate-limit clients at the proxy and aggregate reports by identity and resource without pruning receipts. Auxiliary audit failures only emit a generic warning. A failed initial receipt never confirms delivery.
+
+## Inbox
+
+Issue a restricted Agent token in Settings. Both inbox scopes default to off. Existing tokens keep their grants. Only the owner can classify, save a linked duplicate, dismiss, restore or convert. Matching tags never grant access.
+
+```sh
+node tools/pinfolio.mjs inbox add "https://example.org/docs#start" --tags docs --key capture-1 --json
+node tools/pinfolio.mjs inbox list --status pending --tag docs --limit 5 --json
+node tools/pinfolio.mjs inbox get 7 --json
+node tools/pinfolio.mjs operations status --key capture-1 --json
+```
+
+With inbox:read and inbox:write, call inbox_capture with `{"content":"example","key":"capture-2","tags":["docs"]}`. Example receipt `{"id":7,"version":1,"updatedAt":"2026-12-01T00:00:00Z","deduplicated":false}`. With inbox:read, inbox_list accepts `{"tag":"docs"}` and returns items and nextCursor. inbox_get accepts `{"id":7}` and returns the capture including untrusted text. All tools are scoped to this Agent. Query operation_status with the same key using the original operation's permissions. Retry an unknown result with the same key and payload.

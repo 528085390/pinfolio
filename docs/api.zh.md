@@ -214,16 +214,35 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | GET | `/agent/attachments/:id` | notes:read，必传查询参数 noteId，检查该便签授权和当前关联。支持 Range，返回 200 或 206 二进制 |
 | POST | `/agent/notes` | 便签读写，传 content，201 新增 |
 | POST | `/agent/attachments` | 便签读写，传查询参数 name、X-Pinfolio-Upload: 1、Idempotency-Key 和非空二进制正文，201 返回暂存文件元数据。单文件 ≤8 MiB，不接受 noteId |
-| GET | `/agent/operation` | 便签读写，传原始 Idempotency-Key 请求头。200 返回 state=committed、action 和回执字段，或 state=unconfirmed（待确认） |
+| GET | `/agent/operation` | 按原操作要求便签或收件箱读写，传原始 Idempotency-Key 请求头。200 返回 state=committed、action 和回执字段，或 state=unconfirmed（待确认） |
 | PATCH | `/agent/notes/:id` | 便签读写，传 content、version，200 替换 |
 | GET | `/agent/assets/expiring` | assets:read，上海日期今天至 days 天后，含两端，默认 30，范围 1–3650 |
 | GET | `/agent/monitors/status` | monitors:read，安全状态摘要，考虑暂停与 Push 断报 |
 | GET | `/agent/services` | services:read，服务摘要，不返回部署信息 |
 
-仅接受相应身份。机器调用传 `Authorization: Bearer pfa_…`。不接受 Cookie 或旧 pb_ 令牌代替。管理操作只接受会话。除二进制上传外，请求正文为 JSON 对象，上限 128 KiB。列表按稳定 ID 降序，limit 默认 20、范围 1–50，返回 `{items,nextCursor}`，下一页原样传回 cursor，null 表示结束。查询参数 q 最长 200 字符，为名称子串，便签按正文搜索。搜索参数放请求体，GET 过滤放查询串。ID 为正整数，服务使用字符串。资源 updatedAt 为 ISO 时间，SQLite 服务为 null。身份和审计时间为 Unix 毫秒。
+仅接受相应身份。机器调用传 `Authorization: Bearer pfa_…`。不接受 Cookie 或旧 pb_ 令牌代替。管理操作只接受会话。除二进制上传外，请求正文为 JSON 对象，上限 128 KiB。除收件箱外列表按稳定 ID 降序，limit 默认 20、范围 1–50，返回 `{items,nextCursor}`，下一页原样传回 cursor，null 表示结束。查询参数 q 最长 200 字符，为名称子串，便签按正文搜索。搜索参数放请求体，GET 过滤放查询串。ID 为正整数，服务使用字符串。资源 updatedAt 为 ISO 时间，SQLite 服务为 null。身份和审计时间为 Unix 毫秒。
 
 便签读写须同时具备 notes:read 和 notes:write。签发时 noteIds 仅接受至多 200 个现存未归档便签 ID，或显式 `"*"`。还允许访问本身份创建且未归档的便签。资产、服务和观测名称均在脱敏截断后匹配。
 
 上传和写便签要求 `Idempotency-Key`（1–128 个英数字、点、下划线、冒号或短横线）。content 去首尾空白后 1–16000 字符，可在正文引用本人暂存且未绑定的附件，每次最多新增 32 个。保留已有附件引用，不能修改归档、超长或脱敏的便签。附件 url 仅用于 Markdown，下载须走上表带 noteId 的接口。便签写入返回 `{id,version,updatedAt}`。同身份同键同操作及内容重放原回执，同键不同输入或旧版本返回 409。普通便签 API 也返回 version，PATCH 可选带 version，旧客户端省略时仍按原行为执行。
 
 响应禁缓存，含 X-Request-Id。错误为 `{error,code,message,requestId}`，error 等于 message。400 参数、401 无效或失效、403 越权、404 目标不可用、409 冲突、413 超限、415 非 JSON、416 无效字节范围、429 上传繁忙、500 内部失败。审计只记录已识别身份，列表请求无单一资源 ID。
+
+## 信息收件箱
+
+以下路径相对 `/api`。网页端仅限所有者同源 Cookie 会话，拒绝 Bearer 和演示身份。机器端只接受受限令牌。未授权 401，缺权限 403，箱项不存在或不可见 404，输入无效 400，状态、版本或键冲突 409。错误沿用 `{error,code,message,requestId}`，error 等于 message。
+
+| 方法 | 路径 | 参数与结果 |
+|---|---|---|
+| GET | `/inbox` | 所有空间。status 默认 pending，可选 converted、dismissed、all。可按 sourceType、tag、space（owner 或 agent:数字）、q、cursor、limit 筛选 |
+| GET | `/inbox/:id` | 含完整 content、创建者快照、来源、状态时间、version、originItemId、targetKind 和 targetId |
+| POST | `/inbox` | 录入。仅此入口接受 allowDuplicate=true 和可选 originItemId，原箱项必须是所有者空间的同指纹记录 |
+| PATCH | `/inbox/:id` | 必传 version。可改 title、tags、priority，或将 status 从 pending 改为 dismissed，反向恢复用 pending。已转换项不可改 |
+| POST | `/inbox/:id/convert` | 待整理项传 version，可选 content、tags，200 返回 id、version、updatedAt 和 noteId |
+| GET | `/agent/inbox` | inbox:read，仅本身份，参数同网页列表，禁止 space |
+| GET | `/agent/inbox/:id` | inbox:read，本身份箱项，省略目标便签引用 |
+| POST | `/agent/inbox` | inbox:read 和 inbox:write，必传 Idempotency-Key，禁止另存或指定身份 |
+
+录入 JSON 例 `{"content":"摘录","sourceUrl":"https://example.org/a?b=1#part","priority":"high","tags":["docs"]}`。content 最多 16000 字符，sourceUrl 为 HTTP(S) 链接，最多 4096 字符，至少提供一项。单独粘贴链接会自动识别。title 最多 200 字符，省略时取主机名或首行。sourceType 可选 web、link、text、agent、api，priority 可选 low、normal（默认）、high。tags 最多 30 项，每项最多 64 字符，沿用便签标签字符规则。列表按 capturedAt、id 倒序，q 匹配标题、正文和链接，limit 默认 20、最大 50，返回 `{items,nextCursor}`。
+
+录入 201 返回 `{id,version,updatedAt,deduplicated}`，按 id 回读当前详情。网页写可带 Idempotency-Key。相同身份和键重试同操作及输入，返回首次成功回执。异键同空间命中返回原 ID 和 deduplicated=true，保留分类与状态。转换后只回链，目标被删也不自动重建。
