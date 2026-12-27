@@ -61,6 +61,8 @@
 
 ### 桌面发布验收
 
+**发布前检查**。推送新标签或重跑前，用[分页命令](#同标签重复记录--duplicate-releases)核对目标标签，含草稿。首次发布可以为零条。已有 Release 时必须只有一条，核对其 ID 后再继续。多条时停止发布，脚本也会列出冲突 ID 并退出。发布后再查一次，确认恰好一条。发布脚本仅支持 github.com，固定使用 `api.github.com` 和 `uploads.github.com`，忽略 `GITHUB_API_URL`。
+
 **手动验收**。在 Actions → Desktop Release → Run workflow 选择含当前工作流的分支（通常为 `dev`）。本版 `workflow_dispatch` 即使指定标签也使用 `--publish never`，不会补发旧版资产。旧标签可能仍使用旧工作流。打包成功即上传 Actions 产物。下载 `pinfolio-desktop-windows`，核对 `pinfolio-Setup-<版本>.exe`、同名 `.exe.blockmap` 和 `latest.yml`，将清单中的版本、路径、大小和 SHA-512 与安装包比对。
 
 **标签发布**。Windows 构建作业只有 `contents: read`。标签推送时先校验版本与发布说明，通过 `--config.extraMetadata.version` 保留预发布后缀。手动与标签构建都用 `pnpm exec electron-builder --win nsis --x64 --publish never`，保留[单一 GitHub 更新源](../electron-builder.yml)。仅标签推送会进入 `publish` 作业，下载本次运行的产物。仅该作业申请 `contents: write`，仅发布步骤接收 `GH_TOKEN`。
@@ -72,6 +74,8 @@
 **原生依赖**。手动、标签和本地打包共用 [`npmRebuild: false`](../electron-builder.yml)。保留 `pnpm install --frozen-lockfile` 和 Electron 安装脚本。桌面客户端连接已有 Web 服务，主进程和更新器都不使用服务端 `ssh2` 的可选扩展 `cpu-features`。若日志出现 `buildcheck.gypi not found`，见[坑 92](pitfalls.md#坑清单)。确认 builder 日志含 `skipped dependencies rebuild`，按[本地验收步骤](desktop.zh.md#windows-打包与升级验收)核对更新源和启动行为。此配置跳过所有依赖的原生重建，桌面新增原生模块前须重新评估 Electron ABI 兼容性。
 
 ### Desktop release checks
+
+**Preflight.** Before pushing a new tag or rerunning a release, [list all matching releases](#同标签重复记录--duplicate-releases), including drafts. Zero matches are expected for a new release. If a release already exists, verify its ID and proceed only if it is the sole match. Stop on multiple matches. The script also reports conflicting IDs and exits. Repeat the check after publication and confirm exactly one match. The script supports github.com only. It uses `api.github.com` and `uploads.github.com` regardless of `GITHUB_API_URL`.
 
 **Manual check.** In Actions → Desktop Release → Run workflow, select a branch with the current workflow (usually `dev`). This version of `workflow_dispatch` uses `--publish never` even for a tag and cannot backfill old releases. Old tags may still use an earlier workflow. Artifacts upload as soon as packaging succeeds. Download `pinfolio-desktop-windows` and check `pinfolio-Setup-<version>.exe`, its `.exe.blockmap` and `latest.yml`. Compare the manifest version, path, size and SHA-512 with the installer.
 
