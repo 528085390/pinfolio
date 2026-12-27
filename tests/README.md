@@ -63,3 +63,5 @@ node --import tsx tests/with-pg17.mjs node --import tsx --test --test-concurrenc
 ## Agent 接入
 
 在隔离环境设置 PG_BIN_DIR 后执行 `node --import tsx --test tests/unit/agent-access.test.mts tests/unit/agent-clients.test.mts tests/unit/pg-restore-drill.test.mts tests/unit/pg-f4-incidents.test.mts`。覆盖双库 HTTP、事务、权限、CLI/MCP 子进程、跨库迁移和恢复。未设置 PG_BIN_DIR 时独立集群用例跳过。
+
+`E2E_ONLY=e2e-files node tests/run.mjs --only=ci` 在隔离页面上传 ZIP，受限令牌按便签 ID 查找并逐字节回读。双库 HTTP 契约另验 PDF、Markdown 暂存、独立认证回读、摘要、归档与越权拒绝。CLI 模拟提交后响应截断和回执字段缺失，再查回执并重试。MCP 验证真实 stdio 子进程，具体客户端适配须另验。

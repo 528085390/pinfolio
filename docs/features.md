@@ -22,4 +22,4 @@ In **Settings → Notification channels**, subscribe a Webhook or independent SM
 
 ## Agent access
 
-Use the [CLI and MCP tools](agent.md) to search notes and check expiring assets, monitor status and services. Grant note creation and editing separately from reads. A stale web edit preserves the draft on conflict. Copy it before refreshing and reconciling changes. Administrators manage grants and inspect audit records via HTTP.
+Use the [CLI and MCP tools](agent.md) to search and read selected notes and download their linked files. Add write access to stage files, create notes and edit by version. Expiring assets, monitor status and services each require their own read grant. A stale web edit preserves the draft on conflict. Copy it before refreshing and reconciling changes. Administrators manage grants and inspect audit records via HTTP.

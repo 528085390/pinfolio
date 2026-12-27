@@ -57,3 +57,7 @@ Both runtimes enqueue incident transitions transactionally. A leased scheduler j
 [身份上下文](../server/contexts/identity/application/agent-access.ts) 执行权限和写入约束。两个组合根都在普通鉴权前挂载独立机器接口与管理会话校验，拦截访问旧路由的 Agent Bearer。CLI 和 stdio 进程只调用 HTTP。查询仅读取获准列，SQLite 服务复用文件台账。便签复用仓储、标签同步与版本触发器。PG 工作单元锁定身份行、检查去重、锁定便签并在同一事务保存回执，SQLite 用同步 BEGIN IMMEDIATE。只读、拒绝、失败及重放另记审计。成功写入的审计行兼作去重凭据，需与便签共同恢复。
 
 Both clients share the [HTTP boundary](agent.md). The identity context enforces scopes and uses narrow projections. PostgreSQL serializes writes per identity with row locks. SQLite uses its synchronous transaction. The note, tags and first successful audit receipt commit together. A version trigger covers legacy writes too.
+
+两个组合根以相同身份规则限制未归档便签和关联文件。允许的 ID 来自显式授权或本身份成功的新建回执。下载先检查当前授权和多对多关系，再调用现有附件路由。上传仅暂存，写便签时复核上传回执和未绑定状态，便签、关联、版本和回执同事务提交。上传存储与回执分两步，进程中断可能留下无回执的孤立文件，需按原键查状态和重试，孤立字节沿用清理策略。
+
+Both runtimes check the note grant and current file link before delegating to the attachment handler. Staging and receipt publication are separate. An interrupted upload can leave an orphan for cleanup. Saving a note commits its links and receipt atomically.

@@ -389,17 +389,18 @@ BEGIN
       $sql$
       SELECT setval(
         pg_get_serial_sequence(%L, 'id'),
-        GREATEST(COALESCE((SELECT MAX(id) FROM %s), 0), 1),
-        (SELECT COUNT(*) > 0 FROM %s)
+        GREATEST(COALESCE((SELECT MAX(id) FROM %s), 0),
+          COALESCE(pg_sequence_last_value(pg_get_serial_sequence(%L, 'id')::regclass), 0), 1),
+        (EXISTS (SELECT 1 FROM %s) OR pg_sequence_last_value(pg_get_serial_sequence(%L, 'id')::regclass) IS NOT NULL)
       )
       $sql$,
-      tbl, tbl, tbl
+      tbl, tbl, tbl, tbl, tbl
     );
   END LOOP;
 END $$;
 ```
 
-上述动态 `DO` 块覆盖应用 0005 后全部 16 张带 `IDENTITY` 主键的表，迁库完成后必须执行一次。
+上述动态 `DO` 块覆盖应用 0005 后全部 16 张带 `IDENTITY` 主键的表，迁库工具已自动校准。手动核对时先保留源库便签和附件的已用序列值，再运行上述模板，不能降到已删除 ID 以下。
 
 ## 迁库前孤儿行诊断 SQL
 
@@ -452,8 +453,8 @@ Migration 0004 adds encrypted destinations and a transactional delivery queue. I
 
 [PG17 0005](../server/db/pg/migrations/0005_agent_access.sql) 与 [SQLite v15](../server/schema/agent-access.ts) 为 notes 新增正整数 version，默认 1。PG 在 UPDATE 前递增，SQLite 在 UPDATE 后递增。v15 迁库显式复制版本，旧库使用默认值。
 
-- agent_tokens 使用自增 ID、名称、描述、唯一 SHA-256 摘要、逗号分隔的权限、创建、到期、撤销及最后使用时间。时间为 Unix 毫秒。
-- agent_audit 自增 ID，agent_id 引用身份，按身份和倒序 ID 索引。动作、资源 ID、时间、状态码、请求 ID 构成查询视图。成功写入保存键和输入的 SHA-256、便签版本和 ISO 更新时间。按身份和非空键摘要去重，删除便签保留历史。
+- agent_tokens 使用自增 ID、名称、描述、唯一 SHA-256 摘要、逗号分隔的权限及范围（`note:7` 等明确 ID 或 `note:*`）、创建、到期、撤销及最后使用时间。时间为 Unix 毫秒。
+- agent_audit 自增 ID，agent_id 引用身份，按身份和倒序 ID 索引。动作、资源 ID、时间、状态码、请求 ID 构成查询视图。成功写入保存以随机令牌为密钥的键和输入 HMAC-SHA-256、便签版本和 ISO 更新时间。附件暂存回执使用版本 1 和签发时间。按身份和非空键摘要去重，删除便签保留历史。
 - 两表在通知表后按身份、审计顺序导入和恢复。当前 PG 逻辑备份 33 张业务表、16 条序列。早于 v15 的源没有授权或审计行。
 
-Migration 0005 and SQLite v15 add automatic note versioning, hashed Agent identities and an audit trail with per-identity write receipts. Import tokens before audit rows and preserve v15 versions. Earlier notes start at version 1. Verify all 33 tables and 16 identity sequences.
+Migration 0005 and SQLite v15 add automatic note versioning, hashed Agent identities and an audit trail with per-identity write receipts. Import tokens before audit rows and preserve v15 versions. Earlier notes start at version 1. Preserve the high-water marks for note and attachment IDs across migration and restore to prevent old grants or receipts from reaching new resources. Verify all 33 tables and 16 identity sequences.

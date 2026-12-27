@@ -40,6 +40,8 @@ Preflight checks the embedded manifest, snapshot tables and migration checksums 
 
 ## Agent restore
 
-SQLite v15 and PG17 migration 0005 include agent_tokens, agent_audit and notes.version. Archives declaring 0005 must supply both tables and note versions before any target clearing. Restore identities before audit receipts, recalibrate both sequences and preserve note versions. Older sources start with empty Agent tables and version 1. Keep backups private. Client plaintext credentials are outside the server archive.
+SQLite v15 and PG17 migration 0005 include agent_tokens, agent_audit and notes.version. Archives declaring 0005 must supply both tables, note versions and sequence metadata for notes and attachments before any target clearing. Restore identities before audit receipts, recalibrate both sequences and preserve note versions. Older sources start with empty Agent tables and version 1. Keep backups private. Client plaintext credentials are outside the server archive.
 
 Restore in isolation. A snapshot can revive later revocations and lose subsequent writes and receipts. Review grants and last use, revoke or rotate credentials, then reconcile writes before resuming retries or exposing the service.
+
+Never reuse deleted note or file IDs. For these two tables restore keeps the higher of the largest present ID and the source sequence's last used value. Verify grants, links, staged files and byte hashes. Restore external objects separately. A receipt alone cannot establish file availability.

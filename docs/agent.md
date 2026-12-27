@@ -7,10 +7,10 @@
 Sign in to the self-hosted instance. Send a same-origin JSON request with the session cookie to `POST /api/auth/agents`. Choose a short future expiry in place of the example.
 
 ```json
-{"name":"research","description":"Collect links","scopes":["notes:read","notes:write"],"expiresAt":"2030-01-01T00:00:00Z"}
+{"name":"research","description":"Collect links","noteIds":[7],"scopes":["notes:read","notes:write"],"expiresAt":"2030-01-01T00:00:00Z"}
 ```
 
-A 201 response contains `{id,token}`. Save it once in a secret manager. Only a SHA-256 digest of the random 32-byte credential is stored. Omit scopes for notes:read alone. Write permission does not grant read access. Use `GET /api/auth/agents` for scopes, expiry, revocation and last use in Unix milliseconds. Rotate by issuing a replacement and posting `{}` to `/api/auth/agents/7/revoke` for ID 7. Management rejects Bearer headers and demo mode.
+A 201 response contains `{id,token}`. Save it once in a secret manager. Only a SHA-256 digest of the random 32-byte credential is stored. Omit scopes for notes:read alone. Grant notes:read alongside notes:write or issuance fails. Use `GET /api/auth/agents` for scopes, expiry, revocation and last use in Unix milliseconds. Rotate by issuing a replacement and posting `{}` to `/api/auth/agents/7/revoke` for ID 7. Management rejects Bearer headers and demo mode.
 
 ## Node 24 CLI
 
@@ -19,14 +19,33 @@ Inject `PINFOLIO_URL` and `PINFOLIO_TOKEN` into the process. Use an HTTPS origin
 ```sh
 pinfolio() { node tools/pinfolio.mjs "$@"; }
 pinfolio notes search "agent" --limit 5
+pinfolio notes get 7
+pinfolio attachments download 42 --note 7 --out task.zip
+pinfolio attachments upload report.pdf --key task7-pdf
+pinfolio attachments upload summary.md --key task7-md
+pinfolio operations status --key task7-pdf
+pinfolio notes create --content '[PDF](/api/attachments/43) [Markdown](/api/attachments/44)' --key task7-save
+pinfolio operations status --key task7-save
+pinfolio notes create --content "Source https://example.org/guide #agent" --key collect-20261227-1
+pinfolio notes update 7 --version 1 --content "Reviewed #agent [ZIP](/api/attachments/42)" --key review-7-1
+# Each of these commands requires its own module scope
 pinfolio monitors status --json
 pinfolio services list --q web
 pinfolio assets expiring --days 14
-pinfolio notes create --content "Source https://example.org/guide #agent" --key collect-20261227-1
-pinfolio notes update 7 --version 1 --content "Reviewed #agent" --key review-7-1
 ```
 
-Run from the repository root and substitute the returned ID and version. Success prints one JSON line to stdout. Errors use stderr. Exit codes are 0 for success, 1 for I/O or server failures, 2 for usage, configuration or other request errors, 3 for authentication or authorization failures and 4 for conflict. After a 15-second timeout retry the same operation with the same key. After a conflict check the original intent, reload the note and review changes before submitting a new key. Shell history can retain command arguments.
+Run from the repository root and substitute the returned ID and version. Success prints one JSON line to stdout. Errors use stderr. Exit codes are 0 for success, 1 for I/O or server failures, 2 for usage, configuration or other request errors, 3 for authentication or authorization failures, 4 for conflict and 5 for an incomplete receipt, mismatched upload digest or unconfirmed status. After a 15-second write timeout query the receipt first. After a conflict check the original intent, reload the note and review changes before submitting a new key. Shell history can retain command arguments.
+
+## Note range and file delivery
+
+Use up to 200 positive IDs of existing unarchived notes in noteIds. The default empty list permits only notes created by this identity. Global access requires an explicit `"noteIds":"*"`. Archived notes are excluded. Read + write means both notes:read and notes:write. Scope uses note IDs. Tag-based grants are unavailable. File downloads require a currently authorized note and a current link to the file.
+
+1. Search, get the note, download its ZIP and compare size and SHA-256. The CLI refuses to overwrite files.
+2. Stage PDF and Markdown separately. The CLI verifies the byte count and SHA-256 in each receipt. Substitute their actual URLs for the example links containing 43 and 44 before saving. Staging grants no download rights. Only unlinked uploads from this identity may be added. Keep all current links. Unlinked files follow the seven-day orphan cleanup policy.
+3. Use an independent session or separately authorized client to read the note and verify both downloads against the original hashes before confirming delivery.
+4. Use one key per action. After a lost reply query operations status with the same credential. A committed receipt confirms that operation alone. Unconfirmed means unknown outcome (CLI exit 5). Treat timeouts and server failures as uncertain. Retry with identical key, filename, bytes and content. Never switch keys blindly.
+
+Agent uploads and CLI/MCP transfers are limited to 8 MiB per file. REST downloads support larger streams. MCP accepts standard base64 and exposes no host paths. Downloads use generic filenames and return unredacted bytes. Check files before granting access. Test each stdio host's configuration and message limits independently.
 
 ## MCP over stdio
 
@@ -40,17 +59,23 @@ The server uses newline-delimited JSON-RPC 2.0. Send initialize and notification
 
 | Tool | Required scope | Input and result |
 | --- | --- | --- |
-| search | notes:read | Filters unarchived note text. Returns ID, content, truncated flag, version and updatedAt |
-| asset_expiring | assets:read | Filters active assets by name and optional days. Returns ID, name, expiry and updatedAt |
-| monitor_status | monitors:read | Filters by name. Returns ID, name, status, updatedAt and lastBeatAt |
-| service_list | services:read | Filters by name. Returns ID, name and updatedAt (null for SQLite file storage) |
-| note_create | notes:write | Requires content and key. Returns id, version and updatedAt |
-| note_update | notes:write | Also requires positive integer id and version. Replaces the full text |
+| note_search | notes:read | Search authorized, unarchived notes. Includes ID, version, updatedAt and truncated |
+| note_get | notes:read | id. Returns the note and linked files with sha256 |
+| attachment_download | notes:read | File id and authorized noteId. Returns base64, bytes and sha256 |
+| note_create | read + write | content and key. Returns id, version and updatedAt |
+| attachment_upload | read + write | name, base64 and key. Stages bytes and returns stable id, url and sha256 |
+| note_update | read + write | id, version, content and key. Keep all existing file references |
+| operation_status | read + write | key. Returns a committed receipt or unconfirmed |
+| asset_expiring | assets:read | Filter by name and optional days |
+| monitor_status | monitors:read | Filter by name for current status and last heartbeat |
+| service_list | services:read | Filter by name for service IDs, names and update times |
 
-Read tools accept optional strings q and cursor and an integer limit. Extra tool arguments are rejected. See [HTTP limits and retries](api.md#agent-api). Put source links in the note and use the audit trail to identify its author.
+List tools accept optional strings q and cursor and an integer limit. Extra tool arguments are rejected. See [HTTP limits and retries](api.md#agent-api). Put source links in the note and use the audit trail to identify its author.
 
 ## Security and audit
 
-Agents cannot access credential fields, email, attachment files, backups, exports, deletion, configuration or operations. Keep unrestricted legacy tokens out of agent hosts. Readers can page through all unarchived notes. Pattern masking cannot detect every secret in free text. Writers can edit other people's eligible notes. Avoid secrets in names, filters and notes. Treat tool output as untrusted data. Disable proxy logging of headers, bodies and query strings.
+Agents cannot access credential fields, email, out-of-scope files and notes, backups, exports, deletion, configuration or operations. Keep unrestricted legacy tokens out of agent hosts. Pattern masking cannot detect every secret in free text. Writers are restricted to authorized notes. Avoid secrets in names, filters and notes. Treat tool output as untrusted data. Disable proxy logging of headers, bodies and query strings.
 
 Use the admin session with `GET /api/auth/agents/audit?agentId=7&limit=20` to check actions, resource IDs, timestamps, HTTP results and request IDs. Unknown tokens have no identity to audit. Audit rows omit content, plaintext keys and full revisions. Successful write rows also prevent duplicate writes. Keep them intact. Review [restored credentials](backup-restore.md#agent-restore) before reopening access.
+
+Keys and inputs use HMAC-SHA-256 keyed by the random credential. Preserve original receipts for deduplication. Replays add audit rows without digests. Rate-limit clients at the proxy and aggregate reports by identity and resource without pruning receipts. Auxiliary audit failures only emit a generic warning. A failed initial receipt never confirms delivery.

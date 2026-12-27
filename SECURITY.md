@@ -45,6 +45,6 @@ TLS termination belongs to the reverse proxy. The application has one owner and 
 
 ## Agent access / Agent 授权
 
-Give each client a short-lived, narrowly scoped Agent token. Keep legacy credentials out of external tools. Treat note text as untrusted and potentially sensitive. Review [permissions and revocation](docs/agent.md) and [restore precautions](docs/backup-restore.md#agent-restore).
+Give each client a short-lived, narrowly scoped Agent token. Keep legacy credentials out of external tools. Choose existing note IDs explicitly. Downloads inherit note access. Review linked files before granting access. Treat text and file bytes as untrusted and potentially sensitive. Review [permissions and revocation](docs/agent.md) and [restore precautions](docs/backup-restore.md#agent-restore).
 
-每个客户端独立签发短期最小权限令牌。正文脱敏无法覆盖所有秘密。泄露时立即撤销并检查审计，恢复备份后重新核对撤销状态。参见[授权说明](docs/agent.zh.md)。
+每个客户端独立签发短期最小权限令牌。仅选择需要的便签 ID，授权前核对关联文件。附件继承便签权限。正文脱敏无法覆盖所有秘密，附件原始字节不脱敏。泄露时立即撤销并检查审计，恢复备份后重新核对撤销状态。参见[授权说明](docs/agent.zh.md)。

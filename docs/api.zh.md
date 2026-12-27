@@ -204,19 +204,26 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 
 | 方法 | 路径 | 所需权限与契约 |
 | --- | --- | --- |
-| GET/POST | `/auth/agents` | 管理会话。GET 分页，POST 传 name（1–80 字符）、可选 description（≤500）、可选 scopes、未来的 expiresAt（带时区 ISO 时间），201 一次返回 id、token |
+| GET/POST | `/auth/agents` | 管理会话。GET 分页，POST 传 name（1–80 字符）、可选 description（≤500）、可选 scopes、可选 noteIds（默认空白名单，详见接入指南）、未来的 expiresAt（带时区 ISO 时间），201 一次返回 id、token |
 | POST | `/auth/agents/:id/revoke` | 管理会话。传 `{}`，重复撤销保留首次时间 |
 | GET | `/auth/agents/audit` | 管理会话。分页，可按 agentId 过滤 |
-| GET | `/agent/capabilities` | 有效 Agent Bearer 返回 scopes |
-| POST | `/agent/search` | notes:read，JSON 传 q、limit、cursor，搜索未归档正文，省略 q 即列表 |
-| POST | `/agent/notes` | notes:write，传 content，201 新增 |
-| PATCH | `/agent/notes/:id` | notes:write，传 content、version，200 替换 |
+| GET | `/agent/capabilities` | 有效 Agent Bearer 返回 scopes、noteIds |
+| POST | `/agent/search` | notes:read，JSON 传 q、limit、cursor，搜索授权范围内未归档正文，省略 q 即列表 |
+| GET | `/agent/notes` | notes:read，查询参数与 POST 搜索一致 |
+| GET | `/agent/notes/:id` | notes:read，返回授权便签及当前附件清单，含 id、name、mime、kind、bytes、sha256 和正文引用 url |
+| GET | `/agent/attachments/:id` | notes:read，必传查询参数 noteId，检查该便签授权和当前关联。支持 Range，返回 200 或 206 二进制 |
+| POST | `/agent/notes` | 便签读写，传 content，201 新增 |
+| POST | `/agent/attachments` | 便签读写，传查询参数 name、X-Pinfolio-Upload: 1、Idempotency-Key 和非空二进制正文，201 返回暂存文件元数据。单文件 ≤8 MiB，不接受 noteId |
+| GET | `/agent/operation` | 便签读写，传原始 Idempotency-Key 请求头。200 返回 state=committed、action 和回执字段，或 state=unconfirmed（待确认） |
+| PATCH | `/agent/notes/:id` | 便签读写，传 content、version，200 替换 |
 | GET | `/agent/assets/expiring` | assets:read，上海日期今天至 days 天后，含两端，默认 30，范围 1–3650 |
 | GET | `/agent/monitors/status` | monitors:read，安全状态摘要，考虑暂停与 Push 断报 |
 | GET | `/agent/services` | services:read，服务摘要，不返回部署信息 |
 
-仅接受相应身份。机器调用传 `Authorization: Bearer pfa_…`。不接受 Cookie 或旧 pb_ 令牌代替。管理操作只接受会话。正文为 JSON 对象，上限 128 KiB。列表按稳定 ID 降序，limit 默认 20、范围 1–50，返回 `{items,nextCursor}`，下一页原样传回 cursor，null 表示结束。查询参数 q 最长 200 字符，为名称子串，便签按正文搜索。搜索参数放请求体，GET 过滤放查询串。ID 为正整数，服务使用字符串。资源 updatedAt 为 ISO 时间，SQLite 服务为 null。身份和审计时间为 Unix 毫秒。
+仅接受相应身份。机器调用传 `Authorization: Bearer pfa_…`。不接受 Cookie 或旧 pb_ 令牌代替。管理操作只接受会话。除二进制上传外，请求正文为 JSON 对象，上限 128 KiB。列表按稳定 ID 降序，limit 默认 20、范围 1–50，返回 `{items,nextCursor}`，下一页原样传回 cursor，null 表示结束。查询参数 q 最长 200 字符，为名称子串，便签按正文搜索。搜索参数放请求体，GET 过滤放查询串。ID 为正整数，服务使用字符串。资源 updatedAt 为 ISO 时间，SQLite 服务为 null。身份和审计时间为 Unix 毫秒。
 
-写便签要求 `Idempotency-Key`（1–128 个英数字、点、下划线、冒号或短横线）。content 去首尾空白后 1–16000 字符，不得带附件引用。不能修改归档、带附件、超长或脱敏的便签。返回 `{id,version,updatedAt}`。同身份同键同操作及内容重放原回执，同键不同输入或旧版本返回 409。普通便签 API 也返回 version，PATCH 可选带 version，旧客户端省略时仍按原行为执行。
+便签读写须同时具备 notes:read 和 notes:write。签发时 noteIds 仅接受至多 200 个现存未归档便签 ID，或显式 `"*"`。还允许访问本身份创建且未归档的便签。资产、服务和观测名称均在脱敏截断后匹配。
 
-响应禁缓存，含 X-Request-Id。错误为 `{error,code,message,requestId}`，error 等于 message。400 参数、401 无效或失效、403 越权、404 目标不可用、409 冲突、413 超限、415 非 JSON、500 内部失败。审计只记录已识别身份，列表请求无单一资源 ID。
+上传和写便签要求 `Idempotency-Key`（1–128 个英数字、点、下划线、冒号或短横线）。content 去首尾空白后 1–16000 字符，可在正文引用本人暂存且未绑定的附件，每次最多新增 32 个。保留已有附件引用，不能修改归档、超长或脱敏的便签。附件 url 仅用于 Markdown，下载须走上表带 noteId 的接口。便签写入返回 `{id,version,updatedAt}`。同身份同键同操作及内容重放原回执，同键不同输入或旧版本返回 409。普通便签 API 也返回 version，PATCH 可选带 version，旧客户端省略时仍按原行为执行。
+
+响应禁缓存，含 X-Request-Id。错误为 `{error,code,message,requestId}`，error 等于 message。400 参数、401 无效或失效、403 越权、404 目标不可用、409 冲突、413 超限、415 非 JSON、416 无效字节范围、429 上传繁忙、500 内部失败。审计只记录已识别身份，列表请求无单一资源 ID。
