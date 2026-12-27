@@ -128,9 +128,15 @@ export function AssetDrawer({ open, assetId, fields, tags, onClose, onSaved }: {
   }
 
   async function unlinkNote(id: number) {
-    await api.notes.update(id, { assetId: null })
-    if (currentId !== null) await load(currentId)
-    onSaved()
+    const note = linked.find(item => item.id === id)
+    if (!note) return
+    try {
+      await api.notes.update(id, { assetId: null, version: note.version })
+      if (currentId !== null) await load(currentId)
+      onSaved()
+    } catch (error) {
+      setError((error as Error).message)
+    }
   }
 
   return (

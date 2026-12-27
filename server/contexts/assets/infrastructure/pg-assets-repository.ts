@@ -234,6 +234,7 @@ async function hydrateLinkedNotesPg(db: QueryExecutor, rows: readonly any[]): Pr
     return {
       id,
       content: String(r.content ?? ''),
+      version: r.version,
       pinned: Boolean(r.pinned),
       archived: Boolean(r.archived),
       done: Boolean(r.done),
