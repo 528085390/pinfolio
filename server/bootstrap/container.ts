@@ -22,7 +22,11 @@ import { scheduleSnapshot } from '../snapshot.js'
 // 1. Identity
 import { AgentAccess } from '../contexts/identity/application/agent-access.js'
 import { sqliteAgentStore } from '../contexts/identity/infrastructure/agent-store.js'
-import { createAgentRoute } from '../contexts/identity/interfaces/http/agent-route.js'
+import { Inbox } from '../contexts/inbox/application/inbox.js'
+import { sqliteInbox } from '../contexts/inbox/infrastructure/inbox-store.js'
+import { createInboxRoute } from '../contexts/inbox/interfaces/http/inbox-route.js'
+import { receiptHash } from '../contexts/identity/domain/tokens.js'
+import { createAgentRoute, ownerHandler } from '../contexts/identity/interfaces/http/agent-route.js'
 import { normalizeCreateNoteInput } from '../contexts/notes/domain/note.js'
 import { withTransaction } from '../db.js'
 import { IdentityUseCases } from '../contexts/identity/application/identity-use-cases.js'
@@ -134,7 +138,11 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
       ? notesRepo.updateSync(w.resourceId, { content: w.content, version: w.version })
       : notesRepo.createSync(normalizeCreateNoteInput({ content: w.content })),
     () => servicesRepo.loadSync().services)
-  const agents = createAgentRoute(new AgentAccess(agentStore), identityUseCases, demoInfo, attachmentsRoute)
+  const inboxStore = sqliteInbox((sql, args) => db.prepare(sql).all(...args), withTransaction,
+    content => notesRepo.createSync(normalizeCreateNoteInput({ content }), false).id)
+  const inbox = new Inbox(inboxStore, receiptHash, () => loadKey(dataDir).toString('hex'))
+  const inboxRoute = createInboxRoute(inbox, ownerHandler(identityUseCases, demoInfo))
+  const agents = createAgentRoute(new AgentAccess(agentStore, inbox), identityUseCases, demoInfo, attachmentsRoute)
   const notesUseCases = new NotesUseCases(notesRepo)
   const notesRoute = createNotesRoute(notesUseCases)
 
@@ -267,7 +275,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   return {
     searchRoute: createSearchRoute(new Search(new SqlSearchIndex('sqlite',
       async (sql, args) => db.prepare(sql).all(...args), () => servicesRepo.loadSync().services))),
-    identity: { useCases: identityUseCases, authMiddleware, agents, route: authRoute },
+    identity: { useCases: identityUseCases, authMiddleware, agents, inboxRoute, route: authRoute },
     services: { useCases: servicesUseCases, route: servicesRoute },
     notes: { useCases: notesUseCases, route: notesRoute },
     assets: {

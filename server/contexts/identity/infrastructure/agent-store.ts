@@ -14,7 +14,7 @@ type Service = { id: string; name: string }
 const iso = (v: unknown) => new Date(v as string | number).toISOString()
 const millis = (v: unknown) => v === null ? null : Number(v)
 const label = (v: unknown) => redactSecrets(v).slice(0, 160)
-function identity(row: Row) {
+export function identity(row: Row) {
   const stored = String(row.scopes).split(',')
   const noteIds = stored.filter(s => /^note:[1-9][0-9]*$/.test(s)).map(s => positive(s.slice(5)))
   return { noteIds: stored.includes('note:*') ? '*' as const : noteIds, id: positive(row.id), scopes: scopes.filter(s => stored.includes(s)),
@@ -63,7 +63,7 @@ export class SqlAgentStore implements AgentStore {
     const fields = audit
       ? 'id,agent_id,action,resource_id,occurred_at,status,request_id,note_version FROM agent_audit'
       : 'id,name,description,scopes,created_at,expires_at,revoked_at,last_used_at FROM agent_tokens'
-    const rows = await this.run(`SELECT ${fields} WHERE TRUE${cursor ? ' AND id < ?' : ''}
+    const rows = await this.run(`SELECT ${fields} WHERE ${audit ? 'agent_id IS NOT NULL' : 'TRUE'}${cursor ? ' AND id < ?' : ''}
       ${id ? audit ? ' AND agent_id = ?' : ' AND id = ?' : ''} ORDER BY id DESC LIMIT ?`,
       [...(cursor ? [cursor] : []), ...(id ? [id] : []), limit + 1])
     return rows.map(r => audit ? { id: positive(r.id), agentId: positive(r.agent_id), action: r.action,
@@ -91,11 +91,24 @@ export class SqlAgentStore implements AgentStore {
       attachments: rows.filter(r => r.file_id != null).map(r => fileInfo(r, positive(r.file_id))) }
   }
 
-  async operation(agentId: number, keyHash: string, inputHash?: string) {
+  async operation(agentId: number, keyHash: string, inputHash?: string, reader?: Agent) {
     const [row] = await this.run(prior, [agentId, keyHash])
     if (!row) return
     if (inputHash && inputHash !== row.input_hash) throw new ConflictError('Idempotency key reused')
     const id = positive(row.resource_id)
+    if (row.action === 'inbox_capture') {
+      if (reader) authorize(reader, 'inbox:write')
+      return { action: row.action, id, version: row.note_version, updatedAt: row.note_updated_at, deduplicated: !!row.deduplicated }
+    }
+    if (reader) {
+      authorize(reader, 'notes:write')
+      if (row.action === 'note_create' || row.action === 'note_update') {
+        const range = visible(reader)
+        if (!(await this.run('SELECT id FROM notes WHERE id=? AND NOT archived AND ' + range.sql, [id, ...range.args])).length) {
+          throw new NotFoundError('Note unavailable')
+        }
+      } else if (row.action !== 'attachment_upload') throw new ForbiddenError()
+    }
     if (row.action === 'attachment_upload') {
       const [file] = await this.run('SELECT name,kind,mime,bytes,sha256 FROM attachments WHERE id=?' +
         (this.ledger ? '' : " AND state='ready'"), [id])
@@ -205,7 +218,7 @@ function auditValues(call: Audit, status: number, saved?: { write: Intent; resul
 }
 
 const access = 'SELECT id,scopes,expires_at,revoked_at FROM agent_tokens WHERE id=?'
-const prior = 'SELECT action,resource_id,input_hash,note_version,note_updated_at FROM agent_audit WHERE agent_id=? AND key_hash=?'
+const prior = 'SELECT action,resource_id,input_hash,note_version,note_updated_at,deduplicated FROM agent_audit WHERE agent_id=? AND key_hash=?'
 const target = 'SELECT content,version FROM notes WHERE id=? AND NOT archived'
 const links = 'SELECT attachment_id FROM note_attachments WHERE note_id=?'
 function staged(w: Write, current: readonly Row[], pg: boolean) {

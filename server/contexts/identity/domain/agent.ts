@@ -1,12 +1,12 @@
 import { ConflictError, ForbiddenError, UnauthorizedError, ValidationError } from '../../../shared/domain/errors.js'
 
-export const scopes = ['notes:read', 'notes:write', 'assets:read', 'monitors:read', 'services:read'] as const
+export const scopes = ['notes:read', 'notes:write', 'assets:read', 'monitors:read', 'services:read', 'inbox:read', 'inbox:write'] as const
 export type Scope = typeof scopes[number]
 export type NoteRange = number[] | '*'
 export type Agent = { noteIds: NoteRange; id: number; scopes: Scope[]; expiresAt: number; revokedAt: number | null }
 export type Grant = { noteIds: NoteRange; createdAt: number; name: string; description: string; scopes: Scope[]; expiresAt: number }
 export type Action = 'capabilities' | 'search' | 'asset_expiring' | 'monitor_status' | 'service_list' |
-  'note_create' | 'note_update' | 'note_get' | 'attachment_upload' | 'attachment_download' | 'operation' | 'denied'
+  'note_create' | 'note_update' | 'note_get' | 'attachment_upload' | 'attachment_download' | 'operation' | 'inbox_capture' | 'inbox_get' | 'inbox_list' | 'denied'
 export type Audit = { agentId: number; requestId: string; action: Action; resourceId?: number }
 export type Intent = Audit & { keyHash: string; inputHash: string }
 export type Write = Intent & { content: string; version?: number }
@@ -32,6 +32,7 @@ export function grant(body: Row): Grant {
       /\0|pfa_[\w-]{43}/.test(name + description) || Object.keys(body).some(k => !['name', 'description', 'scopes', 'expiresAt', 'noteIds'].includes(k)) ||
       !Array.isArray(list) || !list.length || list.length > scopes.length ||
       list.some(s => !scopes.includes(s)) || !Number.isFinite(expiry) || expiry <= createdAt ||
+      (list.includes('inbox:write') && !list.includes('inbox:read')) ||
       (list.includes('notes:write') && !list.includes('notes:read')) ||
       (noteIds !== '*' && (!Array.isArray(noteIds) || noteIds.length > 200))) {
     throw new ValidationError('Invalid name, description, scopes or expiry')
@@ -42,6 +43,7 @@ export function grant(body: Row): Grant {
 
 export function authorize(agent: Agent, scope?: Scope) {
   if (agent.revokedAt !== null || !(agent.expiresAt > Date.now())) throw new UnauthorizedError()
+  if (scope === 'inbox:write' && !agent.scopes.includes('inbox:read')) throw new ForbiddenError()
   if (scope === 'notes:write' && !agent.scopes.includes('notes:read')) throw new ForbiddenError()
   if (scope && !agent.scopes.includes(scope)) throw new ForbiddenError()
 }
@@ -54,7 +56,7 @@ export function replay(row: Row | undefined, write: Write): Receipt | undefined 
 
 export interface AgentStore {
   note(agent: Agent, id: number): Promise<Row & { attachments: Row[] }>
-  operation(agentId: number, keyHash: string, inputHash?: string): Promise<Row | undefined>
+  operation(agentId: number, keyHash: string, inputHash?: string, reader?: Agent): Promise<Row | undefined>
   publish(intent: Intent, id: number): Promise<Row>
   issue(grant: Grant, hash: string): Promise<number>
   list(page: Page, audit: boolean, agentId?: number): Promise<Row[]>

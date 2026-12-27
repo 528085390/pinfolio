@@ -2,8 +2,9 @@ import { ConflictError, DomainError, ForbiddenError, NotFoundError, Unauthorized
 import { hashToken, newSessionToken, receiptHash } from '../domain/tokens.js'
 import { authorize, grant, positive, type Action, type AgentStore, type Audit, type Row, type Scope } from '../domain/agent.js'
 
-const required: Record<Exclude<Action, 'capabilities' | 'denied'>, Scope> = {
-  note_get: 'notes:read', attachment_download: 'notes:read', attachment_upload: 'notes:write', operation: 'notes:write',
+const required: Record<Exclude<Action, 'capabilities' | 'denied' | 'operation'>, Scope> = {
+  note_get: 'notes:read', attachment_download: 'notes:read', attachment_upload: 'notes:write',
+  inbox_capture: 'inbox:write', inbox_list: 'inbox:read', inbox_get: 'inbox:read',
   search: 'notes:read', note_create: 'notes:write', note_update: 'notes:write',
   asset_expiring: 'assets:read', monitor_status: 'monitors:read', service_list: 'services:read',
 }
@@ -22,9 +23,15 @@ function page(items: Row[], limit: number) {
   return { items: items.slice(0, limit), nextCursor: items.length > limit ? String(items[limit - 1].id) : null }
 }
 
+interface InboxPort {
+  list(input: Row, agentId: number): Promise<unknown>
+  get(itemId: string, agentId: number): Promise<unknown>
+  capture(input: Row, actor: Audit, key: string | undefined, token: string): Promise<{ result: { id: number }; replayed: boolean }>
+}
+
 export class AgentAccess {
   private uploads = new Set<string>()
-  constructor(private store: AgentStore) {}
+  constructor(private store: AgentStore, private inbox?: InboxPort) {}
 
   async issue(body: Row) {
     const input = grant(body)
@@ -57,11 +64,24 @@ export class AgentAccess {
     let recorded = false
     try {
       if (id !== undefined) call.resourceId = positive(id)
-      authorize(agent, action === 'denied' || action === 'capabilities' ? undefined : required[action])
+      authorize(agent, action === 'denied' || action === 'capabilities' || action === 'operation' ? undefined : required[action])
       if (action === 'denied') throw new ForbiddenError()
       if (action === 'capabilities') {
         status = 200
         return { scopes: agent.scopes, noteIds: agent.noteIds }
+      }
+      if (action === 'inbox_capture' || action === 'inbox_get' || action === 'inbox_list') {
+        if (!this.inbox) throw new ForbiddenError()
+        if (action === 'inbox_capture') {
+          const saved = await this.inbox.capture(await input(), call, key, token)
+          recorded = !saved.replayed
+          call.resourceId = saved.result.id
+          status = 201
+          return saved.result
+        }
+        const result = action === 'inbox_get' ? await this.inbox.get(id!, agent.id) : await this.inbox.list(await input(), agent.id)
+        status = 200
+        return result
       }
       if (action === 'note_get') {
         const note = await this.store.note(agent, positive(id))
@@ -79,7 +99,8 @@ export class AgentAccess {
         if (!key || !/^[a-zA-Z0-9._:-]{1,128}$/.test(key)) throw new ValidationError('Invalid Idempotency-Key')
         const keyHash = receiptHash(token, 'key', key)
         if (action === 'operation') {
-          const result = await this.store.operation(agent.id, keyHash)
+          authorize(agent, agent.scopes.includes('inbox:write') ? 'inbox:write' : 'notes:write')
+          const result = await this.store.operation(agent.id, keyHash, undefined, agent)
           status = 200
           return result ? { state: 'committed', ...result } : { state: 'unconfirmed' }
         }

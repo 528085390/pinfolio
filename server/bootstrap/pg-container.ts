@@ -44,7 +44,11 @@ import { storage } from '../storage/index.js'
 // 1. Identity
 import { AgentAccess } from '../contexts/identity/application/agent-access.js'
 import { pgAgentStore } from '../contexts/identity/infrastructure/agent-store.js'
-import { createAgentRoute } from '../contexts/identity/interfaces/http/agent-route.js'
+import { Inbox } from '../contexts/inbox/application/inbox.js'
+import { pgInbox } from '../contexts/inbox/infrastructure/inbox-store.js'
+import { createInboxRoute } from '../contexts/inbox/interfaces/http/inbox-route.js'
+import { receiptHash } from '../contexts/identity/domain/tokens.js'
+import { createAgentRoute, ownerHandler } from '../contexts/identity/interfaces/http/agent-route.js'
 import { normalizeCreateNoteInput } from '../contexts/notes/domain/note.js'
 import { IdentityUseCases } from '../contexts/identity/application/identity-use-cases.js'
 import { PgIdentityRepository } from '../contexts/identity/infrastructure/pg-identity-repository.js'
@@ -295,7 +299,11 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     return new Response(Readable.toWeb(stream) as ReadableStream, { status, headers })
   })
 
-  const agents = createAgentRoute(new AgentAccess(agentStore), identityUseCases, demoInfo, attachmentsRoute)
+  const inboxStore = pgInbox(uow, async content =>
+    (await notesRepo.create(normalizeCreateNoteInput({ content }), false)).id)
+  const inbox = new Inbox(inboxStore, receiptHash, () => (opts.secretKey ?? loadKey(dataDir)).toString('hex'))
+  const inboxRoute = createInboxRoute(inbox, ownerHandler(identityUseCases, demoInfo))
+  const agents = createAgentRoute(new AgentAccess(agentStore, inbox), identityUseCases, demoInfo, attachmentsRoute)
 
   // 4. Assets, Tags, Fields, Renewals
   const assetsRepo = new PgAssetsRepository(uow, uow)
@@ -930,7 +938,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     attachmentsRoute,
     searchRoute: createSearchRoute(new Search(new SqlSearchIndex('pg',
       async (sql, args) => (await uow.query(sql, args)).rows))),
-    identity: { useCases: identityUseCases, authMiddleware, agents, route: authRoute },
+    identity: { useCases: identityUseCases, authMiddleware, agents, inboxRoute, route: authRoute },
     services: { useCases: servicesUseCases, route: servicesRoute },
     notes: { useCases: notesUseCases, attachmentsStore, route: notesRoute },
     assets: {

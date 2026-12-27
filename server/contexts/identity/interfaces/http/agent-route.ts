@@ -9,7 +9,7 @@ import type { Action, Row } from '../../domain/agent.js'
 import { clientIp, COOKIE_NAME, parseCookies } from './auth-middleware.js'
 
 // 在授权之后才读正文。同时限制无 Content-Length 的分块请求。
-async function body(c: Context): Promise<Row> {
+export async function body(c: Context): Promise<Row> {
   if (c.req.header('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     throw new UnsupportedMediaTypeError()
   }
@@ -96,6 +96,16 @@ async function respond(c: Context, fn: (requestId: string) => Promise<unknown>, 
   }
 }
 
+export function ownerHandler(identity: IdentityUseCases, demo: () => unknown) {
+  return (fn: (c: Context, requestId: string) => Promise<unknown>, status: 200 | 201 = 200) => (c: Context) =>
+    respond(c, async requestId => {
+      if (c.req.header('authorization') || demo()) throw new ForbiddenError()
+      const session = parseCookies(c.req.header('cookie') ?? '')[COOKIE_NAME]
+      if (!session || !await identity.resolveAndTouchSession(session, clientIp(c))) throw new UnauthorizedError()
+      return fn(c, requestId)
+    }, status)
+}
+
 export function createAgentRoute(access: AgentAccess, identity: IdentityUseCases, demo: () => unknown, attachments: Hono) {
   const agents = new Hono()
   const run = (action: Action) => (c: Context) => respond(c, requestId => {
@@ -103,7 +113,7 @@ export function createAgentRoute(access: AgentAccess, identity: IdentityUseCases
     return access.invoke(token, requestId, action,
       () => c.req.method === 'GET' ? Promise.resolve(c.req.query()) : body(c),
       c.req.param('id'), c.req.header('idempotency-key'), fileTransport(c, attachments))
-  }, action === 'note_create' || action === 'attachment_upload' ? 201 : 200)
+  }, action === 'inbox_capture' || action === 'note_create' || action === 'attachment_upload' ? 201 : 200)
 
   agents.get('/agent/capabilities', run('capabilities'))
   agents.post('/agent/search', run('search'))
@@ -111,6 +121,9 @@ export function createAgentRoute(access: AgentAccess, identity: IdentityUseCases
   agents.get('/agent/notes/:id', run('note_get'))
   agents.get('/agent/attachments/:id', run('attachment_download'))
   agents.post('/agent/attachments', run('attachment_upload'))
+  agents.post('/agent/inbox', run('inbox_capture'))
+  agents.get('/agent/inbox', run('inbox_list'))
+  agents.get('/agent/inbox/:id', run('inbox_get'))
   agents.get('/agent/operation', run('operation'))
   agents.post('/agent/notes', run('note_create'))
   agents.patch('/agent/notes/:id', run('note_update'))
@@ -121,14 +134,7 @@ export function createAgentRoute(access: AgentAccess, identity: IdentityUseCases
 
   // pfa_ 不进入旧鉴权，哪怕同时带了管理会话或请求公开路由。
   agents.use('*', (c, next) => /^Bearer\s+pfa_/i.test(c.req.header('authorization') ?? '') ? run('denied')(c) : next())
-  const admin = (fn: (c: Context) => Promise<unknown>, status: 200 | 201 = 200) => (c: Context) =>
-    respond(c, async () => {
-      if (c.req.header('authorization') || demo()) throw new ForbiddenError()
-      const session = parseCookies(c.req.header('cookie') ?? '')[COOKIE_NAME]
-      if (!session || !await identity.resolveAndTouchSession(session, clientIp(c))) throw new UnauthorizedError()
-      return fn(c)
-    }, status)
-
+  const admin = ownerHandler(identity, demo)
   agents.post('/auth/agents', admin(async c => access.issue(await body(c)), 201))
   agents.get('/auth/agents', admin(c => access.list(c.req.query(), false)))
   agents.get('/auth/agents/audit', admin(c => access.list(c.req.query(), true)))

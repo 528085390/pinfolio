@@ -14,7 +14,8 @@ export function createHttpLoggerMiddleware(opts: HttpLoggerOptions = {}): Middle
     const push = c.req.path.startsWith('/api/push/')
     const agent = /^\/api\/(?:agent|auth\/agents)(?:\/|$)/.test(c.req.path) ||
       /^Bearer\s+pfa_/i.test(c.req.header('authorization') ?? '')
-    const incoming = push || agent ? undefined : c.req.header('x-request-id')?.trim()
+    const inbox = /^\/api\/inbox(?:\/|$)/.test(c.req.path)
+    const incoming = push || inbox || agent ? undefined : c.req.header('x-request-id')?.trim()
     const requestId = isSafeRequestId(incoming) ? incoming : randomUUID()
     c.set('requestId', requestId)
     const started = Date.now()
@@ -23,7 +24,7 @@ export function createHttpLoggerMiddleware(opts: HttpLoggerOptions = {}): Middle
       await next()
     } finally {
       const durationMs = Date.now() - started
-      const path = push ? '/api/push/:token' : agent ? '/api/agent' : c.req.path
+      const path = push ? '/api/push/:token' : agent ? '/api/agent' : inbox ? '/api/inbox' : c.req.path
       const status = c.res.status
       const fields = {
         requestId,

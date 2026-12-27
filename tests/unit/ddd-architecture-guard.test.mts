@@ -15,6 +15,7 @@ const SERVER_DIR = join(ROOT, 'server')
 const CONTEXTS_DIR = join(SERVER_DIR, 'contexts')
 
 const ALL_CONTEXTS = [
+  'inbox',
   'identity',
   'services',
   'notes',
@@ -164,7 +165,7 @@ test('DDD 架构守卫：shared/domain 严禁依赖基础设施或任何业务�
   assert.deepEqual(violations, [], 'shared/domain 依赖违规:\n' + violations.join('\n'))
 })
 
-test('DDD 架构守卫：全部 9 个上下文 domain/ 与 application/ 保持纯净且单向依赖', () => {
+test('DDD 架构守卫：全部 10 个上下文 domain/ 与 application/ 保持纯净且单向依赖', () => {
   const contexts = readdirSync(CONTEXTS_DIR).filter((n) => statSync(join(CONTEXTS_DIR, n)).isDirectory()).sort()
   for (const ctx of ALL_CONTEXTS) {
     assert.ok(contexts.includes(ctx), `缺少限界上下文: ${ctx}`)

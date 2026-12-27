@@ -81,6 +81,7 @@ container_map = {
     "container.hosts.route": ("server/contexts/hosts/interfaces/http/hosts-route.ts", "app"),
     "container.services.route": ("server/contexts/services/interfaces/http/services-route.ts", "servicesRoute"),
     "container.backup.route": ("server/contexts/backup/interfaces/http/backup-route.ts", "app"),
+    "bundle.identity.inboxRoute": ("server/contexts/inbox/interfaces/http/inbox-route.ts", "app"),
     "bundle.identity.agents": ("server/contexts/identity/interfaces/http/agent-route.ts", "agents"),
     "bundle.identity.route": ("server/contexts/identity/interfaces/http/auth-route.ts", "authRoute"),
     "bundle.searchRoute": ("server/contexts/search/interfaces/http/search-route.ts", "app"),

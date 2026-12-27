@@ -232,7 +232,7 @@ export class PgNotesRepository implements NotesRepository {
     return (await this.hydrate(res.rows))[0]
   }
 
-  async create(cmd: CreateNoteCommand): Promise<NoteView> {
+  async create(cmd: CreateNoteCommand, bindAttachments = true): Promise<NoteView> {
     return this.uow.withTransaction(async () => {
       const now = new Date().toISOString()
       const res = await this.db.query<RawNoteRow>(
@@ -251,7 +251,7 @@ export class PgNotesRepository implements NotesRepository {
       const row = res.rows[0]
       const id = Number(row.id)
       await this.syncTagsInTx(id, cmd.content)
-      await syncNoteAttachmentsPgInTx(this.db, id, cmd.content, now)
+      if (bindAttachments) await syncNoteAttachmentsPgInTx(this.db, id, cmd.content, now)
       return (await this.hydrate([row]))[0]
     })
   }

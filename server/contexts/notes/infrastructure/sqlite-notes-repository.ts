@@ -49,7 +49,7 @@ export class SqliteNotesRepository implements NotesRepository {
     return this.createSync(cmd)
   }
 
-  createSync(cmd: CreateNoteCommand): NoteView {
+  createSync(cmd: CreateNoteCommand, bindAttachments = true): NoteView {
     const now = nowIso()
     const insert = () => {
       const { id } = run(
@@ -58,7 +58,7 @@ export class SqliteNotesRepository implements NotesRepository {
       )
       syncNoteTags(id, cmd.content)
       // 正文里的图片/文件引用现在有主了（先传后存便签时，note_id 与关联表在此补齐）
-      syncNoteAttachmentsInTx(id, cmd.content)
+      if (bindAttachments) syncNoteAttachmentsInTx(id, cmd.content)
       return id
     }
     // 续费等组合用例由外层事务统一提交或回滚。

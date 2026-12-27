@@ -212,6 +212,23 @@ test('PG17 临时集群演练检查归档、迁移和实际回读，成功或失
     }
     writeFileSync(file, gzipSync(createTar(entries)))
   }
+  // 合成 0005 上版归档，走实际恢复入口，旧身份不扩权。
+  repack(s => {
+    s.schemaMigrations.pop()
+    delete s.tables.inbox_items
+    delete s.sequences.inbox_items
+    for (const row of s.tables.agent_audit) delete row.deduplicated
+  })
+  const previous = await preparePgDrill(file)
+  assert.ok(previous.ok)
+  await withTempPgCluster(config => withTestPgSchema(config, async pool => {
+    assert.ok((await previous.restore(pool)).ok)
+    assert.equal((await pool.query('SELECT * FROM inbox_items')).rows.length, 0)
+    assert.deepEqual((await pool.query('SELECT scopes FROM agent_tokens')).rows, [{ scopes: 'notes:read' }])
+    assert.equal((await pool.query('SELECT * FROM agent_audit')).rows.length, 1)
+  }))
+  repack(s => { delete s.sequences.inbox_items })
+  assert.equal(invoke(1, ['--dry-run']).error, 'invalid-archive-or-snapshot')
   repack(s => { s.tables.notes[0].content = 'changed-marker' }, false)
   assert.equal(invoke(1, ['--dry-run']).error, 'invalid-archive-or-snapshot')
   repack(s => { s.instanceId = 'another-instance' })
