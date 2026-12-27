@@ -17,6 +17,7 @@ import { useShell } from './app/useShell'
 import { Spinner } from './components/ui'
 import { t, useLocale } from './lib/i18n'
 
+const InboxPage = lazy(() => import('./pages/InboxPage'))
 const MailPage = lazy(() => import('./pages/MailPage').then((m) => ({ default: m.MailPage })))
 const HostsPage = lazy(() => import('./pages/HostsPage').then((m) => ({ default: m.HostsPage })))
 const ServicesPage = lazy(() => import('./pages/ServicesPage').then((m) => ({ default: m.ServicesPage })))
@@ -104,6 +105,8 @@ export function App() {
             <Suspense fallback={<div className="empty"><Spinner /></div>}>
               {s.page === 'notes' ? (
             <NotesPage focusId={noteTarget} onFocusDone={() => setNoteTarget(undefined)} tags={s.tags} refreshMeta={s.refreshMeta} onOpenAsset={s.openAsset} archivedCount={s.stats?.archived ?? 0} />
+          ) : s.page === 'inbox' ? (
+            <InboxPage refreshMeta={s.refreshMeta} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
           ) : s.page === 'mail' ? (
             <MailPage key={mailTarget?.key} target={mailTarget?.message} onSummary={s.setMailSum} />
           ) : s.page === 'assets' ? (

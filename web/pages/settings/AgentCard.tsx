@@ -1,0 +1,78 @@
+import { useEffect, useState } from 'react'
+import { KeyRound } from 'lucide-react'
+import { request } from '../../lib/api'
+import { t } from '../../lib/i18n'
+import '../../styles/inbox.css'
+
+type Agent = { name: string; id: number; scopes: string[]; expiresAt: number; revokedAt: number | null }
+
+export function AgentCard() {
+  const [items, setItems] = useState<Agent[]>([])
+  const [cursor, setCursor] = useState<string | null>(null)
+  const [name, setName] = useState('')
+  const [expiry, setExpiry] = useState('')
+  const [scopes, setScopes] = useState<string[]>([])
+  const [fresh, setFresh] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const choices = {
+    'inbox:read': t('读取自己的箱项'), 'inbox:write': t('投递到自己的收件箱'),
+    'notes:read': t('读取自己创建的便签'), 'notes:write': t('创建和更新自己的便签'),
+    'assets:read': t('查看到期资产'), 'monitors:read': t('查看观测状态'), 'services:read': t('查看服务列表'),
+  }
+  async function load(next?: string) {
+    const data = await request<{ items: Agent[]; nextCursor: string | null }>('/auth/agents' + (next ? '?cursor=' + next : ''))
+    setItems(old => next ? [...old, ...data.items] : data.items)
+    setCursor(data.nextCursor)
+  }
+  async function act(fn: () => Promise<void>) {
+    setBusy(true)
+    setFailed(false)
+    try { await fn() } catch { setFailed(true) }
+    finally { setBusy(false) }
+  }
+  useEffect(() => { void act(() => load()) }, [])
+  function toggle(scope: string, checked: boolean) {
+    const read = scope.replace(':write', ':read')
+    const write = scope.replace(':read', ':write')
+    setScopes(old => checked ? [...new Set([...old, read, scope])] : old.filter(s => s !== scope && s !== write))
+  }
+  return <div className="card sec-card set-card set-card-sensitive ib-agents">
+    <div className="section-title"><KeyRound size={15} />{t('受限 Agent 令牌')}</div>
+    <p className="sec-hint">{t('写入需要读取权限。每个 Agent 只能访问自己的收件箱。')}</p>
+    <form onSubmit={e => {
+      e.preventDefault()
+      void act(async () => {
+        setFresh('')
+        const data = await request<{ token: string }>('/auth/agents', { method: 'POST',
+          body: JSON.stringify({ name, scopes, expiresAt: new Date(expiry).toISOString() }) })
+        setFresh(data.token)
+        setScopes([]); setName(''); setExpiry('')
+        await load()
+      })
+    }}>
+      <div className="ib-fields">
+        <label>{t('Agent 名称')}<input className="input" value={name} required maxLength={80} onChange={e => setName(e.target.value)} /></label>
+        <label>{t('令牌到期时间')}<input className="input" type="datetime-local" required value={expiry} onChange={e => setExpiry(e.target.value)} /></label>
+      </div>
+      <div className="ib-scopes">{Object.entries(choices).map(([scope, label]) =>
+        <label key={scope}><input type="checkbox" checked={scopes.includes(scope)}
+          onChange={e => toggle(scope, e.target.checked)} /> {label} <code>{scope}</code></label>)}</div>
+      <button className="btn btn-primary" disabled={busy || !scopes.length || !name.trim() || !(Date.parse(expiry) > Date.now())}>{t('签发 Agent 令牌')}</button>
+    </form>
+    {failed && <div className="alert">{t('令牌操作失败，请重新核对列表。')} <button className="btn btn-sm" onClick={() => act(() => load())}>{t('刷新')}</button></div>}
+    {fresh && <div className="ib-feedback">{t('令牌仅显示一次，请立即安全保存。')} <code>{fresh}</code>
+      <button className="btn btn-sm" onClick={() => setFresh('')}>{t('关闭')}</button></div>}
+    {items.map(item => <div className="ib-agent" key={item.id}>
+      <div><strong>{item.name} #{item.id}</strong><div>{item.scopes.join(' · ')}</div>{new Date(item.expiresAt).toLocaleString()}</div>
+      {item.revokedAt ? t('已撤销') : <button className="btn btn-sm" disabled={busy} onClick={() => {
+        if (window.confirm(t('撤销此 Agent 令牌？'))) void act(async () => {
+          await request('/auth/agents/' + item.id + '/revoke', { method: 'POST', body: '{}' })
+          setFresh('')
+          await load()
+        })
+      }}>{t('撤销令牌')}</button>}
+    </div>)}
+    {cursor && <button className="btn" disabled={busy} onClick={() => act(() => load(cursor))}>{t('加载更多')}</button>}
+  </div>
+}

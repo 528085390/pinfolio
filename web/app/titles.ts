@@ -6,6 +6,7 @@ export type MailSummary = { unseen: number; total: number; accounts: number }
 
 /** 顶栏标题（e2e 不看标题文案，但侧栏/顶栏结构别动） */
 export function pageTitle(page: Page): string {
+  if (page === 'inbox') return t('收件箱')
   return page === 'notes' ? t('便签')
     : page === 'mail' ? t('邮件')
       : page === 'assets' ? t('资产台账')
@@ -20,6 +21,7 @@ export function pageSubtitle(
   page: Page,
   s: { stats: Stats | null; mailSum: MailSummary | null; mon: MonitorSummary | null; host?: HostSummary | null },
 ): string {
+  if (page === 'inbox') return t('收集链接和文字，整理后保留为便签')
   if (page === 'notes') {
     return s.stats
       ? dot(t('{n} 条便签', { n: s.stats.notes }), s.stats.archived ? t('{n} 条归档', { n: s.stats.archived }) : '')

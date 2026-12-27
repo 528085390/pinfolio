@@ -1,4 +1,4 @@
-import { Activity, Archive, Boxes, LogOut, Mail as MailIcon, Moon, Package, Pin, Server, Settings, StickyNote, Sun } from 'lucide-react'
+import { Activity, Archive, Inbox, Boxes, LogOut, Mail as MailIcon, Moon, Package, Pin, Server, Settings, StickyNote, Sun } from 'lucide-react'
 import { cx, type HostSummary, type MonitorSummary, type Stats } from '../lib/api'
 import { API_BASE } from '../lib/api/http'
 import { Button } from '../components/ui'
@@ -32,6 +32,10 @@ export function Sidebar({ page, setPage, stats, mailSum, mon, host, dark, onTogg
           <StickyNote size={17} />
           <span className="nav-label">{t('便签')}</span>
           <span className="nav-badge">{stats?.notes ?? ''}</span>
+        </button>
+        <button className={cx('nav-item', page === 'inbox' && 'active')} aria-current={page === 'inbox' ? 'page' : undefined} onClick={() => setPage('inbox')} title={t('收件箱')}>
+          <Inbox size={17} />
+          <span className="nav-label">{t('收件箱')}</span>
         </button>
         <button className={cx('nav-item', page === 'mail' && 'active')} aria-current={page === 'mail' ? 'page' : undefined} onClick={() => setPage('mail')} title={t('邮件')}>
           <MailIcon size={17} />

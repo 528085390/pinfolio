@@ -6,6 +6,7 @@ import { AppearanceCard } from './settings/AppearanceCard'
 import { DataCard } from './settings/DataCard'
 import { NotificationsCard } from './settings/NotificationsCard'
 import { OutboundCard } from './settings/OutboundCard'
+import { AgentCard } from './settings/AgentCard'
 import { SecurityCard } from './settings/SecurityCard'
 import { SystemStatusCard } from './settings/SystemStatusCard'
 import { TunnelCard } from './settings/TunnelCard'
@@ -69,8 +70,9 @@ export function SettingsPage({ tags, fields, stats, refreshMeta, theme, setTheme
         <DataCard s={s} empty={empty} />
       </section>
 
-      <section id="sec-security" className="set-anchor">
+      <section id="sec-security" className="set-anchor set-stack">
         <SecurityCard />
+        <AgentCard />
       </section>
 
       <section id="sec-notifications" className="set-anchor">
