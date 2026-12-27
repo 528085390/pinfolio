@@ -159,4 +159,4 @@
 
 90. **CI 的 PG 测试需要本地服务端工具**（0.6.0）。只提供连接地址无法启动 F3、F4、F5 的独立集群。按[测试手册](../tests/README.md#postgresql-17)让连接库和独立集群使用同一套 PG17 工具，避免小版本不一致。打包测试调用 esbuild API，由它选择平台程序，避免让 Node 将 Linux 原生可执行文件当成 JavaScript 解析。
 
-91. **Windows 桌面发布用 pnpm 调用本地 CLI**（0.6.5）。`npx electron-builder` 在 pnpm 布局下曾从错误的目录加载 `cli.js`。按[桌面发布验收](release.md#桌面发布验收)使用 `pnpm exec electron-builder`，标签发布还要检查同标签 Release 的资产，避免默认草稿模式跳过上传。
+91. **Windows 桌面发布用 pnpm 调用本地 CLI**（0.6.5）。`npx electron-builder` 在 pnpm 布局下曾从错误的目录加载 `cli.js`。按[桌面发布验收](release.md#桌面发布验收)使用 `pnpm exec electron-builder`，保留单对象更新源并验证 `releaseType` 合并结果。默认草稿模式可能跳过已公开的 Release，重跑时同名旧资产仍在，须核对大小和摘要。仅在查询从 404 变为同标签 Release 时重试，失败保留首次 builder 退出码。

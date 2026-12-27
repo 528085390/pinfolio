@@ -56,7 +56,8 @@ nsis:
   deleteAppDataOnUninstall: false # 卸载保留 %APPDATA%\pinfolio（便签 / 附件 / 配置都在里面）
   artifactName: pinfolio-Setup-${version}.${ext}
 
+# 唯一更新源使用对象，和标签任务的 --config.publish.releaseType 保持同一结构。
 publish:
-  - provider: github
-    owner: 528085390
-    repo: pinfolio
+  provider: github
+  owner: '528085390'
+  repo: pinfolio

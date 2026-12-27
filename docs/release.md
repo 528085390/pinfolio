@@ -46,15 +46,23 @@
 
 ### 桌面发布验收
 
-在 Actions → Desktop Release → Run workflow 选择包含修复的分支（通常为 `dev`）。此版工作流的 `workflow_dispatch` 即使指定标签也走 `--publish never`，发布步骤应跳过。下载 `pinfolio-desktop-windows`，核对 `pinfolio-Setup-<版本>.exe`、同名 `.exe.blockmap` 和 `latest.yml`，检查清单中的版本、路径、大小和 SHA-512。手动执行不会补发旧版 Release 资产。不要选用仍包含旧工作流的标签验证修复。
+**手动验收**。在 Actions → Desktop Release → Run workflow 选择含当前工作流的分支（通常为 `dev`）。本版 `workflow_dispatch` 即使指定标签也使用 `--publish never`，不会补发旧版资产。旧标签可能仍使用旧工作流。仅在打包或发布成功后上传 Actions 产物。下载 `pinfolio-desktop-windows`，核对 `pinfolio-Setup-<版本>.exe`、同名 `.exe.blockmap` 和 `latest.yml`，将清单中的版本、路径、大小和 SHA-512 与安装包比对。
 
-推送版本标签时，工作流核对根包版本与发布说明，再用 `pnpm exec electron-builder --win nsis --x64 --publish always` 发布。仅该步骤注入 `GH_TOKEN`，使用仓库令牌的 `contents: write` 权限。打包版本取去掉 `v` 的标签名，保留预发布后缀。显式指定 `release` 或 `prerelease`，让 builder 能向已公开的同标签 Release 上传。若打包失败且期间出现了同标签 Release，则重试一次。成功后检查三项资产，另核对服务工作流生成的正文、发布状态和镜像提交。
+**标签发布**。推送版本标签时，工作流核对根包版本与发布说明，再用 `pnpm exec electron-builder --win nsis --x64 --publish always` 发布。仅 `build-windows` 作业申请 `contents: write`，仅发布步骤注入 `GH_TOKEN`。版本取去掉 `v` 的标签名，保留预发布后缀。[打包配置](../electron-builder.yml)使用单个 GitHub 发布对象。运行 `node --import tsx --test tests/unit/desktop-release.test.mts`，验证 builder 合并 `--config.publish.releaseType=release` 或 `prerelease` 后仍指向 `528085390/pinfolio`，本地打包不指定发布类型。
 
-重跑标签任务前核对提交和已有资产。发布步骤设置 `EP_GH_IGNORE_TIME=true`，允许向已发布超过两小时的 Release 补传，builder 可能替换同名资产。
+**并发与重跑**。仅当发布前查询返回 404、builder 失败且复查确认同标签 Release 已出现时重试一次。限流和服务错误不会当成 404。复查或重试失败保留首次 builder 退出码。重跑前核对提交和已有资产，`EP_GH_IGNORE_TIME=true` 允许向已发布超过两小时的 Release 补传，可能替换同名资产。工作流逐项核对三份本地文件与 GitHub 资产的大小和 SHA-256，记录 `updated_at`，缺失摘要或内容不符会失败。两条工作流结束后核对正文、发布状态和镜像提交。
 
 两种触发都使用 `windows-latest` 的 C++ 工具链，保留 electron-builder 对 `cpu-features` 的默认原生重编。缺少 Visual Studio 时的[本地验收方法](desktop.zh.md#windows-打包与升级验收)仅供本机排查。
 
-Manual Desktop Release runs only upload the three Actions artifacts, even when a tag is selected. A version tag push publishes them to the matching GitHub Release and checks the asset names. Verify the release notes and image commit after both workflows finish.
+### Desktop release checks
+
+**Manual check.** In Actions → Desktop Release → Run workflow, select a branch with the current workflow (usually `dev`). This version of `workflow_dispatch` uses `--publish never` even for a tag and cannot backfill old releases. Old tags may still use an earlier workflow. Actions artifacts upload only after successful packaging or publishing. Download `pinfolio-desktop-windows` and check `pinfolio-Setup-<version>.exe`, its `.exe.blockmap` and `latest.yml`. Compare the manifest version, path, size and SHA-512 with the installer.
+
+**Tag push.** The workflow checks the package version and release notes, then runs `pnpm exec electron-builder --win nsis --x64 --publish always`. Only `build-windows` requests `contents: write`, and only the publishing step receives `GH_TOKEN`. The version drops the leading `v` and keeps any prerelease suffix. The [builder configuration](../electron-builder.yml) uses one GitHub publisher object. Run `node --import tsx --test tests/unit/desktop-release.test.mts` to verify that merging `--config.publish.releaseType=release` or `prerelease` preserves `528085390/pinfolio` and local packaging leaves the release type unset.
+
+**Concurrency and reruns.** A failed build retries once only if the initial lookup returned 404 and the same tag now has a release. Rate limits and service errors do not count as 404. A failed recheck or retry preserves the original builder exit code. Check the commit and existing assets before rerunning. `EP_GH_IGNORE_TIME=true` permits uploads after two hours and the builder may replace assets with matching names. For all three files, the workflow compares local sizes and SHA-256 hashes with GitHub assets and logs `updated_at`. Missing digests or mismatches fail the job. Verify the notes, publication status and image commit after both workflows finish.
+
+Both triggers use the C++ toolchain on `windows-latest` and retain the default native rebuild of `cpu-features`. The [workaround for missing Visual Studio](desktop.zh.md#windows-打包与升级验收) is for local checks only.
 
 ## 发布排障
 
