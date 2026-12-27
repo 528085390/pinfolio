@@ -29,7 +29,7 @@ test('PG17 F4 事件并发、游标、复盘与独立恢复', localPgOnly, async
     const version = (await pool.query('SHOW server_version')).rows[0].server_version
     t.diagnostic('PostgreSQL ' + version)
     assert.match(String(version), /^17[.]/)
-    assert.deepEqual((await migratePg(pool)).applied.slice(2), ['0003_incidents', '0004_notifications'])
+    assert.deepEqual((await migratePg(pool)).applied.slice(2), ['0003_incidents', '0004_notifications', '0005_agent_access'])
     assert.equal((await migratePg(pool)).applied.length, 0)
     const container = await createPgAppContainer({ pool, dataDir, secretKey: Buffer.alloc(32, 7), testMode: true, ownsPool: false })
     try {
@@ -206,7 +206,7 @@ test('PG17 F4 事件并发、游标、复盘与独立恢复', localPgOnly, async
   }))
 })
 
-test('SQLite v14 迁入 PG17 保留复盘、监视行、消费游标与投递队列', localPgOnly, async t => {
+test('SQLite v15 迁入 PG17 保留 Agent、复盘、监视行、消费游标与投递队列', localPgOnly, async t => {
   const dataDir = mkdtempSync(join(tmpdir(), 'pinfolio-f4-sqlite-'))
   t.after(() => rmSync(dataDir, { recursive: true, force: true }))
   const sqlitePath = join(dataDir, 'fixture.db')
@@ -218,6 +218,11 @@ test('SQLite v14 迁入 PG17 保留复盘、监视行、消费游标与投递队
         VALUES ('webhook',1,',missing,','sealed',30,3,10);
       INSERT INTO monitors(name,type,created_at,updated_at) VALUES('job','push',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
       INSERT INTO notes(content,created_at,updated_at) VALUES('summary',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+      UPDATE notes SET content='summary';
+      INSERT INTO agent_tokens(name,token_hash,scopes,created_at,expires_at,revoked_at)
+        VALUES('test','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','notes:read',1,3,2);
+      INSERT INTO agent_audit(agent_id,action,resource_id,occurred_at,status,request_id)
+        VALUES(1,'note_update',1,1,200,'fixture');
       INSERT INTO push_watch(monitor_id,armed_at) VALUES(1,CURRENT_TIMESTAMP);
       INSERT INTO incident_cursor(monitor_id,heartbeat_id) VALUES(1,48);
       INSERT INTO incidents(id,monitor_id,kind,opened_at,last_at,note_id)
@@ -251,6 +256,10 @@ test('SQLite v14 迁入 PG17 保留复盘、监视行、消费游标与投递队
     const report = await migrateSqliteToPg({ ...options, truncateTarget: true })
     assert.deepEqual(report.orphans, dry.orphans)
     assert.deepEqual(report.tableCounts, dry.tableCounts)
+    assert.equal(report.tableCounts.agent_tokens, 1)
+    assert.equal(report.tableCounts.agent_audit, 1)
+    assert.equal((await pool.query('SELECT version FROM notes')).rows[0].version, 2)
+    assert.equal(Number((await pool.query('SELECT revoked_at FROM agent_tokens')).rows[0].revoked_at), 2)
     assert.equal(report.tableCounts.notification_channels, 1)
     assert.equal(report.tableCounts.notification_deliveries, 1)
     assert.deepEqual((await pool.query('SELECT dedup,status FROM notification_deliveries')).rows,

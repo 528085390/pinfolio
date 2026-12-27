@@ -147,7 +147,7 @@ function serializePgParam(value: unknown): unknown {
 /**
  * 独立 PG17 备份恢复验证器，读取归档前拒绝活跃目录。
  * 1. 严格校验 manifest.json 与全部成员 SHA-256（任何不符立即中止，绝不触碰目标库）；
- * 2. 在单事务内按拓扑顺序恢复全部 31 张业务表并校准全部 14 张 IDENTITY 序列；
+ * 2. 在单事务内按拓扑顺序恢复全部 33 张业务表并校准全部 16 张 IDENTITY 序列；
  * 3. 可选将本地 uploads/ 与兼容配置文件解包到独立目录。
  */
 export async function restorePgBackup(
@@ -231,6 +231,16 @@ async function readPgBackup(opts: Pick<RestorePgBackupOptions, 'file'>) {
       !Array.isArray(snapshot.tables.push_watch)) {
     report.errors.push('PG snapshot is missing push_watch')
     return failure
+  }
+
+  if (snapshot.schemaMigrations?.some(m => m.version === '0005_agent_access')) {
+    for (const table of ['agent_tokens', 'agent_audit']) {
+      if (!Array.isArray(snapshot.tables[table])) report.errors.push('PG snapshot is missing ' + table)
+    }
+    if (!Array.isArray(snapshot.tables.notes) || snapshot.tables.notes.some(row => !Number.isInteger(row.version))) {
+      report.errors.push('PG snapshot is missing notes.version')
+    }
+    if (report.errors.length) return failure
   }
 
   if (snapshot.schemaMigrations?.some(m => m.version === '0004_notifications')) {

@@ -32,7 +32,7 @@ export const ALL_SQLITE_V11_TABLES = [
 
 export type SqliteV11Table = (typeof ALL_SQLITE_V11_TABLES)[number]
 
-/** 14 张带 BIGINT IDENTITY 主键的 PG17 表（迁入后必须执行 setval 校准序列） */
+/** 16 张带 BIGINT IDENTITY 主键的 PG17 表（迁入后必须执行 setval 校准序列） */
 export const PG_IDENTITY_TABLES = [
   'tags',
   'field_defs',
@@ -48,6 +48,8 @@ export const PG_IDENTITY_TABLES = [
   'incidents',
   'notification_channels',
   'notification_deliveries',
+  'agent_tokens',
+  'agent_audit',
 ] as const
 
 export type CanonicalColumnType =

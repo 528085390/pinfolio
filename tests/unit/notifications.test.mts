@@ -39,7 +39,7 @@ test('SQLite v14 subscriptions, rollback, test queue, retry, minimum gap and lea
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())
   db.exec('PRAGMA foreign_keys=ON')
-  assert.equal(migrate(db), 14)
+  assert.equal(migrate(db), 15)
   const store = new SqlNotifications(async (sql, args) => db.prepare(sql).all(...args))
   let now = Date.now()
   const messages: unknown[] = []

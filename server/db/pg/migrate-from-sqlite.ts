@@ -43,16 +43,18 @@ export const MIGRATION_TOPOLOGICAL_ORDER: readonly SqliteV11Table[] = [
 // 已结束故障可以属于已删除的观测项。游标引用的历史心跳也可能已按保留期清理。
 const validMonitor = 'monitor_id IN (SELECT id FROM monitors)'
 const validIncident = `(ended_at IS NOT NULL OR ${validMonitor})`
-const monitoringTables = [
+const additionalTables = [
   { version: 12, table: 'push_watch', filter: validMonitor, columns: 'monitor_id, grace_s, armed_at, last_received_at, missing_since, notified_at' },
   { version: 13, table: 'incidents', filter: validIncident, columns: 'id, monitor_id, kind, opened_at, last_at, occurrences, ended_at, end_reason, note_id' },
   { version: 13, table: 'incident_cursor', filter: validMonitor, columns: 'monitor_id, heartbeat_id' },
   { version: 14, table: 'notification_channels', filter: '1=1', columns: 'id, kind, enabled, events, target, gap, retries, timeout' },
   { version: 14, table: 'notification_deliveries', filter: '1=1', columns: 'id, channel_id, event, monitor_id, dedup, status, attempts, due, started, last_error' },
+  { version: 15, table: 'agent_tokens', filter: '1=1', columns: 'id, name, description, token_hash, scopes, created_at, expires_at, revoked_at, last_used_at' },
+  { version: 15, table: 'agent_audit', filter: '1=1', columns: 'id, agent_id, action, resource_id, occurred_at, status, request_id, key_hash, input_hash, note_version, note_updated_at' },
 ]
 
 const ALL_TRUNCATE_TABLES = [
-  ...monitoringTables.map(t => t.table),
+  ...additionalTables.map(t => t.table),
   'service_deployments',
   'service_revisions',
   'service_servers',
@@ -482,7 +484,7 @@ function sanitizeServicesJsonFks(
 }
 
 /**
- * 离线 SQLite v10 至 v14→ PostgreSQL 17 全量迁库引擎。
+ * 离线 SQLite v10 至 v15→ PostgreSQL 17 全量迁库引擎。
  * - 严格只读打开源 SQLite（非空 WAL 自动在隔离临时副本打开）；
  * - 按 rowid 游标分批读取，在同一事务内写入，避免 193 MB 大库 OOM；
  * - 全量外键孤儿过滤与可空悬空外键置 NULL 诊断。
@@ -528,7 +530,7 @@ export async function migrateSqliteToPg(
       tableCounts[table] = Number(r?.n ?? 0)
     }
 
-    const extra = monitoringTables.filter(t => userVersion >= t.version)
+    const extra = additionalTables.filter(t => userVersion >= t.version)
     for (const { table, filter } of extra) {
       tableCounts[table] = Number(sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${filter}`).get()?.n)
     }
@@ -558,7 +560,7 @@ export async function migrateSqliteToPg(
         log('[migrate] 按级联清空目标 PG 业务表...')
         await tx.query(`TRUNCATE TABLE ${ALL_TRUNCATE_TABLES.join(', ')} CASCADE`)
       } else {
-        for (const table of [...MIGRATION_TOPOLOGICAL_ORDER, ...monitoringTables.map(t => t.table)]) {
+        for (const table of [...MIGRATION_TOPOLOGICAL_ORDER, ...additionalTables.map(t => t.table)]) {
           const res = await tx.query<{ n: string | number }>(`SELECT COUNT(*) AS n FROM ${table}`)
           const count = Number(res.rows[0]?.n ?? 0)
           if (count > 0) {
@@ -572,7 +574,8 @@ export async function migrateSqliteToPg(
       // 游标分页拓扑迁入 21 张核心业务表
       let strippedNulFields = 0
       for (const table of MIGRATION_TOPOLOGICAL_ORDER) {
-        const colTypes = TABLE_COLUMN_TYPES[table]
+        const colTypes: Record<string, CanonicalColumnType> = { ...TABLE_COLUMN_TYPES[table] }
+        if (table === 'notes' && userVersion >= 15) colTypes.version = 'int'
         const baseCols = Object.keys(colTypes)
         const insertCols = table === 'attachments' ? [...baseCols, 'state'] : baseCols
         const cursorStmt = sqlite.prepare(validRowsCursorSql(table, baseCols))
@@ -690,7 +693,7 @@ export async function migrateSqliteToPg(
         log(`[migrate] metrics.json 已关系化入库: hosts=${metricsHostsCount}`)
       }
 
-      // 动态校准全部 14 张 IDENTITY 表序列（兼容自定义 search_path schema 与默认 public）
+      // 动态校准全部 16 张 IDENTITY 表序列（兼容自定义 search_path schema 与默认 public）
       const sequencesCalibrated: string[] = []
       for (const tbl of PG_IDENTITY_TABLES) {
         await tx.query(

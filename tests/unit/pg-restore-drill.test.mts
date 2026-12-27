@@ -143,6 +143,8 @@ test('PG17 临时集群演练检查归档、迁移和实际回读，成功或失
       encryptText(JSON.stringify({ url: 'https://example.org/private-marker' }), Buffer.alloc(32, 7)),
     ])
     await pool.query(`
+      INSERT INTO agent_tokens(name,token_hash,scopes,created_at,expires_at) VALUES ('test',repeat('a',64),'notes:read',1,2);
+      INSERT INTO agent_audit(agent_id,action,occurred_at,status,request_id) SELECT MAX(id),'search',1,200,'test' FROM agent_tokens;
       SET TIME ZONE 'Asia/Shanghai';
       INSERT INTO assets (name, custom, created_at, updated_at)
         VALUES ('asset', '{"z":[1,2],"a":true}', now(), now());
@@ -164,19 +166,21 @@ test('PG17 临时集群演练检查归档、迁移和实际回读，成功或失
   const dry = invoke(0, ['--dry-run'])
   assert.equal(dry.archiveSha256, archiveSha256)
   assert.equal(dry.restored, false)
-  assert.equal(dry.tables, 31)
+  assert.equal(dry.tables, 33)
   assert.equal(dry.counts.notification_channels, 1)
   assert.equal(dry.counts.notification_deliveries, 1)
+  assert.equal(dry.counts.agent_tokens, 1)
+  assert.equal(dry.counts.agent_audit, 1)
   assert.equal(dry.counts.notes, 1)
   assert.equal(invoke(1, [], { PG_BIN_DIR: join(root, 'missing') }).error, 'PG_BIN_DIR')
   const result = invoke(0, [], { PG_BIN_DIR })
   assert.equal(result.archiveSha256, archiveSha256)
   assert.equal(result.restored, true)
   assert.match(result.postgres, /^17\./)
-  assert.deepEqual(result.migrations, ['0001_initial', '0002_push_watch', '0003_incidents', '0004_notifications'])
-  assert.equal(result.sequences, 14)
+  assert.deepEqual(result.migrations, ['0001_initial', '0002_push_watch', '0003_incidents', '0004_notifications', '0005_agent_access'])
+  assert.equal(result.sequences, 16)
   assert.deepEqual(result.counts, dry.counts)
-  assert.equal(Object.keys(result.checksums).length, 31)
+  assert.equal(Object.keys(result.checksums).length, 33)
   assert.match(result.checksums.notification_channels, /^[a-f0-9]{64}$/)
   assert.match(result.checksums.notification_deliveries, /^[a-f0-9]{64}$/)
   assert.match(result.checksums.notes, /^[a-f0-9]{64}$/)
@@ -207,8 +211,8 @@ test('PG17 临时集群演练检查归档、迁移和实际回读，成功或失
   repack(s => { s.instanceId = 'another-instance' })
   assert.equal(invoke(1, ['--dry-run']).error, 'manifest-mismatch')
   repack(s => { delete s.tables.notes })
-  assert.equal(invoke(1).error, 'missing-table/notes')
-  for (const table of ['notification_channels', 'notification_deliveries'] as const) {
+  assert.equal(invoke(1).error, 'invalid-archive-or-snapshot')
+  for (const table of ['notification_channels', 'notification_deliveries', 'agent_tokens', 'agent_audit'] as const) {
     repack(s => { delete s.tables[table] })
     assert.equal(invoke(1, ['--dry-run']).error, 'invalid-archive-or-snapshot')
   }
