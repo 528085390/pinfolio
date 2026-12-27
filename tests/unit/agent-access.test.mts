@@ -9,6 +9,8 @@ import { localPgOnly } from './pg-availability.mts'
 import { shanghaiDay } from '../../shared/expiry.js'
 import { authorize, grant } from '../../server/contexts/identity/domain/agent.js'
 import { hashToken, receiptHash } from '../../server/contexts/identity/domain/tokens.js'
+import { AgentAccess } from '../../server/contexts/identity/application/agent-access.js'
+import type { AgentStore } from '../../server/contexts/identity/domain/agent.js'
 
 test('grant defaults to notes read, fails closed for unknown scopes and expiry', () => {
   const input = { name: 'agent', expiresAt: new Date(Date.now() + 60000).toISOString() }
@@ -16,6 +18,28 @@ test('grant defaults to notes read, fails closed for unknown scopes and expiry',
   for (const scopes of [[], ['*'], ['notes:delete'], ['backup:read']]) assert.throws(() => grant({ ...input, scopes }))
   assert.throws(() => grant({ ...input, expiresAt: '2001-01-01' }))
   assert.throws(() => authorize({ ...grant(input), id: 1, expiresAt: Date.now(), revokedAt: null }))
+})
+
+test('Expired credentials, receipt isolation and auxiliary audit failures', async t => {
+  const now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const input = { name: 'test', expiresAt: new Date(now + 1).toISOString() }
+  const g = grant(input)
+  assert.equal(g.expiresAt - g.createdAt, 1)
+  assert.throws(() => grant({ ...input, expiresAt: new Date(now).toISOString() }))
+  const token = 'pfa_' + 'b'.repeat(43)
+  assert.notEqual(receiptHash(token, 'key', 'abc'), receiptHash(token, 'input', 'abc'))
+  assert.notEqual(receiptHash(token, 'key', 'abc'), receiptHash(token + '2', 'key', 'abc'))
+  const warn = t.mock.method(console, 'warn', () => {})
+  const store = {
+    identify: async () => ({ ...g, id: 1, revokedAt: null }),
+    audit: async () => { throw new Error('private-marker') },
+  } as unknown as AgentStore
+  const app = new AgentAccess(store)
+  await assert.rejects(app.invoke(token, 'request', 'note_create', async () => ({})), { status: 403 })
+  assert.deepEqual(await app.invoke(token, 'request', 'capabilities', async () => ({})), { scopes: g.scopes, noteIds: [] })
+  assert.equal(warn.mock.callCount(), 2)
+  assert.doesNotMatch(JSON.stringify(warn.mock.calls.map(c => c.arguments)), /private-marker|pfa_/)
 })
 
 test('Agent logs discard incoming request ID, path, query and body', async () => {
