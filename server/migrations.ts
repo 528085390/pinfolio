@@ -4,6 +4,7 @@ import { ATTACHMENTS_SCHEMA } from './schema/attachments.js'
 import { attachmentIdsIn } from './attachments/core.js'
 import { PROJECTS_COLLAB_SCHEMA } from './schema/projects.js'
 import { EVENTS_SCHEMA } from './schema/events.js'
+import { EVENT_WEBHOOKS_SCHEMA } from './schema/event-webhooks.js'
 import { TASKS_SCHEMA } from './schema/tasks.js'
 import { INBOX_SCHEMA } from './schema/inbox.js'
 import { AGENT_ACCESS_SCHEMA } from './schema/agent-access.js'
@@ -229,6 +230,7 @@ export const MIGRATIONS: Migration[] = [
   { version: 17, up: db => db.exec(TASKS_SCHEMA) },
   { version: 18, up: db => db.exec(PROJECTS_COLLAB_SCHEMA) },
   { version: 19, up: db => db.exec(EVENTS_SCHEMA) },
+  { version: 20, up: db => db.exec(EVENT_WEBHOOKS_SCHEMA) },
 ]
 
 export type MigrateOptions = {

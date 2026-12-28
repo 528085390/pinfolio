@@ -48,8 +48,8 @@ function digest(table: string, rows: Record<string, unknown>[]) {
   // 排序逐行摘要，保留重复行，避免依赖 SELECT 的物理顺序或 JSONB 键顺序。
   const hashes = rows.map(row => {
     const json = JSON.stringify(row, function (key, value) {
-      if (typeof value === 'string' && (key.endsWith('_at') || key === 'missing_since') &&
-          (table === 'incidents' || table === 'task_dependencies' || table === 'push_watch' || table === 'inbox_items' || table === 'tasks' || table === 'task_activities' || table === 'projects' || table === 'project_links' || table === 'task_progress_notes' || table === 'agent_proposals')) return normalizeTime(value)
+      if (typeof value === 'string' && (key.endsWith('_at') || key === 'missing_since' || key === 'leased_until') &&
+          (table === 'incidents' || table === 'task_dependencies' || table === 'push_watch' || table === 'inbox_items' || table === 'tasks' || table === 'task_activities' || table === 'projects' || table === 'project_links' || table === 'task_progress_notes' || table === 'agent_proposals' || table === 'domain_events' || table === 'event_task_links' || table === 'event_subscriptions' || table === 'backup_runs' || table === 'host_alert_rules' || table === 'host_alert_episodes' || table === 'event_webhook_subscriptions' || table === 'event_webhook_deliveries')) return normalizeTime(value)
       if (value && typeof value === 'object' && !Array.isArray(value)) {
         return Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]]))
       }

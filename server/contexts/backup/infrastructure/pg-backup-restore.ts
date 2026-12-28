@@ -147,7 +147,7 @@ function serializePgParam(value: unknown): unknown {
 /**
  * 独立 PG17 备份恢复验证器，读取归档前拒绝活跃目录。
  * 1. 严格校验 manifest.json 与全部成员 SHA-256（任何不符立即中止，绝不触碰目标库）；
- * 2. 在单事务内按拓扑顺序恢复全部 47 张业务表并校准全部 26 张 IDENTITY 序列；
+ * 2. 在单事务内按拓扑顺序恢复全部 52 张业务表并校准全部 31 张 IDENTITY 序列；
  * 3. 可选将本地 uploads/ 与兼容配置文件解包到独立目录。
  */
 export async function restorePgBackup(
@@ -231,6 +231,17 @@ async function readPgBackup(opts: Pick<RestorePgBackupOptions, 'file'>) {
       !Array.isArray(snapshot.tables.push_watch)) {
     report.errors.push('PG snapshot is missing push_watch')
     return failure
+  }
+
+  if (snapshot.schemaMigrations?.some(m => m.version === '0010_event_webhooks_sources')) {
+    for (const table of ['backup_runs', 'host_alert_rules', 'host_alert_episodes', 'event_webhook_subscriptions', 'event_webhook_deliveries']) {
+      if (!Array.isArray(snapshot.tables[table])) report.errors.push('PG snapshot is missing ' + table)
+      const seq = snapshot.sequences?.[table]
+      if (!seq || !/^[1-9]\d{0,18}$/.test(seq.lastValue) || typeof seq.isCalled !== 'boolean') {
+        report.errors.push('PG snapshot is missing sequence ' + table)
+      }
+    }
+    if (report.errors.length) return failure
   }
 
   if (snapshot.schemaMigrations?.some(m => m.version === '0009_events')) {

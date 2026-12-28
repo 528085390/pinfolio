@@ -30,7 +30,7 @@ import { writeTarStream, type StreamTarEntry } from './tar.js'
 export const PG_SNAPSHOT_MEMBER = 'pg-snapshot.json'
 export const PG_SNAPSHOT_FORMAT = 'pinfolio-pg17-snapshot-v1'
 
-/** 47 张 PG 业务表按严格外键依赖拓扑顺序排列（21 核心 + 4 服务台账 + host_configs + push_watch + 故障记录及游标 + 通知渠道及投递记录 + Agent 令牌及审计 + 收件箱 + 事务中心三表 + 项目空间与协作四表 + 事件中心六表） */
+/** 52 张 PG 业务表按严格外键依赖拓扑顺序排列（21 核心 + 4 服务台账 + host_configs + push_watch + 故障记录及游标 + 通知渠道及投递记录 + Agent 令牌及审计 + 收件箱 + 事务中心三表 + 项目空间与协作四表 + 事件中心六表 + 扩展事件源与 Webhook 五表） */
 export const PG_BACKUP_TABLES = [
   'settings',
   'sessions',
@@ -67,6 +67,11 @@ export const PG_BACKUP_TABLES = [
   'event_task_links',
   'event_subscriptions',
   'event_checkpoints',
+  'backup_runs',
+  'host_alert_rules',
+  'host_alert_episodes',
+  'event_webhook_subscriptions',
+  'event_webhook_deliveries',
   'heartbeats',
   'mail_accounts',
   'mail_local_read',
@@ -217,6 +222,11 @@ export async function exportPgSnapshot(
         domain_events: ['id'],
         event_task_links: ['id'],
         event_subscriptions: ['id'],
+        backup_runs: ['id'],
+        host_alert_rules: ['id'],
+        host_alert_episodes: ['id'],
+        event_webhook_subscriptions: ['id'],
+        event_webhook_deliveries: ['id'],
         mail_messages: ['account_id', 'folder', 'uid'],
         mail_bodies: ['account_id', 'folder', 'uid'],
         host_metrics: ['host', 'ts'],
@@ -247,7 +257,12 @@ export async function exportPgSnapshot(
                 tbl === 'inbox_items' ? '*, captured_at::text, updated_at::text, converted_at::text, dismissed_at::text' :
                 tbl === 'domain_events' ? '*, occurred_at::text, recorded_at::text' :
                 tbl === 'event_task_links' ? '*, created_at::text' :
-                tbl === 'event_subscriptions' ? '*, created_at::text, updated_at::text' : '*'} FROM ${tbl}${where} ORDER BY ${columns} LIMIT $1`,
+                tbl === 'event_subscriptions' ? '*, created_at::text, updated_at::text' :
+                tbl === 'backup_runs' ? '*, started_at::text, finished_at::text' :
+                tbl === 'host_alert_rules' ? '*, created_at::text, updated_at::text' :
+                tbl === 'host_alert_episodes' ? '*, opened_at::text, closed_at::text, updated_at::text' :
+                tbl === 'event_webhook_subscriptions' ? '*, prev_secret_expires_at::text, created_at::text, updated_at::text' :
+                tbl === 'event_webhook_deliveries' ? '*, next_attempt_at::text, leased_until::text, created_at::text, updated_at::text' : '*'} FROM ${tbl}${where} ORDER BY ${columns} LIMIT $1`,
               [PAGE_SIZE, ...cursor],
             )
             for (const row of res.rows) collected.push(normalizeJsonRow(row))

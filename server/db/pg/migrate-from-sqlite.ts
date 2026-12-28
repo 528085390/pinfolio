@@ -65,6 +65,11 @@ const additionalTables = [
   { version: 19, table: 'event_task_links', filter: '1=1', columns: 'id, event_id, task_id, dedup_key, created_by_actor, created_at' },
   { version: 19, table: 'event_subscriptions', filter: '1=1', columns: 'id, owner_type, agent_id, name, sources_json, types_json, severities_json, filter_version, authz_version, start_mode, active, created_at, updated_at' },
   { version: 19, table: 'event_checkpoints', filter: '1=1', columns: 'subscription_id, acked_seq, delivered_seq, filter_version, authz_version, updated_at' },
+  { version: 20, table: 'backup_runs', filter: '1=1', columns: 'id, run_key, trigger, status, started_at, finished_at, error_summary, archive_name, event_emitted' },
+  { version: 20, table: 'host_alert_rules', filter: '1=1', columns: 'id, host_id, metric, operator, threshold, recover_threshold, consecutive_samples, severity, enabled, created_at, updated_at' },
+  { version: 20, table: 'host_alert_episodes', filter: '1=1', columns: 'id, rule_id, host_id, status, breach_streak, opened_at, closed_at, last_value, updated_at' },
+  { version: 20, table: 'event_webhook_subscriptions', filter: '1=1', columns: 'id, name, url, enabled, sources_json, types_json, severities_json, include_resource_ref, secret_enc, secret_fingerprint, prev_secret_enc, prev_secret_expires_at, last_dispatched_seq, created_at, updated_at' },
+  { version: 20, table: 'event_webhook_deliveries', filter: '1=1', columns: 'id, subscription_id, event_id, delivery_key, attempt_no, max_attempts, status, next_attempt_at, leased_until, last_http_status, last_error, is_replay, created_at, updated_at' },
 ]
 
 const ALL_TRUNCATE_TABLES = [
@@ -591,6 +596,7 @@ export async function migrateSqliteToPg(
       for (const table of MIGRATION_TOPOLOGICAL_ORDER) {
         const colTypes: Record<string, CanonicalColumnType> = { ...TABLE_COLUMN_TYPES[table] }
         if (table === 'notes' && userVersion >= 15) colTypes.version = 'int'
+        if (table === 'assets' && userVersion >= 20) colTypes.deadline_revision = 'int'
         const baseCols = Object.keys(colTypes)
         const insertCols = table === 'attachments' ? [...baseCols, 'state'] : baseCols
         const cursorStmt = sqlite.prepare(validRowsCursorSql(table, baseCols))
@@ -661,6 +667,10 @@ export async function migrateSqliteToPg(
           const values = rows.map(row => '(' + fields.map(field => {
             const val = row[field]
             if (table === 'event_subscriptions' && field === 'active') return '$' + params.push(Boolean(val))
+            if (table === 'backup_runs' && field === 'event_emitted') return '$' + params.push(Boolean(val))
+            if (table === 'host_alert_rules' && field === 'enabled') return '$' + params.push(Boolean(val))
+            if (table === 'event_webhook_subscriptions' && (field === 'enabled' || field === 'include_resource_ref')) return '$' + params.push(Boolean(val))
+            if (table === 'event_webhook_deliveries' && field === 'is_replay') return '$' + params.push(Boolean(val))
             return '$' + params.push(val)
           }).join(',') + ')')
           await tx.query(`INSERT INTO ${table} (${columns}) VALUES ${values.join(',')}`, params)
@@ -739,7 +749,8 @@ export async function migrateSqliteToPg(
         const preserveSeq =
           (userVersion >= 15 && (tbl === 'notes' || tbl === 'attachments' || tbl === 'inbox_items' || tbl === 'tasks' || tbl === 'task_activities')) ||
           (userVersion >= 18 && (tbl === 'projects' || tbl === 'project_links' || tbl === 'task_progress_notes' || tbl === 'agent_proposals')) ||
-          (userVersion >= 19 && (tbl === 'domain_events' || tbl === 'event_task_links' || tbl === 'event_subscriptions'))
+          (userVersion >= 19 && (tbl === 'domain_events' || tbl === 'event_task_links' || tbl === 'event_subscriptions')) ||
+          (userVersion >= 20 && (tbl === 'backup_runs' || tbl === 'host_alert_rules' || tbl === 'host_alert_episodes' || tbl === 'event_webhook_subscriptions' || tbl === 'event_webhook_deliveries'))
         const floor = preserveSeq
           ? sqlite.prepare('SELECT CAST(seq AS TEXT) AS n FROM sqlite_sequence WHERE name=?').get(tbl)?.n ?? '0'
           : '0'

@@ -98,7 +98,7 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
         assert.equal(cmp.summary.tablesMatched, 21)
         assert.equal(pgDigest.secrets.failedCount, 0)
 
-        // 校验全部 26 张 IDENTITY 表序列已校准（插入新行 id > max_old_id，零 23505）
+        // 校验全部 31 张 IDENTITY 表序列已校准（插入新行 id > max_old_id，零 23505）
         const seqChecks: Array<{ tbl: string; sql: string; params: unknown[] }> = [
           { tbl: 'tags', sql: 'INSERT INTO tags (name, color) VALUES ($1, $2) RETURNING id', params: ['r4a-seq-tag', '#123456'] },
           { tbl: 'field_defs', sql: 'INSERT INTO field_defs (key, label) VALUES ($1, $2) RETURNING id', params: ['r4a_seq_field', 'Seq Field'] },
@@ -119,6 +119,11 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
           { tbl: 'domain_events', sql: "INSERT INTO domain_events(publish_seq,type,source,source_key,resource_kind,resource_id,occurred_at,recorded_at,severity,summary,payload_json) VALUES (1,'task.overdue','task','r4a:seq','task','1',NOW(),NOW(),'warning','seq','{}'::jsonb) RETURNING id", params: [] },
           { tbl: 'event_task_links', sql: "INSERT INTO event_task_links(event_id,task_id,dedup_key,created_by_actor,created_at) SELECT (SELECT MAX(id) FROM domain_events),(SELECT MAX(id) FROM tasks),'r4a:seq:link','owner',NOW() RETURNING id", params: [] },
           { tbl: 'event_subscriptions', sql: "INSERT INTO event_subscriptions(owner_type,name,created_at,updated_at) VALUES ('owner','r4a-seq',NOW(),NOW()) RETURNING id", params: [] },
+          { tbl: 'backup_runs', sql: "INSERT INTO backup_runs(run_key,trigger,status,started_at) VALUES ('r4a-seq-run','manual','succeeded',NOW()) RETURNING id", params: [] },
+          { tbl: 'host_alert_rules', sql: "INSERT INTO host_alert_rules(host_id,metric,threshold,recover_threshold,created_at,updated_at) VALUES ('*','cpu_pct',90,80,NOW(),NOW()) RETURNING id", params: [] },
+          { tbl: 'host_alert_episodes', sql: "INSERT INTO host_alert_episodes(rule_id,host_id,status,opened_at,updated_at) SELECT MAX(id),'node-a','open',NOW(),NOW() FROM host_alert_rules RETURNING id", params: [] },
+          { tbl: 'event_webhook_subscriptions', sql: "INSERT INTO event_webhook_subscriptions(name,url,secret_enc,secret_fingerprint,created_at,updated_at) VALUES ('r4a-seq','https://example.com/hook','enc:v1:seq','fp-seq',NOW(),NOW()) RETURNING id", params: [] },
+          { tbl: 'event_webhook_deliveries', sql: "INSERT INTO event_webhook_deliveries(subscription_id,event_id,delivery_key,status,next_attempt_at,created_at,updated_at) SELECT (SELECT MAX(id) FROM event_webhook_subscriptions),(SELECT MAX(id) FROM domain_events),'r4a:seq:del','pending',NOW(),NOW(),NOW() RETURNING id", params: [] },
           { tbl: 'inbox_items', sql: "INSERT INTO inbox_items(title,content,source_type,content_fingerprint,space_key,created_by_kind,captured_at,updated_at) VALUES ('title','body','text','test','owner','owner',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id", params: [] },
           { tbl: 'agent_audit', sql: "INSERT INTO agent_audit(agent_id,action,occurred_at,status,request_id) SELECT MAX(id),'search',1,200,'test' FROM agent_tokens RETURNING id", params: [] },
           { tbl: 'notification_channels', sql: "INSERT INTO notification_channels(kind,enabled,events,target,gap,retries,timeout) VALUES ('webhook',0,',down,','sealed',30,3,10) RETURNING id", params: [] },
