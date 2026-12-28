@@ -7,6 +7,7 @@ import { shell } from './shell'
 import { auth } from './auth'
 import { tasks } from './tasks'
 import { projects } from './projects'
+import { events } from './events'
 import { inbox } from './inbox'
 import { notes } from './notes'
 import { assets } from './assets'
@@ -27,6 +28,7 @@ export const en: Dict = {
   ...inbox,
   ...tasks,
   ...projects,
+  ...events,
   ...notes,
   ...assets,
   ...monitors,

@@ -1,4 +1,4 @@
-import { Activity, Archive, FolderKanban, ListChecks, Inbox, Boxes, LogOut, Mail as MailIcon, Moon, Package, Pin, Server, Settings, StickyNote, Sun, Users } from 'lucide-react'
+import { Activity, Archive, BellRing, FolderKanban, ListChecks, Inbox, Boxes, LogOut, Mail as MailIcon, Moon, Package, Pin, Server, Settings, StickyNote, Sun, Users } from 'lucide-react'
 import { cx, type HostSummary, type MonitorSummary, type Stats } from '../lib/api'
 import { API_BASE } from '../lib/api/http'
 import { Button } from '../components/ui'
@@ -53,6 +53,10 @@ export function Sidebar({ page, setPage, stats, mailSum, mon, host, dark, onTogg
         <button data-page="collab" className={cx('nav-item', page === 'collab' && 'active')} aria-current={page === 'collab' ? 'page' : undefined} onClick={() => setPage('collab')} title={t('协作面板')}>
           <Users size={17} />
           <span className="nav-label">{t('协作面板')}</span>
+        </button>
+        <button data-page="events" className={cx('nav-item', page === 'events' && 'active')} aria-current={page === 'events' ? 'page' : undefined} onClick={() => setPage('events')} title={t('事件中心')}>
+          <BellRing size={17} />
+          <span className="nav-label">{t('事件中心')}</span>
         </button>
         <button className={cx('nav-item', page === 'assets' && 'active')} aria-current={page === 'assets' ? 'page' : undefined} onClick={() => setPage('assets')} title={t('资产台账')}>
           <Package size={17} />

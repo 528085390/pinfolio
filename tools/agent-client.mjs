@@ -127,6 +127,34 @@ export const tools = new Map([
   ['service_list', tool('services:read', 'GET', '/services', 'List service IDs and names.', filters)],
   ['project_list', tool('projects:read', 'GET', '/projects', 'List authorized unarchived projects with permission-filtered counts.', filters)],
   ['project_get', tool('projects:read', 'GET', '/projects', 'Read one authorized project and its permission-filtered linked items.', { id: integer, q: filters.q }, ['id'])],
+  ['event_list', tool('events:read', 'GET', '/events', 'List visible domain events in reverse recorded order.', {
+    cursor: filters.cursor, limit: filters.limit,
+    source: { type: 'string', enum: ['monitor', 'task', 'backup', 'asset', 'host'] },
+    type: { type: 'string', minLength: 1, maxLength: 100 },
+    severity: { type: 'string', enum: ['info', 'warning', 'critical'] },
+    handlingStatus: { type: 'string', enum: ['new', 'acknowledged', 'resolved'] },
+  })],
+  ['event_get', tool('events:read', 'GET', '/events', 'Read one visible domain event and its visible linked tasks.', { id: integer }, ['id'])],
+  ['event_pull', tool('events:read', 'GET', '/subscriptions', 'Incrementally pull visible events from a subscription by publish_seq ASC.', {
+    id: integer, limit: filters.limit, afterSeq: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+  }, ['id'])],
+  ['event_ack', tool('events:ack', 'POST', '/subscriptions', 'Acknowledge consumed events up to a delivered publish_seq for your own subscription.', {
+    id: integer, seq: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+  }, ['id', 'seq'])],
+  ['event_sub_list', tool('events:read', 'GET', '/subscriptions', 'List your own event subscriptions and checkpoints.', {})],
+  ['event_sub_create', tool('events:read', 'POST', '/subscriptions', 'Create an independent event subscription cursor.', {
+    name: { type: 'string', minLength: 1, maxLength: 80 },
+    sources: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 32 }, maxItems: 10 },
+    types: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 100 }, maxItems: 20 },
+    severities: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 20 }, maxItems: 3 },
+    startMode: { type: 'string', enum: ['now', 'earliest', 'from_seq'] },
+    fromSeq: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+  })],
+  ['event_sub_reset', tool('events:read', 'POST', '/subscriptions', 'Explicitly rebuild a subscription cursor.', {
+    id: integer,
+    startMode: { type: 'string', enum: ['now', 'earliest', 'from_seq'] },
+    fromSeq: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+  }, ['id'])],
 ])
 
 tools.get('task_submit').inputSchema.anyOf = [{ required: ['summary'] }, { required: ['resultNoteId'] }]
@@ -181,20 +209,30 @@ async function request(method, path, args, key, binary, download = false) {
   return download ? response : response.json()
 }
 
+const MCP_HIDDEN_TOOLS = new Set(['event_sub_list', 'event_sub_create', 'event_sub_reset'])
 export async function available() {
   const { scopes } = await request('GET', '/capabilities', {})
   return Array.from(tools, ([name, spec]) => ({ name, ...spec }))
-    .filter(t => Array.isArray(scopes) && [t.scope].flat().some(scope => scopes.includes(scope) &&
-      (!scope.endsWith(':write') || scopes.includes(scope.replace(':write', ':read')))))
+    .filter(t => !MCP_HIDDEN_TOOLS.has(t.name) && Array.isArray(scopes) && [t.scope].flat().some(scope => scopes.includes(scope) &&
+      (!scope.endsWith(':write') || scopes.includes(scope.replace(':write', ':read'))) &&
+      (scope !== 'events:ack' || scopes.includes('events:read'))))
     .map(({ name, description, inputSchema, scope }) => ({ name, description, inputSchema,
-      annotations: { readOnlyHint: !['notes:write', 'inbox:write', 'tasks:write'].includes(scope) } }))
+      annotations: { readOnlyHint: !['notes:write', 'inbox:write', 'tasks:write', 'events:ack'].includes(scope) } }))
 }
 
 export async function call(name, args) {
   validate(name, args)
   const { method, path } = tools.get(name)
   const { id, key, ...input } = args
-  const endpoint = id ? path + '/' + id + (name === 'task_submit' ? '/submit' : '') : path
+  const endpoint = id
+    ? path + '/' + id + (
+      name === 'task_submit' ? '/submit'
+        : name === 'event_pull' ? '/events'
+          : name === 'event_ack' ? '/ack'
+            : name === 'event_sub_reset' ? '/reset'
+              : ''
+    )
+    : path
   const max = 8 * 1024 * 1024
   if (name === 'attachment_download') {
     const note = await request('GET', '/notes/' + input.noteId, {})

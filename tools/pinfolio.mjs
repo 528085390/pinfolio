@@ -13,10 +13,15 @@ const commands = new Map([
   ['operations status', 'operation_status'], ['notes create', 'note_create'], ['notes update', 'note_update'],
   ['assets expiring', 'asset_expiring'], ['monitors status', 'monitor_status'], ['services list', 'service_list'],
   ['projects list', 'project_list'], ['projects get', 'project_get'],
+  ['events list', 'event_list'], ['events get', 'event_get'],
+  ['events pull', 'event_pull'], ['events ack', 'event_ack'],
+  ['events subscriptions list', 'event_sub_list'],
+  ['events subscriptions create', 'event_sub_create'],
+  ['events subscriptions reset', 'event_sub_reset'],
 ])
 async function main() {
   if (process.argv[2] === 'login' && process.argv.length === 3) return login()
-  const usage = new ClientError('usage', 'Use projects list|get, tasks list|get|create|update|submit, inbox add|list|get, notes search|get|create|update, attachments upload|download, operations status, assets expiring, monitors status, services list or login')
+  const usage = new ClientError('usage', 'Use events list|get|pull|ack|subscriptions list|create|reset, projects list|get, tasks list|get|create|update|submit, inbox add|list|get, notes search|get|create|update, attachments upload|download, operations status, assets expiring, monitors status, services list or login')
   const string = { type: 'string' }
   let parsed
   try {
@@ -26,19 +31,36 @@ async function main() {
       'due-date': string, 'due-at': string, 'source-kind': string, 'source-id': string,
       title: string, tags: string, priority: string, status: string, tag: string, 'source-type': string, 'source-url': string,
       out: string, note: string, key: string, version: string, content: string,
+      subscription: string, seq: string, 'after-seq': string, 'start-mode': string, 'from-seq': string,
+      source: string, sources: string, type: string, types: string, severity: string, severities: string, name: string,
     } })
   } catch { throw usage }
-  const { values, positionals: [group, verb, value, ...extra] } = parsed
-  const name = commands.get(group + ' ' + verb)
+  const { values, positionals: [group, verb, third, fourth, ...extra] } = parsed
+  let key3 = group + ' ' + verb
+  let value = third
+  if (group === 'events' && verb === 'subscriptions') {
+    key3 = group + ' ' + verb + ' ' + third
+    value = fourth
+  } else if (fourth !== undefined) {
+    throw usage
+  }
+  const name = commands.get(key3)
   if (!name || extra.length) throw usage
-  const { json, out, note, ...args } = values
-  for (const field of ['source-type', 'source-url', 'due-date','due-at','result-note-id','source-kind','source-id']) {
+  const { json, out, note, subscription, ...args } = values
+  for (const field of ['source-type', 'source-url', 'due-date','due-at','result-note-id','source-kind','source-id', 'after-seq', 'start-mode', 'from-seq']) {
     if (args[field] !== undefined) {
       args[field.replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = args[field]
       delete args[field]
     }
   }
   if (args.tags !== undefined) args.tags = args.tags.split(',').map(t => t.trim())
+  if (args.sources !== undefined) args.sources = args.sources.split(',').map(t => t.trim()).filter(Boolean)
+  if (args.types !== undefined) args.types = args.types.split(',').map(t => t.trim()).filter(Boolean)
+  if (args.severities !== undefined) args.severities = args.severities.split(',').map(t => t.trim()).filter(Boolean)
+  if (subscription !== undefined) {
+    if (!['event_pull', 'event_ack', 'event_sub_reset'].includes(name)) throw usage
+    args.id = subscription
+  }
   if (name === 'attachment_download') {
     if (!note || !out) throw usage
     args.noteId = note
@@ -47,7 +69,7 @@ async function main() {
     if (name === 'note_search' && args.q === undefined) args.q = value
     else if (name === 'inbox_capture' && args.content === undefined) args.content = value
     else if (name === 'task_create' && args.title === undefined) args.title = value
-    else if (['project_get','task_update','task_submit','task_get','inbox_get', 'note_update', 'note_get', 'attachment_download'].includes(name)) args.id = value
+    else if (['project_get','event_get','event_sub_reset','task_update','task_submit','task_get','inbox_get', 'note_update', 'note_get', 'attachment_download'].includes(name)) args.id = value
     else if (name === 'attachment_upload') {
       const file = await stat(value)
       if (!file.isFile() || file.size > 8 * 1024 * 1024) throw usage
@@ -58,7 +80,12 @@ async function main() {
   }
   for (const field of ['id', 'sourceId', 'resultNoteId', 'noteId', 'version', 'days', 'limit']) {
     if (args[field] === undefined) continue
-    if (!/^[1-9]\d*$/.test(args[field])) throw usage
+    if (!/^[1-9]\d*$/.test(String(args[field]))) throw usage
+    args[field] = Number(args[field])
+  }
+  for (const field of ['seq', 'afterSeq', 'fromSeq']) {
+    if (args[field] === undefined) continue
+    if (!/^\d+$/.test(String(args[field]))) throw usage
     args[field] = Number(args[field])
   }
   const result = await call(name, args)

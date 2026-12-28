@@ -20,6 +20,7 @@ export function AgentCard() {
   const choices = {
     'tasks:read': t('读取获准任务'), 'tasks:write': t('创建、开始和交付任务'),
     'projects:read': t('读取获准项目'),
+    'events:read': t('读取获准事件'), 'events:ack': t('确认事件消费游标'),
     'inbox:read': t('读取自己的箱项'), 'inbox:write': t('投递到自己的收件箱'),
     'notes:read': t('读取自己创建的便签'), 'notes:write': t('创建和更新自己的便签'),
     'assets:read': t('查看到期资产'), 'monitors:read': t('查看观测状态'), 'services:read': t('查看服务列表'),
@@ -37,9 +38,12 @@ export function AgentCard() {
   }
   useEffect(() => { void act(() => load()) }, [])
   function toggle(scope: string, checked: boolean) {
-    const read = scope.replace(':write', ':read')
-    const write = scope.replace(':read', ':write')
-    setScopes(old => checked ? [...new Set([...old, read, scope])] : old.filter(s => s !== scope && s !== write))
+    const read = scope.replace(/:(write|ack)$/, ':read')
+    const dep = scope.endsWith(':read') ? scope.replace(':read', ':write') : ''
+    const ack = scope === 'events:read' ? 'events:ack' : ''
+    setScopes(old => checked
+      ? [...new Set([...old, read, scope])]
+      : old.filter(s => s !== scope && s !== dep && s !== ack))
   }
   return <div className="card sec-card set-card set-card-sensitive ib-agents">
     <div className="section-title"><KeyRound size={15} />{t('受限 Agent 令牌')}</div>

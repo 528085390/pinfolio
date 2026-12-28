@@ -4,7 +4,7 @@
 
 import { t } from './i18n'
 
-export type Page = 'notes' | 'tasks' | 'projects' | 'collab' | 'inbox' | 'mail' | 'assets' | 'monitors' | 'hosts' | 'services' | 'backup' | 'settings'
+export type Page = 'notes' | 'tasks' | 'projects' | 'collab' | 'events' | 'inbox' | 'mail' | 'assets' | 'monitors' | 'hosts' | 'services' | 'backup' | 'settings'
 
 /** 每个页面在地址栏里的规范路径。改这里等于改 URL 约定。 */
 export const PATHS: Record<Page, string> = {
@@ -12,6 +12,7 @@ export const PATHS: Record<Page, string> = {
   tasks: '/tasks',
   projects: '/projects',
   collab: '/collab',
+  events: '/events',
   inbox: '/inbox',
   mail: '/mail',
   assets: '/assets',
@@ -28,6 +29,7 @@ export const TITLES: Record<Page, string> = {
   get tasks() { return t('事务中心') },
   get projects() { return t('项目空间') },
   get collab() { return t('协作面板') },
+  get events() { return t('事件中心') },
   get inbox() { return t('收件箱') },
   get mail() { return t('邮件') },
   get assets() { return t('资产台账') },
@@ -52,7 +54,7 @@ function stripBase(pathname: string, base: string): string {
 
 export function pageFromPath(pathname: string, base = ''): Page {
   const p = stripBase(pathname, base).replace(/\/+$/, '').toLowerCase()
-  if (p === '/tasks' || p === '/projects' || p === '/collab' || p === '/inbox' || p === '/mail' || p === '/assets' || p === '/monitors' || p === '/hosts' || p === '/services' || p === '/backup' || p === '/settings') return p.slice(1) as Page
+  if (p === '/tasks' || p === '/projects' || p === '/collab' || p === '/events' || p === '/inbox' || p === '/mail' || p === '/assets' || p === '/monitors' || p === '/hosts' || p === '/services' || p === '/backup' || p === '/settings') return p.slice(1) as Page
   return 'notes'
 }
 

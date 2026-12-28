@@ -21,6 +21,7 @@ import { t, useLocale } from './lib/i18n'
 const TasksPage = lazy(() => import('./pages/TasksPage'))
 const ProjectsPage = lazy(() => import('./pages/ProjectsPage'))
 const CollabPage = lazy(() => import('./pages/CollabPage'))
+const EventsPage = lazy(() => import('./pages/EventsPage'))
 const InboxPage = lazy(() => import('./pages/InboxPage'))
 const MailPage = lazy(() => import('./pages/MailPage').then((m) => ({ default: m.MailPage })))
 const HostsPage = lazy(() => import('./pages/HostsPage').then((m) => ({ default: m.HostsPage })))
@@ -128,6 +129,8 @@ export function App() {
             }} />
           ) : s.page === 'collab' ? (
             <CollabPage openTask={id => { setTaskTarget(id); s.setPage('tasks') }} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
+          ) : s.page === 'events' ? (
+            <EventsPage openTask={id => { setTaskTarget(id); s.setPage('tasks') }} openMonitor={id => s.openMonitor(id)} />
           ) : s.page === 'mail' ? (
             <MailPage key={mailTarget?.key} target={mailTarget?.message} onSummary={s.setMailSum} />
           ) : s.page === 'assets' ? (

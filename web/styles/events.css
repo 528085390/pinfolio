@@ -1,0 +1,121 @@
+.ev-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.ev-source-pill {
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-elevated);
+}
+.ev-source-pill.is-on {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+.ev-source-pill.is-off {
+  color: var(--muted);
+  opacity: 0.8;
+}
+.ev-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 14px;
+}
+.ev-filters .input {
+  width: auto;
+  min-width: 130px;
+}
+.ev-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 420px);
+  gap: 16px;
+  align-items: start;
+}
+.ev-row.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.ev-card {
+  background: var(--surface-elevated);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+  display: grid;
+  gap: 12px;
+}
+.ev-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ev-kv {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 6px 10px;
+  font-size: 13px;
+}
+.ev-kv > span:nth-child(odd) {
+  color: var(--muted);
+}
+.ev-section {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  display: grid;
+  gap: 8px;
+}
+.ev-section h4 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--accent-strong);
+}
+.ev-badge {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+}
+.ev-sev-critical { color: var(--danger); border-color: var(--danger); }
+.ev-sev-warning { color: #b45309; border-color: #d97706; }
+.ev-sev-info { color: var(--accent-strong); border-color: var(--accent); }
+.ev-actions, .ev-meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.ev-convert-form {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+}
+.ev-linked-list {
+  margin: 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 6px;
+}
+.ev-reason, .ev-muted {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+@media (max-width: 960px) {
+  .ev-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .events-page * {
+    animation: none;
+    transition: none;
+  }
+}

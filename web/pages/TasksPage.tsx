@@ -14,6 +14,7 @@ type Task = Link & {
   dependencies: Link[]; dependents: Link[]; deliverySummary?: string; reviewNote?: string
   activities: { id: number; action: string; actorKind: string; actorName: string; createdAt: string; taskVersion: number }[]
   progressNotes?: { id: number; actorKind: string; actorName: string; body: string; revertedById: number | null; revertsNoteId: number | null; taskVersion: number; createdAt: string }[]
+  sourceEvents?: { id: number; publishSeq: number; type: string; source: string; resourceKind: string; resourceId: string; severity: string; summary: string; occurredAt: string; recordedAt: string }[]
 }
 type Agent = { id: number; name: string; scopes: string[]; revokedAt: number | null; expiresAt: number }
 type Page<T> = { items: T[]; nextCursor: string | null }
@@ -114,6 +115,10 @@ function Details({ row, save, openNote, open }: Props & { row: Task; save: Save;
     <section><h4>{t('资料')}</h4>
       {row.sourceKind === 'inbox' && <p>{t('收件箱')} #{row.sourceId}</p>}
       {row.sourceKind === 'note' && <button className="btn" onClick={() => openNote(row.sourceId!)}>{t('来源便签')} #{row.sourceId}</button>}
+      {!!row.sourceEvents?.length && <div className="task-source-events">
+        <strong>{t('来源事件')}</strong>
+        <ul>{row.sourceEvents.map(ev => <li key={ev.id}>#{ev.id} · {ev.type} · {ev.summary}</li>)}</ul>
+      </div>}
       <strong>{t('前置任务')}</strong>
       {row.dependencies.map(dep => <div className="task-link" key={dep.id}>
         <button className="ib-result" onClick={() => open(dep.id)}>#{dep.id} {dep.title} · {state(dep.status)}</button>

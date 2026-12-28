@@ -9,6 +9,7 @@ export function pageTitle(page: Page): string {
   if (page === 'tasks') return t('事务中心')
   if (page === 'projects') return t('项目空间')
   if (page === 'collab') return t('协作面板')
+  if (page === 'events') return t('事件中心')
   if (page === 'inbox') return t('收件箱')
   return page === 'notes' ? t('便签')
     : page === 'mail' ? t('邮件')
@@ -27,6 +28,7 @@ export function pageSubtitle(
   if (page === 'tasks') return t('跟进任务、交付与验收')
   if (page === 'projects') return t('聚合管理关联资源与协作边界')
   if (page === 'collab') return t('查看 Agent 工作状态、待验收队列与写入回执')
+  if (page === 'events') return t('监控故障、任务逾期、处置与转待办')
   if (page === 'inbox') return t('收集链接和文字，整理为便签或待办')
   if (page === 'notes') {
     return s.stats
