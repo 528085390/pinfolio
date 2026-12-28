@@ -41,3 +41,25 @@ Owner sessions use GET and POST /api/tasks and GET and PATCH /api/tasks/:id. The
 POST /api/tasks/:id/submit or /api/agent/tasks/:id/submit requires version and a nonblank summary or readable saved resultNoteId. Agent PATCH only starts work with status doing. Only an owner can POST /api/tasks/:id/approve, /reject, /cancel or /reopen. Include version and a reason for rejection or reopening. POST /api/tasks/:id/dependencies with dependsOnTaskId or DELETE /api/tasks/:id/dependencies/:depId. Any unfinished prerequisite blocks starting, submitting and completing. Task details include dependencies, dependents, activities and an unavailable placeholder for missing results.
 
 Machine writes require Idempotency-Key. Owners can opt in. Reuse the same identity, key and payload for replay. A stale version, dependency cycle or state conflict returns 409. See [task grants](agent.md#task-grants-and-delivery).
+
+## Projects and collaboration
+
+Paths are relative to `/api`. Owners require a same-origin session cookie. Agents are restricted to explicit grants with zero-leakage filtering.
+
+| Method | Path | Behavior |
+|---|---|---|
+| GET/POST | `/projects` | List projects (`archived=true` for archived) or create a project |
+| GET/PATCH | `/projects/:id` | Detail grouped by 6 kinds (`?q=` search) or update with `version` |
+| POST | `/projects/:id/archive`, `/restore` | Archive or restore with `version`; tasks and notes remain accessible |
+| POST | `/projects/:id/links` | Explicitly link `{kind,id}`; validates existence and task cross-project dependency invariants (409) |
+| DELETE | `/projects/:id/links/:linkId` | Unlink without deleting the source record; dependency conflicts return 409 |
+| GET | `/projects/:id/suggestions` | Read-only tag suggestions (`?tag=`); requires explicit confirmation to link |
+| POST | `/tasks/:id/notes` | Append a plain-text progress note with `version` (no attachments) |
+| POST | `/tasks/:id/notes/:noteId/undo` | Compensate-undo the latest unmodified note with `version`, preserving history (409 on conflict) |
+| GET | `/collab/overview` | Collaboration overview: `agents`, `reviewQueue`, `receipts`, and `openProposalCount` |
+| GET | `/collab/activities`, `/collab/audit` | Separated progress history and redacted security audit streams |
+| GET | `/collab/proposals` | List structured proposals (advisory only, never executes commands) |
+| POST | `/collab/proposals/:id/acknowledge`, `/dismiss` | Resolve a proposal with `version` |
+| GET | `/agent/projects`, `/agent/projects/:id` | Scoped `projects:read` views with live permission filtering across counts, links and search |
+| POST | `/agent/tasks/:id/notes`, `/agent/tasks/:id/notes/:noteId/undo` | Agent progress notes and compensating undo |
+| POST | `/agent/proposals` | Submit a structured advisory proposal |

@@ -269,3 +269,25 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 列表支持 view（all、today、overdue、in_review、done）、status、assignee（owner 或 Agent ID）、cursor 和 limit，按 ID 倒序返回 `{items,nextCursor}`，默认 20、最大 50。dueDate 是上海自然日，dueAt 须带 Z 或偏移，存 UTC，二者互斥。任一前置未完成都派生 blocked，包括已取消。sourceKind 可用 note 并传已授权 sourceId。成果不可读时仅返回 `resultNote: {status:"unavailable"}`。
 
 变更传 version，依赖编辑可选版本。Agent 写必带 Idempotency-Key，所有者可选。返回 id、version、status、updatedAt，交付引用可用时另有 resultNoteId。重放使用相同身份、原键、原请求。详见[受限令牌](agent.zh.md#任务权限与交付)。
+
+## 项目空间与协作面板
+
+以下路径相对 `/api`。所有者需同源 Cookie，Agent 仅限显式授权范围且默认零泄露。
+
+| 方法 | 路径 | 行为 |
+|---|---|---|
+| GET/POST | `/projects` | 列表（默认活跃，支持 `archived=true`）或新建项目 |
+| GET/PATCH | `/projects/:id` | 详情（按 6 类分组，支持 `?q=`）或带 `version` 乐观锁编辑 |
+| POST | `/projects/:id/archive`、`/restore` | 带 `version` 归档或恢复；旧任务与便签仍可独立访问 |
+| POST | `/projects/:id/links` | 显式关联 `{kind,id}`（`note`/`task`/`asset`/`service`/`host`/`monitor`）；校验源存在及任务跨项目依赖冲突（409） |
+| DELETE | `/projects/:id/links/:linkId` | 解除关联，绝不删除源记录；任务依赖冲突返回 409 |
+| GET | `/projects/:id/suggestions` | 只读标签推荐（`?tag=`），须显式确认才关联 |
+| POST | `/tasks/:id/notes` | 追加纯文本普通进度备注（带 `version`，不带附件） |
+| POST | `/tasks/:id/notes/:noteId/undo` | 补偿撤销最新未修改备注（带 `version`），保留原历史；旧版本或有后续编辑返回 409 |
+| GET | `/collab/overview` | 协作面板三问概览：`agents`、`reviewQueue`、`receipts` 与 `openProposalCount` |
+| GET | `/collab/activities`、`/collab/audit` | 严格分离的业务进度流与脱敏安全审计流（支持 `agentId`/`taskId`/`status` 分页） |
+| GET | `/collab/proposals` | 结构化建议列表（仅建议不执行命令） |
+| POST | `/collab/proposals/:id/acknowledge`、`/dismiss` | 带 `version` 标记已知悉或忽略 |
+| GET | `/agent/projects`、`/agent/projects/:id` | `projects:read` 受限聚合只读；所有计数、链接、搜索与任务统计均先按实时权限过滤 |
+| POST | `/agent/tasks/:id/notes`、`/agent/tasks/:id/notes/:noteId/undo` | Agent 进度备注与本人最新备注补偿撤销 |
+| POST | `/agent/proposals` | Agent 提交结构化建议（受控 `actionType`、`riskLevel`、`summary`、`evidenceRefs`） |

@@ -469,3 +469,7 @@ agent_audit 的空 agent_id 专指所有者，部分唯一索引保证所有者�
 ## 0007 事务中心
 
 追加 `0007_tasks.sql` 与 SQLite v17。扩展收件箱转换目标，保留旧 ID、历史上界和回执。新增 tasks、task_dependencies、task_activities，PG 逻辑包合计 37 张业务表和 19 条序列。任务及活动的序列校准取源已用上界与现存最大 ID 的较大者。依赖两端和活动引用任务，成果与来源仅保存软引用。agent_audit 增加任务状态与成果 ID 用于原键回放。授权沿用 agent_tokens.scopes，旧令牌无任务权限。SQLite 整库副本启动和备份时检查任务表及序列。回退先关闭新写入，保留表和回执。
+
+## 0008 项目空间与协作面板
+
+追加 `0008_projects_collab.sql` 与 SQLite v18。新增 `projects`、`project_links`、`task_progress_notes`、`agent_proposals`，PG 逻辑包合计 41 张业务表和 23 条序列。四张新表序列校准同样取源已用上界与现存最大 ID 的较大者，避免删除后复用历史项目/备注/建议 ID。`project_links` 不对源表加外键级联删除，解除关联或归档/删除项目绝不删除源记录。旧令牌升级默认无 `projects:read` 且 `projectIds` 为空。SQLite 整库副本启动和备份时检查四张新表序列。

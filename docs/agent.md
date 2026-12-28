@@ -115,3 +115,17 @@ node dist/pinfolio.mjs operations status --key handoff-42 --json
 | task_create | tasks:write | `{"title":"Check report","key":"create-42"}` | `{"id":42,"version":1,"status":"todo","updatedAt":"2026-12-28T12:00:00Z"}` |
 | task_update | tasks:write | `{"id":42,"version":1,"status":"doing","key":"start-42"}` | `{"id":42,"version":2,"status":"doing","updatedAt":"2026-12-28T12:01:00Z"}` |
 | task_submit | tasks:write | `{"id":42,"version":2,"summary":"Checked","key":"handoff-42"}` | `{"id":42,"version":3,"status":"in_review","updatedAt":"2026-12-28T12:02:00Z"}` |
+
+## Project grants (read-only zero-leakage)
+
+`projects:read` defaults to off. `projectIds` is a positive integer array or `"*"`, defaulting to empty. Linking a resource to a project never grants access to it; counts, links, search results and task progress are filtered live by the caller's permissions, and dangling links are hidden from Agents.
+
+```sh
+node dist/pinfolio.mjs projects list --json
+node dist/pinfolio.mjs projects get 1 --json
+```
+
+| MCP | Capability | Input | Output |
+|---|---|---|---|
+| project_list | projects:read | `{"limit":20}` | `{"items":[],"nextCursor":null}` |
+| project_get | projects:read | `{"id":1}` | `{"id":1,"counts":{},"links":[],"grouped":{}}` |

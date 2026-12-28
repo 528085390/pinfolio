@@ -113,3 +113,17 @@ node dist/pinfolio.mjs operations status --key handoff-42 --json
 | task_create | tasks:write | `{"title":"Check report","key":"create-42"}` | `{"id":42,"version":1,"status":"todo","updatedAt":"2026-12-28T12:00:00Z"}` |
 | task_update | tasks:write | `{"id":42,"version":1,"status":"doing","key":"start-42"}` | `{"id":42,"version":2,"status":"doing","updatedAt":"2026-12-28T12:01:00Z"}` |
 | task_submit | tasks:write | `{"id":42,"version":2,"summary":"Checked","key":"handoff-42"}` | `{"id":42,"version":3,"status":"in_review","updatedAt":"2026-12-28T12:02:00Z"}` |
+
+## 项目空间权限（只读零泄露）
+
+`projects:read` 默认关闭。`projectIds` 为正整数数组或显式 `"*"`，默认空数组。加入项目不会扩大或替代任何源资源权限；所有计数、链接列表、搜索与任务进度均先按实时权限过滤，悬挂链接对 Agent 直接隐藏。
+
+```sh
+node dist/pinfolio.mjs projects list --json
+node dist/pinfolio.mjs projects get 1 --json
+```
+
+| MCP | Capability | Input | Output |
+|---|---|---|---|
+| project_list | projects:read | `{"limit":20}` | `{"items":[],"nextCursor":null}` |
+| project_get | projects:read | `{"id":1}` | `{"id":1,"counts":{},"links":[],"grouped":{}}` |
