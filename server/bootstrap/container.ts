@@ -153,10 +153,10 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   const tasks = new Tasks(sqliteTasks((sql, args) => db.prepare(sql).all(...args), withTransaction), receiptHash, () => loadKey(dataDir).toString('hex'))
   const taskRoute = createTaskRoute(tasks, ownerHandler(identityUseCases, demoInfo))
   const inboxRoute = createInboxRoute(inbox, ownerHandler(identityUseCases, demoInfo))
-  const hostsConfigRepoEarly = new JsonHostsConfigRepository(dataDir)
+  const hostsConfigRepo = new JsonHostsConfigRepository(dataDir)
   const projects = new Projects(sqliteProjects((sql, args) => db.prepare(sql).all(...(args as Array<string | number | null>)), withTransaction, {
     services: () => servicesRepo.loadSync().services.map(s => ({ id: s.id, name: s.name })),
-    hosts: () => hostsConfigRepoEarly.getConfig().hosts.map(h => ({ id: h.id, name: h.label })),
+    hosts: () => hostsConfigRepo.getConfig().hosts.map(h => ({ id: h.id, name: h.label })),
   }))
   const projectRoute = createProjectRoute(projects, ownerHandler(identityUseCases, demoInfo))
   const collab = new Collab(sqliteCollab((sql, args) => db.prepare(sql).all(...(args as Array<string | number | null>)), withTransaction))
@@ -247,7 +247,6 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   const startMailSync = createMailSyncScheduler(mailAccountRepo, mailSyncService)
 
   // 7. Hosts
-  const hostsConfigRepo = new JsonHostsConfigRepository(dataDir)
   const hostSamplesRepo = new SqliteHostSamplesRepository(db)
   const hostServiceRulesRepo = new JsonServiceRulesRepository()
   const hostMetricsCollector = new HostMetricsCollectorAdapter(hostsConfigRepo, hostSamplesRepo)

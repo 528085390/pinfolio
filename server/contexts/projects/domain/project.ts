@@ -94,14 +94,13 @@ export function parseProjectListFilter(input: Row, agentId?: number): ProjectLis
   if (limit > 50) invalid('Limit cannot exceed 50')
   const q = input.q === undefined ? '' : cleanText(input.q, 200)
   const cursor = input.cursor === undefined ? undefined : positiveId(input.cursor)
-  let archived: boolean | undefined
-  if (agentId) {
-    archived = false
-  } else if (input.archived !== undefined) {
+  let archived: boolean | undefined = false
+  if (input.archived !== undefined) {
     if (input.archived === 'true' || input.archived === '1' || input.archived === true) archived = true
     else if (input.archived === 'false' || input.archived === '0' || input.archived === false) archived = false
     else invalid('Invalid archived flag')
-  } else {
+  }
+  if (agentId) {
     archived = false
   }
   return { archived, q, limit, cursor, agentId }

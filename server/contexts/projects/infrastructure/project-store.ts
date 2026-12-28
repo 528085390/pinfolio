@@ -243,20 +243,36 @@ function* listProjects(filter: ProjectListFilter, catalog: ProjectCatalog, pg: b
   } else if (filter.archived !== undefined) {
     where.push(filter.archived ? 'archived' : 'NOT archived')
   }
-  if (filter.cursor) {
-    where.push('id < ?')
-    args.push(filter.cursor)
-  }
   const needle = (filter.q ?? '').toLowerCase()
-  const rows = yield query(
-    'SELECT * FROM projects' + (where.length ? ' WHERE ' + where.join(' AND ') : '') + ' ORDER BY id DESC LIMIT ?',
-    ...args,
-    needle ? 200 : filter.limit + 1,
-  )
-  const filtered = needle
-    ? rows.filter(r => String(r.name ?? '').toLowerCase().includes(needle) || String(r.description ?? '').toLowerCase().includes(needle))
-    : rows
-  const slice = filtered.slice(0, filter.limit)
+  const take = filter.limit + 1
+  const matched: Row[] = []
+  let before = filter.cursor
+  for (;;) {
+    const stepWhere = [...where]
+    const stepArgs = [...args]
+    if (before) {
+      stepWhere.push('id < ?')
+      stepArgs.push(before)
+    }
+    const batchSize = needle ? 100 : take - matched.length
+    const batch = yield query(
+      'SELECT * FROM projects' + (stepWhere.length ? ' WHERE ' + stepWhere.join(' AND ') : '') + ' ORDER BY id DESC LIMIT ?',
+      ...stepArgs,
+      batchSize,
+    )
+    if (!batch.length) break
+    for (const r of batch) {
+      if (!needle ||
+          String(r.name ?? '').toLowerCase().includes(needle) ||
+          String(r.description ?? '').toLowerCase().includes(needle)) {
+        matched.push(r)
+        if (matched.length >= take) break
+      }
+    }
+    if (matched.length >= take || batch.length < batchSize) break
+    before = positiveId(batch.at(-1)!.id)
+  }
+  const slice = matched.slice(0, filter.limit)
   const items: ProjectSummary[] = []
   for (const r of slice) {
     const { counts } = yield* countLinks(positiveId(r.id), agent, catalog, pg)
@@ -264,7 +280,7 @@ function* listProjects(filter: ProjectListFilter, catalog: ProjectCatalog, pg: b
   }
   return {
     items,
-    nextCursor: filtered.length > filter.limit && items.length ? String(items.at(-1)!.id) : null,
+    nextCursor: matched.length > filter.limit && items.length ? String(items.at(-1)!.id) : null,
   }
 }
 
@@ -411,13 +427,20 @@ function* addLink(
       conflict('Task already belongs to another project')
     }
     yield* ensureTaskDependenciesCompatible(taskId, projectId)
+    let nextVersion = Number(row.version)
     if (currentProj === null) {
-      yield query('UPDATE tasks SET project_id=?, updated_at=?, version=version+1 WHERE id=?', projectId, new Date().toISOString(), taskId)
+      const [updated] = yield query(
+        'UPDATE tasks SET project_id=?, updated_at=?, version=version+1 WHERE id=? RETURNING version',
+        projectId,
+        new Date().toISOString(),
+        taskId,
+      )
+      nextVersion = updated ? Number(updated.version) : nextVersion + 1
     }
     title = safeLabel(row.title)
     meta.taskStatus = String(row.status)
     meta.priority = String(row.priority)
-    meta.version = Number(row.version)
+    meta.version = nextVersion
   } else if (kind === 'asset') {
     const [row] = yield query('SELECT id,name,kind FROM assets WHERE id=?', positiveId(resourceId))
     if (!row) throw new NotFoundError('Asset unavailable')

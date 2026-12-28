@@ -225,11 +225,22 @@ function* mutateNote(cmd: Command, pg: boolean): Steps<{ result: Receipt; replay
       const result: Receipt = { id: id(prior.resource_id), status: String(prior.task_status),
         version: id(prior.note_version), updatedAt: String(prior.note_updated_at) }
       if (!(yield query('SELECT id FROM tasks WHERE id=? AND ' + range.sql, result.id, ...range.args)).length) throw unavailable()
+      const [noteRow] = yield query(
+        'SELECT id, reverts_note_id FROM task_progress_notes WHERE task_id=? AND task_version=?',
+        result.id, result.version,
+      )
+      if (noteRow) {
+        result.noteId = id(noteRow.id)
+        if (noteRow.reverts_note_id != null) result.revertedNoteId = id(noteRow.reverts_note_id)
+      }
       return { result, replayed: true }
     }
   }
   const [current] = yield query(select + ' WHERE id=? AND ' + range.sql + lock, target!, ...range.args)
   if (!current) throw unavailable()
+  if (current.status === 'done' || current.status === 'cancelled') {
+    conflict('Cannot modify progress notes on a closed task')
+  }
   if (cmd.version !== Number(current.version)) conflict()
   const now = new Date().toISOString()
   const actor = agentId ? { created_by_kind: 'agent', created_by_id: String(agentId),

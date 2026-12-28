@@ -41,7 +41,15 @@ function presentProposal(row: Row): Row {
     actionType: String(row.action_type),
     riskLevel: String(row.risk_level),
     summary: redactSecrets(String(row.summary ?? '')),
-    evidenceRefs: parseEvidence(row.evidence_refs),
+    evidenceRefs: parseEvidence(row.evidence_refs).map(item => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return item
+      const ref = item as Row
+      return {
+        ...ref,
+        ...(ref.id !== undefined ? { id: redactSecrets(String(ref.id)) } : {}),
+        ...(ref.label !== undefined ? { label: redactSecrets(String(ref.label)) } : {}),
+      }
+    }),
     status: String(row.status),
     version: Number(row.version),
     createdAt: iso(row.created_at),
@@ -343,7 +351,7 @@ function* createProposal(
     data.actionType,
     data.riskLevel,
     data.summary,
-    pg ? evidenceParam : evidenceParam,
+    evidenceParam,
     now,
     now,
   )
