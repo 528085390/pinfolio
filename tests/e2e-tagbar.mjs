@@ -12,7 +12,7 @@ const fails = []
 const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!cond) fails.push(msg) }
 
 await login(page)
-await page.goto(BASE + '/', { waitUntil: 'networkidle' })
+await page.goto(BASE + '/notes', { waitUntil: 'networkidle' })
 await page.waitForTimeout(500)
 await page.click('button[title="资产台账"]')
 await page.waitForTimeout(800)

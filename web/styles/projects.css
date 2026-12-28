@@ -8,7 +8,7 @@
 .proj-layout { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 16px; align-items: start; }
 .proj-card {
   background: var(--surface-elevated); border: 1px solid var(--line); border-radius: 12px; padding: 14px;
-  display: grid; gap: 12px;
+  display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere;
 }
 .proj-list-item {
   width: 100%; text-align: left; display: grid; gap: 4px; padding: 12px;
@@ -32,7 +32,7 @@
 .proj-badge-high { color: var(--danger); border-color: var(--danger); }
 .proj-badge-ok { color: var(--accent-strong); border-color: var(--accent); }
 .proj-warn { color: var(--danger); font-size: 13px; line-height: 1.5; }
-.collab-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.collab-grid { display: grid; align-items: start; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .collab-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
 .collab-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .collab-filters .input { width: auto; min-width: 110px; }
@@ -50,3 +50,14 @@
 @media (prefers-reduced-motion: reduce) {
   .projects-page *, .collab-page * { animation: none; transition: none; }
 }
+
+.proj-picker { flex: 4 1 440px; min-width: 0; }
+.proj-picker select.input { flex-grow: 2; }
+.proj-selection { flex-basis: 100%; overflow-wrap: anywhere; color: var(--ink-2); font-size: 13px; }
+@media (max-width: 540px) {
+  .proj-picker .input, .collab-page form .input { flex-basis: 100%; }
+}
+.collab-scroll, .collab-item { min-width: 0; grid-template-columns: minmax(0, 1fr); align-content: start; }
+.collab-item .btn { max-width: 100%; min-height: 30px; height: auto; white-space: normal; text-align: left; }
+.collab-delivery { max-height: 6em; overflow: auto; white-space: pre-wrap; }
+.collab-meta summary, .task-panel summary { cursor: pointer; }

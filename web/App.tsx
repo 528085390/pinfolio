@@ -18,6 +18,7 @@ import { useShell } from './app/useShell'
 import { Spinner } from './components/ui'
 import { t, useLocale } from './lib/i18n'
 
+const TodayPage = lazy(() => import('./pages/TodayPage'))
 const TasksPage = lazy(() => import('./pages/TasksPage'))
 const ProjectsPage = lazy(() => import('./pages/ProjectsPage'))
 const CollabPage = lazy(() => import('./pages/CollabPage'))
@@ -33,12 +34,15 @@ export function App() {
   const s = useShell()
   // 仅当前登录界面持有，切页和关闭详情不会丢失尚未确认的请求。
   const [inboxAttempts] = useState(() => new Map<string, Attempt>())
+  const [taskView, setTaskView] = useState<string>()
+  const [eventTarget, setEventTarget] = useState<{ id?: number }>()
   const [taskTarget, setTaskTarget] = useState<number>()
   const [noteTarget, setNoteTarget] = useState<number>()
   const [mailTarget, setMailTarget] = useState<{ key: number; message: MailTarget }>()
   const [incidentTarget, setIncidentTarget] = useState<{ monitorId: number; id?: number }>()
   useEffect(() => {
-    if (s.page !== 'tasks') setTaskTarget(undefined)
+    if (s.page !== 'tasks') { setTaskTarget(undefined); setTaskView(undefined) }
+    if (s.page !== 'events') setEventTarget(undefined)
     if (s.page !== 'notes') setNoteTarget(undefined)
     if (s.page !== 'mail') setMailTarget(undefined)
     if (s.page !== 'monitors') setIncidentTarget(undefined)
@@ -112,12 +116,18 @@ export function App() {
           ) : (
             <ErrorBoundary scope="page" resetKey={s.page}>
             <Suspense fallback={<div className="empty"><Spinner /></div>}>
-              {s.page === 'notes' ? (
+              {s.page === 'today' ? (
+            <TodayPage attempts={inboxAttempts} refreshMeta={s.refreshMeta} openAsset={s.openAsset}
+              openTask={(id, view) => { setTaskTarget(id); setTaskView(view); s.setPage('tasks') }}
+              openEvent={id => { setEventTarget({ id }); s.setPage('events') }}
+              openNote={id => { setNoteTarget(id); s.setPage('notes') }}
+              navigate={s.setPage} />
+          ) : s.page === 'notes' ? (
             <NotesPage focusId={noteTarget} onFocusDone={() => setNoteTarget(undefined)} tags={s.tags} refreshMeta={s.refreshMeta} onOpenAsset={s.openAsset} archivedCount={s.stats?.archived ?? 0} />
           ) : s.page === 'inbox' ? (
             <InboxPage openTask={id => { setTaskTarget(id); s.setPage('tasks') }} attempts={inboxAttempts} refreshMeta={s.refreshMeta} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
           ) : s.page === 'tasks' ? (
-            <TasksPage target={taskTarget} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
+            <TasksPage initialView={taskView} target={taskTarget} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
           ) : s.page === 'projects' ? (
             <ProjectsPage onJump={(kind, resourceId) => {
               if (kind === 'note') { setNoteTarget(Number(resourceId)); s.setPage('notes') }
@@ -130,7 +140,7 @@ export function App() {
           ) : s.page === 'collab' ? (
             <CollabPage openTask={id => { setTaskTarget(id); s.setPage('tasks') }} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
           ) : s.page === 'events' ? (
-            <EventsPage openTask={id => { setTaskTarget(id); s.setPage('tasks') }} openMonitor={id => s.openMonitor(id)} />
+            <EventsPage focusId={eventTarget?.id} urgent={!!eventTarget} openTask={id => { setTaskTarget(id); s.setPage('tasks') }} openMonitor={id => s.openMonitor(id)} />
           ) : s.page === 'mail' ? (
             <MailPage key={mailTarget?.key} target={mailTarget?.message} onSummary={s.setMailSum} />
           ) : s.page === 'assets' ? (

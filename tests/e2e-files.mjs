@@ -90,7 +90,7 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + 
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message))
 
 await login(page)
-await page.goto(BASE + '/', { waitUntil: 'networkidle' })
+await page.goto(BASE + '/notes', { waitUntil: 'networkidle' })
 
 const card = page.locator('.note', { hasText: marker }).first()
 ok('附件便签出现在列表', (await card.count()) === 1)

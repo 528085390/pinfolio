@@ -37,6 +37,7 @@ button:focus-visible, a:focus-visible { outline-offset: 2px; }
   .nav-item { justify-content: center; padding: 10px; }
   .nav-item::before { left: 1px; }
   .side-actions { flex-direction: column; }
+  .nav-more summary { font-size: 11px; padding: 8px 0; text-align: center; list-style-position: inside; }
   .page { padding: 18px 16px 80px; }
   .topbar { padding: 0 16px; }
 }
@@ -55,11 +56,11 @@ button:focus-visible, a:focus-visible { outline-offset: 2px; }
     z-index: 30;
   }
   .brand, .sidebar-foot, .sidebar .grow, .nav-group-label { display: none; }
-  .nav { flex-direction: row; flex: 1; gap: 2px; }
+  .nav { flex-direction: row; flex: 1; min-width: 0; gap: 2px; overflow: visible; }
   .nav-item {
     flex: 1 1 0; min-width: 0; flex-direction: column; gap: 2px;
     min-height: 52px; justify-content: center; padding: 6px 2px 5px;
-    font-size: 10.5px; border-radius: 11px;
+    font-size: 12px; border-radius: 11px;
   }
   .nav-item::before { display: none; }
   .nav-item svg { width: 19px; height: 19px; }

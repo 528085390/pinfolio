@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { BASE } from './base'
-import { PATHS, TITLES, pageFromPath, pathForPage, type Page } from './paths'
+import { readHome, TITLES, pageFromPath, pathForPage, type Page } from './paths'
 
 // 页面 ↔ URL 的映射在 paths.ts（纯函数，可单测）；这里只管 React 状态与地址栏同步。
 export type { Page }
@@ -12,9 +12,9 @@ function applyTitle(page: Page) {
 
 /** 页面状态由 URL 驱动：刷新、直接开链接、前进后退都跟着走。 */
 export function usePage(): [Page, (page: Page, replace?: boolean) => void] {
-  const [page, setPage] = useState<Page>(() => pageFromPath(window.location.pathname, BASE))
+  const [page, setPage] = useState<Page>(() => pageFromPath(window.location.pathname, BASE, readHome()))
 
-  // 地址栏归一到规范路径（/ → /notes、未知路径 → /notes），不新增历史记录。
+  // 地址栏归一到规范路径（/ → 偏好首页、未知路径 → /notes），不新增历史记录。
   useEffect(() => {
     const canonical = pathForPage(page, BASE)
     if (window.location.pathname !== canonical) {
@@ -24,7 +24,7 @@ export function usePage(): [Page, (page: Page, replace?: boolean) => void] {
   }, [page])
 
   useEffect(() => {
-    const onPop = () => setPage(pageFromPath(window.location.pathname, BASE))
+    const onPop = () => setPage(pageFromPath(window.location.pathname, BASE, readHome()))
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [])

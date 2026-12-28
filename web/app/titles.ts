@@ -6,6 +6,7 @@ export type MailSummary = { unseen: number; total: number; accounts: number }
 
 /** 顶栏标题（e2e 不看标题文案，但侧栏/顶栏结构别动） */
 export function pageTitle(page: Page): string {
+  if (page === 'today') return t('今天')
   if (page === 'tasks') return t('事务中心')
   if (page === 'projects') return t('项目空间')
   if (page === 'collab') return t('协作面板')
@@ -25,6 +26,7 @@ export function pageSubtitle(
   page: Page,
   s: { stats: Stats | null; mailSum: MailSummary | null; mon: MonitorSummary | null; host?: HostSummary | null },
 ): string {
+  if (page === 'today') return t('待办、验收、事件与续费')
   if (page === 'tasks') return t('跟进任务、交付与验收')
   if (page === 'projects') return t('聚合管理关联资源与协作边界')
   if (page === 'collab') return t('查看 Agent 工作状态、待验收队列与写入回执')

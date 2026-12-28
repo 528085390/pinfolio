@@ -2,6 +2,8 @@
 
 English overview · [Canonical guide in Chinese](features.zh.md) · [Documentation index](README.md)
 
+**Today** is the default start page. Capture an item, open a due task, review a delivery or inspect a new critical event. You can skip the example and choose Notes as your start page. **More** opens the other modules on mobile. Search by title and confirm project links. Collaboration keeps your draft when a task changes. Refresh the task and check the draft before posting again. Paper is the default style for new browsers. Saved appearance preferences still apply.
+
 The [Windows quick note window](desktop.zh.md) saves notes and incident reviews locally with OS encryption. Press Ctrl+Alt+N, enter an incident ID for a review, then press Ctrl+Enter. Saved drafts sync after reconnecting and signing in. Check ambiguous submissions against the server before retrying. Server backups exclude unsynced drafts.
 
 Notes and assets share tags. Native monitoring, host metrics and the deployment catalog have distinct data sources. Mail uses read-only IMAP with a local cache. See the [code map](code-map.md) to trace each page.

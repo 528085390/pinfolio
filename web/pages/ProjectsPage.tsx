@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { FolderKanban, Link2, Plus, Sparkles, Unlink } from 'lucide-react'
+import { FolderKanban, Plus, Sparkles, Unlink } from 'lucide-react'
 import { request } from '../lib/api'
 import { Spinner } from '../components/ui'
 import { t } from '../lib/i18n'
+import { KINDS, kindLabel, ResourcePicker, type LinkKind } from './ProjectPicker'
+import '../styles/inbox.css'
 import '../styles/projects.css'
-
-type LinkKind = 'note' | 'task' | 'asset' | 'service' | 'host' | 'monitor'
-const KINDS: LinkKind[] = ['note', 'task', 'asset', 'service', 'host', 'monitor']
 
 type ProjectSummary = {
   id: number
@@ -39,10 +38,6 @@ export type ProjectsPageProps = {
   onJump: (kind: LinkKind, resourceId: string) => void
 }
 
-function kindLabel(k: LinkKind) {
-  return t('项目分组_' + k)
-}
-
 export default function ProjectsPage({ onJump }: ProjectsPageProps) {
   const [archived, setArchived] = useState(false)
   const [list, setList] = useState<Page<ProjectSummary>>()
@@ -61,19 +56,19 @@ export default function ProjectsPage({ onJump }: ProjectsPageProps) {
   const [editName, setEditName] = useState('')
   const [editDesc, setEditDesc] = useState('')
 
-  const [linkKind, setLinkKind] = useState<LinkKind>('note')
-  const [linkId, setLinkId] = useState('')
-
   const [tagQuery, setTagQuery] = useState('')
   const [suggestions, setSuggestions] = useState<Suggestion[] | null>(null)
 
   const listSerial = useRef(0)
   const detailSerial = useRef(0)
   const mounted = useRef(true)
-  useEffect(() => () => {
-    mounted.current = false
-    listSerial.current += 1
-    detailSerial.current += 1
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      listSerial.current += 1
+      detailSerial.current += 1
+    }
   }, [])
 
   async function loadList(cursor?: string) {
@@ -134,11 +129,11 @@ export default function ProjectsPage({ onJump }: ProjectsPageProps) {
     } finally { if (mounted.current) setBusy(false) }
   }
 
-  return <div className="page-wide ib-page projects-page">
+  return <div className="page page-wide ib-page projects-page">
     <div className="proj-toolbar">
       <div className="ib-actions">
-        <button className="btn btn-sm" aria-pressed={!archived} onClick={() => setArchived(false)}>{t('活跃项目')}</button>
-        <button className="btn btn-sm" aria-pressed={archived} onClick={() => setArchived(true)}>{t('已归档')}</button>
+        <button className="btn btn-sm" disabled={busy} aria-pressed={!archived} onClick={() => setArchived(false)}>{t('活跃项目')}</button>
+        <button className="btn btn-sm" disabled={busy} aria-pressed={archived} onClick={() => setArchived(true)}>{t('已归档')}</button>
       </div>
       <button className="btn btn-primary" onClick={() => setCreating(v => !v)}><Plus size={16} />{t('新建项目')}</button>
     </div>
@@ -169,7 +164,7 @@ export default function ProjectsPage({ onJump }: ProjectsPageProps) {
       <div className="proj-layout">
         <div className="proj-card">
           {!list?.items.length ? <div className="empty"><FolderKanban size={22} />{t('暂无项目')}</div> :
-            list.items.map(p => <button key={p.id} className="proj-list-item" aria-current={p.id === selectedId}
+            list.items.map(p => <button key={p.id} className="proj-list-item" disabled={busy} aria-current={p.id === selectedId}
               onClick={() => setSelectedId(p.id)}>
               <strong>#{p.id} · {p.name}</strong>
               <span className="proj-counts">
@@ -180,9 +175,9 @@ export default function ProjectsPage({ onJump }: ProjectsPageProps) {
         </div>
 
         <div className="proj-card">
-          {error && <div className="proj-warn" role="alert">{error} {detail && <button className="btn btn-sm" onClick={() => void loadDetail(detail.id)}>{t('刷新记录')}</button>}</div>}
+          {error && <div className="proj-warn" role="alert">{error} {selectedId && <button className="btn btn-sm" onClick={() => void loadDetail(selectedId)}>{t('刷新记录')}</button>}</div>}
           {!selectedId ? <div className="empty">{t('请选择一个项目查看关联资源')}</div> :
-            !detail ? <Spinner /> : <>
+            detail?.id !== selectedId ? <Spinner /> : <>
               <div className="proj-head">
                 <div>
                   <h3 style={{ margin: 0 }}>#{detail.id} · {detail.name}</h3>
@@ -221,24 +216,12 @@ export default function ProjectsPage({ onJump }: ProjectsPageProps) {
                 <button className="btn btn-primary btn-sm" disabled={busy}>{t('保存项目')}</button>
               </form>}
 
-              {!detail.archived && <form className="proj-form-inline" onSubmit={e => {
-                e.preventDefault()
-                void run(async () => {
-                  await request('/projects/' + detail.id + '/links', {
-                    method: 'POST',
-                    body: JSON.stringify({ kind: linkKind, id: linkId.trim() }),
-                  })
-                  setLinkId('')
+              {!detail.archived && <ResourcePicker key={detail.id + ':' + detail.links.length} projectId={detail.id}
+                busy={busy} setBusy={setBusy} refresh={async () => {
+                  setSuggestions(null)
                   await loadDetail(detail.id)
                   await loadList()
-                }, t('关联失败，请核对资源是否存在或是否存在跨项目依赖冲突。'))
-              }}>
-                <select className="input" aria-label={t('资源类型')} value={linkKind} onChange={e => setLinkKind(e.target.value as LinkKind)}>
-                  {KINDS.map(k => <option key={k} value={k}>{kindLabel(k)}</option>)}
-                </select>
-                <input className="input" required aria-label={t('资源 ID')} placeholder={t('资源 ID')} value={linkId} onChange={e => setLinkId(e.target.value)} />
-                <button className="btn btn-primary btn-sm" disabled={busy || !linkId.trim()}><Link2 size={14} />{t('关联')}</button>
-              </form>}
+                }} />}
 
               {KINDS.map(k => {
                 const items = detail.grouped[k]

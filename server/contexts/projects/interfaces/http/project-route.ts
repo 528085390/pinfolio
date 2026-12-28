@@ -15,6 +15,7 @@ export function createProjectRoute(projects: Projects, owner: ReturnType<typeof 
   app.post('/:id/links', owner(async c => projects.addLink(c.req.param('id')!, await body(c)), 201))
   app.delete('/:id/links/:linkId', owner(c => projects.removeLink(c.req.param('id')!, c.req.param('linkId')!)))
   app.delete('/:id/links', owner(c => projects.removeLink(c.req.param('id')!, undefined, c.req.query())))
+  app.get('/:id/candidates', owner(c => projects.candidates(c.req.param('id')!, c.req.query())))
   app.get('/:id/suggestions', owner(c => projects.suggest(c.req.param('id')!, c.req.query())))
 
   return app

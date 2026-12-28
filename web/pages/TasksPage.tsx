@@ -3,6 +3,8 @@ import { ChevronRight, CircleCheck, ListChecks, Plus, X } from 'lucide-react'
 import { request } from '../lib/api'
 import { t } from '../lib/i18n'
 import { Spinner } from '../components/ui'
+import { eventSummary, taskState as state, taskActivity as activity } from '../lib/workflow'
+import { ProjectPicker } from './ProjectPicker'
 import '../styles/inbox.css'
 import '../styles/tasks.css'
 
@@ -18,17 +20,11 @@ type Task = Link & {
 }
 type Agent = { id: number; name: string; scopes: string[]; revokedAt: number | null; expiresAt: number }
 type Page<T> = { items: T[]; nextCursor: string | null }
-type Props = { target?: number; openNote: (id: number) => void }
+type Props = { initialView?: string; target?: number; openNote: (id: number) => void }
 type Save = (path: string, data: object, method?: string) => void
 
 const views = () => ({ today: t('今天'), overdue: t('逾期'), in_review: t('待我验收'), done: t('已完成'), all: t('全部') })
 const priority = (): Record<string,string> => ({ normal: t('普通优先级'), high: t('高优先级'), low: t('低优先级') })
-const state = (key: string) => (({ todo: t('待办'), doing: t('进行中'), in_review: t('待我验收'), done: t('已完成'),
-  cancelled: t('已取消') } as Record<string,string>)[key])
-const activity = (key: string) => (({ create: t('创建任务'), update: t('更新任务'), submit: t('提交验收'),
-  approve: t('验收通过'), reject: t('退回修改'), cancel: t('取消任务'), reopen: t('重新开启'),
-  add_dependency: t('添加前置'), remove_dependency: t('移除前置'),
-  note_add: t('追加进度备注'), note_undo: t('补偿撤销记录') } as Record<string,string>)[key])
 const local = (iso: string) => {
   const value = new Date(iso)
   return new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0,23)
@@ -91,7 +87,7 @@ function Editor({ row, save }: { row?: Task; save: Save }) {
   </form>
 }
 
-function Details({ row, save, openNote, open }: Props & { row: Task; save: Save; open: (id: number) => void }) {
+function Details({ row, save, openNote, open, refresh }: Props & { refresh: () => void; row: Task; save: Save; open: (id: number) => void }) {
   const [summary, setSummary] = useState('')
   const [note, setNote] = useState('')
   const [reason, setReason] = useState('')
@@ -109,15 +105,16 @@ function Details({ row, save, openNote, open }: Props & { row: Task; save: Save;
     <h3>{row.title}</h3>
     {row.blocked && <div className="task-warning" role="status">{t('前置任务尚未完成。取消前置任务后仍需移除依赖。')}</div>}
     <section><h4>{t('要求')}</h4>
-      {editing ? <Editor row={row} save={save} /> : <pre>{row.description}</pre>}
+      {editing ? <Editor key={row.version} row={row} save={save} /> : <pre>{row.description}</pre>}
       {active && <button className="btn btn-sm" onClick={() => edit(!editing)}>{editing ? t('取消编辑') : t('编辑任务')}</button>}
     </section>
     <section><h4>{t('资料')}</h4>
+      <ProjectPicker taskId={row.id} refresh={refresh} />
       {row.sourceKind === 'inbox' && <p>{t('收件箱')} #{row.sourceId}</p>}
       {row.sourceKind === 'note' && <button className="btn" onClick={() => openNote(row.sourceId!)}>{t('来源便签')} #{row.sourceId}</button>}
       {!!row.sourceEvents?.length && <div className="task-source-events">
         <strong>{t('来源事件')}</strong>
-        <ul>{row.sourceEvents.map(ev => <li key={ev.id}>#{ev.id} · {ev.type} · {ev.summary}</li>)}</ul>
+        <ul>{row.sourceEvents.map(ev => <li key={ev.id}>#{ev.id} · {eventSummary(ev)} <code>{ev.type}</code></li>)}</ul>
       </div>}
       <strong>{t('前置任务')}</strong>
       {row.dependencies.map(dep => <div className="task-link" key={dep.id}>
@@ -137,7 +134,7 @@ function Details({ row, save, openNote, open }: Props & { row: Task; save: Save;
       <div className="task-link">
         <input className="input" maxLength={4000} placeholder={t('输入纯文本进度备注（不含附件）')}
           value={noteBody} onChange={e => setNoteBody(e.target.value)} />
-        <button className="btn btn-sm" disabled={!noteBody.trim()} onClick={() => { post('/notes', { body: noteBody }); setNoteBody('') }}>{t('保存备注')}</button>
+        <button className="btn btn-sm" disabled={closed || !noteBody.trim()} onClick={() => post('/notes', { body: noteBody })}>{t('保存备注')}</button>
       </div>
       {!!row.progressNotes?.length && <ol>{row.progressNotes.map(pn => <li key={pn.id}>
         <span className={pn.revertedById ? 'collab-reverted' : ''}>#{pn.id} · {pn.actorName} · {pn.body}</span>
@@ -181,6 +178,7 @@ function Panel({ target, open, close, changed, openNote }: Props & {
   const [row, setRow] = useState<Task>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [stale, setStale] = useState(false)
   const [epoch, reload] = useState(0)
   const retry = useRef<{ path: string; init: RequestInit } | null>(null)
   useLayoutEffect(() => {
@@ -192,7 +190,7 @@ function Panel({ target, open, close, changed, openNote }: Props & {
     if (!target) return
     let active = true
     setError('')
-    request<Task>('/tasks/' + target).then(result => { if (active) setRow(result) })
+    request<Task>('/tasks/' + target).then(result => { if (active) { setRow(result); setStale(false) } })
       .catch(() => { if (active) setError(t('加载失败，重试')) })
     return () => { active = false }
   }, [target, epoch])
@@ -213,6 +211,7 @@ function Panel({ target, open, close, changed, openNote }: Props & {
         setError(t('待核对，已保留本次请求。'))
       } else {
         retry.current = null
+        setStale(status === 409)
         setError(status === 409 ? t('任务已变更或依赖冲突，请刷新核对。') : t('未能保存，请检查输入和权限。'))
       }
     } finally { setBusy(false) }
@@ -223,16 +222,16 @@ function Panel({ target, open, close, changed, openNote }: Props & {
       <button className="btn btn-ghost" aria-label={t('关闭')} onClick={close}><X size={16} /></button></header>
     {error && <div className="task-warning" role="alert">{error}
       {retry.current ? <button className="btn" disabled={busy} onClick={() => send(retry.current!.path,retry.current!.init)}>{t('用原键重试')}</button> :
-        target && <button className="btn" onClick={() => { setRow(undefined); reload(n => n+1) }}>{t('刷新记录')}</button>}</div>}
-    <fieldset disabled={busy || !!retry.current}>
-      {!target ? <Editor save={save}/> : row ? <Details row={row} save={save} open={open} openNote={openNote}/> : !error && <Spinner/>}
+        target && <button className="btn" onClick={() => reload(n => n+1)}>{t('刷新记录')}</button>}</div>}
+    <fieldset disabled={busy || stale || !!retry.current}>
+      {!target ? <Editor save={save}/> : row ? <Details row={row} save={save} refresh={() => { setStale(true); reload(n => n+1); changed() }} open={open} openNote={openNote}/> : !error && <Spinner/>}
     </fieldset>
   </dialog>
 }
 
-export default function TasksPage({ target, openNote }: Props) {
+export default function TasksPage({ target, openNote, initialView }: Props) {
   const [selected, select] = useState(target)
-  const [view, setView] = useState('all')
+  const [view, setView] = useState(initialView ?? 'all')
   const [page, setPage] = useState<Page<Task>>()
   const [failed, fail] = useState(false)
   const [epoch, refresh] = useState(0)
@@ -250,7 +249,7 @@ export default function TasksPage({ target, openNote }: Props) {
     void load()
     return () => { serial.current += 1 }
   }, [view,epoch])
-  return <div className="page-wide ib-page tasks-page">
+  return <div className="page page-wide ib-page tasks-page">
     <div className="task-toolbar"><div className="ib-actions">
       {Object.entries(views()).map(([key,label]) => <button key={key} className="btn btn-sm" aria-pressed={key === view}
         onClick={() => setView(key)}>{label}</button>)}

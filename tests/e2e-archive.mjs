@@ -27,7 +27,7 @@ async function apiNotes(archived) {
 
 try {
   await login(page)
-  await page.goto(B + '/', { waitUntil: 'networkidle' })
+  await page.goto(B + '/notes', { waitUntil: 'networkidle' })
 
   // ---- 1. 默认列表：只有「归档」，没有「删除」 ----
   await page.fill('.composer textarea', marker + ' 归档测试')

@@ -43,13 +43,13 @@ async function nav(label) {
 }
 
 try {
-  // ---- 1. 根路径归一到 /notes，且仍停在便签 ----
+  // ---- 1. 根路径归一到 /today，且仍停在今天 ----
   await login(page)
   await page.goto(B + '/', { waitUntil: 'networkidle' })
   await page.waitForTimeout(300)
-  ok('/ 归一成 /notes', path() === '/notes', path())
-  ok('/ 落在便签页', await onNotes())
-  ok('标题带页面名', (await page.title()).includes('便签'), await page.title())
+  ok('/ 归一成 /today', path() === '/today', path())
+  ok('/ 落在今天页', await page.locator('.today-page').isVisible())
+  ok('标题带页面名', (await page.title()).includes('今天'), await page.title())
 
   // ---- 2. 点侧栏 → URL 跟着变 ----
   await step('点资产', () => nav('资产'))

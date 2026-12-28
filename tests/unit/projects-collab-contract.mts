@@ -79,6 +79,24 @@ export async function sliceCContract(
   const p1 = p1Res.body
   const p2 = (await json(await ownerReq('POST', '/projects', { name: 'Project Beta', description: 'Hidden project' }))).body
 
+  // 所有者的候选列表只读，六类共用字面搜索，不泄露正文或其他字段。
+  const candidates = (kind: string, q: string) => ownerReq('GET', '/projects/' + p1.id +
+    '/candidates?kind=' + kind + '&q=' + encodeURIComponent(q))
+  for (const [kind, id] of [
+    ['note', noteAllowed.id], ['task', taskAllowed.id], ['asset', assetId], ['monitor', monitorId],
+    ['service', serviceId], ['host', hostId],
+  ] as const) {
+    const result = await json(await candidates(kind, 'ALpha'))
+    assert.equal(result.status, 200, JSON.stringify(result.body))
+    const match = result.body.items.find((item: any) => item.resourceId === String(id))
+    assert.ok(match?.title && match.status, kind)
+    assert.deepEqual(Object.keys(match).sort(), ['resourceId', 'status', 'title'])
+  }
+  assert.equal((await candidates('mail', '')).status, 400)
+  assert.equal((await candidates('note', 'a'.repeat(201))).status, 400)
+  assert.deepEqual((await json(await candidates('task', '%'))).body.items, [])
+  assert.equal((await json(await ownerReq('GET', '/projects/' + p1.id))).body.links.length, 0)
+
   // Stale version update -> 409
   const stale = await ownerReq('PATCH', `/projects/${p1.id}`, { name: 'Stale', version: 999 })
   assert.equal(stale.status, 409)
@@ -105,6 +123,9 @@ export async function sliceCContract(
     const r = await json(await ownerReq('POST', `/projects/${p1.id}/links`, { kind, id }))
     assert.equal(r.status, 201, `link ${kind}:${id} failed: ${JSON.stringify(r.body)}`)
   }
+
+  assert.deepEqual((await json(await candidates('task', 'ALpha'))).body.items, [])
+  assert.deepEqual((await json(await candidates('note', 'ALpha'))).body.items, [])
 
   // Duplicate link is idempotent (created: false)
   const dup = await json(await ownerReq('POST', `/projects/${p1.id}/links`, { kind: 'note', id: noteAllowed.id }))
@@ -164,6 +185,11 @@ export async function sliceCContract(
   assert.deepEqual(caps.body.projectIds, [p1.id])
 
   // Agent sees ONLY p1, NEVER p2 (404)
+  const candidatePath = '/projects/' + p1.id + '/candidates?kind=note'
+  assert.ok([401, 403].includes((await app.request('/api' + candidatePath, {
+    headers: { Authorization: 'Bearer ' + restricted.token },
+  })).status))
+  assert.ok([401, 403, 404].includes((await agentReq(restricted.token, 'GET', candidatePath)).status))
   const plist = await json(await agentReq(restricted.token, 'GET', '/projects'))
   assert.equal(plist.status, 200)
   assert.equal(plist.body.items.length, 1)
@@ -386,6 +412,20 @@ export async function sliceCContract(
   }))
   assert.equal(secretProp.status, 201)
   assert.ok(!JSON.stringify(secretProp.body.evidenceRefs).includes('sk-1234567890abcdef1234567890'))
+
+  // 候选按页加载，包含通配符的标题仍作字面匹配。
+  for (let i = 0; i < 21; i++) {
+    assert.equal((await ownerReq('POST', '/notes', { content: 'candidate!%_' + i })).status, 201)
+  }
+  const first = (await json(await candidates('note', 'candidate!%_'))).body
+  assert.equal(first.items.length, 20)
+  assert.equal(first.nextCursor, '20')
+  const next = (await json(await ownerReq('GET', '/projects/' + p1.id +
+    '/candidates?kind=note&q=candidate!%25_&cursor=' + first.nextCursor))).body
+  assert.equal(next.items.length, 1)
+  assert.equal(next.nextCursor, null)
+  assert.equal(new Set([...first.items, ...next.items].map(i => i.resourceId)).size, 21)
+  assert.equal((await ownerReq('GET', '/projects/' + p2.id + '/candidates?kind=task')).status, 404)
 
   // 5g. P2-1: cursor-batched q search finds projects past 200 rows
   for (let i = 0; i < 205; i++) {

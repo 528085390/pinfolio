@@ -47,6 +47,17 @@ export type ProjectListFilter = {
   agentId?: number
 }
 
+export type Candidate = { resourceId: string; title: string; status: string }
+export type CandidatePage = { items: Candidate[]; nextCursor: string | null }
+
+export function parseCandidates(input: Row) {
+  allowedFields(input, ['kind', 'q', 'cursor'])
+  const kind = normalizeLinkKind(input.kind)
+  const q = input.q === undefined ? '' : cleanText(input.q, 200)
+  const cursor = input.cursor === undefined ? 0 : positiveId(input.cursor)
+  return { kind, q, cursor }
+}
+
 export type SuggestionItem = {
   kind: LinkKind
   resourceId: string
@@ -153,5 +164,6 @@ export interface ProjectStore {
   setArchived(projectId: number, version: number, archived: boolean): Promise<ProjectSummary>
   addLink(projectId: number, kind: LinkKind, resourceId: string): Promise<{ link: ProjectLinkItem; created: boolean }>
   removeLink(projectId: number, linkIdOrSpec: { linkId?: number; kind?: LinkKind; resourceId?: string }): Promise<{ ok: true }>
+  candidates(projectId: number, filter: ReturnType<typeof parseCandidates>): Promise<CandidatePage>
   suggest(projectId: number, tag?: string): Promise<SuggestionItem[]>
 }

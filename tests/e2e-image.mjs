@@ -98,7 +98,7 @@ page.on('pageerror', (e) => errors.push('pageerror: ' + e.message))
 page.on('dialog', (d) => d.accept())
 
 await login(page)
-await page.goto(BASE + '/', { waitUntil: 'networkidle' })
+await page.goto(BASE + '/notes', { waitUntil: 'networkidle' })
 
 // 选文件上传
 await page.setInputFiles('.composer input[type=file]', { name: '截图.png', mimeType: 'image/png', buffer: PNG })

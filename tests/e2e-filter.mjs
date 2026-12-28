@@ -14,7 +14,7 @@ const ok = (name, cond) => results.push((cond ? 'PASS ' : 'FAIL ') + name)
 const marker = 'E2E筛选-' + Date.now()
 try {
   await login(page)
-  await page.goto(B + '/', { waitUntil: 'networkidle' })
+  await page.goto(B + '/notes', { waitUntil: 'networkidle' })
   await page.fill('.composer textarea', marker + ' 筛选测试')
   await page.click('.composer button:has-text("记下")')
   await page.waitForTimeout(700)

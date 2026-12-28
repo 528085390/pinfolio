@@ -4,6 +4,19 @@ import type { Dict } from '../core'
 
 export const shell: Dict = {
   // 页面名（侧栏导航、顶栏标题、命令面板共用一套说法）
+  '24h {p}%': '24h {p}%',
+  'SQLite: data/pinboard.db': 'SQLite: data/pinboard.db',
+  '更多': 'More',
+  '默认首页': 'Start page',
+  '待办、验收、事件与续费': 'Tasks, reviews, events and renewals',
+  '暂无事项': 'Nothing here right now',
+  '今日截止': 'Due today',
+  '未处理的严重事件': 'New critical events',
+  '近期续费（30 天内）': 'Renewals in the next 30 days',
+  '跳过示例': 'Skip example',
+  '查看示例': 'Show example',
+  '试一试：收录 → 任务 → 交付 → 验收': 'Try it out · Capture → Task → Delivery → Review',
+  '在下方收录“整理本周周报”，查看记录并转为待办。打开任务，自己完成或指派给 Agent。填好交付说明并提交验收，再到协作面板通过或退回。': 'Capture “Write the weekly report” below. Open the entry and turn it into a task. Do it yourself or assign an Agent. Add a delivery summary, submit for review, then approve or request changes in Collaboration.',
   '便签': 'Notes',
   '邮件': 'Mail',
   '资产': 'Assets',

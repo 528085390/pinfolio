@@ -284,6 +284,7 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | POST | `/projects/:id/links` | 显式关联 `{kind,id}`（`note`/`task`/`asset`/`service`/`host`/`monitor`）；校验源存在及任务跨项目依赖冲突（409） |
 | DELETE | `/projects/:id/links/:linkId` | 解除关联，绝不删除源记录；无跨项目依赖（或对端任务同为未归属）时可正常解绑，若解绑会产生跨项目依赖则返回 409 |
 | DELETE | `/projects/:id/links` | 用查询参数 `kind` 和 `resourceId` 解除关联，同样检查跨项目依赖 |
+| GET | `/projects/:id/candidates` | 仅同源所有者会话。必填 `kind`（同 links），可选 `q`（最多 200 字符，字面匹配名称、任务标题、便签正文或 ID）和 `cursor`（上一页返回的正整数偏移）。每页最多 20 条，返回 `{items:[{resourceId,title,status}],nextCursor}`，末页游标为 null。排除已关联资源、已归档便签和已归属任务。任务和资产沿用自身状态，便签 active/done，观测 enabled/disabled，服务与主机 available。参数非法返回 400，项目缺失或已归档返回 404。查询不写入、不授权，确认时仍经 links 校验 |
 | GET | `/projects/:id/suggestions` | 只读标签推荐（`?tag=`），须显式确认才关联 |
 | POST | `/tasks/:id/notes` | 追加纯文本普通进度备注（带 `version`，不带附件）；终态任务（`done`/`cancelled`）返回 409 |
 | POST | `/tasks/:id/notes/:noteId/undo` | 补偿撤销最新未修改备注（带 `version`），保留原历史；终态任务、旧版本或有后续编辑返回 409 |

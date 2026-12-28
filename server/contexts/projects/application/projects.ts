@@ -4,6 +4,7 @@ import {
   normalizeLinkKind,
   normalizeResourceId,
   parseAddLink,
+  parseCandidates,
   parseCreateProject,
   parseProjectListFilter,
   parseUpdateProject,
@@ -57,6 +58,10 @@ export class Projects {
     const kind = normalizeLinkKind(query.kind)
     const resourceId = normalizeResourceId(kind, query.resourceId)
     return this.store.removeLink(projectId, { kind, resourceId })
+  }
+
+  candidates(id: string, query: Row) {
+    return this.store.candidates(positiveId(id), parseCandidates(query))
   }
 
   suggest(id: string, query: Row = {}) {

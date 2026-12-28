@@ -9,6 +9,7 @@ import {
   emptyGrouped,
   LINK_KINDS,
   positiveId,
+  type CandidatePage,
   type LinkKind,
   type ProjectDetail,
   type ProjectLinkItem,
@@ -547,6 +548,50 @@ function* removeLink(
   return { ok: true }
 }
 
+// 仅所有者可查。按类型分页，先过滤已关联项；写入仍由 addLink 复查源和依赖。
+function* candidates(
+  projectId: number, { kind, q, cursor }: Parameters<ProjectStore['candidates']>[1], catalog: ProjectCatalog, pg: boolean,
+): Steps<CandidatePage> {
+  const [project] = yield query('SELECT id FROM projects WHERE id=? AND NOT archived', projectId)
+  if (!project) throw unavailable()
+  const size = 20
+  const needle = q.toLowerCase()
+  const source = kind === 'host' ? catalog.hosts : kind === 'service' ? catalog.services : undefined
+  let rows: Rows
+  if (source) {
+    const linked = yield query('SELECT resource_id FROM project_links WHERE project_id=? AND kind=?', projectId, kind)
+    const ids = new Set(linked.map(row => String(row.resource_id)))
+    rows = source().filter(r => !ids.has(r.id) &&
+      (r.name.toLowerCase().includes(needle) || r.id.toLowerCase().includes(needle)))
+      .slice(cursor, cursor + size + 1).map(r => ({ id: r.id, label: r.name, state: 'available' }))
+  } else {
+    if (!pg && (kind === 'host' || kind === 'service')) return { items: [], nextCursor: null }
+    // 表名及字段仅来自白名单，关键词的 % 和 _ 按字面值处理。
+    const [table, label, state, condition] = {
+      note: ['notes', 'content', "CASE WHEN done THEN 'done' ELSE 'active' END", 'NOT archived'],
+      task: ['tasks', 'title', 'status', 'project_id IS NULL'],
+      asset: ['assets', 'name', 'status', 'TRUE'],
+      monitor: ['monitors', 'name', "CASE WHEN active THEN 'enabled' ELSE 'disabled' END", 'TRUE'],
+      service: ['services', 'name', "'available'", 'TRUE'],
+      host: ['host_configs', 'label', "'available'", 'TRUE'],
+    }[kind]
+    const pattern = '%' + needle.replace(/[!%_]/g, '!$&') + '%'
+    rows = yield query(
+      `SELECT r.id, ${label} AS label, ${state} AS state FROM ${table} r
+       WHERE ${condition} AND (lower(${label}) LIKE ? ESCAPE '!' OR lower(CAST(r.id AS TEXT)) LIKE ? ESCAPE '!')
+       AND NOT EXISTS (SELECT 1 FROM project_links l WHERE l.project_id=? AND l.kind=? AND l.resource_id=CAST(r.id AS TEXT))
+       ORDER BY r.id DESC LIMIT ? OFFSET ?`,
+      pattern, pattern, projectId, kind, size + 1, cursor,
+    )
+  }
+  return {
+    items: rows.slice(0, size).map(r => ({
+      resourceId: String(r.id), title: kind === 'note' ? noteTitle(r.label) : safeLabel(r.label), status: String(r.state),
+    })),
+    nextCursor: rows.length > size ? String(cursor + size) : null,
+  }
+}
+
 function* suggestLinks(projectId: number, tag: string | undefined, catalog: ProjectCatalog, pg: boolean): Steps<SuggestionItem[]> {
   const [proj] = yield query('SELECT id,name FROM projects WHERE id=?', projectId)
   if (!proj) throw unavailable()
@@ -637,6 +682,7 @@ function makeStore(
     setArchived: (id, version, archived) => run(setArchived(id, version, archived), true),
     addLink: (id, kind, resourceId) => run(addLink(id, kind, resourceId, catalog, pg), true),
     removeLink: (id, spec) => run(removeLink(id, spec, pg), true),
+    candidates: (id, filter) => run(candidates(id, filter, catalog, pg), false),
     suggest: (id, tag) => run(suggestLinks(id, tag, catalog, pg), false),
   }
 }

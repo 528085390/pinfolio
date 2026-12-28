@@ -1,0 +1,65 @@
+import { t } from './i18n'
+
+export const taskState = (key: string) => (({ todo: t('待办'), doing: t('进行中'), in_review: t('待我验收'), done: t('已完成'),
+  cancelled: t('已取消') } as Record<string,string>)[key] ?? key)
+export const taskActivity = (key: string) => (({ create: t('创建任务'), update: t('更新任务'), submit: t('提交验收'),
+  approve: t('验收通过'), reject: t('退回修改'), cancel: t('取消任务'), reopen: t('重新开启'),
+  add_dependency: t('添加前置'), remove_dependency: t('移除前置'),
+  note_add: t('追加进度备注'), note_undo: t('补偿撤销记录') } as Record<string,string>)[key] ?? key)
+
+export function actionLabel(action: string) {
+  const labels: Record<string, string> = {
+    review_note: t('审阅便签'), update_task: t('更新任务'), link_resource: t('关联资源'),
+    flag_risk: t('标记风险'), suggest_followup: t('建议跟进'), advisory: t('一般建议'),
+    capabilities: t('查询能力'), search: t('搜索便签'), asset_expiring: t('查询到期资产'),
+    monitor_status: t('查询观测状态'), service_list: t('列出服务'), note_create: t('创建便签'),
+    note_update: t('更新便签'), note_get: t('读取便签'), attachment_upload: t('上传附件'),
+    attachment_download: t('下载附件'), operation: t('查询回执'), denied: t('拒绝访问'),
+    inbox_capture: t('收录'), inbox_get: t('读取收件项'), inbox_list: t('列出收件项'),
+    task_list: t('列出任务'), task_get: t('读取任务'), project_list: t('列出项目'),
+    project_get: t('读取项目'), proposal_create: t('提交建议'), event_list: t('列出事件'),
+    event_get: t('读取事件'), event_convert_task: t('转为待办'), event_sub_create: t('创建事件订阅'),
+    event_sub_list: t('列出事件订阅'), event_sub_update: t('更新事件订阅'), event_sub_delete: t('删除事件订阅'),
+    event_sub_reset: t('重置事件游标'), event_sub_pull: t('拉取事件'), event_sub_ack: t('确认消费进度'),
+  }
+  if (Object.hasOwn(labels, action)) return labels[action]
+  const activity = action.replace(/^task_/, '')
+  const label = taskActivity(activity)
+  return label === activity ? action : label
+}
+
+export function eventTypes(): Record<string, string> {
+  return {
+    'monitor.incident.opened': t('观测故障发生'), 'monitor.incident.closed': t('观测故障结束'),
+    'task.overdue': t('任务逾期'), 'backup.failed': t('备份失败'),
+    'asset.expiring': t('资产即将到期'), 'asset.expired': t('资产已到期'),
+    'host.metric.alert.opened': t('主机告警触发'), 'host.metric.alert.closed': t('主机告警解除'),
+  }
+}
+
+// 只识别生产者的固定前缀和结尾，保留用户标题、未知格式和原始审计数据。
+export function eventSummary({ type, summary }: { type: string; summary: string }) {
+  const prefixes: Record<string, RegExp> = {
+    'monitor.incident.opened': /^Monitor incident opened: /,
+    'monitor.incident.closed': /^Monitor incident closed: /,
+    'task.overdue': /^Task overdue: /,
+    'backup.failed': /^Backup failed /,
+    'asset.expiring': /^Asset expiring in (\d+)d: /,
+    'asset.expired': /^Asset expired: /,
+    'host.metric.alert.opened': /^Host alert opened: /,
+    'host.metric.alert.closed': /^Host alert closed: /,
+  }
+  if (!Object.hasOwn(prefixes, type)) return summary
+  const match = prefixes[type].exec(summary)
+  if (!match) return summary
+  let text = summary.slice(match[0].length)
+  if (type.startsWith('monitor.')) {
+    const reasons: Record<string, string> = {
+      down: t('不可用'), missing: t('断报'), recovered: t('已恢复正常'), reported: t('恢复上报'),
+      maintenance: t('维护中'), paused: t('已暂停'), deleted: t('已删除'),
+    }
+    text = text.replace(/ \(([a-z]+)\)$/, (raw, code) => Object.hasOwn(reasons, code) ? ' (' + reasons[code] + ')' : raw)
+  }
+  const label = match[1] ? t('资产将在 {days} 天后到期', { days: match[1] }) : eventTypes()[type]
+  return label + ' · ' + text
+}

@@ -205,6 +205,14 @@ function Detail({ id, close, refresh, openTask, openNote }: { id: number; close:
   </dialog>
 }
 
+export function QuickCapture({ attempts, openTask, openNote, refreshMeta }: Props & { attempts: Map<string, Attempt> }) {
+  const [selected, select] = useState<number>()
+  return <Attempts.Provider value={attempts}>
+    <Capture select={select} refresh={refreshMeta} />
+    {selected && <Detail id={selected} close={() => select(undefined)} openTask={openTask} openNote={openNote} refresh={refreshMeta} />}
+  </Attempts.Provider>
+}
+
 export default function InboxPage({ openTask, openNote, refreshMeta, attempts }: Props & { attempts: Map<string, Attempt> }) {
   const [status, setStatus] = useState('pending')
   const [source, setSource] = useState('')

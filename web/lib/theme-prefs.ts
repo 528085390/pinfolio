@@ -18,7 +18,7 @@ export type RefractPref = 'on' | 'off'
 /** 壁纸开关（与 <html data-wallpaper> 同值）：只在玻璃风格下命中，暖纸下不生效 */
 export type WallpaperPref = 'on' | 'off'
 
-export const DEFAULT_STYLE: StylePref = 'glass'
+export const DEFAULT_STYLE: StylePref = 'paper'
 /**
  * 默认 'off'：折射（backdrop-filter: url(#pb-glass-refract)）在 Chrome 156 上画不对 ——
  * 位移贴图的 feImage 结果喂不进 feDisplacementMap（R=B=0），整块背景会被恒定平移 ~12.5px

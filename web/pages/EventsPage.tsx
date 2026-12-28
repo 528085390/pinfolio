@@ -3,6 +3,7 @@ import { AlertTriangle, BellRing, CheckCircle2, ChevronRight, KeyRound, ListPlus
 import { request } from '../lib/api'
 import { t } from '../lib/i18n'
 import { Spinner } from '../components/ui'
+import { eventSummary, eventTypes, taskState } from '../lib/workflow'
 import '../styles/inbox.css'
 import '../styles/events.css'
 
@@ -89,10 +90,12 @@ const sourceLabel = (s: string) => ({
 
 export default function EventsPage({
   focusId,
+  urgent,
   onFocusDone,
   openTask,
   openMonitor,
 }: {
+  urgent?: boolean
   focusId?: number
   onFocusDone?: () => void
   openTask: (id: number) => void
@@ -106,8 +109,8 @@ export default function EventsPage({
   const [error, setError] = useState('')
   const [source, setSource] = useState('')
   const [type, setType] = useState('')
-  const [severity, setSeverity] = useState('')
-  const [handlingStatus, setHandlingStatus] = useState('')
+  const [severity, setSeverity] = useState(urgent ? 'critical' : '')
+  const [handlingStatus, setHandlingStatus] = useState(urgent ? 'new' : '')
 
   const [selectedId, setSelectedId] = useState<number | null>(focusId ?? null)
   const [detail, setDetail] = useState<EventItem | null>(null)
@@ -142,6 +145,11 @@ export default function EventsPage({
   const [ruleError, setRuleError] = useState('')
 
   const aliveRef = useRef(true)
+  const detailRef = useRef<HTMLElement>(null)
+  const detailSerial = useRef(0)
+  useEffect(() => {
+    if (detail && detail.id === selectedId) detailRef.current?.focus()
+  }, [detail?.id, selectedId])
   const listSerialRef = useRef(0)
   useEffect(() => {
     aliveRef.current = true
@@ -188,15 +196,16 @@ export default function EventsPage({
   }, [source, type, severity, handlingStatus])
 
   const loadDetail = useCallback(async (id: number) => {
+    const n = ++detailSerial.current
     setDetailError('')
     try {
       const res = await request<EventItem>('/events/' + id)
-      if (!aliveRef.current) return
+      if (!aliveRef.current || n !== detailSerial.current) return
       setDetail(res)
-      setTaskTitle(res.summary.slice(0, 200))
-      setTaskDesc(`Source event #${res.id} (${res.type}): ${res.summary}`)
+      setTaskTitle(eventSummary(res).slice(0, 200))
+      setTaskDesc(`${t('来源事件')} #${res.id} (${res.type}): ${res.summary}`)
     } catch {
-      if (aliveRef.current) setDetailError(t('事件详情加载失败'))
+      if (aliveRef.current && n === detailSerial.current) setDetailError(t('事件详情加载失败'))
     }
   }, [])
 
@@ -447,7 +456,7 @@ export default function EventsPage({
   }
 
   return (
-    <div className="page-wide ib-page events-page">
+    <div className="page page-wide ib-page events-page">
       <div className="ev-sources" aria-label={t('事件来源状态')}>
         {sources.map(s => (
           <span key={s.source} className={`ev-source-pill ${s.supported ? 'is-on' : 'is-off'}`}>
@@ -614,14 +623,7 @@ export default function EventsPage({
         </select>
         <select className="input" aria-label={t('类型')} value={type} onChange={e => setType(e.target.value)}>
           <option value="">{t('全部类型')}</option>
-          <option value="monitor.incident.opened">monitor.incident.opened</option>
-          <option value="monitor.incident.closed">monitor.incident.closed</option>
-          <option value="task.overdue">task.overdue</option>
-          <option value="backup.failed">backup.failed</option>
-          <option value="asset.expiring">asset.expiring</option>
-          <option value="asset.expired">asset.expired</option>
-          <option value="host.metric.alert.opened">host.metric.alert.opened</option>
-          <option value="host.metric.alert.closed">host.metric.alert.closed</option>
+          {Object.entries(eventTypes()).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
         <select className="input" aria-label={t('严重级')} value={severity} onChange={e => setSeverity(e.target.value)}>
           <option value="">{t('全部级别')}</option>
@@ -660,7 +662,7 @@ export default function EventsPage({
                   onClick={() => setSelectedId(ev.id)}
                 >
                   <span>
-                    <strong>#{ev.id} · {ev.summary}</strong>
+                    <strong>#{ev.id} · {eventSummary(ev)}</strong>
                     <span className="ib-meta">
                       <span className={`ev-badge ev-sev-${ev.severity}`}>{severityLabel(ev.severity)}</span>
                       <span className="ib-source">{sourceLabel(ev.source)}</span>
@@ -680,7 +682,7 @@ export default function EventsPage({
           )}
         </div>
 
-        <aside className="ev-detail-col">
+        <aside ref={detailRef} tabIndex={-1} className="ev-detail-col">
           {!selectedId ? (
             <div className="empty">{t('选择一条事件查看详情')}</div>
           ) : !detail && !detailError ? (
@@ -701,9 +703,10 @@ export default function EventsPage({
               )}
               {detail && (
                 <>
-                  <h3>{detail.summary}</h3>
+                  <h3>{eventSummary(detail)}</h3>
+                  <details><summary>{t('审计字段')}</summary><code>{detail.type} · {detail.summary}</code></details>
                   <div className="ev-kv">
-                    <span>{t('类型')}</span><code>{detail.type}</code>
+                    <span>{t('类型')}</span><span>{eventTypes()[detail.type] ?? detail.type}</span>
                     <span>{t('来源')}</span><span>{sourceLabel(detail.source)}</span>
                     <span>{t('严重级')}</span><span className={`ev-badge ev-sev-${detail.severity}`}>{severityLabel(detail.severity)}</span>
                     <span>{t('首次发生')}</span><span>{new Date(detail.occurredAt).toLocaleString()}</span>
@@ -786,7 +789,7 @@ export default function EventsPage({
                         {detail.linkedTasks.map(lt => (
                           <li key={lt.linkId}>
                             <button className="ib-result" onClick={() => openTask(lt.taskId)}>
-                              #{lt.taskId} · {lt.title} ({lt.status})
+                              #{lt.taskId} · {lt.title} ({taskState(lt.status)})
                             </button>
                           </li>
                         ))}

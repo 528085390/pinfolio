@@ -42,6 +42,8 @@
   background: var(--accent-soft);
 }
 .ev-card {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   background: var(--surface-elevated);
   border: 1px solid var(--line);
   border-radius: 12px;

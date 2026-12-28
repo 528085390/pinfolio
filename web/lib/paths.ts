@@ -4,10 +4,11 @@
 
 import { t } from './i18n'
 
-export type Page = 'notes' | 'tasks' | 'projects' | 'collab' | 'events' | 'inbox' | 'mail' | 'assets' | 'monitors' | 'hosts' | 'services' | 'backup' | 'settings'
+export type Page = 'today' | 'notes' | 'tasks' | 'projects' | 'collab' | 'events' | 'inbox' | 'mail' | 'assets' | 'monitors' | 'hosts' | 'services' | 'backup' | 'settings'
 
 /** 每个页面在地址栏里的规范路径。改这里等于改 URL 约定。 */
 export const PATHS: Record<Page, string> = {
+  today: '/today',
   notes: '/notes',
   tasks: '/tasks',
   projects: '/projects',
@@ -25,6 +26,7 @@ export const PATHS: Record<Page, string> = {
 
 // 用 getter：调用方照旧写 TITLES[page]，取值时才知道当前语言（模块加载期就调 t() 会把语言冻住）
 export const TITLES: Record<Page, string> = {
+  get today() { return t('今天') },
   get notes() { return t('便签') },
   get tasks() { return t('事务中心') },
   get projects() { return t('项目空间') },
@@ -40,10 +42,12 @@ export const TITLES: Record<Page, string> = {
   get settings() { return t('设置') },
 }
 
-/**
- * 路径 → 页面。根路径 /、未知路径、带不带尾斜杠都归到便签页，
- * 保证任何深链都不会白屏（server 的 SPA fallback 已经把非文件路径都回成 index.html）。
- */
+export const HOME_KEY = 'pinboard-home'
+export function readHome() {
+  try { if (localStorage.getItem(HOME_KEY) === 'notes') return 'notes' } catch { /* 隐私模式 */ }
+  return 'today'
+}
+
 /** 部署在子路径时（base = '/pinfolio/'），先剥掉前缀再匹配。 */
 function stripBase(pathname: string, base: string): string {
   const b = base.replace(/\/+$/, '')
@@ -52,10 +56,10 @@ function stripBase(pathname: string, base: string): string {
   return pathname.startsWith(b + '/') ? pathname.slice(b.length) : pathname
 }
 
-export function pageFromPath(pathname: string, base = ''): Page {
+export function pageFromPath(pathname: string, base = '', home: 'notes' | 'today' = 'today'): Page {
   const p = stripBase(pathname, base).replace(/\/+$/, '').toLowerCase()
-  if (p === '/tasks' || p === '/projects' || p === '/collab' || p === '/events' || p === '/inbox' || p === '/mail' || p === '/assets' || p === '/monitors' || p === '/hosts' || p === '/services' || p === '/backup' || p === '/settings') return p.slice(1) as Page
-  return 'notes'
+  if (!p) return home
+  return (Object.keys(PATHS) as Page[]).find(key => PATHS[key] === p) ?? 'notes'
 }
 
 export function pathForPage(page: Page, base = ''): string {

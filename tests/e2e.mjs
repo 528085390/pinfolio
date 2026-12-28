@@ -13,7 +13,7 @@ page.on('dialog', (d) => d.accept())
 
 const ok = (name, cond) => console.log((cond ? 'PASS ' : 'FAIL ') + name)
 await login(page)
-await page.goto(BASE + '/', { waitUntil: 'networkidle' })
+await page.goto(BASE + '/notes', { waitUntil: 'networkidle' })
 
 // 1. create note with tag
 const marker = 'E2E便签-' + Date.now()

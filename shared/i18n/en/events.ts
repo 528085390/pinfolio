@@ -1,6 +1,20 @@
 import type { Dict } from '../core'
 
 export const events: Dict = {
+  '观测故障发生': 'Monitor incident opened',
+  '观测故障结束': 'Monitor incident closed',
+  '不可用': 'Down',
+  '断报': 'Missing report',
+  '已恢复正常': 'Recovered',
+  '维护中': 'Maintenance',
+  '已删除': 'Deleted',
+  '主机告警触发': 'Host alert opened',
+  '主机告警解除': 'Host alert closed',
+  '资产即将到期': 'Asset expiring',
+  '资产已到期': 'Asset expired',
+  '资产将在 {days} 天后到期': 'Asset expiring in {days} days',
+  '备份失败': 'Backup failed',
+  '处置状态': 'Handling status',
   '事件中心': 'Events',
   '监控故障、任务逾期、处置与转待办': 'Monitor incidents, overdue tasks, handling, and task conversion',
   '事件来源状态': 'Event sources status',
