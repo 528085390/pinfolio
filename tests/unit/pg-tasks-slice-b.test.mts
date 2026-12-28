@@ -24,7 +24,7 @@ test('PG17 task contract and independent schema restore', localPgOnly, async t =
       await withTestPgSchema(config, async dest => {
         const report = await restorePgBackup({ pool: dest, file: archive.file })
         assert.ok(report.ok)
-        assert.equal(report.sequencesCalibrated.length, 19)
+        assert.equal(report.sequencesCalibrated.length, 23)
         for (const table of ['tasks','task_dependencies','task_activities','inbox_items', 'agent_tokens', 'agent_audit']) {
           const query = 'SELECT * FROM ' + table + ' ORDER BY 1,2'
           assert.deepEqual((await dest.query(query)).rows, (await pool.query(query)).rows)
