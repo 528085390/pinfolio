@@ -102,6 +102,7 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const serial = useRef(0)
+  const mounted = useRef(true)
 
   async function loadAll() {
     const n = ++serial.current
@@ -117,19 +118,23 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
         request<Page<AuditItem>>('/collab/audit' + suffix),
         request<Page<Proposal>>('/collab/proposals' + suffix),
       ])
-      if (n !== serial.current) return
+      if (n !== serial.current || !mounted.current) return
       setOverview(ov)
       setActivities(acts)
       setAudit(aud)
       setProposals(props)
     } catch {
-      if (n === serial.current) setError(t('操作冲突，请刷新后重试。'))
+      if (n === serial.current && mounted.current) setError(t('操作冲突，请刷新后重试。'))
     }
   }
 
   useEffect(() => {
+    mounted.current = true
     void loadAll()
-    return () => { serial.current += 1 }
+    return () => {
+      mounted.current = false
+      serial.current += 1
+    }
   }, [])
 
   async function act(fn: () => Promise<void>, fallback = t('操作冲突，请刷新后重试。')) {
@@ -139,9 +144,10 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
       await fn()
       await loadAll()
     } catch (e) {
+      if (!mounted.current) return
       const status = (e as { status?: number }).status
       setError(status === 409 ? fallback : t('未能保存，请检查输入和权限。'))
-    } finally { setBusy(false) }
+    } finally { if (mounted.current) setBusy(false) }
   }
 
   return <div className="page-wide ib-page collab-page">

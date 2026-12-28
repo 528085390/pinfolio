@@ -69,6 +69,12 @@ export default function ProjectsPage({ onJump }: ProjectsPageProps) {
 
   const listSerial = useRef(0)
   const detailSerial = useRef(0)
+  const mounted = useRef(true)
+  useEffect(() => () => {
+    mounted.current = false
+    listSerial.current += 1
+    detailSerial.current += 1
+  }, [])
 
   async function loadList(cursor?: string) {
     const n = ++listSerial.current
@@ -78,12 +84,12 @@ export default function ProjectsPage({ onJump }: ProjectsPageProps) {
       const data = await request<Page<ProjectSummary>>(
         '/projects?archived=' + String(archived) + (cursor ? '&cursor=' + cursor : ''),
       )
-      if (n !== listSerial.current) return
+      if (n !== listSerial.current || !mounted.current) return
       setList(old => cursor && old ? { ...data, items: old.items.concat(data.items) } : data)
     } catch {
-      if (n === listSerial.current) setFailed(true)
+      if (n === listSerial.current && mounted.current) setFailed(true)
     } finally {
-      if (n === listSerial.current) setLoadingList(false)
+      if (n === listSerial.current && mounted.current) setLoadingList(false)
     }
   }
 
@@ -92,12 +98,12 @@ export default function ProjectsPage({ onJump }: ProjectsPageProps) {
     setError('')
     try {
       const data = await request<ProjectDetail>('/projects/' + id)
-      if (n !== detailSerial.current) return
+      if (n !== detailSerial.current || !mounted.current) return
       setDetail(data)
       setEditName(data.name)
       setEditDesc(data.description)
     } catch {
-      if (n === detailSerial.current) setError(t('操作冲突，请刷新后重试。'))
+      if (n === detailSerial.current && mounted.current) setError(t('操作冲突，请刷新后重试。'))
     }
   }
 
@@ -122,9 +128,10 @@ export default function ProjectsPage({ onJump }: ProjectsPageProps) {
     setBusy(true)
     setError('')
     try { await fn() } catch (e) {
+      if (!mounted.current) return
       const status = (e as { status?: number }).status
       setError(status === 409 ? t('操作冲突，请刷新后重试。') : fallback)
-    } finally { setBusy(false) }
+    } finally { if (mounted.current) setBusy(false) }
   }
 
   return <div className="page-wide ib-page projects-page">
