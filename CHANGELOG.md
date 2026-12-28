@@ -61,6 +61,20 @@
 
 - 在线演示站换到 `https://pinfolio.raylx.xyz`（原 `https://raylxpj.us.ci` 随 az 退役失效）：README 两版、`docs/release.md`、CI 的 `edge` job 注释同步。
 
+## [0.8.0] - 待发布 / Pending
+
+- **SQLite 恢复（#20）**。使用 `--data-dir` 将 `pinboard.db` 和归档 `data/` 下的本地附件、密钥与服务台账还原到同一个空目录。工具校验清单和路径，拒绝写入当前数据目录或有冲突的目标，并核对本地附件大小、已有摘要与密钥匹配情况。带清单的旧包仍可从包根恢复文件。使用自定义 `SERVICES_FILE` 时，可用 `--services-file` 将台账另存到新路径。
+- **SQLite recovery (#20)**. Use `--data-dir` to restore `pinboard.db` and the contents of the archive’s `data/` folder (local attachments, keys and the service ledger) into one empty directory. The tool checks the manifest and paths, protects the active data directory, rejects conflicts and verifies local file sizes, available digests and key compatibility. It accepts root-level files in older archives with a manifest. For a custom `SERVICES_FILE`, export the ledger to a new path with `--services-file`.
+
+- **「今天」工作台与导航（#21）**。默认首页「今天」汇总待办、今日截止、逾期、待验收、新的严重事件和未来 30 天的续费。可跟随示例从收录走到验收，也可跳过示例或改用便签首页。390 px 手机屏幕底部保留常用入口，其余模块从「更多」进入。未保存外观偏好时默认使用暖纸，仍可选择玻璃，已有偏好不变。
+- **Today and navigation (#21)**. The new default home page shows to-dos, tasks due today, overdue tasks, pending reviews, new critical events and renewals in the next 30 days. Follow the example from capture to review, skip it or make Notes your home page. At 390 px, common destinations stay in the bottom bar and More opens the remaining modules. Paper is the default when no preference is saved. Glass remains available and saved preferences still apply.
+
+- **项目与协作（#21）**。项目空间新增仅供所有者使用的候选搜索（`GET /api/projects/:id/candidates`）。搜索便签、任务、资产、服务、主机或观测项后，确认即可关联，无需手填 ID，Agent 权限不变。协作面板三列顶部对齐，验收操作置顶。追加备注时自动读取任务版本，遇到 HTTP 409 保留草稿，刷新核对后再提交。六类项目分组、事件摘要和协作动作支持中英文，原始机器字段仍可查阅。
+- **Projects and collaboration (#21)**. The owner-only project search (`GET /api/projects/:id/candidates`) finds notes, tasks, assets, services, hosts and monitors. Confirm links without typing IDs or expanding Agent access. The three collaboration columns align at the top, with review actions first. Progress notes use the current task version automatically. HTTP 409 keeps the draft so you can refresh and review it before resubmitting. All six project groups, event summaries and collaboration actions have Chinese and English labels. Raw fields remain available.
+
+- **升级注意**。从 0.7.1 升级无新增迁移。PG17 仍为 0001–0010，核对 52 张业务表、31 条序列和 17 张 `IDENTITY` 表的 ID 高水位。SQLite 仍为 v20。更早版本按顺序补齐未执行的迁移。恢复命令、备份页和手册现已区分两种模式。默认仅校验解包，暂存目录不能用作 `PINBOARD_DATA`。加 `--data-dir` 生成可运行目录后，仍须隔离启动并登录，读回便签、附件和台账。
+- **Upgrade notes**. Upgrading from 0.7.1 adds no migrations. PG17 stays at 0001–0010. Verify 52 application tables, 31 sequences and the ID high-water marks for 17 identity tables. SQLite stays at v20. Earlier versions apply any pending migrations in order. The CLI, backup page and guide distinguish the two restore modes. Default extraction only verifies and stages files. Never use staging as `PINBOARD_DATA`. After restoring with `--data-dir`, start the instance in isolation, sign in and check notes, attachments and the service ledger.
+
 ## [0.7.1] - 待发布 / Pending
 
 - **PG17 恢复演练**。修复了演练 0.7.0 逻辑备份时报 `restore-failed` 的问题。此前，`event_publish_state` 快照行与迁移预置的种子行发生主键冲突。不清库的演练仅在快照含该行时替换未推进的种子行 `(1, 0, 0)`。已有发布进度不会被覆盖，冲突仍会中止并回滚事务。生产清库恢复行为不变。

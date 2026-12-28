@@ -2,21 +2,23 @@
 
 English overview · [Canonical guide in Chinese](upgrade.zh.md) · [Documentation index](README.md)
 
-## Upgrading to 0.7.1
-
-For SQLite, use the [recovery CLI with `--data-dir`](backup-restore.md#sqlite-recovery) to prepare a separate data root. Default extraction only stages files. Verify by signing in to the isolated instance before switching over.
+## Upgrading to 0.8.0
 
 **Back up before upgrading.** Check the retention rules below, pause writes and [back up](backup-restore.md) the database, configuration and attachments. Keep the encryption key and previous image. In an isolated environment, block outbound deliveries and Agent access, verify recovery with code matching the backup’s migrations and rehearse the upgrade on that copy.
 
-**From 0.7.0**, no new migrations run. The patch fixes a conflict with the `event_publish_state` seed during PG17 restore drills. Use the 0.7.1 drill for logical backups from 0.7.0 or later with matching migration versions and checksums. Production restores that truncate the target are unchanged.
+**From 0.7.1**, no new migrations run. PG17 still uses 0001–0010 and SQLite remains at v20. Today is the default home page. You can switch back to Notes. Search and confirm project links without changing Agent access. Collaboration reads the task version automatically and keeps your draft on conflict. Saved appearance preferences still apply.
 
-**From 0.6.6 or earlier**, `pinfolio:0.7.1-ssh` applies PG17 0006–0010 or SQLite v16–v20 at startup after any earlier pending migrations. Existing Agent tokens gain no new scopes. Check task and project access before issuing grants. Event webhooks are off by default. Check destinations and signing keys before enabling them. Only enabled host alert rules can trigger alerts.
+**SQLite recovery**. Use the [recovery CLI with `--data-dir`](backup-restore.md#sqlite-recovery) to restore the database, local attachments, keys and service ledger together in a separate empty directory. Default extraction only stages files. Never use staging as `PINBOARD_DATA`. Point `PINBOARD_DATA` to the restored directory only when starting the isolated instance. Sign in and verify notes, attachments and the ledger before switching over.
+
+**From 0.7.0**, no new migrations run either. Version 0.7.1 fixed a conflict with the `event_publish_state` seed during PG17 restore drills. Use the 0.8.0 drill for logical backups from 0.7.0 or later with matching migration versions and checksums. Production restores that truncate the target are unchanged.
+
+**From 0.6.6 or earlier**, `pinfolio:0.8.0-ssh` applies PG17 0006–0010 or SQLite v16–v20 at startup after any earlier pending migrations. Existing Agent tokens gain no new scopes. Check task and project access before issuing grants. Event webhooks are off by default. Check destinations and signing keys before enabling them. Only enabled host alert rules can trigger alerts.
 
 After startup, check `schemaVersion` at `/api/system/status` against the table below. Run the [restore drill](backup-restore.md#pg17-restore-drill) on the first new PG17 logical backup. Verify 52 application tables and 31 sequences, including the ID high-water marks for 17 identity tables. Before rollback, pause deliveries and preserve the queues, subscription cursors and receipts. Restore the previous image and its matching data together.
 
 ## Schema requirements
 
-Versions 0.6.2 and 0.6.3 require PG17 0003 or SQLite v13. Versions 0.6.4 and 0.6.5 require PG17 0004 or SQLite v14. Version 0.6.6 requires PG17 `0005_agent_access` or SQLite v15. Versions 0.7.0 and 0.7.1 require PG17 `0010_event_webhooks_sources` or SQLite v20.
+Versions 0.6.2 and 0.6.3 require PG17 0003 or SQLite v13. Versions 0.6.4 and 0.6.5 require PG17 0004 or SQLite v14. Version 0.6.6 requires PG17 `0005_agent_access` or SQLite v15. Versions 0.7.0, 0.7.1 and 0.8.0 require PG17 `0010_event_webhooks_sources` or SQLite v20.
 
 | SQLite | PostgreSQL 17 | Changes |
 | --- | --- | --- |
