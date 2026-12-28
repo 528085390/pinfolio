@@ -61,6 +61,26 @@
 
 - 在线演示站换到 `https://pinfolio.raylx.xyz`（原 `https://raylxpj.us.ci` 随 az 退役失效）：README 两版、`docs/release.md`、CI 的 `edge` job 注释同步。
 
+## [0.7.0] - 待发布 / Pending
+
+- **信息收件箱（#18 P1）**。粘贴文字和链接，或让 Agent 通过 `POST /api/agent/inbox` 投递。同一空间重复收录时可回看原项。整理好正文和标签后，用「保留为便签」或 `POST /api/inbox/:id/convert` 转为便签，箱项保留来源和目标链接。
+- **Inbox (#18 P1)**. Paste text and links or let an Agent submit them through `POST /api/agent/inbox`. Review duplicates within each space. Edit the text and tags, then save as a note in the Inbox or call `POST /api/inbox/:id/convert`. The item keeps its source and a link to the note.
+
+- **事务中心**。从收件箱转待办，或在事务中心新建、指派任务，按今天、逾期和待验收筛选。通过 `POST /api/tasks/:id/dependencies` 添加前置时会拒绝自引用、跨项目依赖和依赖环。Agent 提交摘要或成果便签后，由所有者验收或退回。
+- **Task center**. Turn an inbox item into a task or create and assign tasks directly. Filter by today, overdue or awaiting review. `POST /api/tasks/:id/dependencies` rejects self-dependencies, cross-project links and cycles. Agents submit a summary or result note for the owner to approve or return.
+
+- **项目空间与 Agent 协作面板**。在 `/api/projects` 下关联便签、任务、资产、服务、主机和观测项，解除关联保留原记录。通过 `/api/collab/overview` 查看 Agent、待验收任务和回执，分别查阅进度与审计记录。Agent 提交的结构化建议由所有者审阅，不会自动执行。
+- **Projects and Agent collaboration**. Link notes, tasks, assets, services, hosts and monitors through `/api/projects`. Unlinking keeps the originals. Check Agents, pending reviews and receipts at `/api/collab/overview`, with separate progress and audit views. Agent proposals await owner review and never run automatically.
+
+- **事件日志与事件中心（#18 P2）**。在事件中心或 `/api/events` 查看故障发生与恢复记录、任务逾期提醒（`task.overdue`）。确认、解决或转待办时保留原始事件。Agent 通过 `/api/agent/subscriptions/:id/events` 按发布顺序拉取事件。每个订阅有独立消费游标，`ACK` 只推进本订阅的进度。
+- **Event log and event center (#18 P2)**. Review incident openings, closures and overdue tasks (`task.overdue`) at `/api/events`. Acknowledge, resolve or turn an event into a task while preserving the original record. Agents pull events in publication order from `/api/agent/subscriptions/:id/events`. Each subscription has its own cursor and an `ACK` advances only that cursor.
+
+- **新事件源与可选 Webhook**。事件中心记录备份失败（`backup.failed`）、资产临期和过期（`asset.expiring`、`asset.expired`）。所有者启用 CPU、内存或磁盘告警规则后，可跟踪告警触发（`host.metric.alert.opened`）与恢复（`host.metric.alert.closed`）。`/api/events/webhooks` 的 `event.v1` 订阅默认关闭，启用后用 HMAC-SHA256 签名，支持测试、密钥轮换、失败重试和手动重投。
+- **New event sources and optional webhooks**. Track backup failures (`backup.failed`) and expiring and expired assets (`asset.expiring`, `asset.expired`). Owners can enable CPU, memory or disk rules to track alerts (`host.metric.alert.opened`) and recoveries (`host.metric.alert.closed`). The `event.v1` webhooks at `/api/events/webhooks` are off by default and support HMAC-SHA256 signatures, test deliveries, key rotation, retries and manual replay.
+
+- **升级注意**。从 0.6.6 升级前停写，备份数据库、配置和附件，另存密钥和旧镜像。隔离出站和 Agent 访问，先用旧版验证恢复。启动时按引擎追加 PG17 `0006_inbox`、`0007_tasks`、`0008_projects_collab`、`0009_events`、`0010_event_webhooks_sources` 或 SQLite v16–v20。用升级后首份 PG17 逻辑备份演练恢复，核对 52 张业务表、31 条序列，确保 17 张带 `IDENTITY` 列的表保留历史已用 ID 高水位。恢复投递前核对订阅游标与队列，避免重发。
+- **Before upgrading**. Pause writes on 0.6.6. Back up the database, configuration and attachments, and retain the keys and old image. Block outbound traffic and Agent access while verifying recovery with the old version. Startup applies PG17 `0006_inbox`, `0007_tasks`, `0008_projects_collab`, `0009_events` and `0010_event_webhooks_sources`, or SQLite v16–v20. Rehearse recovery with the first new PG17 logical backup. Verify 52 application tables and 31 sequences, including the ID high-water marks for 17 identity tables. Reconcile subscription cursors and queues before resuming delivery to avoid duplicates.
+
 ## [0.6.6] - 待发布 / Pending
 
 - **Rust 轻量桌面预览**。Tauri 2 复用系统 WebView2，支持托盘、快捷键随手记、离线加密草稿和重连自动同步。Windows 使用当前用户的 DPAPI，Linux 验证环境使用 XChaCha20-Poly1305。独立工作流只上传测试产物，切换前须通过 Windows 原生验收。正式发布和自动更新仍用 Electron。

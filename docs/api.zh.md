@@ -205,6 +205,7 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | 方法 | 路径 | 所需权限与契约 |
 | --- | --- | --- |
 | GET/POST | `/auth/agents` | 管理会话。GET 分页，POST 传 name（1–80 字符）、可选 description（≤500）、可选 scopes、可选 noteIds（默认空白名单，详见接入指南）、未来的 expiresAt（带时区 ISO 时间），201 一次返回 id、token |
+| PATCH | `/auth/agents/:id` | 管理会话。更新 `scopes`、`noteIds`、`taskIds`、`projectIds` 中至少一项 |
 | POST | `/auth/agents/:id/revoke` | 管理会话。传 `{}`，重复撤销保留首次时间 |
 | GET | `/auth/agents/audit` | 管理会话。分页，可按 agentId 过滤 |
 | GET | `/agent/capabilities` | 有效 Agent Bearer 返回 scopes、noteIds |
@@ -278,23 +279,29 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 |---|---|---|
 | GET/POST | `/projects` | 列表（默认活跃，支持 `archived=true`）或新建项目 |
 | GET/PATCH | `/projects/:id` | 详情（按 6 类分组，支持 `?q=`）或带 `version` 乐观锁编辑 |
-| POST | `/projects/:id/archive`、`/restore` | 带 `version` 归档或恢复；旧任务与便签仍可独立访问 |
+| POST | `/projects/:id/archive` | 带 `version` 归档项目，旧任务与便签仍可独立访问 |
+| POST | `/projects/:id/restore` | 带 `version` 恢复已归档项目 |
 | POST | `/projects/:id/links` | 显式关联 `{kind,id}`（`note`/`task`/`asset`/`service`/`host`/`monitor`）；校验源存在及任务跨项目依赖冲突（409） |
 | DELETE | `/projects/:id/links/:linkId` | 解除关联，绝不删除源记录；无跨项目依赖（或对端任务同为未归属）时可正常解绑，若解绑会产生跨项目依赖则返回 409 |
+| DELETE | `/projects/:id/links` | 用查询参数 `kind` 和 `resourceId` 解除关联，同样检查跨项目依赖 |
 | GET | `/projects/:id/suggestions` | 只读标签推荐（`?tag=`），须显式确认才关联 |
 | POST | `/tasks/:id/notes` | 追加纯文本普通进度备注（带 `version`，不带附件）；终态任务（`done`/`cancelled`）返回 409 |
 | POST | `/tasks/:id/notes/:noteId/undo` | 补偿撤销最新未修改备注（带 `version`），保留原历史；终态任务、旧版本或有后续编辑返回 409 |
 | GET | `/collab/overview` | 协作面板三问概览：`agents`、`reviewQueue`、`receipts` 与 `openProposalCount` |
-| GET | `/collab/activities`、`/collab/audit` | 严格分离的业务进度流与脱敏安全审计流（支持 `agentId`/`taskId`/`status` 分页） |
+| GET | `/collab/activities` | 业务进度流，可按 `agentId`、`taskId`、`status` 分页筛选 |
+| GET | `/collab/audit` | 独立的脱敏安全审计流，可按 `agentId`、`taskId`、`status` 分页筛选 |
 | GET | `/collab/proposals` | 结构化建议列表（仅建议不执行命令） |
-| POST | `/collab/proposals/:id/acknowledge`、`/dismiss` | 带 `version` 标记已知悉或忽略 |
-| GET | `/agent/projects`、`/agent/projects/:id` | `projects:read` 受限聚合只读；所有计数、链接、搜索与任务统计均先按实时权限过滤 |
-| POST | `/agent/tasks/:id/notes`、`/agent/tasks/:id/notes/:noteId/undo` | Agent 进度备注与本人最新备注补偿撤销 |
+| POST | `/collab/proposals/:id/acknowledge` | 带 `version` 标记已知悉 |
+| POST | `/collab/proposals/:id/dismiss` | 带 `version` 忽略建议 |
+| GET | `/agent/projects` | `projects:read` 只读列表，按实时权限过滤项目和统计 |
+| GET | `/agent/projects/:id` | `projects:read` 只读详情，按实时权限过滤链接、搜索与任务统计 |
+| POST | `/agent/tasks/:id/notes` | Agent 追加进度备注 |
+| POST | `/agent/tasks/:id/notes/:noteId/undo` | Agent 补偿撤销本人最新备注 |
 | POST | `/agent/proposals` | Agent 提交结构化建议（受控 `actionType`、`riskLevel`、`summary`、`evidenceRefs`） |
 
-## 事件中心与独立消费游标（P2.1 / P2.2）
+## 事件中心与独立消费游标（P2.1 / P2.2 / P2.3）
 
-以下路径相对 `/api`。所有者需同源 Cookie。Agent 需 `events:read`（ACK 另需 `events:ack`）并与底层资源实时权限取交集（`monitor` 需 `monitors:read`，`task` 需 `tasks:read` 且满足 `taskRange`）。
+以下路径相对 `/api`。所有者需同源 Cookie。Agent 需 `events:read`（ACK 另需 `events:ack`）并与底层资源实时权限取交集（`monitor` 需 `monitors:read`，`asset` 需 `assets:read`，`task` 需 `tasks:read` 且满足 `taskRange`）。备份和主机事件仅所有者可见。
 
 | 方法 | 路径 | 行为 |
 |---|---|---|
@@ -303,13 +310,20 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | GET | `/events/:id` | 不可变事实、处置状态/版本/操作人/理由、原对象引用及 `linkedTasks` |
 | POST | `/events/:id/handling` | 带 `version` 乐观锁更新 `new`/`acknowledged`/`resolved`（退回必填 `reason`，冲突 409，绝不改事实或回写监控故障） |
 | POST | `/events/:id/convert-to-task` | 幂等转为待办（派生 `dedup_key`，原子建单 + 写 `event_task_links`） |
-| GET/POST | `/agent/events`、`/agent/events/:id`、`/agent/events/:id/tasks` | 实时权限过滤后的事件读接口与幂等转待办（需 `events:read` + `tasks:write`） |
-| GET/POST/PATCH/DELETE | `/agent/subscriptions`、`/agent/subscriptions/:id` | Agent 独立订阅管理（跨身份 404，修改筛选递增 `filter_version`） |
+| GET | `/agent/events` | 按实时权限过滤事件列表 |
+| GET | `/agent/events/:id` | 查看有权读取的事件 |
+| POST | `/agent/events/:id/tasks` | 幂等转待办，需 `events:read` 和 `tasks:write` |
+| GET/POST | `/agent/subscriptions` | 列出或创建当前 Agent 的独立订阅 |
+| PATCH/DELETE | `/agent/subscriptions/:id` | 修改或删除订阅，跨身份返回 404。修改筛选递增 `filter_version` |
 | POST | `/agent/subscriptions/:id/reset` | 显式重建游标并同步 `filter_version` 与 `authz_version` |
 | GET | `/agent/subscriptions/:id/events` | 严格按 `publish_seq ASC` 拉流；筛选变更、权限变更或过期返回 `409 CURSOR_REBUILD_REQUIRED`（含 `earliestSeq`/`latestSeq`/`reason`） |
 | POST | `/agent/subscriptions/:id/ack` | 幂等推进 `acked_seq`（禁止超 `delivered_seq`，不影响其他订阅、所有者处置或原故障） |
-| GET/POST/PATCH/DELETE | `/events/host-alert-rules`, `/events/host-alert-rules/:id` | 仅所有者可管理主机指标告警规则（`cpu_pct`/`mem_pct`/`disk_pct`，`recoverThreshold <= threshold`，无规则不猜测告警）；Agent 返回 `403` |
-| GET/POST/PATCH/DELETE | `/events/webhooks`, `/events/webhooks/:id` | 仅所有者可管理可选 `event.v1` Webhook（默认关闭、默认强制 HTTPS、最小安全载荷、`includeResourceRef` 显式开启）；禁用同事务将 `pending` 置为 `cancelled`，`in_flight` 保留原状态可见 |
-| POST | `/events/webhooks/:id/rotate-secret`、`/preview`、`/test` | 轮换 HMAC-SHA256 密钥（默认 24h 双签兼容期，明文仅返一次）、预览载荷/签名头，或发送合成测试（不写 `domain_events`） |
+| GET/POST | `/events/host-alert-rules` | 仅所有者可列出或创建主机告警规则（`cpu_pct`/`mem_pct`/`disk_pct`，`recoverThreshold <= threshold`）。无启用规则不告警 |
+| PATCH/DELETE | `/events/host-alert-rules/:id` | 仅所有者可修改或删除规则，Agent 返回 403 |
+| GET/POST | `/events/webhooks` | 仅所有者可列出或创建 `event.v1` Webhook。默认关闭，默认强制 HTTPS，仅发送最小载荷，`includeResourceRef` 需显式开启 |
+| PATCH/DELETE | `/events/webhooks/:id` | 仅所有者可修改或删除订阅。禁用时同事务将 `pending` 置为 `cancelled`，`in_flight` 保留原状态可见 |
+| POST | `/events/webhooks/:id/rotate-secret` | 轮换 HMAC-SHA256 密钥，默认双签 24 小时，明文仅返回一次 |
+| POST | `/events/webhooks/:id/preview` | 预览载荷和签名头 |
+| POST | `/events/webhooks/:id/test` | 发送合成测试，不写入 `domain_events` |
 | GET | `/events/webhook-deliveries` | 分页查看投递日志（支持 `subscriptionId`/`eventId`/`status` 过滤） |
 | POST | `/events/webhook-deliveries/:id/replay` | 仅所有者可手动重投（沿用原 `eventId` 不新建业务事件，订阅禁用返回 `409`） |

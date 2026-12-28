@@ -116,7 +116,7 @@ node run.mjs bundle
 | `Pinfolio Rust_0.6.5_x64-setup.exe`（NSIS） | 1,765,718 | 1.68 | `DFC90D67895F5C4E495D0781268876C44F1D395B2181FB0CFDEC1E80E86867F1` |
 | `pinfolio-rs.exe` | 5,731,840 | 5.47 | `819D224458A8D79BB21B20701E881CFFA459F98C235742CEB41C736E4C9CD621` |
 
-本次升版至 0.6.6 未重新打包 Rust 预览版。核对其他提交时，按[发布手册](release.md#rust-预览版复核)取得对应的 Windows 原生工作流产物，以提交和版本均匹配的 `sizes.txt` 为准。
+本次升版至 0.7.0 未重新打包 Rust 预览版。上表数据仅适用于 0.6.5。核对其他提交时，按[发布手册](release.md#rust-预览版复核)取得对应的 Windows 原生工作流产物，以提交和版本均匹配的 `sizes.txt` 为准。
 
 **phx-arm 历史记录（0.6.5）**。下表对应更早的提交 `3343d472df49a9172b26ba10db2e64d0ced79666`，环境为 Linux ARM64、Rust 1.101.0、cargo-xwin 0.25.0、Tauri CLI 2.13.1。两项 Windows 产物均在 Linux 上交叉构建。
 

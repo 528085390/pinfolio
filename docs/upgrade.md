@@ -2,11 +2,31 @@
 
 English overview · [Canonical guide in Chinese](upgrade.zh.md) · [Documentation index](README.md)
 
-## Upgrading to 0.6.6
+## Upgrading to 0.7.0
 
 **Back up before upgrading.** Check the retention rules below, pause writes and [back up](backup-restore.md) the database, configuration and attachments. Keep the encryption key and previous image. In an isolated environment, block outbound deliveries and Agent access, verify recovery with the previous version and rehearse the upgrade on that copy.
 
-Upgrading from 0.6.5 or 0.6.4 to `pinfolio:0.6.6-ssh` applies PostgreSQL 17 [`0005_agent_access`](../server/db/pg/migrations/0005_agent_access.sql) or [SQLite v15](../server/schema/agent-access.ts) at startup. Both add `agent_tokens`, `agent_audit` and `notes.version`. Existing notes start at version 1 and updates increment it automatically. Upgrades from 0.6.3 first apply [PG17 0004](../server/db/pg/migrations/0004_notifications.sql) or SQLite v14 for queued notifications without replaying past incidents.
+When upgrading from 0.6.6, `pinfolio:0.7.0-ssh` applies PG17 0006–0010 or SQLite v16–v20 at startup. Existing Agent tokens gain no new scopes. Check task and project access before issuing grants. Event webhooks are off by default. Review destinations, signing keys and host alert rules before enabling them.
+
+After startup, check `schemaVersion` at `/api/system/status` against the table below. Run the [restore drill](backup-restore.md#pg17-restore-drill) on the first new PG17 logical backup. Verify 52 application tables and 31 sequences, including the ID high-water marks for 17 identity tables. Before rollback, pause deliveries and preserve the queues, subscription cursors and receipts. Restore the previous image and its matching data together.
+
+## Schema requirements
+
+Versions 0.6.2 and 0.6.3 require PG17 0003 or SQLite v13. Versions 0.6.4 and 0.6.5 require PG17 0004 or SQLite v14. Version 0.6.6 requires PG17 `0005_agent_access` or SQLite v15. Version 0.7.0 requires PG17 `0010_event_webhooks_sources` or SQLite v20.
+
+| SQLite | PostgreSQL 17 | Changes |
+| --- | --- | --- |
+| [v16](../server/schema/inbox.ts) | [`0006_inbox`](../server/db/pg/migrations/0006_inbox.sql) | Inbox, deduplication and conversion receipts |
+| [v17](../server/schema/tasks.ts) | [`0007_tasks`](../server/db/pg/migrations/0007_tasks.sql) | Tasks, dependencies and activity history |
+| [v18](../server/schema/projects.ts) | [`0008_projects_collab`](../server/db/pg/migrations/0008_projects_collab.sql) | Project links, progress notes and Agent proposals |
+| [v19](../server/schema/events.ts) | [`0009_events`](../server/db/pg/migrations/0009_events.sql) | Event log, handling status, subscriptions and independent cursors |
+| [v20](../server/schema/event-webhooks.ts) | [`0010_event_webhooks_sources`](../server/db/pg/migrations/0010_event_webhooks_sources.sql) | Backup runs, asset deadline revisions, host alert rules and webhook deliveries |
+
+## Earlier upgrades through 0.6.6
+
+Upgrading from 0.6.5 or 0.6.4 to 0.6.6 applies PostgreSQL 17 [`0005_agent_access`](../server/db/pg/migrations/0005_agent_access.sql) or [SQLite v15](../server/schema/agent-access.ts) at startup. Both add `agent_tokens`, `agent_audit` and `notes.version`. Existing notes start at version 1 and updates increment it automatically. Upgrades from 0.6.3 first apply [PG17 0004](../server/db/pg/migrations/0004_notifications.sql) or SQLite v14 for queued notifications without replaying past incidents.
+
+## Backup and deployment checks
 
 **Before the first backup**, review [local retention](backup-restore.md) and copy any archives and manifests you need to keep to another directory. A successful local SQLite backup or PostgreSQL CLI backup now removes excess older archives of both default formats in the same directory. Set `BACKUP_KEEP` to a positive integer. The new archive counts toward the limit. PostgreSQL backups from the UI or in-process scheduler skip cleanup, but the next CLI run counts their default archives.
 
@@ -16,7 +36,7 @@ Review the [outbound checklist](upgrade.zh.md#升级前核对出站目标) and [
 
 Roll back code and corresponding data together. See the [migration list](upgrade.zh.md#数据库演进).
 
-Run the [restore drill](backup-restore.md#pg17-restore-drill) on the first new PG17 logical backup using matching source. Verify all 37 application tables and 19 sequences. Preserve the highest IDs ever used for notes and attachments. Before rollback, stop delivery and preserve the queue. Isolate outbound traffic until restored deliveries have been reviewed.
+Use source matching the archive’s migration history for each restore drill. Keep outbound traffic blocked until you have reviewed restored deliveries.
 
 **Windows desktop**. Electron remains the official release and update channel. The [Rust preview](desktop.zh.md#rust-桌面预览) installs alongside it with separate sessions and draft queues. Resolve uncertain submissions, sync all pending drafts and exit the original client before switching to avoid hotkey conflicts. Keep cookies and queues separate. Server backups exclude [offline drafts](desktop.zh.md#断网随手记).
 

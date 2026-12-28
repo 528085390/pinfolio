@@ -359,7 +359,11 @@
    - 瞬态并发冲突（`40001` / `40P01`）仅在顶层事务按 `maxRetries`（默认 `0`，钳制至 `[0, 10]`，忽略 `NaN`/`Infinity`）执行带抖动指数退避重试，并支持 `AbortSignal` 取消。
 4. **迁移器与咨询锁**：同一连接获取并释放会话级 `pg_advisory_lock(hashtext('pinfolio_schema_migrations'))`，`finally` 中校验 `pg_advisory_unlock(...) === true`；解锁抛错或返回 `false` 时无论是否存在业务异常都必须 `markBroken` 销毁连接。SQL 校验和统一将 `CRLF` / `CR` 归一化为 `LF` 后计算 SHA-256。Docker runtime 阶段必须随 `dist/` 同步复制 `server/db/pg/migrations/`。
 
-## 序列校准 SQL（迁库后必跑）
+## 序列校准 SQL（迁库后核对）
+
+迁库工具已按 `current_schema()` 自动校准。应用 `0010_event_webhooks_sources` 后，PG17 逻辑恢复需核对 52 张业务表和 31 条 `IDENTITY` 序列。以 [`PG_IDENTITY_TABLES` 与 `PG_HIGH_WATER_IDENTITY_TABLES`](../server/db/pg/verify-migration.ts) 为准，其中 17 张表必须保留源库历史已用 ID 上界。
+
+下方模板仅适用于 `public`，在停写且已将源库高水位带入目标序列后才可用于手工校准。它只读取目标表和目标序列，无法从剩余行推断源库已删除的 ID。
 
 ```sql
 DO $$
@@ -383,7 +387,21 @@ BEGIN
     'public.notification_deliveries',
     'public.agent_tokens',
     'public.agent_audit',
-    'public.inbox_items'
+    'public.inbox_items',
+    'public.tasks',
+    'public.task_activities',
+    'public.projects',
+    'public.project_links',
+    'public.task_progress_notes',
+    'public.agent_proposals',
+    'public.domain_events',
+    'public.event_task_links',
+    'public.event_subscriptions',
+    'public.backup_runs',
+    'public.host_alert_rules',
+    'public.host_alert_episodes',
+    'public.event_webhook_subscriptions',
+    'public.event_webhook_deliveries'
   ]
   LOOP
     EXECUTE format(
@@ -400,8 +418,6 @@ BEGIN
   END LOOP;
 END $$;
 ```
-
-上述动态 `DO` 块覆盖应用 0007 后全部 19 张带 `IDENTITY` 主键的表，迁库工具已自动校准。手动核对时先保留源库便签和附件的已用序列值，再运行上述模板，不能降到已删除 ID 以下。
 
 ## 迁库前孤儿行诊断 SQL
 
@@ -423,7 +439,7 @@ SELECT 'mail_local_read' AS tbl, COUNT(*) AS orphans FROM mail_local_read WHERE 
 
 ## R4-A 落地工具与验证清单（阶段 21）
 
-- **离线迁库引擎与 CLI**：[migrate-from-sqlite.ts](../server/db/pg/migrate-from-sqlite.ts) + [tools/migrate-sqlite-to-pg.ts](../tools/migrate-sqlite-to-pg.ts)（从环境变量 `DATABASE_URL` 读取目标连接串，严格只读打开源 SQLite，兼容 v10 至 v17，跳过外键孤儿行并输出诊断，批量拓扑迁入 21 表 + `services.json`/`metrics.json` + 增量表 + 19 张 `IDENTITY` 序列 `current_schema()` 动态校准）。
+- **离线迁库引擎与 CLI**：[migrate-from-sqlite.ts](../server/db/pg/migrate-from-sqlite.ts) + [tools/migrate-sqlite-to-pg.ts](../tools/migrate-sqlite-to-pg.ts)（从环境变量 `DATABASE_URL` 读取目标连接串，严格只读打开源 SQLite，兼容 v10 至 v20，跳过外键孤儿行并输出诊断，批量拓扑迁入 21 表 + `services.json`/`metrics.json` + 增量表 + 31 条 `IDENTITY` 序列 `current_schema()` 动态校准）。
 - **统一跨引擎零差异对账**：[verify-migration.ts](../server/db/pg/verify-migration.ts)（唯一真源，`tests/helpers/migration-verifier.mts` 直接复用导出）实现 `extractPgDigest` 与 `compareMigrationDigests`。
 - **PG17 备份恢复与 WAL 归档模板**：[pg-backup-collect.ts](../server/contexts/backup/infrastructure/pg-backup-collect.ts)、[pg-backup-restore.ts](../server/contexts/backup/infrastructure/pg-backup-restore.ts) 与 `deploy/pg17/`。
 - **PG17 全栈组合根与端到端闭环**：[pg-container.ts](../server/bootstrap/pg-container.ts)（含只读 `GET /api/ready` 探针与优雅排空停机）、[server/app.ts](../server/app.ts) 按 `DATABASE_URL` 选择 PG17 启动（无配置时默认保持 SQLite 零回退），以及端到端黄金实测 [pg-r4a-e2e-migration.test.mts](../tests/unit/pg-r4a-e2e-migration.test.mts)。

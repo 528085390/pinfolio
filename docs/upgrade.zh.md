@@ -2,15 +2,23 @@
 
 [总控台](README.md) · [部署](deploy.zh.md) · [恢复](backup-restore.zh.md)
 
-## 升级到 0.6.6
+## 升级到 0.7.0
 
 **升级前先备份**。先按下文检查归档保留规则，再停写并按[恢复手册](backup-restore.zh.md)备份数据库、配置和附件，单独保管主密钥和旧镜像。在隔离环境阻断通知投递和 Agent 访问，用匹配旧版本的代码验证恢复，再在副本上演练升级。
 
-从 0.6.5 或 0.6.4 升级到 `pinfolio:0.6.6-ssh` 时，启动会执行 PG17 [`0005_agent_access`](../server/db/pg/migrations/0005_agent_access.sql) 或 [SQLite v15](../server/schema/agent-access.ts)，新增 `agent_tokens`、`agent_audit` 和 `notes.version`。已有便签从版本 1 开始，更新时自动递增。从 0.6.3 直接升级会先执行 [PG17 0004](../server/db/pg/migrations/0004_notifications.sql) 或 SQLite v14，新增通知渠道和投递队列，不补发历史事件。
+从 0.6.6 升级到 `pinfolio:0.7.0-ssh` 时，启动按顺序执行 PG17 0006–0010 或 SQLite v16–v20。旧 Agent 令牌不会自动获得新增权限。授权前核对任务和项目范围。事件 Webhook 默认关闭，启用前核对接收端和签名密钥。主机告警只按已启用的规则触发。
+
+启动后按[数据库演进](#数据库演进)核对 `/api/system/status` 的 `schemaVersion`。用首份新 PG17 逻辑备份[演练恢复](backup-restore.zh.md#pg17-恢复演练)，核对 52 张业务表、31 条序列及其中 17 张 `IDENTITY` 表的 ID 高水位。回滚前暂停投递，保留队列、订阅游标和回执，将旧镜像与对应数据一起恢复。
+
+## 历史升级至 0.6.6
+
+从 0.6.5 或 0.6.4 升级到 0.6.6 时，启动会执行 PG17 [`0005_agent_access`](../server/db/pg/migrations/0005_agent_access.sql) 或 [SQLite v15](../server/schema/agent-access.ts)，新增 `agent_tokens`、`agent_audit` 和 `notes.version`。已有便签从版本 1 开始，更新时自动递增。从 0.6.3 直接升级会先执行 [PG17 0004](../server/db/pg/migrations/0004_notifications.sql) 或 SQLite v14，新增通知渠道和投递队列，不补发历史事件。
+
+## 授权、备份与部署检查
 
 **Agent 授权**。按[接入指南](agent.zh.md)为每个客户端单独签发限时令牌。省略 `scopes` 只给 `notes:read`，省略 `noteIds` 不开放已有便签。写入必须同时授予读写权限。附件下载须核对便签权限和当前关联。受限令牌不能访问邮件、凭据、备份、删除或运维接口。不要向 Agent 提供全权脚本令牌。
 
-**恢复核验**。升级后用首份 PG17 逻辑备份在隔离环境[演练恢复](backup-restore.zh.md#agent-恢复)，核对 37 张业务表、19 条序列，保留便签和附件历史已用 ID 上界。恢复旧备份可能使已撤销令牌重新生效，也可能丢失后续写入与回执。回滚前暂停机器写入并保存撤销清单与回执，复核授权和实际写入结果后再恢复访问与重试。
+**恢复核验**。按 [Agent 恢复说明](backup-restore.zh.md#agent-恢复)核对授权和回执，保留便签和附件历史已用 ID 上界。恢复旧备份可能使已撤销令牌重新生效，也可能丢失后续写入与回执。回滚前暂停机器写入并保存撤销清单与回执，复核授权和实际写入结果后再恢复访问与重试。
 
 **首次备份前**核对[本机归档保留规则](backup-restore.zh.md#本机归档保留)，将需要长期保留的归档和清单另存到其他目录。SQLite 本机备份或 PG17 命令行备份成功后，现会合并计算同目录下两种默认命名的归档，清理超额旧包。建议将 `BACKUP_KEEP` 设为正整数，本次新包占一份。PG17 页面和进程内定时备份不触发清理，但其默认命名的归档会在下次命令行备份时计入。
 
@@ -36,7 +44,7 @@
 
 ## 数据库演进
 
-0.6.2 和 0.6.3 的基线均为 PG17 `0003` 或 SQLite v13。0.6.4 和 0.6.5 均要求 PG17 `0004` 或 SQLite v14。0.6.6 要求 PG17 `0005_agent_access` 或 SQLite v15。
+0.6.2 和 0.6.3 的基线均为 PG17 `0003` 或 SQLite v13。0.6.4 和 0.6.5 均要求 PG17 `0004` 或 SQLite v14。0.6.6 要求 PG17 `0005_agent_access` 或 SQLite v15。0.7.0 要求 PG17 `0010_event_webhooks_sources` 或 SQLite v20。
 
 [db.ts](../server/db.ts) 打开 SQLite 后设置 WAL、外键、busy_timeout=5000，并调用 [migrate](../server/migrations.ts)。版本保存在 `PRAGMA user_version`。迁移按版本递增，单步失败回滚当前事务。只追加迁移，同时检查新库建表和旧库升级。
 
@@ -57,6 +65,11 @@
 | v13 | [故障记录与消费游标](../server/schema/incidents.ts)，PG17 追加 [0003](../server/db/pg/migrations/0003_incidents.sql)。从已有心跳最大编号继续，旧心跳不补单。下一次扫描会处理仍存在的断报。回滚到升级前副本会丢失之后的新记录与复盘 |
 | v14 | [通知渠道与投递队列](../server/schema/notifications.ts)，PG17 追加 [0004](../server/db/pg/migrations/0004_notifications.sql)。不回填历史通知。回滚前停止投递，保留主密钥与新队列副本 |
 | v15 | [Agent 授权、审计和便签版本](../server/schema/agent-access.ts)，PG17 追加 [0005](../server/db/pg/migrations/0005_agent_access.sql)。回滚前停止机器写入，保留撤销清单和回执，按[恢复说明](backup-restore.zh.md#agent-恢复)复核 |
+| v16 | [信息收件箱、去重与转换回执](../server/schema/inbox.ts)，PG17 追加 [`0006_inbox`](../server/db/pg/migrations/0006_inbox.sql) |
+| v17 | [任务、依赖与活动记录](../server/schema/tasks.ts)，PG17 追加 [`0007_tasks`](../server/db/pg/migrations/0007_tasks.sql) |
+| v18 | [项目关联、进度备注与 Agent 建议](../server/schema/projects.ts)，PG17 追加 [`0008_projects_collab`](../server/db/pg/migrations/0008_projects_collab.sql) |
+| v19 | [事件日志、处置状态、订阅与独立游标](../server/schema/events.ts)，PG17 追加 [`0009_events`](../server/db/pg/migrations/0009_events.sql) |
+| v20 | [备份运行记录、资产到期版本、主机告警规则与 Webhook 投递](../server/schema/event-webhooks.ts)，PG17 追加 [`0010_event_webhooks_sources`](../server/db/pg/migrations/0010_event_webhooks_sources.sql) |
 
 有待执行步骤且传入数据目录时，[迁移前快照](../server/backup/premigrate.ts) 对旧版本号大于零的库执行 VACUUM INTO。文件在数据目录 backups 下，匹配 `pre-migrate-v<版本>-<时间戳>.db`，默认留 5 份。版本号为零会跳过。快照抛错时中止升级。
 
