@@ -65,3 +65,9 @@ node --import tsx tests/with-pg17.mjs node --import tsx --test --test-concurrenc
 在隔离环境设置 PG_BIN_DIR 后执行 `node --import tsx --test tests/unit/agent-access.test.mts tests/unit/agent-clients.test.mts tests/unit/pg-restore-drill.test.mts tests/unit/pg-f4-incidents.test.mts`。覆盖双库 HTTP、事务、权限、CLI/MCP 子进程、跨库迁移和恢复。未设置 PG_BIN_DIR 时独立集群用例跳过。
 
 `E2E_ONLY=e2e-files node tests/run.mjs --only=ci` 在隔离页面上传 ZIP，受限令牌按便签 ID 查找并逐字节回读。双库 HTTP 契约另验 PDF、Markdown 暂存、独立认证回读、摘要、归档与越权拒绝。CLI 模拟提交后响应截断和回执字段缺失，再查回执并重试。MCP 验证真实 stdio 子进程，具体客户端适配须另验。
+
+## 事务中心验收
+
+先执行 `pnpm build`。SQLite 在 `node tests/run.mjs --only=ci` 中运行 [e2e-tasks](e2e-tasks.mjs)。设置 PG_BIN_DIR 指向 PG17 后执行 `node --import tsx tests/pg-tasks-browser.mjs`，会新建临时集群和随机 schema，由同一 runner 检查隔离标记和测试身份后复用浏览器脚本。
+
+打包后将 TEST_BUNDLED_CLIENTS 设为 1，运行 `node --import tsx --test tests/unit/tasks-slice-b.test.mts tests/unit/pg-tasks-slice-b.test.mts`。这两个套件共用 [任务契约](unit/tasks-contract.mts)，子进程使用 dist 内 CLI 与 stdio MCP。未设置该变量时使用源码入口。
