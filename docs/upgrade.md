@@ -2,17 +2,19 @@
 
 English overview · [Canonical guide in Chinese](upgrade.zh.md) · [Documentation index](README.md)
 
-## Upgrading to 0.7.0
+## Upgrading to 0.7.1
 
-**Back up before upgrading.** Check the retention rules below, pause writes and [back up](backup-restore.md) the database, configuration and attachments. Keep the encryption key and previous image. In an isolated environment, block outbound deliveries and Agent access, verify recovery with the previous version and rehearse the upgrade on that copy.
+**Back up before upgrading.** Check the retention rules below, pause writes and [back up](backup-restore.md) the database, configuration and attachments. Keep the encryption key and previous image. In an isolated environment, block outbound deliveries and Agent access, verify recovery with code matching the backup’s migrations and rehearse the upgrade on that copy.
 
-When upgrading from 0.6.6, `pinfolio:0.7.0-ssh` applies PG17 0006–0010 or SQLite v16–v20 at startup. Existing Agent tokens gain no new scopes. Check task and project access before issuing grants. Event webhooks are off by default. Review destinations, signing keys and host alert rules before enabling them.
+**From 0.7.0**, no new migrations run. The patch fixes a conflict with the `event_publish_state` seed during PG17 restore drills. Use the 0.7.1 drill for logical backups from 0.7.0 or later with matching migration versions and checksums. Production restores that truncate the target are unchanged.
+
+**From 0.6.6 or earlier**, `pinfolio:0.7.1-ssh` applies PG17 0006–0010 or SQLite v16–v20 at startup after any earlier pending migrations. Existing Agent tokens gain no new scopes. Check task and project access before issuing grants. Event webhooks are off by default. Check destinations and signing keys before enabling them. Only enabled host alert rules can trigger alerts.
 
 After startup, check `schemaVersion` at `/api/system/status` against the table below. Run the [restore drill](backup-restore.md#pg17-restore-drill) on the first new PG17 logical backup. Verify 52 application tables and 31 sequences, including the ID high-water marks for 17 identity tables. Before rollback, pause deliveries and preserve the queues, subscription cursors and receipts. Restore the previous image and its matching data together.
 
 ## Schema requirements
 
-Versions 0.6.2 and 0.6.3 require PG17 0003 or SQLite v13. Versions 0.6.4 and 0.6.5 require PG17 0004 or SQLite v14. Version 0.6.6 requires PG17 `0005_agent_access` or SQLite v15. Version 0.7.0 requires PG17 `0010_event_webhooks_sources` or SQLite v20.
+Versions 0.6.2 and 0.6.3 require PG17 0003 or SQLite v13. Versions 0.6.4 and 0.6.5 require PG17 0004 or SQLite v14. Version 0.6.6 requires PG17 `0005_agent_access` or SQLite v15. Versions 0.7.0 and 0.7.1 require PG17 `0010_event_webhooks_sources` or SQLite v20.
 
 | SQLite | PostgreSQL 17 | Changes |
 | --- | --- | --- |

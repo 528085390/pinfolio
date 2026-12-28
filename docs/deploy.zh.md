@@ -6,7 +6,7 @@
 
 ## 首次部署
 
-`deploy/pg17/` 下的示例和模板随当前发布版本更新。[版本一致性测试](../tests/unit/release-version.test.mts)校验模板标题和 [PG17 示例](../deploy/pg17/compose.pg17.example.yml)的应用镜像标签，标签版本与根 `package.json` 保持同步。部署前按[发布手册](release.md#版本与镜像)构建自建 SSH 镜像 `pinfolio:0.7.0-ssh` 或将其导入目标主机。
+`deploy/pg17/` 下的示例和模板随当前发布版本更新。[版本一致性测试](../tests/unit/release-version.test.mts)校验模板标题和 [PG17 示例](../deploy/pg17/compose.pg17.example.yml)的应用镜像标签，标签版本与根 `package.json` 保持同步。部署前按[发布手册](release.md#版本与镜像)构建自建 SSH 镜像 `pinfolio:0.7.1-ssh` 或将其导入目标主机。
 
 根目录 Compose 使用公开 GHCR 镜像，标签由 `PINBOARD_TAG` 指定，默认值为 `latest`。部署时记录镜像和提交，发布后核对系统运行状态。
 

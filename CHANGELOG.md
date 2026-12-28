@@ -61,6 +61,17 @@
 
 - 在线演示站换到 `https://pinfolio.raylx.xyz`（原 `https://raylxpj.us.ci` 随 az 退役失效）：README 两版、`docs/release.md`、CI 的 `edge` job 注释同步。
 
+## [0.7.1] - 待发布 / Pending
+
+- **PG17 恢复演练**。修复了演练 0.7.0 逻辑备份时报 `restore-failed` 的问题。此前，`event_publish_state` 快照行与迁移预置的种子行发生主键冲突。不清库的演练仅在快照含该行时替换未推进的种子行 `(1, 0, 0)`。已有发布进度不会被覆盖，冲突仍会中止并回滚事务。生产清库恢复行为不变。
+- **PG17 restore drills**. Fixed a primary key conflict between the `event_publish_state` migration seed and the snapshot row that caused `restore-failed` during drills with 0.7.0 logical backups. A non-truncating drill replaces only the untouched seed `(1, 0, 0)` and only when the snapshot contains that row. It preserves existing publication progress. Conflicts still abort and roll back the transaction. Production restores that truncate the target are unchanged.
+
+- **单元测试**。将 `startServer` 的预期定时器数量从 6 调整为 10。重建 0006 和 0005 历史归档演练夹具时，移除 0007–0010 新增的表、序列和列。
+- **Unit tests**. Updated the expected timer count for `startServer` from 6 to 10. The 0006 and 0005 restore drill fixtures now exclude tables, sequences and columns added by migrations 0007–0010.
+
+- **升级注意**。从 0.7.0 升级无新增迁移，PG17 仍为 0001–0010，SQLite 仍为 v20。从 0.6.6 或更早版本直接升级仍须执行 PG17 0006–0010 或 SQLite v16–v20。只要迁移版本及 SQL 摘要一致，就可用 0.7.1 演练恢复 0.7.0 及后续版本的 PG17 逻辑备份。
+- **Upgrade notes**. Upgrading from 0.7.0 adds no migrations. PG17 still uses migrations 0001–0010 and SQLite remains at v20. Direct upgrades from 0.6.6 or earlier still apply PG17 0006–0010 or SQLite v16–v20. Use 0.7.1 to rehearse restores of PG17 logical backups from 0.7.0 or later with matching migration versions and checksums.
+
 ## [0.7.0] - 待发布 / Pending
 
 - **信息收件箱（#18 P1）**。粘贴文字和链接，或让 Agent 通过 `POST /api/agent/inbox` 投递。同一空间重复收录时可回看原项。整理好正文和标签后，用「保留为便签」或 `POST /api/inbox/:id/convert` 转为便签，箱项保留来源和目标链接。
