@@ -188,18 +188,18 @@ function* listGen(filter: EventListFilter): Steps<Row[]> {
   if (filter.to) { where.push('e.recorded_at<=?'); args.push(filter.to) }
   const take = filter.limit + 1
   if (!agent) {
-    if (filter.cursor) { where.push('e.id<?'); args.push(filter.cursor) }
-    const rows = yield q(EVENT_SELECT + ' WHERE ' + where.join(' AND ') + ' ORDER BY e.recorded_at DESC, e.id DESC LIMIT ?', ...args, take)
+    if (filter.cursor) { where.push('e.publish_seq<?'); args.push(filter.cursor) }
+    const rows = yield q(EVENT_SELECT + ' WHERE ' + where.join(' AND ') + ' ORDER BY e.publish_seq DESC LIMIT ?', ...args, take)
     return rows.map(r => presentEvent(r))
   }
-  // Agent 实时权限过滤：分块扫描，绝不泄露不可见事件存在性
+  // Agent 实时权限过滤：按 publish_seq 倒序分块扫描，绝不泄露不可见事件存在性
   const results: Row[] = []
   let before = filter.cursor
   for (;;) {
     const chunkWhere = [...where]
     const chunkArgs = [...args]
-    if (before) { chunkWhere.push('e.id<?'); chunkArgs.push(before) }
-    const chunk = yield q(EVENT_SELECT + ' WHERE ' + chunkWhere.join(' AND ') + ' ORDER BY e.recorded_at DESC, e.id DESC LIMIT 50', ...chunkArgs)
+    if (before) { chunkWhere.push('e.publish_seq<?'); chunkArgs.push(before) }
+    const chunk = yield q(EVENT_SELECT + ' WHERE ' + chunkWhere.join(' AND ') + ' ORDER BY e.publish_seq DESC LIMIT 50', ...chunkArgs)
     if (!chunk.length) break
     for (const r of chunk) {
       if (yield* isEventVisible(r, agent)) {
@@ -208,7 +208,7 @@ function* listGen(filter: EventListFilter): Steps<Row[]> {
       }
     }
     if (chunk.length < 50) break
-    before = num(chunk.at(-1)!.id)
+    before = num(chunk.at(-1)!.publish_seq)
   }
   return results
 }
@@ -296,29 +296,6 @@ function* convertToTaskGen(
   const agent = actor.agentId ? yield* loadAgent(actor.agentId, 'events:read', lock) : undefined
   if (agent) authorize(agent, 'tasks:write')
 
-  // 先检查幂等回执
-  if (actor.keyHash) {
-    const [prior] = yield q(
-      'SELECT * FROM agent_audit WHERE key_hash=? AND agent_id ' + (actor.agentId ? '=?' : 'IS NULL'),
-      actor.keyHash, ...(actor.agentId ? [actor.agentId] : []),
-    )
-    if (prior) {
-      if (prior.input_hash !== actor.inputHash || prior.action !== 'event_convert_task') {
-        throw new ConflictError('Idempotency key reused')
-      }
-      const taskId = num(prior.resource_id)
-      const [taskRow] = yield q('SELECT * FROM tasks WHERE id=?', taskId)
-      const [linkRow] = yield q('SELECT * FROM event_task_links WHERE event_id=? AND task_id=?', eventId, taskId)
-      if (!taskRow || !linkRow) throw new NotFoundError('Task unavailable')
-      return {
-        task: { id: num(taskRow.id), title: String(taskRow.title), status: String(taskRow.status), version: num(taskRow.version), updatedAt: iso(taskRow.updated_at) },
-        link: { id: num(linkRow.id), eventId, taskId, dedupKey: String(linkRow.dedup_key), createdByActor: String(linkRow.created_by_actor), createdAt: iso(linkRow.created_at) },
-        deduplicated: true,
-        replayed: true,
-      }
-    }
-  }
-
   const [ev] = yield q(EVENT_SELECT + ' WHERE e.id=?', eventId)
   if (!ev || !(yield* isEventVisible(ev, agent))) throw new NotFoundError('Event unavailable')
 
@@ -329,6 +306,34 @@ function* convertToTaskGen(
       if (!agent.scopes.includes('projects:read')) throw new NotFoundError('Project unavailable')
       if (agent.projectIds !== '*' && !agent.projectIds.includes(input.projectId)) {
         throw new NotFoundError('Project unavailable')
+      }
+    }
+  }
+
+  // 先检查幂等回执（必须在校验事件、项目和任务实时权限之后返回，零信息泄露）
+  if (actor.keyHash) {
+    const [prior] = yield q(
+      'SELECT * FROM agent_audit WHERE key_hash=? AND agent_id ' + (actor.agentId ? '=?' : 'IS NULL'),
+      actor.keyHash, ...(actor.agentId ? [actor.agentId] : []),
+    )
+    if (prior) {
+      if (prior.input_hash !== actor.inputHash || prior.action !== 'event_convert_task') {
+        throw new ConflictError('Idempotency key reused')
+      }
+      const taskId = num(prior.resource_id)
+      if (agent) {
+        const range = taskRange(agent)
+        const allowed = yield q('SELECT id FROM tasks WHERE id=? AND ' + range.sql, taskId, ...range.args)
+        if (!allowed.length) throw new NotFoundError('Task unavailable')
+      }
+      const [taskRow] = yield q('SELECT * FROM tasks WHERE id=?', taskId)
+      const [linkRow] = yield q('SELECT * FROM event_task_links WHERE event_id=? AND task_id=?', eventId, taskId)
+      if (!taskRow || !linkRow) throw new NotFoundError('Task unavailable')
+      return {
+        task: { id: num(taskRow.id), title: String(taskRow.title), status: String(taskRow.status), version: num(taskRow.version), updatedAt: iso(taskRow.updated_at) },
+        link: { id: num(linkRow.id), eventId, taskId, dedupKey: String(linkRow.dedup_key), createdByActor: String(linkRow.created_by_actor), createdAt: iso(linkRow.created_at) },
+        deduplicated: true,
+        replayed: true,
       }
     }
   }
@@ -522,13 +527,27 @@ function checkCursorHealth(sub: Row, agentAuthzVersion: number, state: { lastSeq
 function* pullSubGen(agentId: number, id: number, opts: { limit: number; afterSeq?: number }, pg: boolean): Steps<Row> {
   const agent = yield* loadAgent(agentId, 'events:read')
   const lock = pg ? ' FOR UPDATE' : ''
+  const [cp] = yield q('SELECT acked_seq, delivered_seq, filter_version, authz_version FROM event_checkpoints WHERE subscription_id=?' + lock, id)
   const [sub] = yield q(SUB_SELECT + ' WHERE s.id=? AND s.agent_id=?', id, agentId)
   if (!sub) throw new NotFoundError('Subscription unavailable')
   const state = yield* readState()
-  checkCursorHealth(sub, agent.authzVersion, state)
+  const merged = cp ? {
+    ...sub,
+    acked_seq: cp.acked_seq,
+    delivered_seq: cp.delivered_seq,
+    cp_filter_version: cp.filter_version,
+    cp_authz_version: cp.authz_version,
+  } : sub
+  checkCursorHealth(merged, agent.authzVersion, state)
 
-  const ackedSeq = num(sub.acked_seq ?? 0)
-  let deliveredSeq = num(sub.delivered_seq ?? 0)
+  const ackedSeq = num(merged.acked_seq ?? 0)
+  let deliveredSeq = num(merged.delivered_seq ?? 0)
+  const maxAllowedAfter = Math.max(ackedSeq, deliveredSeq)
+  if (opts.afterSeq !== undefined && opts.afterSeq > maxAllowedAfter) {
+    throw new ValidationError('afterSeq cannot exceed delivered_seq', {
+      details: { deliveredSeq, requestedAfterSeq: opts.afterSeq },
+    })
+  }
   const sources = jsonArr(sub.sources_json)
   const types = jsonArr(sub.types_json)
   const severities = jsonArr(sub.severities_json)
@@ -563,7 +582,6 @@ function* pullSubGen(agentId: number, id: number, opts: { limit: number; afterSe
     deliveredSeq = maxScanned
   }
   const hasMore = items.length === opts.limit && cursorSeq < state.lastSeq
-  void lock
   return {
     items,
     nextCursor: hasMore && items.length ? String(items.at(-1)!.publishSeq) : null,

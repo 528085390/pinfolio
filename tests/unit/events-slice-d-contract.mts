@@ -313,6 +313,10 @@ export async function sliceDContract(
   assert.ok(evAfter.linkedTasks.some(l => l.taskId === cr1.task.id))
 
   // Filter change -> 409 CURSOR_REBUILD_REQUIRED -> explicit reset restores normal
+  // Oversized afterSeq -> 400 (cannot bypass delivered_seq gate)
+  const badAfter = await agentReq(aFull.token, `/subscriptions/${subEarliest.id}/events?afterSeq=999999`)
+  assert.equal(badAfter.status, 400)
+
   const updSub = await agentReq(aFull.token, `/subscriptions/${subNow.id}`, {
     method: 'PATCH',
     body: JSON.stringify({ sources: ['monitor'] }),
@@ -325,6 +329,14 @@ export async function sliceDContract(
   assert.equal(rebuildBody.reason, 'filter_changed')
   assert.equal(typeof rebuildBody.earliestSeq, 'number')
 
+  // ACK during filter drift -> 409 CURSOR_REBUILD_REQUIRED with earliestSeq
+  const filterAck = await agentReq(aFull.token, `/subscriptions/${subNow.id}/ack`, {
+    method: 'POST',
+    body: JSON.stringify({ seq: 0 }),
+  })
+  assert.equal(filterAck.status, 409)
+  assert.equal(((await json(filterAck)) as { code: string }).code, 'CURSOR_REBUILD_REQUIRED')
+
   const resetRes = await agentReq(aFull.token, `/subscriptions/${subNow.id}/reset`, {
     method: 'POST',
     body: JSON.stringify({ startMode: 'now' }),
@@ -332,7 +344,7 @@ export async function sliceDContract(
   assert.equal(resetRes.status, 200)
   assert.equal((await agentReq(aFull.token, `/subscriptions/${subNow.id}/events`)).status, 200)
 
-  // Authz version change -> 409 CURSOR_REBUILD_REQUIRED
+  // Authz version change -> 409 CURSOR_REBUILD_REQUIRED on both pull and ack
   const updAgent = await ownerReq(`/auth/agents/${aFull.id}`, {
     method: 'PATCH',
     body: JSON.stringify({ scopes: ['events:read', 'events:ack', 'monitors:read', 'tasks:read', 'tasks:write'], taskIds: [tOverdue.id, tToday.id] }),
@@ -341,8 +353,27 @@ export async function sliceDContract(
   const authzRebuild = await agentReq(aFull.token, `/subscriptions/${subNow.id}/events`)
   assert.equal(authzRebuild.status, 409)
   assert.equal(((await json(authzRebuild)) as { code: string; reason: string }).reason, 'authz_changed')
+  const authzAck = await agentReq(aFull.token, `/subscriptions/${subNow.id}/ack`, {
+    method: 'POST',
+    body: JSON.stringify({ seq: 0 }),
+  })
+  assert.equal(authzAck.status, 409)
+  assert.equal(((await json(authzAck)) as { code: string; reason: string }).reason, 'authz_changed')
 
-  // Retention floor -> 409 CURSOR_REBUILD_REQUIRED
+  // P1-3 regression: narrow monitors:read -> replay of convert-to-task with same Idempotency-Key must return 404 (zero leakage)
+  const narrowAgent = await ownerReq(`/auth/agents/${aFull.id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ scopes: ['events:read', 'events:ack', 'tasks:read', 'tasks:write'], taskIds: [tOverdue.id, tToday.id] }),
+  })
+  assert.equal(narrowAgent.status, 200)
+  const replayAfterRevoke = await agentReq(aFull.token, `/events/${openedEv.id}/tasks`, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': 'conv-race-1' },
+    body: JSON.stringify({ priority: 'high' }),
+  })
+  assert.equal(replayAfterRevoke.status, 404)
+
+  // Retention floor -> 409 CURSOR_REBUILD_REQUIRED on both pull and ack
   await agentReq(aFull.token, `/subscriptions/${subEarliest.id}/reset`, {
     method: 'POST',
     body: JSON.stringify({ startMode: 'earliest' }),
@@ -353,6 +384,12 @@ export async function sliceDContract(
   const retBody = (await json(retRebuild)) as { code: string; reason: string; earliestSeq: number }
   assert.equal(retBody.reason, 'retention_expired')
   assert.equal(retBody.earliestSeq, 2)
+  const retAck = await agentReq(aFull.token, `/subscriptions/${subEarliest.id}/ack`, {
+    method: 'POST',
+    body: JSON.stringify({ seq: 0 }),
+  })
+  assert.equal(retAck.status, 409)
+  assert.equal(((await json(retAck)) as { code: string; reason: string }).reason, 'retention_expired')
 
   return { legacy, aFull, openedEv, lateEv, convertedTaskId: cr1.task.id }
 }

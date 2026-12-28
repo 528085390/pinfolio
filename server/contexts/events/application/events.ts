@@ -31,7 +31,7 @@ export class Events {
     const items = rows.slice(0, filter.limit)
     return {
       items,
-      nextCursor: rows.length > items.length ? String(items.at(-1)!.id) : null,
+      nextCursor: rows.length > items.length ? String(items.at(-1)!.publishSeq) : null,
     }
   }
 
