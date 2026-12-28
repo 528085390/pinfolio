@@ -1,5 +1,6 @@
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
+import { Agent, buildConnector, fetch as undiciFetch } from 'undici'
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
 import { ConflictError, NotFoundError } from '../../../shared/domain/errors.js'
 import { decryptText, encryptText } from '../../../secrets/crypto.js'
@@ -97,31 +98,50 @@ function activeSecrets(sub: Row, key: Buffer, nowMs: number): string[] {
   return secrets
 }
 
-async function assertSafeDestination(url: string, allowInsecureLoopback: boolean): Promise<void> {
+type HostLookupFn = (hostname: string) => Promise<Array<{ address: string }>>
+
+export async function assertSafeDestination(
+  url: string,
+  allowInsecureLoopback: boolean,
+  lookupHost: HostLookupFn = host => lookup(host, { all: true, verbatim: true }),
+): Promise<string> {
   const validated = validateWebhookUrl(url, allowInsecureLoopback)
   const u = new URL(validated)
-  if (allowInsecureLoopback && isLoopbackHost(u.hostname)) return
-  if (isIP(u.hostname)) {
-    if (!publicAddress(u.hostname)) throw new Error('Blocked non-public destination IP')
-    return
+  const host = u.hostname.replace(/^\[|\]$/g, '')
+  if (allowInsecureLoopback && isLoopbackHost(host)) {
+    if (isIP(host)) return host
+    return '127.0.0.1'
   }
-  const results = await lookup(u.hostname, { all: true, verbatim: true })
+  if (isIP(host)) {
+    if (!publicAddress(host)) throw new Error('Blocked non-public destination IP')
+    return host
+  }
+  const results = await lookupHost(host)
   if (!results.length) throw new Error('Destination host did not resolve')
   for (const r of results) {
     if (!publicAddress(r.address)) throw new Error('Blocked non-public destination IP')
   }
+  return results[0]!.address
 }
 
 async function postWebhook(
   url: string,
   rawBody: string,
   headers: Record<string, string>,
-  opts: { allowInsecureLoopback: boolean; timeoutMs: number },
+  opts: { allowInsecureLoopback: boolean; timeoutMs: number; lookupHost?: HostLookupFn },
 ): Promise<{ ok: boolean; status: number | null; durationMs: number; error: string }> {
   const start = Date.now()
+  let dispatcher: Agent | null = null
   try {
-    await assertSafeDestination(url, opts.allowInsecureLoopback)
-    const res = await fetch(url, {
+    const pinnedIp = await assertSafeDestination(url, opts.allowInsecureLoopback, opts.lookupHost)
+    const connect = buildConnector({ timeout: opts.timeoutMs })
+    // 固定已校验 IP 到真实 TCP/TLS 连接，保留原域名用于 Host 头、TLS SNI 与证书校验（消除 DNS rebinding TOCTOU）
+    dispatcher = new Agent({
+      connect(connectOpts, cb) {
+        connect({ ...connectOpts, hostname: pinnedIp }, cb)
+      },
+    })
+    const res = await undiciFetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -130,6 +150,7 @@ async function postWebhook(
       body: rawBody,
       redirect: 'error',
       signal: AbortSignal.timeout(opts.timeoutMs),
+      dispatcher,
     })
     const ok = res.status >= 200 && res.status < 300
     try { await res.body?.cancel() } catch { /* ignore */ }
@@ -146,6 +167,8 @@ async function postWebhook(
       durationMs: Date.now() - start,
       error: sanitizeWebhookError(err),
     }
+  } finally {
+    if (dispatcher) void dispatcher.destroy().catch(() => {})
   }
 }
 
@@ -154,6 +177,7 @@ export interface EventWebhookOptions {
   allowInsecureLoopback?: boolean
   timeoutMs?: number
   leaseMs?: number
+  lookupHost?: HostLookupFn
 }
 
 function makeWebhookStore(
@@ -362,7 +386,7 @@ function makeWebhookStore(
         'X-Pinfolio-Delivery-Id': payload.deliveryId,
         'X-Pinfolio-Timestamp': String(ts),
         'X-Pinfolio-Signature': signEventWebhook(rawBody, ts, secrets),
-      }, { allowInsecureLoopback, timeoutMs })
+      }, { allowInsecureLoopback, timeoutMs, lookupHost: opts.lookupHost })
       return {
         ok: res.ok,
         statusCode: res.status,
@@ -424,6 +448,7 @@ function makeWebhookStore(
       const leaseUntil = new Date(nowMs + leaseMs).toISOString()
 
       const claimed = await run((function* (): Steps<Row[]> {
+        const lockClause = pg ? ' FOR UPDATE OF d SKIP LOCKED' : ''
         const due = yield q(
           `SELECT d.*, s.url AS sub_url, s.enabled AS sub_enabled, s.include_resource_ref AS sub_include_ref,
                   s.secret_enc AS sub_secret_enc, s.prev_secret_enc AS sub_prev_secret_enc, s.prev_secret_expires_at AS sub_prev_secret_expires_at,
@@ -435,7 +460,7 @@ function makeWebhookStore(
            JOIN domain_events e ON e.id = d.event_id
            WHERE (d.status='pending' AND d.next_attempt_at <= ?)
               OR (d.status='in_flight' AND d.leased_until IS NOT NULL AND d.leased_until <= ?)
-           ORDER BY d.id ASC LIMIT 20`,
+           ORDER BY d.id ASC LIMIT 20${lockClause}`,
           nowStr, nowStr,
         )
         const work: Row[] = []
@@ -449,14 +474,15 @@ function makeWebhookStore(
             }
             continue
           }
-          const nextAttempt = num(r.attempt_no ?? 0) + 1
-          const upd = yield q(
+          const [upd] = yield q(
             `UPDATE event_webhook_deliveries
-             SET status='in_flight', attempt_no=?, leased_until=?, updated_at=?
-             WHERE id=? AND status=? RETURNING id`,
-            nextAttempt, leaseUntil, nowStr, num(r.id), String(r.status),
+             SET status='in_flight', attempt_no=attempt_no+1, leased_until=?, updated_at=?
+             WHERE id=?
+               AND ((status='pending' AND next_attempt_at <= ?) OR (status='in_flight' AND leased_until IS NOT NULL AND leased_until <= ?))
+             RETURNING id, attempt_no`,
+            leaseUntil, nowStr, num(r.id), nowStr, nowStr,
           )
-          if (upd.length) work.push({ ...r, attempt_no: nextAttempt })
+          if (upd) work.push({ ...r, attempt_no: num(upd.attempt_no) })
         }
         return work
       })(), true)
@@ -510,7 +536,7 @@ function makeWebhookStore(
           'X-Pinfolio-Delivery-Id': deliveryId,
           'X-Pinfolio-Timestamp': String(ts),
           'X-Pinfolio-Signature': signEventWebhook(rawBody, ts, secrets),
-        }, { allowInsecureLoopback, timeoutMs })
+        }, { allowInsecureLoopback, timeoutMs, lookupHost: opts.lookupHost })
 
         const finishedStr = new Date().toISOString()
         const attemptNo = num(item.attempt_no)

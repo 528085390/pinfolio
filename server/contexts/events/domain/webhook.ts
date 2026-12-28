@@ -137,6 +137,24 @@ export function isLoopbackHost(hostname: string): boolean {
   return h === '127.0.0.1' || h === '::1' || h === 'localhost'
 }
 
+export function isNonPublicIpLiteral(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h)
+  if (v4) {
+    const [a, b, c] = [Number(v4[1]), Number(v4[2]), Number(v4[3])]
+    const d = Number(v4[4])
+    if (a > 255 || b > 255 || c > 255 || d > 255) return true
+    return !(a > 0 && a < 224 && a !== 10 && a !== 127
+      && !(a === 100 && b >= 64 && b <= 127)
+      && !(a === 169 && b === 254) && !(a === 172 && b >= 16 && b <= 31)
+      && !(a === 192 && (b === 168 || b === 0 || (b === 88 && c === 99)))
+      && !(a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100)))
+      && !(a === 203 && b === 0 && c === 113) && h !== '168.63.129.16')
+  }
+  if (h.includes(':')) return true
+  return false
+}
+
 export function validateWebhookUrl(raw: unknown, allowInsecureLoopback = false): string {
   if (typeof raw !== 'string' || !raw.trim() || raw.length > 2048 || /[\s\x00-\x1f\x7f\\#]/.test(raw)) {
     throw new ValidationError('Invalid webhook URL')
@@ -154,8 +172,8 @@ export function validateWebhookUrl(raw: unknown, allowInsecureLoopback = false):
   if (u.protocol !== 'https:' && !loopbackHttp) {
     throw new ValidationError('Webhook URL must use https://')
   }
-  if (!allowInsecureLoopback && isLoopbackHost(u.hostname)) {
-    throw new ValidationError('Webhook URL must not target loopback address')
+  if (!allowInsecureLoopback && (isLoopbackHost(u.hostname) || isNonPublicIpLiteral(u.hostname))) {
+    throw new ValidationError('Webhook URL must not target non-public address')
   }
   return u.toString()
 }
