@@ -79,7 +79,8 @@ function* mutate(cmd: Mutation, pg: boolean): Generator<Step, { result: Receipt;
       const result: Receipt = { id: id(prior.resource_id), version: id(prior.note_version), updatedAt: String(prior.note_updated_at) }
       if (action === 'inbox_capture') result.deduplicated = !!prior.deduplicated
       if (action === 'inbox_convert') {
-        const [item] = yield query('SELECT target_id FROM inbox_items WHERE id=?', result.id)
+        const [item] = yield query('SELECT target_id FROM inbox_items WHERE id=?' +
+          (agentId ? ' AND space_key=?' : ''), result.id, ...(agentId ? [space(agentId)] : []))
         if (!item) throw unavailable()
         result.noteId = id(item.target_id)
       }
