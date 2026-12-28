@@ -370,7 +370,7 @@ export default function EventsPage({
         method: 'POST', body: '{}',
       })
       if (!aliveRef.current) return
-      setWhMsg(res.ok ? t('测试投递成功') + ` (HTTP ${res.statusCode}, ${res.durationMs}ms)` : t('测试投递失败') + `: ${res.error || res.statusCode}`)
+      setWhMsg(res.ok ? t('测试投递成功') + ` (HTTP ${res.statusCode}, ${res.durationMs}ms)` : `${t('测试投递失败')}: ${res.error || res.statusCode}`)
     } catch {
       if (aliveRef.current) setWhError(t('测试投递失败'))
     } finally {
