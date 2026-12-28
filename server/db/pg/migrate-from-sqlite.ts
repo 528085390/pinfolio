@@ -575,6 +575,7 @@ export async function migrateSqliteToPg(
         await tx.query(`TRUNCATE TABLE ${ALL_TRUNCATE_TABLES.join(', ')} CASCADE`)
       } else {
         for (const table of [...MIGRATION_TOPOLOGICAL_ORDER, ...additionalTables.map(t => t.table)]) {
+          if (table === 'event_publish_state') continue
           const res = await tx.query<{ n: string | number }>(`SELECT COUNT(*) AS n FROM ${table}`)
           const count = Number(res.rows[0]?.n ?? 0)
           if (count > 0) {
@@ -669,6 +670,10 @@ export async function migrateSqliteToPg(
       if (userVersion < 13) {
         await tx.query(`INSERT INTO incident_cursor(monitor_id, heartbeat_id)
           SELECT monitor_id, MAX(id) FROM heartbeats GROUP BY monitor_id`)
+      }
+      if (userVersion < 19) {
+        await tx.query(`INSERT INTO event_publish_state (id, last_seq, retention_floor_seq)
+          VALUES (1, 0, 0) ON CONFLICT (id) DO NOTHING`)
       }
 
       // 决策 A：services.json 关系化入库（自动将悬空 assetId / monitorId 置 NULL）

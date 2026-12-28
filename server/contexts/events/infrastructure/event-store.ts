@@ -291,7 +291,7 @@ function* convertToTaskGen(
   },
   actor: { agentId?: number; requestId: string; keyHash?: string; inputHash?: string },
   pg: boolean,
-): Steps<{ task: Row; link: Row; deduplicated: boolean; replayed: boolean }> {
+): Steps<{ task: { id: number } & Row; link: Row; deduplicated: boolean; replayed: boolean }> {
   const lock = pg ? ' FOR UPDATE' : ''
   const agent = actor.agentId ? yield* loadAgent(actor.agentId, 'events:read', lock) : undefined
   if (agent) authorize(agent, 'tasks:write')

@@ -6,7 +6,6 @@ export const events: Dict = {
   '事件来源状态': 'Event sources status',
   '监控故障': 'Monitor incidents',
   '任务逾期': 'Task overdue',
-  '备份': 'Backup',
   '资产到期': 'Asset expiry',
   '主机指标': 'Host metrics',
   '已启用': 'Enabled',

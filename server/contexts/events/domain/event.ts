@@ -292,9 +292,9 @@ export interface EventStore {
     eventId: number,
     input: ReturnType<typeof parseConvertTaskInput>,
     actor: { agentId?: number; requestId: string; keyHash?: string; inputHash?: string },
-  ): Promise<{ task: Row; link: Row; deduplicated: boolean; replayed: boolean }>
+  ): Promise<{ task: { id: number } & Row; link: Row; deduplicated: boolean; replayed: boolean }>
   createSubscription(agentId: number, input: SubscriptionCreateInput): Promise<Row>
-  listSubscriptions(agentId: number): Promise<Row[]>
+  listSubscriptions(agentId: number): Promise<Row>
   updateSubscription(agentId: number, id: number, input: SubscriptionUpdateInput): Promise<Row>
   deleteSubscription(agentId: number, id: number): Promise<boolean>
   resetSubscription(agentId: number, id: number, input: { startMode: StartMode; fromSeq?: number }): Promise<Row>
