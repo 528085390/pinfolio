@@ -2,6 +2,7 @@ import type { MailTarget, SearchItem } from '../shared/search'
 import { ImpactDrawer, OpenImpact } from './components/ImpactDrawer'
 import type { ImpactQuery } from '../server/contexts/services/domain/impact'
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
+import type { Attempt } from './pages/InboxPage'
 import { NotesPage } from './pages/NotesPage'
 import { AssetsPage } from './pages/AssetsPage'
 import { MonitorsPage } from './pages/MonitorsPage'
@@ -26,6 +27,8 @@ const BackupPage = lazy(() => import('./pages/BackupPage').then((m) => ({ defaul
 // 组合层：外壳状态在 useShell，侧栏与顶栏是纯展示，页面按 URL 选。
 export function App() {
   const s = useShell()
+  // 仅当前登录界面持有，切页和关闭详情不会丢失尚未确认的请求。
+  const [inboxAttempts] = useState(() => new Map<string, Attempt>())
   const [noteTarget, setNoteTarget] = useState<number>()
   const [mailTarget, setMailTarget] = useState<{ key: number; message: MailTarget }>()
   const [incidentTarget, setIncidentTarget] = useState<{ monitorId: number; id?: number }>()
@@ -106,7 +109,7 @@ export function App() {
               {s.page === 'notes' ? (
             <NotesPage focusId={noteTarget} onFocusDone={() => setNoteTarget(undefined)} tags={s.tags} refreshMeta={s.refreshMeta} onOpenAsset={s.openAsset} archivedCount={s.stats?.archived ?? 0} />
           ) : s.page === 'inbox' ? (
-            <InboxPage refreshMeta={s.refreshMeta} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
+            <InboxPage attempts={inboxAttempts} refreshMeta={s.refreshMeta} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
           ) : s.page === 'mail' ? (
             <MailPage key={mailTarget?.key} target={mailTarget?.message} onSummary={s.setMailSum} />
           ) : s.page === 'assets' ? (

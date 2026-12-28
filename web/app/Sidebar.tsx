@@ -28,19 +28,19 @@ export function Sidebar({ page, setPage, stats, mailSum, mon, host, dark, onTogg
 
       <nav className="nav" aria-label={t('主导航')}>
         <div className="nav-group-label">{t('工作区')}</div>
-        <button className={cx('nav-item', page === 'notes' && 'active')} aria-current={page === 'notes' ? 'page' : undefined} onClick={() => setPage('notes')} title={t('便签')}>
+        <button data-page="notes" className={cx('nav-item', page === 'notes' && 'active')} aria-current={page === 'notes' ? 'page' : undefined} onClick={() => setPage('notes')} title={t('便签')}>
           <StickyNote size={17} />
           <span className="nav-label">{t('便签')}</span>
           <span className="nav-badge">{stats?.notes ?? ''}</span>
-        </button>
-        <button className={cx('nav-item', page === 'inbox' && 'active')} aria-current={page === 'inbox' ? 'page' : undefined} onClick={() => setPage('inbox')} title={t('收件箱')}>
-          <Inbox size={17} />
-          <span className="nav-label">{t('收件箱')}</span>
         </button>
         <button className={cx('nav-item', page === 'mail' && 'active')} aria-current={page === 'mail' ? 'page' : undefined} onClick={() => setPage('mail')} title={t('邮件')}>
           <MailIcon size={17} />
           <span className="nav-label">{t('邮件')}</span>
           <span className="nav-badge">{mailSum?.unseen || ''}</span>
+        </button>
+        <button data-page="inbox" className={cx('nav-item', page === 'inbox' && 'active')} aria-current={page === 'inbox' ? 'page' : undefined} onClick={() => setPage('inbox')} title={t('收件箱')}>
+          <Inbox size={17} />
+          <span className="nav-label">{t('收件箱')}</span>
         </button>
         <button className={cx('nav-item', page === 'assets' && 'active')} aria-current={page === 'assets' ? 'page' : undefined} onClick={() => setPage('assets')} title={t('资产台账')}>
           <Package size={17} />
@@ -70,7 +70,7 @@ export function Sidebar({ page, setPage, stats, mailSum, mon, host, dark, onTogg
           <Archive size={17} />
           <span className="nav-label">{t('备份')}</span>
         </button>
-        <button className={cx('nav-item', page === 'settings' && 'active')} aria-current={page === 'settings' ? 'page' : undefined} onClick={() => setPage('settings')} title={t('设置')}>
+        <button data-page="settings" className={cx('nav-item', page === 'settings' && 'active')} aria-current={page === 'settings' ? 'page' : undefined} onClick={() => setPage('settings')} title={t('设置')}>
           <Settings size={17} />
           <span className="nav-label">{t('设置')}</span>
         </button>

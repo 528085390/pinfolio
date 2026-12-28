@@ -13,7 +13,7 @@
 .ib-fields > .input, .ib-fields > label, .ib-filters .input { flex: 1 1 140px; min-width: 0; }
 .ib-fields select.input, .ib-filters select.input { flex: 0 1 150px; }
 .ib-feedback { background: var(--accent-soft); color: var(--accent-strong); padding: 12px; border-radius: 10px; margin-top: 12px; }
-.ib-result { border: 0; background: transparent; color: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.ib-result { overflow-wrap: anywhere; text-align: left; border: 0; background: transparent; color: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .ib-list:not(:empty) { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
 .ib-row {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--ink); width: 100%;

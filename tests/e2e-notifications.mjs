@@ -12,7 +12,7 @@ try {
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   await login(page, BASE, { pin: false })
-  await page.locator('.nav-item').nth(7).click()
+  await page.locator('.nav-item[data-page="settings"]').click()
   const card = page.locator('#sec-notifications')
   const existing = await page.request.get(BASE + '/api/notifications')
   assert.deepEqual(await existing.json(), [], '测试实例已有通知渠道，停止写入')

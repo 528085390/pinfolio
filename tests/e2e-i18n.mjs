@@ -24,8 +24,8 @@ const errors = []
 page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()) })
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message))
 
-// 侧栏按顺序是 便签/邮件/资产/观测/主机/服务/备份/设置，用下标点，别依赖文案（否则本用例自己就语言相关了）
-const nav = (i) => page.locator('.nav-item').nth(i)
+// 用路由标识定位，避免依赖语言和导航顺序。
+const nav = (pageId) => page.locator('.nav-item[data-page="' + pageId + '"]')
 const lang = () => page.evaluate(() => document.documentElement.lang)
 const navLabels = () => page.locator('.nav-label').allTextContents()
 const saved = () => page.evaluate(() => localStorage.getItem('pinboard-locale'))
@@ -43,7 +43,7 @@ try {
   ok('没存过选择时不写 localStorage', (await saved()) === null)
 
   // ---- 2. 设置页点 English ----
-  await nav(7).click()
+  await nav('settings').click()
   await page.waitForTimeout(400)
   ok('设置页中文有「外观」', (await page.locator('.section-title', { hasText: '外观' }).count()) === 1)
   await page.locator('button.chip', { hasText: 'English' }).first().click()
@@ -81,7 +81,10 @@ try {
   ok('刷新后 html lang 仍是 en', (await lang()) === 'en')
 
   // ---- 4. 便签页的英文文案（占位符、按钮） ----
-  await nav(0).click()
+  await nav('inbox').click()
+  await page.locator('.ib-capture textarea').waitFor()
+  ok('英文收件箱与录入提示', enLabels.includes('Inbox') && await page.locator('.ib-capture textarea').getAttribute('placeholder') === 'Paste a link or text')
+  await nav('notes').click()
   await page.waitForTimeout(600)
   const ph = await page.getAttribute('.composer textarea', 'placeholder')
   ok('便签输入框占位符是英文：' + ph, !!ph && !hasCJK(ph))
@@ -100,7 +103,7 @@ try {
   ok('英文请求头拿到英文错误：' + enErr.body.error, enErr.status === 404 && !hasCJK(enErr.body.error))
 
   // ---- 6. 点回中文 ----
-  await nav(7).click()
+  await nav('settings').click()
   await page.waitForTimeout(400)
   await langRow().locator('button.chip').first().click()
   await page.waitForTimeout(500)

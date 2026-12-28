@@ -9,8 +9,9 @@ const stats = (o: Partial<{ notes: number; archived: number; assets: number; act
   totalValue: 200, expiringSoon: 1, expired: 0, expiring: 1, ...o,
 }) as any
 
-test('pageTitle：八个页面各有标题', () => {
+test('pageTitle：九个页面各有标题', () => {
   assert.equal(pageTitle('notes'), '便签')
+  assert.equal(pageTitle('inbox'), '收件箱')
   assert.equal(pageTitle('mail'), '邮件')
   assert.equal(pageTitle('assets'), '资产台账')
   assert.equal(pageTitle('monitors'), '观测台')

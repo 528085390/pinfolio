@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUpRight, Check, ChevronRight, Inbox, Plus, X } from 'lucide-react'
 import { request } from '../lib/api'
 import { t } from '../lib/i18n'
@@ -12,9 +12,10 @@ type Item = {
 }
 type Page = { items: Item[]; nextCursor: string | null }
 type Receipt = { id: number; version: number; deduplicated?: boolean; noteId?: number }
-type Attempt = { path: string; method: string; body: string; key: string }
+export type Attempt = { path: string; method: string; body: string; key: string }
 type Props = { openNote: (id: number) => void; refreshMeta: () => void }
 
+const Attempts = createContext<Map<string, Attempt> | null>(null)
 const states = () => ({ pending: t('待整理'), converted: t('已转便签'), dismissed: t('已忽略'), all: t('全部') })
 const sources = () => ({ link: t('链接'), text: t('文字'), web: t('网页'), agent: 'Agent', api: 'API' })
 const priorities = () => ({ normal: t('普通优先级'), high: t('高优先级'), low: t('低优先级') })
@@ -25,13 +26,15 @@ const intent = (path: string, payload: object, method = 'POST'): Attempt =>
   ({ path, method, body: JSON.stringify(payload), key: crypto.randomUUID() })
 
 // 超时和无效回执都保留同一份序列化请求，核对时不重新读取编辑框。
-function useWrite(done: (result: Receipt, attempt: Attempt) => void) {
+function useWrite(slot: string, done: (result: Receipt, attempt: Attempt) => void) {
   const [busy, setBusy] = useState(false)
-  const [pending, setPending] = useState<Attempt>()
+  const attempts = useContext(Attempts)!
+  const [pending, setPending] = useState(() => attempts.get(slot))
   const [error, setError] = useState('')
   const [conflict, setConflict] = useState(false)
   async function submit(a: Attempt) {
     if (busy) return
+    attempts.set(slot, a)
     setBusy(true)
     setError('')
     try {
@@ -39,12 +42,14 @@ function useWrite(done: (result: Receipt, attempt: Attempt) => void) {
         headers: { 'Idempotency-Key': a.key }, signal: AbortSignal.timeout(15000) })
       if (!r?.id || !r.version || (a.path.endsWith('/convert') && !r.noteId) ||
           (a.path === '/inbox' && typeof r.deduplicated !== 'boolean')) throw new Error()
+      attempts.delete(slot)
       setPending(undefined)
       done(r, a)
     } catch (e) {
       const status = (e as { status?: number }).status
       if (!status || status === 408 || status >= 500) setPending(a)
       else {
+        attempts.delete(slot)
         setPending(undefined)
         setConflict(status === 409)
         setError(status === 409 ? t('记录已变更，请刷新后核对。') : t('未能保存，请检查输入和权限。'))
@@ -78,7 +83,15 @@ function Capture({ select, refresh }: { select: (id: number) => void; refresh: (
   const [labels, setLabels] = useState('')
   const [priority, setPriority] = useState('normal')
   const [saved, setSaved] = useState<{ receipt: Receipt; body: string }>()
-  const write = useWrite((receipt, a) => {
+  const [original, setOriginal] = useState<Item>()
+  useEffect(() => {
+    setOriginal(undefined)
+    if (!saved?.receipt.deduplicated) return
+    let active = true
+    request<Item>('/inbox/' + saved.receipt.id).then(row => { if (active) setOriginal(row) }).catch(() => {})
+    return () => { active = false }
+  }, [saved])
+  const write = useWrite('capture', (receipt, a) => {
     setSaved({ receipt, body: a.body })
     setContent(''); setTitle(''); setLabels(''); setPriority('normal')
     refresh()
@@ -108,7 +121,7 @@ function Capture({ select, refresh }: { select: (id: number) => void; refresh: (
     {saved && !write.locked && <div className="ib-feedback" role="status">
       <Check size={16} />
       <button className="ib-result" onClick={() => select(saved.receipt.id)}>
-        {saved.receipt.deduplicated ? t('已存在，查看原记录') : t('已收录，查看记录')} #{saved.receipt.id}
+        {saved.receipt.deduplicated ? t('已存在，查看原记录') : t('已收录，查看记录')} #{saved.receipt.id}{original && ' · ' + original.title}
       </button>
       {saved.receipt.deduplicated && <button className="btn btn-sm" onClick={() => write.submit(intent('/inbox',
         { ...JSON.parse(saved.body), allowDuplicate: true, originItemId: saved.receipt.id }))}>{t('仍另存一份并关联来源')}</button>}
@@ -123,7 +136,7 @@ function Review({ item, openNote, refresh, reload }: { item: Item; openNote: Pro
   const [labels, setLabels] = useState(item.tags.join(', '))
   const [priority, setPriority] = useState(item.priority)
   const path = '/inbox/' + item.id
-  const write = useWrite(() => { refresh(); reload() })
+  const write = useWrite(path, () => { refresh(); reload() })
   const patch = (fields: object) => write.submit(intent(path, { version: item.version, ...fields }, 'PATCH'))
   const dirty = title !== item.title || labels !== item.tags.join(', ') || priority !== item.priority
   return <>
@@ -190,7 +203,7 @@ function Detail({ id, close, refresh, openNote }: { id: number; close: () => voi
   </dialog>
 }
 
-export default function InboxPage({ openNote, refreshMeta }: Props) {
+export default function InboxPage({ openNote, refreshMeta, attempts }: Props & { attempts: Map<string, Attempt> }) {
   const [status, setStatus] = useState('pending')
   const [source, setSource] = useState('')
   const [tag, setTag] = useState('')
@@ -217,7 +230,7 @@ export default function InboxPage({ openNote, refreshMeta }: Props) {
     return () => { seq.current++ }
   }, [query, epoch])
   const refresh = () => setEpoch(n => n + 1)
-  return <div className="page ib-page">
+  return <Attempts.Provider value={attempts}><div className="page ib-page">
     <Capture select={select} refresh={refresh} />
     <div className="ib-filters">
       <select className="input" aria-label={t('整理状态')} value={status} onChange={e => setStatus(e.target.value)}>{options(states())}</select>
@@ -234,5 +247,5 @@ export default function InboxPage({ openNote, refreshMeta }: Props) {
       : !list.items.length ? <div className="empty"><Inbox size={24} />{t('暂无记录，粘贴链接或文字即可收录。')}</div>
       : list.nextCursor && <button className="btn" onClick={() => load(list.nextCursor!)}>{t('加载更多')}</button>}
     {selected && <Detail id={selected} close={() => select(undefined)} openNote={openNote} refresh={() => { refresh(); refreshMeta() }} />}
-  </div>
+  </div></Attempts.Provider>
 }
