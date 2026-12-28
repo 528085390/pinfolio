@@ -79,6 +79,7 @@ export default function EventsPage({
   const [taskPriority, setTaskPriority] = useState<'low' | 'normal' | 'high'>('normal')
 
   const aliveRef = useRef(true)
+  const listSerialRef = useRef(0)
   useEffect(() => {
     aliveRef.current = true
     return () => { aliveRef.current = false }
@@ -99,6 +100,7 @@ export default function EventsPage({
   }, [])
 
   const loadList = useCallback(async (next?: string) => {
+    const seq = ++listSerialRef.current
     if (!next) { setLoading(true); setError('') }
     const params = new URLSearchParams()
     if (source) params.set('source', source)
@@ -108,13 +110,17 @@ export default function EventsPage({
     if (next) params.set('cursor', next)
     try {
       const res = await request<Page<EventItem>>('/events' + (params.toString() ? '?' + params.toString() : ''))
-      if (!aliveRef.current) return
-      setItems(old => next ? [...old, ...res.items] : res.items)
+      if (!aliveRef.current || seq !== listSerialRef.current) return
+      setItems(old => {
+        if (!next) return res.items
+        const seen = new Set(old.map(it => it.id))
+        return [...old, ...res.items.filter(it => !seen.has(it.id))]
+      })
       setCursor(res.nextCursor)
     } catch {
-      if (aliveRef.current) setError(t('事件加载失败，请重试'))
+      if (aliveRef.current && seq === listSerialRef.current) setError(t('事件加载失败，请重试'))
     } finally {
-      if (aliveRef.current) setLoading(false)
+      if (aliveRef.current && seq === listSerialRef.current) setLoading(false)
     }
   }, [source, type, severity, handlingStatus])
 
@@ -158,7 +164,11 @@ export default function EventsPage({
     } catch (e) {
       if (!aliveRef.current) return
       const st = (e as { status?: number }).status
-      setDetailError(st === 409 ? t('处置状态已被更新，请刷新后重试') : t('处置更新失败，退回状态须填写理由'))
+      setDetailError(
+        st === 409 ? t('处置状态已被更新，请刷新后重试')
+          : st === 400 ? t('处置更新失败，退回状态须填写理由')
+            : t('处置更新失败，请重试'),
+      )
     } finally {
       if (aliveRef.current) setBusy(false)
     }

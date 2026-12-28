@@ -24,6 +24,7 @@ export const events: Dict = {
   '事件详情加载失败': 'Failed to load event detail.',
   '处置状态已被更新，请刷新后重试': 'Handling status changed. Refresh and retry.',
   '处置更新失败，退回状态须填写理由': 'Failed to update handling. Reason is required when reverting.',
+  '处置更新失败，请重试': 'Failed to update handling. Please retry.',
   '转为待办失败，请重试': 'Failed to convert event to task.',
   '暂无符合条件的事件': 'No matching events',
   '选择一条事件查看详情': 'Select an event to inspect details',

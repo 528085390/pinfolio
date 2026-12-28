@@ -731,7 +731,13 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     scheduler.register({
       name: 'tasks_overdue_scan',
       intervalMs: 60_000,
-      run: async () => { await events.scanOverdueTasks() },
+      run: async () => {
+        try {
+          await events.scanOverdueTasks()
+        } catch (err) {
+          console.warn('[events] overdue scan failed: ' + redactLogText((err as Error)?.message || String(err)))
+        }
+      },
     })
   }
 
