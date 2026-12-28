@@ -71,7 +71,7 @@ Paths are relative to `/api`. Owners require a same-origin session cookie. Agent
 | Method | Path | Behavior |
 |---|---|---|
 | GET | `/events/sources` | List event sources (`monitor`, `task` supported; `backup`, `asset`, `host` marked unsupported) |
-| GET | `/events` | Owner browse ordered by `recorded_at DESC, id DESC` (`source`, `type`, `severity`, `handlingStatus`, `from`, `to`, `cursor`, `limit`) |
+| GET | `/events` | Owner browse ordered by `publish_seq DESC` (`source`, `type`, `severity`, `handlingStatus`, `from`, `to`, `cursor`, `limit`) |
 | GET | `/events/:id` | Immutable event fact, owner handling state/version, source ref, and `linkedTasks` |
 | POST | `/events/:id/handling` | Optimistic-locked handling transition (`version`, `status`: `new`/`acknowledged`/`resolved`, `reason` required when reverting) |
 | POST | `/events/:id/convert-to-task` | Idempotently create a linked task (`dedup_key = event:{id}:create_task:owner`) |

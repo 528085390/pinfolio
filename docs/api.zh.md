@@ -299,7 +299,7 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | 方法 | 路径 | 行为 |
 |---|---|---|
 | GET | `/events/sources` | 返回 5 类来源（`monitor`、`task` 已支持；`backup`、`asset`、`host` 明确标示未支持） |
-| GET | `/events` | 所有者按 `recorded_at DESC, id DESC` 倒序分页（支持 `source`/`type`/`severity`/`handlingStatus`/`from`/`to`） |
+| GET | `/events` | 所有者按 `publish_seq DESC` 倒序分页（支持 `source`/`type`/`severity`/`handlingStatus`/`from`/`to`） |
 | GET | `/events/:id` | 不可变事实、处置状态/版本/操作人/理由、原对象引用及 `linkedTasks` |
 | POST | `/events/:id/handling` | 带 `version` 乐观锁更新 `new`/`acknowledged`/`resolved`（退回必填 `reason`，冲突 409，绝不改事实或回写监控故障） |
 | POST | `/events/:id/convert-to-task` | 幂等转为待办（派生 `dedup_key`，原子建单 + 写 `event_task_links`） |

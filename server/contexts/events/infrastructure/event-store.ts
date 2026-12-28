@@ -526,10 +526,10 @@ function checkCursorHealth(sub: Row, agentAuthzVersion: number, state: { lastSeq
 
 function* pullSubGen(agentId: number, id: number, opts: { limit: number; afterSeq?: number }, pg: boolean): Steps<Row> {
   const agent = yield* loadAgent(agentId, 'events:read')
-  const lock = pg ? ' FOR UPDATE' : ''
-  const [cp] = yield q('SELECT acked_seq, delivered_seq, filter_version, authz_version FROM event_checkpoints WHERE subscription_id=?' + lock, id)
   const [sub] = yield q(SUB_SELECT + ' WHERE s.id=? AND s.agent_id=?', id, agentId)
   if (!sub) throw new NotFoundError('Subscription unavailable')
+  const lock = pg ? ' FOR UPDATE' : ''
+  const [cp] = yield q('SELECT acked_seq, delivered_seq, filter_version, authz_version FROM event_checkpoints WHERE subscription_id=?' + lock, id)
   const state = yield* readState()
   const merged = cp ? {
     ...sub,
