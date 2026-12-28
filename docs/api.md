@@ -63,3 +63,20 @@ Paths are relative to `/api`. Owners require a same-origin session cookie. Agent
 | GET | `/agent/projects`, `/agent/projects/:id` | Scoped `projects:read` views with live permission filtering across counts, links and search |
 | POST | `/agent/tasks/:id/notes`, `/agent/tasks/:id/notes/:noteId/undo` | Agent progress notes and compensating undo |
 | POST | `/agent/proposals` | Submit a structured advisory proposal |
+
+## Events (P2.1 / P2.2)
+
+Paths are relative to `/api`. Owners require a same-origin session cookie. Agents require `events:read` (and `events:ack` for ACK) plus live visibility on the underlying resource (`monitors:read` for `monitor` events; `tasks:read` + `taskRange` for `task` events).
+
+| Method | Path | Behavior |
+|---|---|---|
+| GET | `/events/sources` | List event sources (`monitor`, `task` supported; `backup`, `asset`, `host` marked unsupported) |
+| GET | `/events` | Owner browse ordered by `recorded_at DESC, id DESC` (`source`, `type`, `severity`, `handlingStatus`, `from`, `to`, `cursor`, `limit`) |
+| GET | `/events/:id` | Immutable event fact, owner handling state/version, source ref, and `linkedTasks` |
+| POST | `/events/:id/handling` | Optimistic-locked handling transition (`version`, `status`: `new`/`acknowledged`/`resolved`, `reason` required when reverting) |
+| POST | `/events/:id/convert-to-task` | Idempotently create a linked task (`dedup_key = event:{id}:create_task:owner`) |
+| GET/POST | `/agent/events`, `/agent/events/:id`, `/agent/events/:id/tasks` | Filtered Agent views and idempotent event-to-task conversion (`events:read` + `tasks:write`) |
+| GET/POST/PATCH/DELETE | `/agent/subscriptions`, `/agent/subscriptions/:id` | Independent Agent subscription cursors (filter updates bump `filter_version`) |
+| POST | `/agent/subscriptions/:id/reset` | Explicitly rebuild cursor to `now`, `earliest`, or validated `from_seq` |
+| GET | `/agent/subscriptions/:id/events` | Incremental pull ordered by `publish_seq ASC`; returns `409 CURSOR_REBUILD_REQUIRED` with `earliestSeq`, `latestSeq`, `reason` on filter/authz/retention drift |
+| POST | `/agent/subscriptions/:id/ack` | Idempotent `acked_seq` advance (`seq <= delivered_seq`, never mutates owner handling or incidents) |

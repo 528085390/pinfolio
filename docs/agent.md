@@ -129,3 +129,23 @@ node dist/pinfolio.mjs projects get 1 --json
 |---|---|---|---|
 | project_list | projects:read | `{"limit":20}` | `{"items":[],"nextCursor":null}` |
 | project_get | projects:read | `{"id":1}` | `{"id":1,"counts":{},"links":[],"grouped":{}}` |
+
+## Event subscriptions and cursors
+
+`events:read` and `events:ack` default to off. `events:ack` requires `events:read`. Event visibility intersects with live resource permissions (`monitors:read` for monitor incidents, `tasks:read` + `taskRange` for overdue tasks). Changing filters, Agent scopes/ranges (`authz_version`), or lagging behind `retention_floor_seq` returns `409 CURSOR_REBUILD_REQUIRED` until explicitly reset.
+
+```sh
+node dist/pinfolio.mjs events list --json
+node dist/pinfolio.mjs events get 1 --json
+node dist/pinfolio.mjs events subscriptions create --name worker --start-mode now --json
+node dist/pinfolio.mjs events pull --subscription 1 --limit 20 --json
+node dist/pinfolio.mjs events ack --subscription 1 --seq 1 --json
+node dist/pinfolio.mjs events subscriptions reset --subscription 1 --start-mode earliest --json
+```
+
+| MCP | Capability | Read-only |
+|---|---|---|
+| event_list | events:read | yes |
+| event_get | events:read | yes |
+| event_pull | events:read | yes |
+| event_ack | events:read + events:ack | no |

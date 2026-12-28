@@ -127,3 +127,23 @@ node dist/pinfolio.mjs projects get 1 --json
 |---|---|---|---|
 | project_list | projects:read | `{"limit":20}` | `{"items":[],"nextCursor":null}` |
 | project_get | projects:read | `{"id":1}` | `{"id":1,"counts":{},"links":[],"grouped":{}}` |
+
+## 事件订阅与独立游标
+
+`events:read` 与 `events:ack` 默认关闭，`events:ack` 需配套 `events:read`。事件可见性与底层资源实时权限取交集（监控故障需 `monitors:read`，任务逾期需 `tasks:read` + `taskRange`）。修改筛选条件、管理员调整权限（`authz_version` 递增）或游标早于 `retention_floor_seq` 时拉流/ACK 返回 `409 CURSOR_REBUILD_REQUIRED`，必须显式 `reset` 重建游标。
+
+```sh
+node dist/pinfolio.mjs events list --json
+node dist/pinfolio.mjs events get 1 --json
+node dist/pinfolio.mjs events subscriptions create --name worker --start-mode now --json
+node dist/pinfolio.mjs events pull --subscription 1 --limit 20 --json
+node dist/pinfolio.mjs events ack --subscription 1 --seq 1 --json
+node dist/pinfolio.mjs events subscriptions reset --subscription 1 --start-mode earliest --json
+```
+
+| MCP | 所需权限 | 只读 |
+|---|---|---|
+| event_list | events:read | 是 |
+| event_get | events:read | 是 |
+| event_pull | events:read | 是 |
+| event_ack | events:read + events:ack | 否 |

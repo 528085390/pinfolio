@@ -473,3 +473,7 @@ agent_audit 的空 agent_id 专指所有者，部分唯一索引保证所有者�
 ## 0008 项目空间与协作面板
 
 追加 `0008_projects_collab.sql` 与 SQLite v18。新增 `projects`、`project_links`、`task_progress_notes`、`agent_proposals`，PG 逻辑包合计 41 张业务表和 23 条序列。四张新表序列校准同样取源已用上界与现存最大 ID 的较大者，避免删除后复用历史项目/备注/建议 ID。`project_links` 不对源表加外键级联删除，解除关联或归档/删除项目绝不删除源记录。旧令牌升级默认无 `projects:read` 且 `projectIds` 为空。SQLite 整库副本启动和备份时检查四张新表序列。
+
+## 0009 事件日志与独立消费游标
+
+追加 `0009_events.sql` 与 SQLite v19。新增 `event_publish_state`（单行提交发布序列与保留底界）、`domain_events`、`event_handlings`、`event_task_links`、`event_subscriptions`、`event_checkpoints`，并为 `tasks` 追加 `deadline_revision`、为 `agent_tokens` 追加 `authz_version`。PG 逻辑包合计 47 张业务表和 26 条自增序列。三张新自增表（`domain_events`、`event_task_links`、`event_subscriptions`）同样保留源序列高水位上界；`event_publish_state` 单行表在迁库与恢复时完整同步。旧令牌升级默认无 `events:read` 与 `events:ack`。

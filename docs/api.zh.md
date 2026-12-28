@@ -291,3 +291,20 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | GET | `/agent/projects`、`/agent/projects/:id` | `projects:read` 受限聚合只读；所有计数、链接、搜索与任务统计均先按实时权限过滤 |
 | POST | `/agent/tasks/:id/notes`、`/agent/tasks/:id/notes/:noteId/undo` | Agent 进度备注与本人最新备注补偿撤销 |
 | POST | `/agent/proposals` | Agent 提交结构化建议（受控 `actionType`、`riskLevel`、`summary`、`evidenceRefs`） |
+
+## 事件中心与独立消费游标（P2.1 / P2.2）
+
+以下路径相对 `/api`。所有者需同源 Cookie。Agent 需 `events:read`（ACK 另需 `events:ack`）并与底层资源实时权限取交集（`monitor` 需 `monitors:read`，`task` 需 `tasks:read` 且满足 `taskRange`）。
+
+| 方法 | 路径 | 行为 |
+|---|---|---|
+| GET | `/events/sources` | 返回 5 类来源（`monitor`、`task` 已支持；`backup`、`asset`、`host` 明确标示未支持） |
+| GET | `/events` | 所有者按 `recorded_at DESC, id DESC` 倒序分页（支持 `source`/`type`/`severity`/`handlingStatus`/`from`/`to`） |
+| GET | `/events/:id` | 不可变事实、处置状态/版本/操作人/理由、原对象引用及 `linkedTasks` |
+| POST | `/events/:id/handling` | 带 `version` 乐观锁更新 `new`/`acknowledged`/`resolved`（退回必填 `reason`，冲突 409，绝不改事实或回写监控故障） |
+| POST | `/events/:id/convert-to-task` | 幂等转为待办（派生 `dedup_key`，原子建单 + 写 `event_task_links`） |
+| GET/POST | `/agent/events`、`/agent/events/:id`、`/agent/events/:id/tasks` | 实时权限过滤后的事件读接口与幂等转待办（需 `events:read` + `tasks:write`） |
+| GET/POST/PATCH/DELETE | `/agent/subscriptions`、`/agent/subscriptions/:id` | Agent 独立订阅管理（跨身份 404，修改筛选递增 `filter_version`） |
+| POST | `/agent/subscriptions/:id/reset` | 显式重建游标并同步 `filter_version` 与 `authz_version` |
+| GET | `/agent/subscriptions/:id/events` | 严格按 `publish_seq ASC` 拉流；筛选变更、权限变更或过期返回 `409 CURSOR_REBUILD_REQUIRED`（含 `earliestSeq`/`latestSeq`/`reason`） |
+| POST | `/agent/subscriptions/:id/ack` | 幂等推进 `acked_seq`（禁止超 `delivered_seq`，不影响其他订阅、所有者处置或原故障） |
