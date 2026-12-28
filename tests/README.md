@@ -38,6 +38,10 @@
 
 CI 的两个作业分别用[启动脚本](with-pg17.mjs)创建临时集群并为子进程设置 `TEST_DATABASE_URL`。同一作业内所有集群共用 `PG_BIN_DIR` 下的服务端，启动日志显示实际的 17.x 版本。需要安装时，CI 随 PGDG 的 17 系列候选版本更新，按包版本区分缓存。无需同步维护容器标签。
 
+## SQLite 恢复读回
+
+运行 `node --import tsx --test tests/unit/backup-sqlite-restore.test.mts`。用例在临时目录启动两个隔离进程，通过本机备份 API 生成含本地附件、自定义台账和密文的归档，检查暂存与 `--data-dir` 的区别，并登录恢复实例读回。另测路径、覆盖、清单和密钥冲突。操作步骤见[恢复手册](../docs/backup-restore.zh.md#恢复)。
+
 ## PG17 恢复演练测试
 
 在干净终端将 `PG_BIN_DIR` 指向本地 17.x 二进制目录，再运行 `node --import tsx --test tests/unit/pg-restore-drill.test.mts`。[用例](unit/pg-restore-drill.test.mts) 用临时集群的随机 schema 生成归档，另起 CLI 子进程演练。检查通知渠道和待投递记录的回读摘要、临时 SQLite 哨兵库及归档保持不变、拒绝外部目标、识别损坏归档和缺表、迁移漂移、回读摘要差异，以及成功和失败时的清理。未设 `PG_BIN_DIR` 时仅跳过演练实库用例，仍检查 CLI 拒绝路径、恶意 tar、端口重试和停库失败清理。使用真实备份见 [操作手册](../docs/backup-restore.zh.md#pg17-恢复演练)。

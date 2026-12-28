@@ -168,3 +168,7 @@
 93. **同一标签出现两条 GitHub Release**（0.6.6）。服务工作流和 electron-builder 同时创建 Release，导致安装包与 `latest.yml` 在一条记录，blockmap 在另一条。按标签查询只显示其中一条，连更新正文也会报 422 `Release.tag_name already exists`。两个发布作业现按标签互斥，统一分页查找并按唯一 ID 写入。遇到多个 ID 时停止发布，按[发布手册](release.md#同标签重复记录--duplicate-releases)备份各记录，核实同一构建的三份资产和摘要，再经授权按 ID 整理，保留 Git 标签。
 
     **Two GitHub releases for one tag** (0.6.6). Concurrent creation by the service workflow and electron-builder split the blockmap from the installer and `latest.yml`. A tag lookup hid one record and even a notes update failed with HTTP 422. Both publishing jobs now share a per-tag concurrency group and check all pages for a unique release ID. If multiple IDs match, stop and follow the [recovery instructions](release.md#同标签重复记录--duplicate-releases). Back up each record and verify all three assets against one build. Reconcile by ID only with approval and keep the Git tag.
+
+94. **SQLite 解包后能登录但附件返回 404、台账为空**（0.6.6、0.7.1，#20）。暂存目录沿用归档层级。按[恢复手册](backup-restore.zh.md#恢复)加 `--data-dir` 将本地附件、台账、密钥与数据库放在同一数据根，再隔离登录验证读回。
+
+    **SQLite login works but files and services are missing** (0.6.6 and 0.7.1, #20). Staging preserves the archive layout. Use [data directory recovery](backup-restore.md#sqlite-recovery) and verify downloads and service deployments after signing in.

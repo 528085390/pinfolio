@@ -233,6 +233,25 @@ try {
   })
   await page.goto(B + '/backup', { waitUntil: 'networkidle' })
   ok('备份说明分开提示台账与桶', await page.getByText(/有效服务部署台账（data\/services\.json）.*对象存储附件不在包里/).isVisible())
+  await step('SQLite 恢复提示', async () => {
+    const name = 'pinfolio-20261226-0300.tar.gz'
+    const mtime = '2026-12-26T03:00:00Z'
+    await page.route('**/api/backup', route => route.fulfill({ json: {
+      local: { count: 2, files: [name, 'pinfolio-pg-sample.tar.gz'].map(name => ({ name, mtime, size: 123 })) },
+      remote: { enabled: false },
+    } }))
+    await page.route('**/api/backup/local/*/manifest', route => route.fulfill({ json: {
+      createdAt: mtime, members: [{ name: 'pinboard.db', size: 123, sha256: '0'.repeat(64) }],
+    } }))
+    await page.reload({ waitUntil: 'networkidle' })
+    const command = 'pnpm restore -- --backup data/backups/' + name + ' --target data-restored --data-dir'
+    const button = page.getByRole('button', { name: 'SQLite 恢复命令' })
+    ok('仅 SQLite 行提供可运行目录命令', await button.count() === 1 && await button.getAttribute('title') === command)
+    await page.getByRole('row').filter({ hasText: name }).getByRole('button', { name: '清单' }).click()
+    ok('清单命令与列表一致且提示隔离登录读回', await page.locator('.bk-restore-row code').textContent() === command &&
+      await page.getByText(/PINBOARD_DATA.*隔离启动并登录/).isVisible() &&
+      await page.getByText(/--data-dir.*仅校验解包到暂存目录/).isVisible())
+  })
 
   ok('无 console / page 错误', errors.length === 0, errors.join(' | '))
   const isApi5xx = (h) => /^5\d\d \S+ \/api\//.test(h)

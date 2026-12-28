@@ -78,12 +78,12 @@ export function BackupScope({
   )
 }
 
-/** 生成标准备份包的本地恢复命令（默认解包到独立空目录，不直接覆盖线上库；过滤控制字符并做 POSIX 单引号转义） */
+/** 生成标准备份包的本地恢复命令（还原到独立的 SQLite 数据目录，不直接覆盖线上库；过滤控制字符并做 POSIX 单引号转义） */
 export function buildRestoreCommand(filename: string): string {
   const clean = String(filename ?? '').replace(/[\u0000-\u001f\u007f]/g, '')
   const rel = `data/backups/${clean}`
   const safeRel = /^[A-Za-z0-9._/-]+$/.test(rel) ? rel : `'${rel.replace(/'/g, `'\\''`)}'`
-  return `pnpm restore -- --backup ${safeRel} --target data-restored`
+  return `pnpm restore -- --backup ${safeRel} --target data-restored --data-dir`
 }
 
 export function BackupPage() {
@@ -285,8 +285,9 @@ export function BackupPage() {
 
         <p className="sec-hint bk-scope-callout">
           {t('文件数包含备份目录中所有不以点开头的 .tar.gz 普通文件。自动清理只处理符合默认命名规则的归档。')}{' '}
-          {t('包里是库快照 + 当天观测心跳（CSV）+ 配置 + 密钥文件 + 有效服务部署台账（data/services.json），恢复时整包解开即可。')}{' '}
+          {t('标准包会收录有效服务部署台账（data/services.json）。')}{' '}
           {t('对象存储附件不在包里，需另行复制对象桶；旧包请核对清单。')}
+          {' '}{t('SQLite 命令用 --data-dir 校验并还原到独立空目录，省略此参数仅校验解包到暂存目录。请按实际备份路径调整命令。')}
         </p>
 
         <div className="bk-kpi-strip">
@@ -325,14 +326,14 @@ export function BackupPage() {
                       <a className="btn btn-sm" href={API_BASE + '/backup/local/' + encodeURIComponent(f.name) + '/download'}>
                         <Download size={12} /> {t('下载')}
                       </a>
-                      <button
+                      {!f.name.startsWith('pinfolio-pg-') && <button
                         type="button"
                         className={cx('btn btn-sm', copiedFile === f.name && 'bk-btn-ok')}
                         onClick={() => copyRestoreCmd(f.name)}
                         title={buildRestoreCommand(f.name)}
                       >
-                        {copiedFile === f.name ? <Check size={12} /> : <Copy size={12} />} {copiedFile === f.name ? t('已复制') : t('恢复命令')}
-                      </button>
+                        {copiedFile === f.name ? <Check size={12} /> : <Copy size={12} />} {copiedFile === f.name ? t('已复制') : t('SQLite 恢复命令')}
+                      </button>}
                       <button
                         type="button"
                         className={cx('btn btn-sm', manifestFile === f.name && manifest && 'bk-btn-active')}
@@ -382,9 +383,9 @@ export function BackupPage() {
 
             <BackupScope members={manifest.members} ledger={manifest.ledger} external={manifest.external} />
 
-            {manifestFile ? (
+            {manifestFile && manifest.members?.some(m => m.name === 'pinboard.db') ? (
               <div className="bk-restore-box">
-                <span className="bk-restore-label">{t('安全恢复命令（解包到独立目录，不覆盖线上库）')}</span>
+                <span className="bk-restore-label">{t('SQLite 可运行目录可用作 PINBOARD_DATA，仍需隔离启动并登录核对附件、台账和密钥。')}</span>
                 <div className="bk-restore-row">
                   <code>{buildRestoreCommand(manifestFile)}</code>
                   <button type="button" className="btn btn-sm" onClick={() => copyRestoreCmd(manifestFile)}>

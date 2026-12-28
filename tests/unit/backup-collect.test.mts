@@ -9,7 +9,8 @@ import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 
 const DIR = mkdtempSync(join(tmpdir(), 'pinfolio-backup-'))
-process.env.PINBOARD_DATA = DIR
+const source = join(DIR, 'source')
+process.env.PINBOARD_DATA = source
 delete process.env.S3_DRIVER
 const SERVICES_FILE = join(DIR, 'custom', 'services.json')
 process.env.SERVICES_FILE = SERVICES_FILE
@@ -40,9 +41,9 @@ const ledger = {
 }
 mkdirSync(join(DIR, 'custom'), { recursive: true })
 writeFileSync(SERVICES_FILE, JSON.stringify(ledger, null, 2) + '\n', 'utf8')
-writeFileSync(join(DIR, 'secret.key'), 'FAKE-MASTER-KEY')
-mkdirSync(join(DIR, 'uploads'), { recursive: true })
-writeFileSync(join(DIR, 'uploads', '1.png'), Buffer.from([1, 2, 3, 4]))
+writeFileSync(join(source, 'secret.key'), 'FAKE-MASTER-KEY')
+mkdirSync(join(source, 'uploads'), { recursive: true })
+writeFileSync(join(source, 'uploads', '1.png'), Buffer.from([1, 2, 3, 4]))
 
 // 两条附件：一条本地（应进包），一条对象存储（只进清单，不进包）
 const localRow = run(
@@ -87,10 +88,8 @@ test('collectEntries：清单列出外部对象键/大小/摘要与密钥来源�
 test('restorePackage：空目录恢复后逐项对比服务/主机/部署/观测绑定，覆盖自定义 SERVICES_FILE', () => {
   const target = join(DIR, 'restored')
   mkdirSync(target, { recursive: true })
-  // 模拟旧 WAL 残留：恢复后必须清掉
-  writeFileSync(join(target, 'pinboard.db-wal'), 'stale-wal')
   const customTarget = join(DIR, 'elsewhere', 'services.json')
-  const report = restorePackage({ file: pkgFile, targetDir: target, servicesFile: customTarget, currentDataDir: DIR })
+  const report = restorePackage({ file: pkgFile, targetDir: target, servicesFile: customTarget, currentDataDir: source })
   assert.deepEqual(report.errors, [])
   assert.equal(report.ledger.status, 'restored')
   assert.equal(report.ledger.path, customTarget)
@@ -105,7 +104,7 @@ test('restorePackage：空目录恢复后逐项对比服务/主机/部署/观测
 
 test('restorePackage：旧包缺台账时明确提示未恢复服务部署关系', () => {
   const legacy = entries.filter((e) => e.name !== SERVICES_MEMBER && e.name !== 'manifest.json')
-  const oldManifest = { ...manifest, ledger: undefined }
+  const oldManifest = { ...manifest, ledger: undefined, members: manifest.members.filter(m => m.name !== SERVICES_MEMBER) }
   const oldFile = join(DIR, 'legacy.tar.gz')
   writeFileSync(oldFile, gzipSync(createTar([
     { name: 'manifest.json', data: Buffer.from(JSON.stringify(oldManifest)) },
@@ -120,8 +119,9 @@ test('restorePackage：旧包缺台账时明确提示未恢复服务部署关系
 })
 
 test('restorePackage：备份时台账损坏会被标记，恢复时提示从同盘历史捞回', () => {
-  const broken = entries.filter((e) => e.name !== SERVICES_MEMBER)
-  const m = { ...manifest, ledger: { member: SERVICES_MEMBER, status: 'corrupted', source: SERVICES_FILE, reason: 'Unexpected token }' } }
+  const broken = entries.filter((e) => e.name !== SERVICES_MEMBER && e.name !== 'manifest.json')
+  const m = { ...manifest, members: manifest.members.filter(m => m.name !== SERVICES_MEMBER),
+    ledger: { member: SERVICES_MEMBER, status: 'corrupted', source: SERVICES_FILE, reason: 'Unexpected token }' } }
   const file = join(DIR, 'broken-ledger.tar.gz')
   writeFileSync(file, gzipSync(createTar([
     { name: 'manifest.json', data: Buffer.from(JSON.stringify(m)) },
@@ -189,14 +189,15 @@ test('restorePackage：未列入清单的成员、含 . 或空字节的路径一
   const dot = { name: 'data/./secret.key', data: Buffer.from('DOT') }
   const nul = { name: 'data/a\0b.txt', data: Buffer.from('NUL') }
   const file = join(DIR, 'unlisted.tar.gz')
-  writeFileSync(file, gzipSync(createTar([
-    { name: 'manifest.json', data: Buffer.from(JSON.stringify({ ...manifest, members: [] })) },
-    extra, dot, nul,
-  ])))
-  const report = restorePackage({ file, targetDir: target })
-  assert.ok(report.errors.some((e) => e.includes('未列入清单')))
-  assert.ok(report.errors.some((e) => e.includes('非法路径')))
-  assert.deepEqual(report.restored, [])
+  for (const entry of [extra, dot, nul]) {
+    writeFileSync(file, gzipSync(createTar([
+      { name: 'manifest.json', data: Buffer.from(JSON.stringify({ ...manifest, members: [] })) },
+      entry,
+    ])))
+    const report = restorePackage({ file, targetDir: target })
+    assert.match(report.errors.join(), entry === extra ? /未列入清单/ : /非法路径/)
+    assert.deepEqual(report.restored, [])
+  }
   assert.equal(existsSync(join(target, 'data/secret.key')), false)
   assert.equal(existsSync(join(target, 'data/a\0b.txt')), false)
 })

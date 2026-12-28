@@ -127,14 +127,29 @@ export function readFileHeader(h: Buffer) {
   return { name: readString(h, 0, 100), size, padded: Math.ceil(size / BLOCK) * BLOCK }
 }
 
-export function readTar(buf: Buffer): TarEntry[] {
+export function readTar(buf: Buffer, strict = false): TarEntry[] {
   const out: TarEntry[] = []
   let off = 0
   while (off + BLOCK <= buf.length) {
     const h = buf.subarray(off, off + BLOCK)
     const header = readFileHeader(h)
-    if (!header) break
+    if (!header) {
+      if (strict && (buf.length % BLOCK || buf.length - off < 2 * BLOCK || buf.subarray(off).some(Boolean))) {
+        throw new Error('Invalid tar end marker')
+      }
+      return out
+    }
     const { name, size, padded } = header
+    if (strict) {
+      // 收集器只写短文件名。拒绝 USTAR 前缀、隐藏在 NUL 后的路径和损坏的头。
+      const raw = h.subarray(0, 100)
+      if (!Buffer.from(name).equals(raw.subarray(0, Buffer.byteLength(name))) ||
+          raw.subarray(Buffer.byteLength(name)).some(Boolean) || h.subarray(345, 500).some(Boolean)) {
+        throw new Error('非法路径或不支持的 tar 路径前缀')
+      }
+      const sum = h.reduce((s, b, i) => s + (i >= 148 && i < 156 ? 32 : b), 0)
+      if (readOctal(h, 148, 8) !== sum) throw new Error('Invalid tar header checksum')
+    }
     const mtime = readOctal(h, 136, 12)
     const dataStart = off + BLOCK
     if (dataStart + padded > buf.length) {
@@ -144,6 +159,7 @@ export function readTar(buf: Buffer): TarEntry[] {
     out.push({ name, data: Buffer.from(data), mtime: new Date(mtime * 1000) })
     off = dataStart + padded
   }
+  if (strict) throw new Error('Missing tar end marker')
   return out
 }
 

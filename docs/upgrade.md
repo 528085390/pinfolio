@@ -4,6 +4,8 @@ English overview · [Canonical guide in Chinese](upgrade.zh.md) · [Documentatio
 
 ## Upgrading to 0.7.1
 
+For SQLite, use the [recovery CLI with `--data-dir`](backup-restore.md#sqlite-recovery) to prepare a separate data root. Default extraction only stages files. Verify by signing in to the isolated instance before switching over.
+
 **Back up before upgrading.** Check the retention rules below, pause writes and [back up](backup-restore.md) the database, configuration and attachments. Keep the encryption key and previous image. In an isolated environment, block outbound deliveries and Agent access, verify recovery with code matching the backup’s migrations and rehearse the upgrade on that copy.
 
 **From 0.7.0**, no new migrations run. The patch fixes a conflict with the `event_publish_state` seed during PG17 restore drills. Use the 0.7.1 drill for logical backups from 0.7.0 or later with matching migration versions and checksums. Production restores that truncate the target are unchanged.

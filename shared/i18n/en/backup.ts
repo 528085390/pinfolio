@@ -7,8 +7,9 @@ export const backup: Dict = {
   '本机文件': 'Local files',
   '文件数包含备份目录中所有不以点开头的 .tar.gz 普通文件。自动清理只处理符合默认命名规则的归档。':
     'The count includes all regular .tar.gz files in the backup directory except those starting with a dot. Automatic cleanup only applies to archives with default names.',
-  '包里是库快照 + 当天观测心跳（CSV）+ 配置 + 密钥文件 + 有效服务部署台账（data/services.json），恢复时整包解开即可。':
-    'The package holds a database snapshot + the monitor heartbeats of that day (CSV) + config + the key file + a valid service deployment ledger (data/services.json); to restore, unpack the whole thing.',
+  '标准包会收录有效服务部署台账（data/services.json）。': 'Standard archives include the service ledger (data/services.json) when valid.',
+  'SQLite 命令用 --data-dir 校验并还原到独立空目录，省略此参数仅校验解包到暂存目录。请按实际备份路径调整命令。':
+    'For SQLite, --data-dir verifies the archive and restores into a separate empty directory. Omit it to verify and stage files only. Adjust the archive path as needed.',
   '对象存储附件不在包里，需另行复制对象桶；旧包请核对清单。':
     'Object-storage attachments are not in the package — copy the object bucket separately; check the manifest for older archives.',
   '清单已包含有效服务台账（{member}）。': 'The manifest includes a valid service ledger ({member}).',
@@ -62,7 +63,7 @@ export const backup: Dict = {
   '服务台账': 'Service ledger',
   '外部对象': 'External objects',
   '已复制恢复命令：{cmd}': 'Restore command copied: {cmd}',
-  '恢复命令': 'Restore cmd',
+  'SQLite 恢复命令': 'SQLite restore',
   '最近一次备份存在异常': 'Latest backup encountered an issue',
   '本机备份状态正常': 'Local backup is healthy',
   '备份与恢复': 'Backup & restore',
@@ -73,7 +74,7 @@ export const backup: Dict = {
   '最近备份': 'Last backup',
   '默认策略': 'Default policy',
   '每日 03:00 · 保留 14 份': 'Daily 03:00 · keep 14',
-  '安全恢复命令（解包到独立目录，不覆盖线上库）': 'Safe restore command (unpacks to a separate directory without overwriting live data)',
+  'SQLite 可运行目录可用作 PINBOARD_DATA，仍需隔离启动并登录核对附件、台账和密钥。': 'Use the restored SQLite directory as PINBOARD_DATA. Start in isolation and sign in to verify attachments, the ledger and the key.',
   '压缩包成员（{n}）': (v) => `Archive members (${v.n})`,
   '已配置': 'Configured',
   '远端留存': 'Remote copies',

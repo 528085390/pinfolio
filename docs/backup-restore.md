@@ -8,7 +8,21 @@ Fractional counts round down. The PostgreSQL CLI falls back to 14 for zero, empt
 
 The local count (`local.count`) includes all regular `.tar.gz` files in the directory except dot-prefixed names. Custom names count toward the display total even when excluded from cleanup. Directories and symbolic links are excluded.
 
-Standard archives now include a valid service ledger (`data/services.json`) when present; inspect the manifest before restoring into a clean directory, keep the matching key and object store separately, and check older archives for missing ledger warnings. Follow the [recovery procedure](backup-restore.zh.md#恢复) and verify the restored data before switching instances.
+## SQLite recovery
+
+Use a trusted copy and check its independent digest. With Node 24 and the [CLI](../tools/restore.ts) that supports `--data-dir`, adjust the archive path and run from the project root.
+
+```sh
+pnpm restore -- --backup data/backups/pinfolio-20261226-0300.tar.gz --target data-restored --data-dir
+```
+
+- **Verified extraction** alone keeps archive paths. Omitting `--data-dir` selects this staging mode. Never start from staging. Rerun against the original archive with a fresh target.
+- **Runnable SQLite directory** places the verified contents of `data/` next to `pinboard.db`. Legacy root files are accepted. Both modes require a separate new or empty directory outside the active data root. Missing or duplicate members, unsafe paths and size or SHA-256 mismatches fail before publication. Data mode also rejects mapping conflicts, missing local attachments and mismatched encryption keys. Exit codes are 0 for success, 1 for restore failures and 2 for usage, active-directory protection or unexpected errors.
+- **Runtime verification** requires a separate isolated start. Clear `DATABASE_URL`, password overrides and stale `SERVICES_FILE`, then set `PINBOARD_DATA` to the absolute target. Sign in with the original password and check note counts, links, attachment bytes, services, servers, deployments and encrypted settings before switching over.
+
+Supply the original `PINBOARD_SECRET` at restore and startup if it was external. Check warnings for missing ledgers and unverified keys. The CLI ignores the source ledger path and never automatically writes to the environment's `SERVICES_FILE`. To export an extra copy, pass `--services-file` with a new file outside both roots and configure that path at startup. Review root configuration paths and restore external objects separately. See the [recovery procedure](backup-restore.zh.md#恢复).
+
+## PostgreSQL backups
 
 For **PostgreSQL 17** (`0.6.0` / R4-A), logical snapshots (`pg-snapshot.json`) are exported inside a single `REPEATABLE READ READ ONLY` transaction without requiring external `pg_dump` binaries, packaged with compatible `data/services.json` and `data/metrics.json` ledgers, local `uploads/`, and `.manifest.json` SHA-256 verification. Production WAL archiving (`archive_timeout = 900` for RPO ≤ 15 min) and PITR recovery templates live under `deploy/pg17/`.
 

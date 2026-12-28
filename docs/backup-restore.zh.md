@@ -76,15 +76,29 @@ SQLite 写入本机包后，以及 PG17 CLI 执行 `--backup` 或 `--backup --lo
 
 ### A. 整机换机（最常见）
 
-1. 停止目标服务，保留旧数据目录的完整副本。推荐直接运行 `pnpm restore -- --backup <备份包.tar.gz> --target <空目标目录> [--services-file <SERVICES_FILE>]` 校验摘要并解开（会校验各成员 sha256 摘要（含 `pinboard.db`）并清理 WAL/SHM 残留、还原台账并提示旧包缺台账或外部对象桶附件）。
-2. 手工解包时：**包根的 `pinboard.db` 必须放入目标数据目录**（默认 `data/`，也可能是 `PINBOARD_DATA` 或容器的 `/data`）。请使用干净目录，避免混入旧库的 WAL 和 SHM 文件。
-3. 将包内 `data/` 下的文件和子目录（含 `services.json`）复制到同一目标数据目录，恢复匹配的主密钥。按原配置放回包根的四类配置文件，并另行恢复对象存储桶内附件。
-4. 启动服务，用备份时的密码登录，检查便签、附件、服务台账和观测项。
+1. 保留旧数据目录和密钥，独立核对可信副本的整包摘要。准备 Node 24 和支持 `--data-dir` 的[恢复工具](../tools/restore.ts)。在项目根执行推荐命令，按实际 `BACKUP_DIR` 换包路径。此时保留源实例的 `PINBOARD_DATA`，避免把目标标成当前数据目录。
+
+   ```sh
+   pnpm restore -- --backup data/backups/pinfolio-20261226-0300.tar.gz --target data-restored --data-dir
+   ```
+
+2. **已校验解包**表示包内清单与普通文件一一对应，大小和 SHA-256 通过。省略 `--data-dir` 只按原路径暂存，`pinboard.db` 与 `data/uploads/` 分居两层。不要用暂存目录启动。需要可运行目录时对原包重跑上面的命令，另选空目标。
+3. **已还原可运行目录**表示工具已把 `pinboard.db` 与 `data/` 下的密钥、台账、主机配置和 `uploads/` 放在同一层，并只读检查 SQLite 快照、本地附件大小及已有摘要、已知凭据字段的密文。支持旧包根级同名成员。包根四类配置和审计文件保留在目标根，不写回原工作目录。启动前按实际读取位置核对 `MONITOR_LINKS`、`MONITOR_ACTIONS`、`HOST_SERVICES` 和快捷链接配置。另行恢复外部对象与 S3 配置。
+4. **已验证运行时读回**需要实际登录验收。隔离网络和后台投递，取消 `DATABASE_URL`、旧台账路径及口令覆盖，按下文核对密钥。仅在启动新实例时设 `PINBOARD_DATA` 为目标绝对路径。以下为类 Unix 隔离示例，先确认端口空闲。用备份时的密码登录，核对便签数量、正文附件关联及下载字节或 SHA-256、服务和主机部署关系、加密设置与观测项，通过后再切换实例。CLI 不启动服务。
+
+   ```sh
+   PINBOARD_DATA="$PWD/data-restored" PINBOARD_TEST_MODE=1 HOST=127.0.0.1 PORT=17981 node --import tsx server/index.ts
+   ```
+
+**边界和失败处理**
+
+- 两种模式均要求独立的新目录或空目录，拒绝当前数据根及其子目录、目标链接、已有文件（包括 WAL/SHM）、路径穿越、重复或缺失成员。先在同盘私有目录校验写入，再发布。可运行模式另拒绝未知布局和映射冲突，例如同时有 `services.json` 和 `data/services.json`。无清单的旧包不能自动恢复。退出码 0 表示所选操作成功，1 表示恢复检查或写入失败，2 表示参数、当前数据目录保护或其他异常。
+- 台账默认恢复到目标根的 `services.json`（暂存保留原路径）。工具不向清单源地址或环境变量 `SERVICES_FILE` 自动写入。显式加 `--services-file /new/path/ledger.json` 可额外写一份到两个数据根之外的新文件，启动时再指定该路径。原包未采集台账会告警，须单独找回。清单声明存在却缺件、指定导出台账却无文件，或可运行模式遇到损坏台账，均失败。
+- 原实例只用环境密钥时，恢复与启动均须提供原 `PINBOARD_SECRET`。可运行模式拒绝环境密钥和包内密钥冲突、缺密钥却有密文或解密失败。无可验证密文会告警。
 
 ### B. 只回滚数据库（程序没换）
 
-同上 1–4，但只解 `pinboard.db` 一个成员，别覆盖 `secret.key`——除非你是要连密钥一起回滚（那么邮箱密码也得跟着回滚，
-否则解不开：密文是旧密钥加的）。
+先省略 `--data-dir` 校验解包到独立暂存目录。停服并保留完整旧目录，在新目录中将快照与匹配的密钥、附件和配置配套，避免混入旧 WAL/SHM。按 A 第 4 步验收。
 
 ### C. 从远端库取回
 
@@ -103,13 +117,7 @@ SQLite 写入本机包后，以及 PG17 CLI 执行 `--backup` 或 `--backup --lo
 
 1. 备份页点「立即备份」，等状态变绿，记下文件名。
 2. 点「清单」按实际配置核对成员和摘要（主包先原子 rename 落盘，边车 `.manifest.json` 随后最佳努力写入；缺失时自动流式回退只解第一个成员），文件数随附件及配置变化。
-3. PG 包按下节执行完整演练。SQLite 包解开到临时目录，用 node 打开快照对比条数：
-
-   ```powershell
-   node -e "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync('tmp/pinboard.db');console.log(d.prepare('select count(*) c from notes').get())"
-   ```
-
-   与备份时的便签总数核对，包含已归档便签。
+3. PG 包按下节执行完整演练。SQLite 包按[恢复](#恢复) A 执行可运行目录恢复和登录读回，便签总数含已归档便签。
 4. 若有 CSV，用 CSV 解析器跳过表头，核对记录数与时间范围。
 
 ## PG17 恢复演练
