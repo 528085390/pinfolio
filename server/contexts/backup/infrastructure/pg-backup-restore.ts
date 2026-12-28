@@ -339,6 +339,9 @@ async function restoreVerified(
       if (opts.truncateTarget ?? true) {
         const rev = [...PG_BACKUP_TABLES].reverse().join(', ')
         await client.query(`TRUNCATE TABLE ${rev} CASCADE`)
+      } else if (snapshot.tables.event_publish_state?.length) {
+        // 空 schema 也有 0009 的初始行。仅替换未推进的种子，其他冲突仍须中止恢复。
+        await client.query('DELETE FROM event_publish_state WHERE id = 1 AND last_seq = 0 AND retention_floor_seq = 0')
       }
 
       for (const tbl of PG_BACKUP_TABLES) {

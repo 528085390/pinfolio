@@ -148,6 +148,8 @@ test('PG17 临时集群演练检查归档、迁移和实际回读，成功或失
       INSERT INTO inbox_items(title,content,source_type,content_fingerprint,space_key,created_by_kind,captured_at,updated_at) VALUES ('title','body','text','test','owner','owner',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
       UPDATE inbox_items SET tags='["fixture"]';
       SELECT setval(pg_get_serial_sequence('inbox_items','id'), 90);
+      -- 使用非零发布进度，确保恢复不能直接忽略与迁移种子冲突的归档行。
+      UPDATE event_publish_state SET last_seq = 54, retention_floor_seq = 32 WHERE id = 1;
       INSERT INTO agent_audit(agent_id,action,occurred_at,status,request_id) SELECT MAX(id),'search',1,200,'test' FROM agent_tokens;
       SET TIME ZONE 'Asia/Shanghai';
       SELECT setval(pg_get_serial_sequence('attachments','id'), 98, true);
@@ -177,6 +179,7 @@ test('PG17 临时集群演练检查归档、迁移和实际回读，成功或失
   assert.equal(dry.counts.agent_tokens, 1)
   assert.equal(dry.counts.agent_audit, 1)
   assert.equal(dry.counts.inbox_items, 1)
+  assert.equal(dry.counts.event_publish_state, 1)
   assert.equal(dry.counts.notes, 1)
   assert.equal(invoke(1, [], { PG_BIN_DIR: join(root, 'missing') }).error, 'PG_BIN_DIR')
   const result = invoke(0, [], { PG_BIN_DIR })
@@ -213,24 +216,39 @@ test('PG17 临时集群演练检查归档、迁移和实际回读，成功或失
     }
     writeFileSync(file, gzipSync(createTar(entries)))
   }
+  function repackLegacy(version: '0005_agent_access' | '0006_inbox') {
+    repack(s => {
+      s.schemaMigrations = s.schemaMigrations.filter(m => m.version <= version)
+      const removed = [
+        'tasks', 'task_dependencies', 'task_activities',
+        'projects', 'project_links', 'task_progress_notes', 'agent_proposals',
+        'event_publish_state', 'domain_events', 'event_handlings', 'event_task_links', 'event_subscriptions', 'event_checkpoints',
+        'backup_runs', 'host_alert_rules', 'host_alert_episodes', 'event_webhook_subscriptions', 'event_webhook_deliveries',
+      ]
+      if (version === '0005_agent_access') removed.push('inbox_items')
+      for (const table of removed) {
+        delete s.tables[table]
+        delete s.sequences[table]
+      }
+      for (const row of s.tables.agent_audit) {
+        delete row.task_status
+        delete row.task_result_note_id
+        if (version === '0005_agent_access') delete row.deduplicated
+      }
+      for (const row of s.tables.agent_tokens) delete row.authz_version
+      for (const row of s.tables.assets) delete row.deadline_revision
+    })
+  }
   // 0006 逻辑包在升级后的空 schema 恢复。
-  repack(s => {
-    s.schemaMigrations.pop()
-    for (const table of ['tasks','task_dependencies','task_activities']) {
-      delete s.tables[table]
-      delete s.sequences[table]
-    }
-    for (const row of s.tables.agent_audit) {
-      delete row.task_status
-      delete row.task_result_note_id
-    }
-  })
+  repackLegacy('0006_inbox')
   const v6 = await preparePgDrill(file)
   assert.ok(v6.ok)
   await withTempPgCluster(config => withTestPgSchema(config, async pool => {
     assert.ok((await v6.restore(pool)).ok)
     assert.equal((await pool.query('SELECT * FROM tasks')).rows.length, 0)
     assert.equal((await pool.query('SELECT * FROM inbox_items')).rows.length, 1)
+    assert.deepEqual((await pool.query('SELECT * FROM event_publish_state')).rows,
+      [{ id: 1, last_seq: '0', retention_floor_seq: '0' }])
     assert.deepEqual((await pool.query('SELECT scopes FROM agent_tokens')).rows, [{ scopes: 'notes:read' }])
   }))
   for (const table of ['tasks','task_activities']) {
@@ -238,21 +256,7 @@ test('PG17 临时集群演练检查归档、迁移和实际回读，成功或失
     assert.equal(invoke(1, ['--dry-run']).error, 'invalid-archive-or-snapshot')
   }
   // 合成 0005 上版归档，走实际恢复入口，旧身份不扩权。
-  repack(s => {
-    s.schemaMigrations.splice(-2)
-    delete s.tables.tasks
-    delete s.tables.task_dependencies
-    delete s.tables.task_activities
-    delete s.sequences.tasks
-    delete s.sequences.task_activities
-    for (const row of s.tables.agent_audit) {
-      delete row.task_status
-      delete row.task_result_note_id
-    }
-    delete s.tables.inbox_items
-    delete s.sequences.inbox_items
-    for (const row of s.tables.agent_audit) delete row.deduplicated
-  })
+  repackLegacy('0005_agent_access')
   const previous = await preparePgDrill(file)
   assert.ok(previous.ok)
   await withTempPgCluster(config => withTestPgSchema(config, async pool => {
