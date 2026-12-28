@@ -68,6 +68,18 @@ test('PG17 events Slice E contract, backup restore and sequence high-water', loc
             [subId],
           )
         },
+        expirePrevSecret: async (subId) => {
+          await pool.query(
+            "UPDATE event_webhook_subscriptions SET prev_secret_expires_at='2000-01-01T00:00:00.000Z' WHERE id=$1",
+            [subId],
+          )
+        },
+        setExpiredInFlight: async (delId) => {
+          await pool.query(
+            "UPDATE event_webhook_deliveries SET status='in_flight', attempt_no=1, leased_until='2000-01-01T00:00:00.000Z' WHERE id=$1",
+            [delId],
+          )
+        },
         getSecretCount: async () => {
           const r = await pool.query<{ n: string }>("SELECT COUNT(*) AS n FROM event_webhook_subscriptions WHERE secret_enc LIKE 'enc:v1:%'")
           return Number(r.rows[0]!.n)

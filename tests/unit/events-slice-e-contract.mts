@@ -4,8 +4,10 @@ import type { Hono } from 'hono'
 import type { Events } from '../../server/contexts/events/application/events.js'
 import {
   WEBHOOK_SCHEMA_VERSION,
+  validateWebhookUrl,
   verifyEventWebhookSignature,
 } from '../../server/contexts/events/domain/webhook.js'
+import { assertSafeDestination } from '../../server/contexts/events/infrastructure/webhook-store.js'
 
 interface ReceivedReq {
   headers: Record<string, string>
@@ -18,6 +20,8 @@ export interface SliceEHooks {
   createAsset: (name: string, expiresAt: string, status?: string) => Promise<number>
   updateAssetExpiry: (id: number, expiresAt: string) => Promise<void>
   advanceDuePending: (subscriptionId: number) => Promise<void>
+  expirePrevSecret: (subscriptionId: number) => Promise<void>
+  setExpiredInFlight: (deliveryId: number) => Promise<void>
   getSecretCount: () => Promise<number>
   legacyCheck: () => Promise<void>
 }
@@ -213,7 +217,26 @@ export async function sliceEContract(app: Hono, hooks: SliceEHooks) {
     const agentHost = await (await agentReq('GET', '/api/agent/events?source=host')).json()
     assert.equal(agentHost.items.length, 0)
 
-    // 6. Webhook SSRF/HTTPS validation
+    // 6. Webhook SSRF/HTTPS validation (production defaults: allowInsecureLoopback = false)
+    for (const badUrl of [
+      'https://user:pass@example.com/hook',
+      'http://example.com/hook',
+      'https://127.0.0.1/hook',
+      'https://[::1]/hook',
+      'https://169.254.169.254/latest',
+      'https://100.64.0.1/hook',
+      'https://192.168.1.1/hook',
+    ]) {
+      assert.throws(() => validateWebhookUrl(badUrl, false), `Must reject ${badUrl}`)
+    }
+    await assert.rejects(
+      () => assertSafeDestination('https://rebind.example/hook', false, async () => [{ address: '192.168.1.10' }]),
+      /non-public/,
+    )
+    await assert.rejects(
+      () => assertSafeDestination('https://meta.example/hook', false, async () => [{ address: '169.254.169.254' }]),
+      /non-public/,
+    )
     await ownerJson('POST', '/api/events/webhooks', { name: 'bad-http', url: 'https://user:pass@example.com/hook' }, 400)
 
     // Create minimal-payload webhook (disabled by default)
@@ -348,6 +371,75 @@ export async function sliceEContract(app: Hono, hooks: SliceEHooks) {
     // Legacy notification table check
     await hooks.legacyCheck()
     assert.ok((await hooks.getSecretCount()) >= 1)
+
+    // P2-2: Expire prev_secret_expires_at -> single v1= signature only (old secret rejected)
+    await ownerJson('PATCH', `/api/events/webhooks/${subId}`, { enabled: true }, 200)
+    await hooks.expirePrevSecret(subId)
+    mode = 'ok'
+    const sentBeforeExp = received.length
+    await hooks.events.publish({
+      type: 'monitor.incident.opened',
+      source: 'monitor',
+      sourceKey: 'slice-e:wh:prev-expired',
+      resourceKind: 'monitor',
+      resourceId: '42',
+      occurredAt: new Date().toISOString(),
+      severity: 'info',
+      summary: 'After prev secret expired',
+      payload: {},
+    })
+    const dExp = await hooks.events.dispatchWebhooksOnce()
+    assert.equal(dExp.succeeded, 1)
+    assert.equal(received.length, sentBeforeExp + 1)
+    const expReq = received.at(-1)!
+    assert.equal((expReq.headers['x-pinfolio-signature']!.match(/v1=/g) ?? []).length, 1)
+    assert.equal(verifyEventWebhookSignature(expReq.rawBody, expReq.headers['x-pinfolio-signature']!, secret2), true)
+    assert.equal(verifyEventWebhookSignature(expReq.rawBody, expReq.headers['x-pinfolio-signature']!, secret1), false)
+
+    // P2-1: Concurrent dual workers racing on the SAME expired in_flight delivery -> ONLY 1 HTTP POST
+    const { data: delsForRace } = await ownerJson('GET', `/api/events/webhook-deliveries?subscriptionId=${subId}&limit=1`, undefined, 200)
+    const raceDelId = delsForRace.items[0].id as number
+    await hooks.setExpiredInFlight(raceDelId)
+    const sentBeforeRace = received.length
+    const [raceA, raceB] = await Promise.all([
+      hooks.events.dispatchWebhooksOnce(),
+      hooks.events.dispatchWebhooksOnce(),
+    ])
+    assert.equal(raceA.attempted + raceB.attempted, 1, 'Only one worker may claim expired in_flight row')
+    assert.equal(received.length, sentBeforeRace + 1)
+
+    // P2-2: Exhaust max_attempts on persistent 500 -> status = 'failed' and redacted lastError
+    await ownerJson('PATCH', `/api/events/webhooks/${subId}`, { enabled: false }, 200)
+    mode = 'fail-once'
+    failNext = true
+    const { data: whFail } = await ownerJson('POST', '/api/events/webhooks', {
+      name: 'exhaust-hook',
+      url: mockUrl,
+      enabled: true,
+    }, 201)
+    const failSubId = whFail.subscription.id as number
+    await hooks.events.publish({
+      type: 'monitor.incident.opened',
+      source: 'monitor',
+      sourceKey: 'slice-e:wh:exhaust',
+      resourceKind: 'monitor',
+      resourceId: '42',
+      occurredAt: new Date().toISOString(),
+      severity: 'warning',
+      summary: 'Exhaust attempts',
+      payload: {},
+    })
+    for (let i = 0; i < 5; i++) {
+      failNext = true
+      await hooks.advanceDuePending(failSubId)
+      await hooks.events.dispatchWebhooksOnce()
+    }
+    const { data: failDels } = await ownerJson('GET', `/api/events/webhook-deliveries?subscriptionId=${failSubId}`, undefined, 200)
+    assert.equal(failDels.items.length, 1)
+    assert.equal(failDels.items[0].status, 'failed')
+    assert.equal(failDels.items[0].attemptNo, 5)
+    assert.ok(String(failDels.items[0].lastError).includes('500'))
+    assert.ok(!String(failDels.items[0].lastError).includes('pwh_'))
   } finally {
     await new Promise<void>(resolve => mock.close(() => resolve()))
   }

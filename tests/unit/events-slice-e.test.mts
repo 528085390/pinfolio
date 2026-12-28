@@ -72,6 +72,12 @@ test('SQLite events Slice E contract and v19->v20 migration', async t => {
     advanceDuePending: async (subId) => {
       db.prepare("UPDATE event_webhook_deliveries SET next_attempt_at='2000-01-01T00:00:00.000Z' WHERE subscription_id=? AND status='pending'").run(subId)
     },
+    expirePrevSecret: async (subId) => {
+      db.prepare("UPDATE event_webhook_subscriptions SET prev_secret_expires_at='2000-01-01T00:00:00.000Z' WHERE id=?").run(subId)
+    },
+    setExpiredInFlight: async (delId) => {
+      db.prepare("UPDATE event_webhook_deliveries SET status='in_flight', attempt_no=1, leased_until='2000-01-01T00:00:00.000Z' WHERE id=?").run(delId)
+    },
     getSecretCount: async () => {
       const r = db.prepare("SELECT COUNT(*) AS n FROM event_webhook_subscriptions WHERE secret_enc LIKE 'enc:v1:%'").get() as { n: number }
       return Number(r.n)
@@ -82,4 +88,20 @@ test('SQLite events Slice E contract and v19->v20 migration', async t => {
       assert.ok(Number(r.n) >= 1)
     },
   })
+
+  // P1-1 / P2-2: Verify server/backup/run.ts records backup_runs with trigger='scheduled' & 'cli' and emits backup.failed on error
+  const { runBackup } = await import('../../server/backup/run.js')
+  const { writeFileSync } = await import('node:fs')
+  const backupDirPath = join(dataDir, 'backups')
+  rmSync(backupDirPath, { recursive: true, force: true })
+  writeFileSync(backupDirPath, 'blocker')
+  const rSched = await runBackup(db, { only: 'local', trigger: 'scheduled' })
+  assert.equal(rSched.local?.ok, false)
+  const rCli = await runBackup(db, { only: 'local', trigger: 'cli' })
+  assert.equal(rCli.local?.ok, false)
+  const runs = db.prepare("SELECT trigger, status, event_emitted FROM backup_runs WHERE run_key LIKE 'backup-%' ORDER BY id ASC").all() as Array<{ trigger: string; status: string; event_emitted: number }>
+  assert.deepEqual(runs.map(r => [r.trigger, r.status, r.event_emitted]), [
+    ['scheduled', 'failed', 1],
+    ['cli', 'failed', 1],
+  ])
 })
