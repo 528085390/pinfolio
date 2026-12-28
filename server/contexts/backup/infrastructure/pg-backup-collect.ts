@@ -61,6 +61,12 @@ export const PG_BACKUP_TABLES = [
   'project_links',
   'task_progress_notes',
   'agent_proposals',
+  'event_publish_state',
+  'domain_events',
+  'event_handlings',
+  'event_task_links',
+  'event_subscriptions',
+  'event_checkpoints',
   'heartbeats',
   'mail_accounts',
   'mail_local_read',
@@ -208,6 +214,9 @@ export async function exportPgSnapshot(
         tasks: ['id'],
         task_dependencies: ['task_id', 'depends_on_task_id'],
         task_activities: ['id'],
+        domain_events: ['id'],
+        event_task_links: ['id'],
+        event_subscriptions: ['id'],
         mail_messages: ['account_id', 'folder', 'uid'],
         mail_bodies: ['account_id', 'folder', 'uid'],
         host_metrics: ['host', 'ts'],
@@ -235,7 +244,10 @@ export async function exportPgSnapshot(
               `SELECT ${tbl === 'incidents' ? '*, opened_at::text, last_at::text, ended_at::text' :
                 tbl === 'tasks' ? '*, due_at::text, created_at::text, updated_at::text, submitted_at::text, completed_at::text, cancelled_at::text' :
                 tbl === 'task_dependencies' || tbl === 'task_activities' ? '*, created_at::text' :
-                tbl === 'inbox_items' ? '*, captured_at::text, updated_at::text, converted_at::text, dismissed_at::text' : '*'} FROM ${tbl}${where} ORDER BY ${columns} LIMIT $1`,
+                tbl === 'inbox_items' ? '*, captured_at::text, updated_at::text, converted_at::text, dismissed_at::text' :
+                tbl === 'domain_events' ? '*, occurred_at::text, recorded_at::text' :
+                tbl === 'event_task_links' ? '*, created_at::text' :
+                tbl === 'event_subscriptions' ? '*, created_at::text, updated_at::text' : '*'} FROM ${tbl}${where} ORDER BY ${columns} LIMIT $1`,
               [PAGE_SIZE, ...cursor],
             )
             for (const row of res.rows) collected.push(normalizeJsonRow(row))

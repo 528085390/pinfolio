@@ -233,6 +233,19 @@ async function readPgBackup(opts: Pick<RestorePgBackupOptions, 'file'>) {
     return failure
   }
 
+  if (snapshot.schemaMigrations?.some(m => m.version === '0009_events')) {
+    for (const table of ['event_publish_state', 'domain_events', 'event_handlings', 'event_task_links', 'event_subscriptions', 'event_checkpoints']) {
+      if (!Array.isArray(snapshot.tables[table])) report.errors.push('PG snapshot is missing ' + table)
+    }
+    for (const table of ['domain_events', 'event_task_links', 'event_subscriptions']) {
+      const seq = snapshot.sequences?.[table]
+      if (!seq || !/^[1-9]\d{0,18}$/.test(seq.lastValue) || typeof seq.isCalled !== 'boolean') {
+        report.errors.push('PG snapshot is missing sequence ' + table)
+      }
+    }
+    if (report.errors.length) return failure
+  }
+
   if (snapshot.schemaMigrations?.some(m => m.version === '0008_projects_collab')) {
     for (const table of ['projects', 'project_links', 'task_progress_notes', 'agent_proposals']) {
       if (!Array.isArray(snapshot.tables[table])) report.errors.push('PG snapshot is missing ' + table)
@@ -351,11 +364,15 @@ async function restoreVerified(
           SELECT monitor_id, MAX(id) FROM heartbeats GROUP BY monitor_id
           ON CONFLICT (monitor_id) DO NOTHING`)
       }
+      if (!snapshot.tables.event_publish_state?.length) {
+        await client.query(`INSERT INTO event_publish_state (id, last_seq, retention_floor_seq)
+          VALUES (1, 0, 0) ON CONFLICT (id) DO NOTHING`)
+      }
 
       for (const tbl of PG_IDENTITY_TABLES) {
         // 授权和上传回执在资源删除后仍然存在，不能把旧 ID 发给新资源。
         const seq = snapshot.sequences?.[tbl]
-        const floor = (tbl === 'notes' || tbl === 'attachments' || tbl === 'inbox_items' || tbl === 'tasks' || tbl === 'task_activities' || tbl === 'projects' || tbl === 'project_links' || tbl === 'task_progress_notes' || tbl === 'agent_proposals') && seq?.isCalled ? seq.lastValue : '0'
+        const floor = (tbl === 'notes' || tbl === 'attachments' || tbl === 'inbox_items' || tbl === 'tasks' || tbl === 'task_activities' || tbl === 'projects' || tbl === 'project_links' || tbl === 'task_progress_notes' || tbl === 'agent_proposals' || tbl === 'domain_events' || tbl === 'event_task_links' || tbl === 'event_subscriptions') && seq?.isCalled ? seq.lastValue : '0'
         await client.query(
           `SELECT setval(
              pg_get_serial_sequence(current_schema() || '.' || $1, 'id'),

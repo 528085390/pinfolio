@@ -3,6 +3,7 @@ import { createReadStream, existsSync, readdirSync, readFileSync, rmSync, statSy
 import { basename, join } from 'node:path'
 import { backup as sqliteBackup, type DatabaseSync } from 'node:sqlite'
 import { gzipSync } from 'node:zlib'
+import { verifyEventSnapshot } from '../../../schema/events.js'
 import { verifyProjectSnapshot } from '../../../schema/projects.js'
 import { verifyTaskSnapshot } from '../../../schema/tasks.js'
 import { DATA_DIR, db as defaultDb } from '../../../db.js'
@@ -21,6 +22,7 @@ const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex')
 export async function snapshotDb(db: DatabaseSync, target: string): Promise<void> {
   verifyTaskSnapshot(db)
   verifyProjectSnapshot(db)
+  verifyEventSnapshot(db)
   await sqliteBackup(db, target)
 }
 

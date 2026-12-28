@@ -59,6 +59,12 @@ const additionalTables = [
   { version: 18, table: 'project_links', filter: '1=1', columns: 'id, project_id, kind, resource_id, created_at' },
   { version: 18, table: 'task_progress_notes', filter: '1=1', columns: 'id, task_id, actor_kind, actor_id, actor_name, body, reverted_by_id, reverts_note_id, task_version, request_id, created_at' },
   { version: 18, table: 'agent_proposals', filter: '1=1', columns: 'id, task_id, project_id, actor_kind, actor_id, actor_name, action_type, risk_level, summary, evidence_refs, status, version, created_at, updated_at' },
+  { version: 19, table: 'event_publish_state', filter: '1=1', columns: 'id, last_seq, retention_floor_seq' },
+  { version: 19, table: 'domain_events', filter: '1=1', columns: 'id, publish_seq, type, source, source_key, resource_kind, resource_id, occurred_at, recorded_at, severity, schema_version, summary, payload_json' },
+  { version: 19, table: 'event_handlings', filter: '1=1', columns: 'event_id, status, version, updated_by_actor, reason, updated_at' },
+  { version: 19, table: 'event_task_links', filter: '1=1', columns: 'id, event_id, task_id, dedup_key, created_by_actor, created_at' },
+  { version: 19, table: 'event_subscriptions', filter: '1=1', columns: 'id, owner_type, agent_id, name, sources_json, types_json, severities_json, filter_version, authz_version, start_mode, active, created_at, updated_at' },
+  { version: 19, table: 'event_checkpoints', filter: '1=1', columns: 'subscription_id, acked_seq, delivered_seq, filter_version, authz_version, updated_at' },
 ]
 
 const ALL_TRUNCATE_TABLES = [
@@ -625,7 +631,21 @@ export async function migrateSqliteToPg(
 
       for (const { table, columns: base, filter } of extra) {
         const columns = table === 'agent_audit' && userVersion >= 16 ? base + ', deduplicated' +
-          (userVersion >= 17 ? ', task_status, task_result_note_id' : '') : base
+          (userVersion >= 17 ? ', task_status, task_result_note_id' : '')
+          : table === 'tasks' && userVersion >= 19 ? base + ', deadline_revision'
+            : table === 'agent_tokens' && userVersion >= 19 ? base + ', authz_version'
+              : base
+        if (table === 'event_publish_state') {
+          const stateRow = sqlite.prepare(`SELECT ${columns} FROM event_publish_state WHERE id = 1`).get() as Record<string, unknown> | undefined
+          if (stateRow) {
+            await tx.query(
+              `INSERT INTO event_publish_state(id, last_seq, retention_floor_seq) VALUES ($1, $2, $3)
+               ON CONFLICT (id) DO UPDATE SET last_seq = EXCLUDED.last_seq, retention_floor_seq = EXCLUDED.retention_floor_seq`,
+              [stateRow.id, stateRow.last_seq, stateRow.retention_floor_seq],
+            )
+          }
+          continue
+        }
         const fields = columns.split(', ')
         const select = fields.map(field => field === 'note_id'
           ? 'CASE WHEN note_id IN (SELECT id FROM notes) THEN note_id END AS note_id'
@@ -637,7 +657,11 @@ export async function migrateSqliteToPg(
           const rows = query.all(cursor, batchSize)
           if (!rows.length) break
           const params: unknown[] = []
-          const values = rows.map(row => '(' + fields.map(field => '$' + params.push(row[field])).join(',') + ')')
+          const values = rows.map(row => '(' + fields.map(field => {
+            const val = row[field]
+            if (table === 'event_subscriptions' && field === 'active') return '$' + params.push(Boolean(val))
+            return '$' + params.push(val)
+          }).join(',') + ')')
           await tx.query(`INSERT INTO ${table} (${columns}) VALUES ${values.join(',')}`, params)
           cursor = Number(rows.at(-1)!.cursor_id)
         }
@@ -709,7 +733,8 @@ export async function migrateSqliteToPg(
         // 保留已删除资源的序列上界，避免迁库后复用授权或上传回执指向的 ID。
         const preserveSeq =
           (userVersion >= 15 && (tbl === 'notes' || tbl === 'attachments' || tbl === 'inbox_items' || tbl === 'tasks' || tbl === 'task_activities')) ||
-          (userVersion >= 18 && (tbl === 'projects' || tbl === 'project_links' || tbl === 'task_progress_notes' || tbl === 'agent_proposals'))
+          (userVersion >= 18 && (tbl === 'projects' || tbl === 'project_links' || tbl === 'task_progress_notes' || tbl === 'agent_proposals')) ||
+          (userVersion >= 19 && (tbl === 'domain_events' || tbl === 'event_task_links' || tbl === 'event_subscriptions'))
         const floor = preserveSeq
           ? sqlite.prepare('SELECT CAST(seq AS TEXT) AS n FROM sqlite_sequence WHERE name=?').get(tbl)?.n ?? '0'
           : '0'

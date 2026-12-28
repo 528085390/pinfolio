@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
+import { verifyEventSnapshot } from './schema/events.js'
 import { verifyProjectSnapshot } from './schema/projects.js'
 import { verifyTaskSnapshot } from './schema/tasks.js'
 import { migrate } from './migrations.js'
@@ -25,6 +26,7 @@ db.exec('PRAGMA temp_store = MEMORY')
 migrate(db, undefined, { dataDir: DATA_DIR })
 verifyTaskSnapshot(db)
 verifyProjectSnapshot(db)
+verifyEventSnapshot(db)
 
 export function all<T = any>(sql: string, ...params: any[]): T[] {
   return db.prepare(sql).all(...params) as T[]
