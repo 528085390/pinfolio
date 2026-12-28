@@ -14,7 +14,7 @@
 
 ## CLI
 
-只需 Node 24 和仓库中的三个脚本。向进程注入 `PINFOLIO_URL`（如 `https://notes.example.org`，只接受站点根地址，HTTP 只允许回环）与 `PINFOLIO_TOKEN`。不自动读取 .env，不跟随重定向。POSIX 还可只设置地址并通过管道向 `node tools/pinfolio.mjs login` 的标准输入传入令牌。该命令只保存凭据，不联网验证。文件为 `${XDG_CONFIG_HOME:-$HOME/.config}/pinfolio/agent.json`，目录 0700、文件 0600，明文绑定站点。环境变量令牌优先，必须同时给地址。Windows 使用环境变量，不用 POSIX 权限模拟 ACL。
+只需 Node 24 和仓库中的三个脚本。执行 `pnpm build` 后也可独立使用 `dist/pinfolio.mjs` 和 `dist/pinfolio-mcp.mjs`。向进程注入 `PINFOLIO_URL`（如 `https://notes.example.org`，只接受站点根地址，HTTP 只允许回环）与 `PINFOLIO_TOKEN`。不自动读取 .env，不跟随重定向。POSIX 还可只设置地址并通过管道向 `node tools/pinfolio.mjs login` 的标准输入传入令牌。该命令只保存凭据，不联网验证。文件为 `${XDG_CONFIG_HOME:-$HOME/.config}/pinfolio/agent.json`，目录 0700、文件 0600，明文绑定站点。环境变量令牌优先，必须同时给地址。Windows 使用环境变量，不用 POSIX 权限模拟 ACL。
 
 ```sh
 pinfolio() { node tools/pinfolio.mjs "$@"; }

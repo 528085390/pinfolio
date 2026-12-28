@@ -14,6 +14,8 @@ A 201 response contains `{id,token}`. Save it once in a secret manager. Only a S
 
 ## Node 24 CLI
 
+Run `pnpm build` to produce standalone Node 24 entry points at `dist/pinfolio.mjs` and `dist/pinfolio-mcp.mjs`. The source scripts also work directly.
+
 Inject `PINFOLIO_URL` and `PINFOLIO_TOKEN` into the process. Use an HTTPS origin such as `https://notes.example.org`. HTTP is limited to localhost, 127.0.0.1 and [::1]. Redirects are rejected. On POSIX, set the URL and pipe a token from your secret manager into `node tools/pinfolio.mjs login`. This saves the credential locally without contacting the server. The plaintext file `${XDG_CONFIG_HOME:-$HOME/.config}/pinfolio/agent.json` is origin-bound, mode 0600 in a 0700 directory. Environment credentials take precedence and require both variables. Windows supports environment credentials only.
 
 ```sh
