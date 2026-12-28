@@ -47,6 +47,12 @@ import { pgAgentStore } from '../contexts/identity/infrastructure/agent-store.js
 import { Tasks } from '../contexts/tasks/application/tasks.js'
 import { createTaskRoute } from '../contexts/tasks/interfaces/http/task-route.js'
 import { pgTasks } from '../contexts/tasks/infrastructure/task-store.js'
+import { Projects } from '../contexts/projects/application/projects.js'
+import { pgProjects } from '../contexts/projects/infrastructure/project-store.js'
+import { createProjectRoute } from '../contexts/projects/interfaces/http/project-route.js'
+import { Collab } from '../contexts/collab/application/collab.js'
+import { pgCollab } from '../contexts/collab/infrastructure/collab-store.js'
+import { createCollabRoute } from '../contexts/collab/interfaces/http/collab-route.js'
 import { Inbox } from '../contexts/inbox/application/inbox.js'
 import { pgInbox } from '../contexts/inbox/infrastructure/inbox-store.js'
 import { createInboxRoute } from '../contexts/inbox/interfaces/http/inbox-route.js'
@@ -308,7 +314,11 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
   const tasks = new Tasks(pgTasks(uow), receiptHash, () => (opts.secretKey ?? loadKey(dataDir)).toString('hex'))
   const taskRoute = createTaskRoute(tasks, ownerHandler(identityUseCases, demoInfo))
   const inboxRoute = createInboxRoute(inbox, ownerHandler(identityUseCases, demoInfo))
-  const agents = createAgentRoute(new AgentAccess(agentStore, inbox, tasks), identityUseCases, demoInfo, attachmentsRoute)
+  const projects = new Projects(pgProjects(uow))
+  const projectRoute = createProjectRoute(projects, ownerHandler(identityUseCases, demoInfo))
+  const collab = new Collab(pgCollab(uow))
+  const collabRoute = createCollabRoute(collab, ownerHandler(identityUseCases, demoInfo))
+  const agents = createAgentRoute(new AgentAccess(agentStore, inbox, tasks, projects, collab), identityUseCases, demoInfo, attachmentsRoute)
 
   // 4. Assets, Tags, Fields, Renewals
   const assetsRepo = new PgAssetsRepository(uow, uow)
@@ -943,7 +953,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     attachmentsRoute,
     searchRoute: createSearchRoute(new Search(new SqlSearchIndex('pg',
       async (sql, args) => (await uow.query(sql, args)).rows))),
-    identity: { useCases: identityUseCases, authMiddleware, agents, inboxRoute, taskRoute, route: authRoute },
+    identity: { useCases: identityUseCases, authMiddleware, agents, inboxRoute, taskRoute, projectRoute, collabRoute, route: authRoute },
     services: { useCases: servicesUseCases, route: servicesRoute },
     notes: { useCases: notesUseCases, attachmentsStore, route: notesRoute },
     assets: {

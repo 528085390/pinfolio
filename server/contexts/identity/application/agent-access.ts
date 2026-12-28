@@ -2,10 +2,12 @@ import { ConflictError, DomainError, ForbiddenError, NotFoundError, Unauthorized
 import { hashToken, newSessionToken, receiptHash } from '../domain/tokens.js'
 import { authorize, grant, positive, type Action, type AgentStore, type Audit, type Row, type Scope } from '../domain/agent.js'
 
-const required: Record<Exclude<Action, 'capabilities' | 'denied' | 'operation'>, Scope> = {
+const required: Record<Exclude<Action, 'capabilities' | 'denied' | 'operation' | 'proposal_create'>, Scope> = {
   note_get: 'notes:read', attachment_download: 'notes:read', attachment_upload: 'notes:write',
   task_create: 'tasks:write', task_update: 'tasks:write', task_submit: 'tasks:write',
+  task_note_add: 'tasks:write', task_note_undo: 'tasks:write',
   task_list: 'tasks:read', task_get: 'tasks:read',
+  project_list: 'projects:read', project_get: 'projects:read',
   inbox_capture: 'inbox:write', inbox_list: 'inbox:read', inbox_get: 'inbox:read',
   search: 'notes:read', note_create: 'notes:write', note_update: 'notes:write',
   asset_expiring: 'assets:read', monitor_status: 'monitors:read', service_list: 'services:read',
@@ -28,8 +30,17 @@ function page(items: Row[], limit: number) {
 interface TaskPort {
   list(input: Row, agentId: number): Promise<unknown>
   get(target: string, agentId: number): Promise<unknown>
-  write(action: 'create' | 'update' | 'submit', input: Row, actor: Audit, target: string | undefined,
+  write(action: 'create' | 'update' | 'submit' | 'note_add' | 'note_undo', input: Row, actor: Audit, target: string | undefined,
     key: string | undefined, token: string): Promise<{ result: { id: number }; replayed: boolean }>
+}
+
+interface ProjectPort {
+  list(input: Row, agentId: number): Promise<unknown>
+  get(id: string, input: Row, agentId: number): Promise<unknown>
+}
+
+interface CollabPort {
+  createProposal(input: Row, actor: { agentId?: number; requestId: string }): Promise<unknown>
 }
 
 interface InboxPort {
@@ -40,7 +51,13 @@ interface InboxPort {
 
 export class AgentAccess {
   private uploads = new Set<string>()
-  constructor(private store: AgentStore, private inbox?: InboxPort, private tasks?: TaskPort) {}
+  constructor(
+    private store: AgentStore,
+    private inbox?: InboxPort,
+    private tasks?: TaskPort,
+    private projects?: ProjectPort,
+    private collab?: CollabPort,
+  ) {}
 
   async issue(body: Row) {
     const input = grant(body)
@@ -73,24 +90,52 @@ export class AgentAccess {
     let recorded = false
     try {
       if (id !== undefined) call.resourceId = positive(id)
-      authorize(agent, action === 'denied' || action === 'capabilities' || action === 'operation' ? undefined : required[action])
+      authorize(agent, action === 'denied' || action === 'capabilities' || action === 'operation' || action === 'proposal_create' ? undefined : required[action])
       if (action === 'denied') throw new ForbiddenError()
       if (action === 'capabilities') {
         status = 200
-        return { scopes: agent.scopes, noteIds: agent.noteIds, ...(agent.scopes.includes('tasks:read') ? { taskIds: agent.taskIds } : {}) }
+        return {
+          scopes: agent.scopes,
+          noteIds: agent.noteIds,
+          ...(agent.scopes.includes('tasks:read') ? { taskIds: agent.taskIds } : {}),
+          ...(agent.scopes.includes('projects:read') ? { projectIds: agent.projectIds } : {}),
+        }
       }
-      if (action === 'task_list' || action === 'task_get' || action === 'task_create' || action === 'task_update' || action === 'task_submit') {
+      if (action === 'project_list' || action === 'project_get') {
+        if (!this.projects) throw new ForbiddenError()
+        const result = action === 'project_get'
+          ? await this.projects.get(id!, await input(), agent.id)
+          : await this.projects.list(await input(), agent.id)
+        status = 200
+        return result
+      }
+      if (action === 'proposal_create') {
+        if (!this.collab) throw new ForbiddenError()
+        if (!agent.scopes.some(s => s === 'tasks:read' || s === 'projects:read' || s === 'notes:read')) {
+          throw new ForbiddenError()
+        }
+        const created = await this.collab.createProposal(await input(), { agentId: agent.id, requestId })
+        recorded = true
+        call.resourceId = positive((created as Row).id)
+        status = 201
+        return created
+      }
+      if (action === 'task_list' || action === 'task_get' || action === 'task_create' || action === 'task_update' || action === 'task_submit' || action === 'task_note_add' || action === 'task_note_undo') {
         if (!this.tasks) throw new ForbiddenError()
         if (action === 'task_list' || action === 'task_get') {
           const result = action === 'task_get' ? await this.tasks.get(id!, agent.id) : await this.tasks.list(await input(), agent.id)
           status = 200
           return result
         }
-        const saved = await this.tasks.write(action === 'task_create' ? 'create' : action === 'task_submit' ? 'submit' : 'update',
-          await input(), call, id, key, token)
+        const mapped = action === 'task_create' ? 'create'
+          : action === 'task_submit' ? 'submit'
+            : action === 'task_note_add' ? 'note_add'
+              : action === 'task_note_undo' ? 'note_undo'
+                : 'update'
+        const saved = await this.tasks.write(mapped, await input(), call, id, key, token)
         recorded = !saved.replayed
         call.resourceId = saved.result.id
-        status = action === 'task_create' ? 201 : 200
+        status = action === 'task_create' || action === 'task_note_add' ? 201 : 200
         return saved.result
       }
       if (action === 'inbox_capture' || action === 'inbox_get' || action === 'inbox_list') {

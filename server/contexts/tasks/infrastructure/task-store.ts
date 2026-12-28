@@ -1,5 +1,5 @@
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
-import { NotFoundError, UnauthorizedError } from '../../../shared/domain/errors.js'
+import { ForbiddenError, NotFoundError, UnauthorizedError } from '../../../shared/domain/errors.js'
 import { authorize, type Agent } from '../../identity/domain/agent.js'
 import { identity, taskRange, visible } from '../../identity/infrastructure/agent-store.js'
 import { calendar, conflict, id, transition, type Command, type Fields, type Receipt, type Row, type TaskStore } from '../domain/task.js'
@@ -87,6 +87,20 @@ function* get(target: number, agentId?: number): Steps<Row> {
   result.activities = history.map(r => ({ id: id(r.id), actorId: r.actor_id, actorKind: r.actor_kind, actorName: r.actor_name,
     action: r.action, fromStatus: r.from_status, toStatus: r.to_status, taskVersion: r.task_version,
     requestId: r.request_id, createdAt: iso(r.created_at), summary: r.summary }))
+  const notes = yield query('SELECT * FROM task_progress_notes WHERE task_id=? ORDER BY id DESC', target)
+  result.progressNotes = notes.map(r => ({
+    id: id(r.id),
+    taskId: id(r.task_id),
+    actorKind: r.actor_kind,
+    actorId: r.actor_id,
+    actorName: r.actor_name,
+    body: r.body,
+    revertedById: r.reverted_by_id == null ? null : id(r.reverted_by_id),
+    revertsNoteId: r.reverts_note_id == null ? null : id(r.reverts_note_id),
+    taskVersion: Number(r.task_version),
+    requestId: r.request_id,
+    createdAt: iso(r.created_at),
+  }))
   return result
 }
 
@@ -111,10 +125,10 @@ function* edge(cmd: Command, row: Row, now: string): Steps<void> {
     ON CONFLICT DO NOTHING RETURNING task_id`, target, dep, now)).length) conflict('Dependency already exists')
 }
 
-function* record(row: Row, action: string, actor: Fields, from: Value, requestId: string, now: string): Steps<void> {
+function* record(row: Row, action: string, actor: Fields, from: Value, requestId: string, now: string, summary = ''): Steps<void> {
   yield query(`INSERT INTO task_activities(task_id,actor_kind,actor_id,actor_name,action,from_status,to_status,
-    task_version,request_id,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)`, id(row.id), actor.created_by_kind, actor.created_by_id,
-    actor.created_by_name, action, from, String(row.status), id(row.version), requestId, now)
+    summary,task_version,request_id,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`, id(row.id), actor.created_by_kind, actor.created_by_id,
+    actor.created_by_name, action, from, String(row.status), summary.slice(0, 160), id(row.version), requestId, now)
 }
 
 function* insert(fields: Fields, actor: Fields, requestId: string, now: string): Steps<Row> {
@@ -192,10 +206,112 @@ function* mutate(cmd: Command, pg: boolean): Steps<{ result: Receipt; replayed: 
   return { result, replayed: false }
 }
 
+function* mutateNote(cmd: Command, pg: boolean): Steps<{ result: Receipt; replayed: boolean }> {
+  const { agentId, key, requestId, target } = cmd
+  const action = 'task_' + cmd.action
+  const lock = pg ? ' FOR UPDATE' : ''
+  if (pg) {
+    if (!agentId) yield query("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('inbox:owner'))")
+    yield query("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('task_dependencies'))")
+  }
+  const agent = yield* reader(agentId, lock)
+  if (agent) authorize(agent, 'tasks:write')
+  const range = taskRange(agent)
+  if (key) {
+    const [prior] = yield query('SELECT * FROM agent_audit WHERE key_hash=? AND agent_id ' +
+      (agentId ? '=?' : 'IS NULL'), key.keyHash, ...(agentId ? [agentId] : []))
+    if (prior) {
+      if (prior.input_hash !== key.inputHash || prior.action !== action) conflict('Idempotency key reused')
+      const result: Receipt = { id: id(prior.resource_id), status: String(prior.task_status),
+        version: id(prior.note_version), updatedAt: String(prior.note_updated_at) }
+      if (!(yield query('SELECT id FROM tasks WHERE id=? AND ' + range.sql, result.id, ...range.args)).length) throw unavailable()
+      return { result, replayed: true }
+    }
+  }
+  const [current] = yield query(select + ' WHERE id=? AND ' + range.sql + lock, target!, ...range.args)
+  if (!current) throw unavailable()
+  if (cmd.version !== Number(current.version)) conflict()
+  const now = new Date().toISOString()
+  const actor = agentId ? { created_by_kind: 'agent', created_by_id: String(agentId),
+    created_by_name: String((yield query('SELECT name FROM agent_tokens WHERE id=?', agentId))[0].name) } : owner
+
+  let noteId: number
+  let revertedNoteId: number | undefined
+  let savedTask: Row
+
+  if (cmd.action === 'note_add') {
+    const bodyText = String(cmd.patch.body)
+    const [updated] = yield query('UPDATE tasks SET updated_at=?, version=version+1 WHERE id=? AND version=? RETURNING *',
+      now, target!, id(current.version))
+    if (!updated) conflict()
+    savedTask = updated
+    const [inserted] = yield query(
+      `INSERT INTO task_progress_notes(task_id,actor_kind,actor_id,actor_name,body,task_version,request_id,created_at)
+       VALUES (?,?,?,?,?,?,?,?) RETURNING id`,
+      target!, actor.created_by_kind, actor.created_by_id, actor.created_by_name, bodyText, id(savedTask.version), requestId, now,
+    )
+    noteId = id(inserted.id)
+    yield* record(savedTask, 'note_add', actor, String(current.status), requestId, now, bodyText.slice(0, 120))
+  } else {
+    const targetNoteId = id(cmd.patch.note_id)
+    const [targetNote] = yield query(
+      'SELECT * FROM task_progress_notes WHERE id=? AND task_id=?' + lock,
+      targetNoteId, target!,
+    )
+    if (!targetNote) throw new NotFoundError('Progress note unavailable')
+    if (agentId && (targetNote.actor_kind !== 'agent' || targetNote.actor_id !== String(agentId))) {
+      throw new ForbiddenError()
+    }
+    if (targetNote.reverts_note_id != null || targetNote.reverted_by_id != null) {
+      conflict('Note already reverted or is a compensation record')
+    }
+    const [latest] = yield query(
+      'SELECT id, task_version FROM task_progress_notes WHERE task_id=? AND reverts_note_id IS NULL AND reverted_by_id IS NULL ORDER BY id DESC LIMIT 1',
+      target!,
+    )
+    if (!latest || id(latest.id) !== targetNoteId || Number(targetNote.task_version) !== Number(current.version)) {
+      conflict('Cannot undo note after subsequent updates')
+    }
+    const [updated] = yield query('UPDATE tasks SET updated_at=?, version=version+1 WHERE id=? AND version=? RETURNING *',
+      now, target!, id(current.version))
+    if (!updated) conflict()
+    savedTask = updated
+    const [comp] = yield query(
+      `INSERT INTO task_progress_notes(task_id,actor_kind,actor_id,actor_name,body,reverts_note_id,task_version,request_id,created_at)
+       VALUES (?,?,?,?,?,?,?,?,?) RETURNING id`,
+      target!, actor.created_by_kind, actor.created_by_id, actor.created_by_name, `Reverted note #${targetNoteId}`, targetNoteId, id(savedTask.version), requestId, now,
+    )
+    noteId = id(comp.id)
+    revertedNoteId = targetNoteId
+    yield query('UPDATE task_progress_notes SET reverted_by_id=? WHERE id=?', noteId, targetNoteId)
+    yield* record(savedTask, 'note_undo', actor, String(current.status), requestId, now, `Reverted note #${targetNoteId}`)
+  }
+
+  const result: Receipt = {
+    id: id(savedTask.id),
+    version: id(savedTask.version),
+    status: String(savedTask.status),
+    updatedAt: iso(savedTask.updated_at),
+    noteId,
+    ...(revertedNoteId ? { revertedNoteId } : {}),
+  }
+  // 安全审计绝不存正文全文、原始幂等键或凭据。
+  yield query(`INSERT INTO agent_audit(agent_id,action,resource_id,occurred_at,status,request_id,key_hash,input_hash,
+    note_version,note_updated_at,task_status,task_result_note_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+    agentId ?? null, action, result.id, Date.now(), cmd.action === 'note_add' ? 201 : 200, requestId, key?.keyHash ?? null, key?.inputHash ?? null,
+    result.version, result.updatedAt, result.status, null)
+  return { result, replayed: false }
+}
+
 // 同步驱动不可跨 await 持有事务。两个组合根执行相同的参数化语句序列。
 function store(run: <T>(steps: Steps<T>, write: boolean) => Promise<T>, pg: boolean): TaskStore {
-  return { get: (target, agent) => run(get(target, agent), false), list: f => run(list(f), false),
-    write: cmd => run(mutate(cmd, pg), true) }
+  return {
+    get: (target, agent) => run(get(target, agent), false),
+    list: f => run(list(f), false),
+    write: cmd => run(mutate(cmd, pg), true),
+    addNote: cmd => run(mutateNote(cmd, pg), true),
+    undoNote: cmd => run(mutateNote(cmd, pg), true),
+  }
 }
 
 export function sqliteTasks(exec: (sql: string, args: Value[]) => Rows, transaction: <T>(fn: () => T) => T) {

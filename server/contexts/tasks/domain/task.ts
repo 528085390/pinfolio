@@ -4,9 +4,9 @@ import { shanghaiDay } from '../../../../shared/expiry.js'
 export type Row = Record<string, unknown>
 export type Fields = Record<string, number | string | null>
 export type Actor = { requestId: string; agentId?: number }
-export type Action = 'create' | 'update' | 'submit' | 'approve' | 'reject' | 'cancel' | 'reopen' | 'add_dependency' | 'remove_dependency'
+export type Action = 'create' | 'update' | 'submit' | 'approve' | 'reject' | 'cancel' | 'reopen' | 'add_dependency' | 'remove_dependency' | 'note_add' | 'note_undo'
 export type Key = { keyHash: string; inputHash: string }
-export type Receipt = { id: number; version: number; status: string; updatedAt: string; resultNoteId?: number }
+export type Receipt = { id: number; version: number; status: string; updatedAt: string; resultNoteId?: number; noteId?: number; revertedNoteId?: number }
 const statuses = ['todo','doing','in_review','done','cancelled']
 const invalid = (): never => { throw new ValidationError('Invalid task input') }
 export function conflict(message = 'Task changed. Refresh before continuing.'): never { throw new ConflictError(message) }
@@ -56,7 +56,7 @@ export function command(action: Action, input: Row, actor: Actor, target?: strin
   const create = action === 'create'
   const patch: Fields = {}
   const edge = action === 'add_dependency' || action === 'remove_dependency'
-  if (agent && !['create','update','submit'].includes(action)) throw new ForbiddenError()
+  if (agent && !['create','update','submit','note_add','note_undo'].includes(action)) throw new ForbiddenError()
   if (create || action === 'update') {
     if (agent && ('assigneeKind' in input || 'assigneeId' in input || 'priority' in input && !create ||
       (!create && (Object.keys(input).some(k => !['version','status'].includes(k)) ||
@@ -91,6 +91,14 @@ export function command(action: Action, input: Row, actor: Actor, target?: strin
     if (!patch.delivery_summary && !patch.result_note_id) invalid()
   } else if (edge) {
     fields(input, ['version','dependsOnTaskId'])
+  } else if (action === 'note_add') {
+    fields(input, ['version','body'])
+    const noteBody = text(input.body, 4000, true)
+    if (/pfa_[\w-]{43}/.test(noteBody)) invalid()
+    patch.body = noteBody
+  } else if (action === 'note_undo') {
+    fields(input, ['version','noteId'])
+    patch.note_id = id(input.noteId)
   } else {
     fields(input, ['version','reason','reviewNote'])
     if ('reason' in input && 'reviewNote' in input) invalid()
@@ -150,4 +158,6 @@ export interface TaskStore {
   list(filter: ReturnType<typeof filters>): Promise<Row[]>
   get(id: number, agentId?: number): Promise<Row>
   write(cmd: Command): Promise<{ result: Receipt; replayed: boolean }>
+  addNote?(cmd: Command): Promise<{ result: Receipt; replayed: boolean }>
+  undoNote?(cmd: Command): Promise<{ result: Receipt; replayed: boolean }>
 }

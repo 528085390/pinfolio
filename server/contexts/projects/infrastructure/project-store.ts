@@ -1,0 +1,654 @@
+import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
+import { NotFoundError, UnauthorizedError } from '../../../shared/domain/errors.js'
+import { redactSecrets } from '../../../secrets/crypto.js'
+import { authorize, type Agent } from '../../identity/domain/agent.js'
+import { identity, taskRange, visible } from '../../identity/infrastructure/agent-store.js'
+import {
+  conflict,
+  emptyCounts,
+  emptyGrouped,
+  LINK_KINDS,
+  positiveId,
+  type LinkKind,
+  type ProjectDetail,
+  type ProjectLinkItem,
+  type ProjectListFilter,
+  type ProjectStore,
+  type ProjectSummary,
+  type Row,
+  type SuggestionItem,
+} from '../domain/project.js'
+
+type Value = string | number | boolean | null
+type Statement = { sql: string; args: Value[] }
+type Rows = readonly Row[]
+type Steps<T> = Generator<Statement, T, Rows>
+type ServiceItem = { id: string; name: string }
+type HostItem = { id: string; name: string }
+export type ProjectCatalog = {
+  services?: () => ServiceItem[]
+  hosts?: () => HostItem[]
+}
+
+const query = (sql: string, ...args: Value[]): Statement => ({ sql, args })
+const iso = (v: unknown) => new Date(v as string).toISOString()
+const safeLabel = (v: unknown) => redactSecrets(String(v ?? '')).slice(0, 160)
+const unavailable = () => new NotFoundError('Project unavailable')
+
+function projectRange(agent: Agent) {
+  if (agent.projectIds === '*') return { sql: 'TRUE', args: [] as Value[] }
+  const ids = agent.projectIds
+  if (!ids.length) return { sql: 'FALSE', args: [] as Value[] }
+  return { sql: 'id IN (' + ids.map(() => '?').join(',') + ')', args: [...ids] }
+}
+
+function* loadAgent(agentId?: number): Steps<Agent | undefined> {
+  if (!agentId) return
+  const [row] = yield query('SELECT id,scopes,expires_at,revoked_at,name FROM agent_tokens WHERE id=?', agentId)
+  if (!row) throw new UnauthorizedError()
+  const agent = identity(row)
+  authorize(agent, 'projects:read')
+  return agent
+}
+
+function noteTitle(content: unknown): string {
+  const first = safeLabel(content).split(/\r?\n/)[0]?.trim() ?? ''
+  return first.slice(0, 120) || 'Note'
+}
+
+function* resolveLink(
+  link: Row,
+  agent: Agent | undefined,
+  catalog: ProjectCatalog,
+  pg: boolean,
+): Steps<ProjectLinkItem | null> {
+  const kind = String(link.kind) as LinkKind
+  const resourceId = String(link.resource_id)
+  const createdAt = iso(link.created_at)
+  const linkId = positiveId(link.id)
+  const missing = (): ProjectLinkItem | null => agent
+    ? null
+    : { id: linkId, kind, resourceId, title: null, status: 'unavailable', createdAt }
+
+  if (kind === 'note') {
+    if (agent && !agent.scopes.includes('notes:read')) return null
+    const range = agent ? visible(agent) : { sql: 'TRUE', args: [] as Value[] }
+    const [row] = yield query(
+      `SELECT id,content,version,archived FROM notes WHERE id=? AND NOT archived AND ${range.sql}`,
+      positiveId(resourceId),
+      ...range.args,
+    )
+    if (!row) return missing()
+    return {
+      id: linkId,
+      kind,
+      resourceId,
+      title: noteTitle(row.content),
+      status: 'available',
+      meta: { version: Number(row.version) },
+      createdAt,
+    }
+  }
+
+  if (kind === 'task') {
+    if (agent && !agent.scopes.includes('tasks:read')) return null
+    const range = agent ? taskRange(agent) : { sql: 'TRUE', args: [] as Value[] }
+    const [row] = yield query(
+      `SELECT id,title,status,priority,assignee_kind,assignee_id,assignee_name,version FROM tasks WHERE id=? AND ${range.sql}`,
+      positiveId(resourceId),
+      ...range.args,
+    )
+    if (!row) return missing()
+    return {
+      id: linkId,
+      kind,
+      resourceId,
+      title: safeLabel(row.title),
+      status: 'available',
+      meta: {
+        taskStatus: String(row.status),
+        priority: String(row.priority),
+        assigneeKind: String(row.assignee_kind),
+        assigneeId: String(row.assignee_id),
+        assigneeName: String(row.assignee_name ?? ''),
+        version: Number(row.version),
+      },
+      createdAt,
+    }
+  }
+
+  if (kind === 'asset') {
+    if (agent && !agent.scopes.includes('assets:read')) return null
+    const [row] = yield query('SELECT id,name,kind FROM assets WHERE id=?', positiveId(resourceId))
+    if (!row) return missing()
+    return {
+      id: linkId,
+      kind,
+      resourceId,
+      title: safeLabel(row.name),
+      status: 'available',
+      meta: { assetKind: String(row.kind ?? '') },
+      createdAt,
+    }
+  }
+
+  if (kind === 'monitor') {
+    if (agent && !agent.scopes.includes('monitors:read')) return null
+    const [row] = yield query('SELECT id,name,active,type FROM monitors WHERE id=?', positiveId(resourceId))
+    if (!row) return missing()
+    return {
+      id: linkId,
+      kind,
+      resourceId,
+      title: safeLabel(row.name),
+      status: 'available',
+      meta: { active: Boolean(row.active), type: String(row.type ?? '') },
+      createdAt,
+    }
+  }
+
+  if (kind === 'service') {
+    if (agent && !agent.scopes.includes('services:read')) return null
+    if (catalog.services) {
+      const found = catalog.services().find(s => s.id === resourceId)
+      if (!found) return missing()
+      return { id: linkId, kind, resourceId, title: safeLabel(found.name), status: 'available', createdAt }
+    }
+    if (pg) {
+      const [row] = yield query('SELECT id,name,kind FROM services WHERE id=?', resourceId)
+      if (!row) return missing()
+      return {
+        id: linkId,
+        kind,
+        resourceId,
+        title: safeLabel(row.name),
+        status: 'available',
+        meta: { serviceKind: String(row.kind ?? 'service') },
+        createdAt,
+      }
+    }
+    return missing()
+  }
+
+  if (kind === 'host') {
+    // 当前无 hosts:read Agent scope；默认零泄露隐藏，仅所有者可见。
+    if (agent) return null
+    if (catalog.hosts) {
+      const found = catalog.hosts().find(h => h.id === resourceId)
+      if (!found) return missing()
+      return { id: linkId, kind, resourceId, title: safeLabel(found.name), status: 'available', createdAt }
+    }
+    if (pg) {
+      const [row] = yield query('SELECT id,label FROM host_configs WHERE id=?', resourceId)
+      if (!row) return missing()
+      return { id: linkId, kind, resourceId, title: safeLabel(row.label), status: 'available', createdAt }
+    }
+    return missing()
+  }
+
+  return missing()
+}
+
+function formatSummary(row: Row, counts: Record<LinkKind, number>): ProjectSummary {
+  return {
+    id: positiveId(row.id),
+    name: String(row.name),
+    description: String(row.description ?? ''),
+    archived: Boolean(row.archived),
+    version: Number(row.version),
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
+    archivedAt: row.archived_at ? iso(row.archived_at) : null,
+    counts,
+  }
+}
+
+function* countLinks(projectId: number, agent: Agent | undefined, catalog: ProjectCatalog, pg: boolean): Steps<{
+  counts: Record<LinkKind, number>
+  items: ProjectLinkItem[]
+  taskProgress: { todo: number; doing: number; in_review: number; done: number; cancelled: number }
+}> {
+  const rows = yield query(
+    'SELECT id,kind,resource_id,created_at FROM project_links WHERE project_id=? ORDER BY kind ASC, id DESC',
+    projectId,
+  )
+  const counts = emptyCounts()
+  const items: ProjectLinkItem[] = []
+  const taskProgress = { todo: 0, doing: 0, in_review: 0, done: 0, cancelled: 0 }
+  for (const link of rows) {
+    const resolved = yield* resolveLink(link, agent, catalog, pg)
+    if (!resolved) continue
+    items.push(resolved)
+    counts[resolved.kind] += 1
+    if (resolved.kind === 'task' && resolved.status === 'available' && resolved.meta?.taskStatus) {
+      const st = String(resolved.meta.taskStatus) as keyof typeof taskProgress
+      if (st in taskProgress) taskProgress[st] += 1
+    }
+  }
+  return { counts, items, taskProgress }
+}
+
+function* listProjects(filter: ProjectListFilter, catalog: ProjectCatalog, pg: boolean): Steps<{
+  items: ProjectSummary[]
+  nextCursor: string | null
+}> {
+  const agent = yield* loadAgent(filter.agentId)
+  const where: string[] = []
+  const args: Value[] = []
+  if (agent) {
+    const range = projectRange(agent)
+    where.push(range.sql)
+    args.push(...range.args)
+    where.push('NOT archived')
+  } else if (filter.archived !== undefined) {
+    where.push(filter.archived ? 'archived' : 'NOT archived')
+  }
+  if (filter.cursor) {
+    where.push('id < ?')
+    args.push(filter.cursor)
+  }
+  const needle = (filter.q ?? '').toLowerCase()
+  const rows = yield query(
+    'SELECT * FROM projects' + (where.length ? ' WHERE ' + where.join(' AND ') : '') + ' ORDER BY id DESC LIMIT ?',
+    ...args,
+    needle ? 200 : filter.limit + 1,
+  )
+  const filtered = needle
+    ? rows.filter(r => String(r.name ?? '').toLowerCase().includes(needle) || String(r.description ?? '').toLowerCase().includes(needle))
+    : rows
+  const slice = filtered.slice(0, filter.limit)
+  const items: ProjectSummary[] = []
+  for (const r of slice) {
+    const { counts } = yield* countLinks(positiveId(r.id), agent, catalog, pg)
+    items.push(formatSummary(r, counts))
+  }
+  return {
+    items,
+    nextCursor: filtered.length > filter.limit && items.length ? String(items.at(-1)!.id) : null,
+  }
+}
+
+function* getProject(
+  projectId: number,
+  opts: { agentId?: number; q?: string },
+  catalog: ProjectCatalog,
+  pg: boolean,
+): Steps<ProjectDetail> {
+  const agent = yield* loadAgent(opts.agentId)
+  const where = ['id=?']
+  const args: Value[] = [projectId]
+  if (agent) {
+    const range = projectRange(agent)
+    where.push('NOT archived', range.sql)
+    args.push(...range.args)
+  }
+  const [row] = yield query('SELECT * FROM projects WHERE ' + where.join(' AND '), ...args)
+  if (!row) throw unavailable()
+  const resolved = yield* countLinks(projectId, agent, catalog, pg)
+  const needle = (opts.q ?? '').toLowerCase()
+  const links = needle
+    ? resolved.items.filter(item =>
+        (item.title ?? '').toLowerCase().includes(needle) ||
+        (!agent && item.resourceId.toLowerCase().includes(needle)),
+      )
+    : resolved.items
+  const grouped = emptyGrouped()
+  const counts = emptyCounts()
+  const taskProgress = { todo: 0, doing: 0, in_review: 0, done: 0, cancelled: 0 }
+  for (const item of links) {
+    grouped[item.kind].push(item)
+    counts[item.kind] += 1
+    if (item.kind === 'task' && item.status === 'available' && item.meta?.taskStatus) {
+      const st = String(item.meta.taskStatus) as keyof typeof taskProgress
+      if (st in taskProgress) taskProgress[st] += 1
+    }
+  }
+  return {
+    ...formatSummary(row, counts),
+    links,
+    grouped,
+    ...(agent && !agent.scopes.includes('tasks:read') ? {} : { taskProgress }),
+  }
+}
+
+function* createProject(input: { name: string; description: string }): Steps<ProjectSummary> {
+  const now = new Date().toISOString()
+  const [row] = yield query(
+    'INSERT INTO projects(name,description,archived,version,created_at,updated_at) VALUES (?,?,?,?,?,?) RETURNING *',
+    input.name,
+    input.description,
+    false,
+    1,
+    now,
+    now,
+  )
+  return formatSummary(row, emptyCounts())
+}
+
+function* updateProject(
+  projectId: number,
+  version: number,
+  patch: { name?: string; description?: string },
+): Steps<ProjectSummary> {
+  const [existing] = yield query('SELECT id,version FROM projects WHERE id=?', projectId)
+  if (!existing) throw unavailable()
+  if (Number(existing.version) !== version) conflict()
+  const sets: string[] = ['version=version+1', 'updated_at=?']
+  const args: Value[] = [new Date().toISOString()]
+  if (patch.name !== undefined) { sets.push('name=?'); args.push(patch.name) }
+  if (patch.description !== undefined) { sets.push('description=?'); args.push(patch.description) }
+  const [row] = yield query(
+    'UPDATE projects SET ' + sets.join(',') + ' WHERE id=? AND version=? RETURNING *',
+    ...args,
+    projectId,
+    version,
+  )
+  if (!row) conflict()
+  return formatSummary(row, emptyCounts())
+}
+
+function* setArchived(projectId: number, version: number, archived: boolean): Steps<ProjectSummary> {
+  const [existing] = yield query('SELECT id,version FROM projects WHERE id=?', projectId)
+  if (!existing) throw unavailable()
+  if (Number(existing.version) !== version) conflict()
+  const now = new Date().toISOString()
+  const [row] = yield query(
+    'UPDATE projects SET archived=?, archived_at=?, version=version+1, updated_at=? WHERE id=? AND version=? RETURNING *',
+    archived,
+    archived ? now : null,
+    now,
+    projectId,
+    version,
+  )
+  if (!row) conflict()
+  return formatSummary(row, emptyCounts())
+}
+
+function* ensureTaskDependenciesCompatible(taskId: number, targetProjectId: number | null): Steps<void> {
+  const rows = yield query(
+    `SELECT t.id, t.project_id FROM task_dependencies d
+     JOIN tasks t ON t.id = CASE WHEN d.task_id=? THEN d.depends_on_task_id ELSE d.task_id END
+     WHERE d.task_id=? OR d.depends_on_task_id=?`,
+    taskId,
+    taskId,
+    taskId,
+  )
+  for (const r of rows) {
+    const depProject = r.project_id == null ? null : Number(r.project_id)
+    if (depProject !== targetProjectId) {
+      conflict('Task has dependencies in another project. Remove conflicting dependencies first.')
+    }
+  }
+}
+
+function* addLink(
+  projectId: number,
+  kind: LinkKind,
+  resourceId: string,
+  catalog: ProjectCatalog,
+  pg: boolean,
+): Steps<{ link: ProjectLinkItem; created: boolean }> {
+  if (pg) {
+    yield query("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('task_dependencies'))")
+  }
+  const [proj] = yield query('SELECT id,archived FROM projects WHERE id=?', projectId)
+  if (!proj || proj.archived) throw unavailable()
+
+  // Verify source resource exists and is linkable
+  let title: string | null = null
+  const meta: Record<string, unknown> = {}
+  if (kind === 'note') {
+    const [row] = yield query('SELECT id,content,archived,version FROM notes WHERE id=?', positiveId(resourceId))
+    if (!row || row.archived) throw new NotFoundError('Note unavailable')
+    title = noteTitle(row.content)
+    meta.version = Number(row.version)
+  } else if (kind === 'task') {
+    const taskId = positiveId(resourceId)
+    const [row] = yield query('SELECT id,title,status,priority,project_id,version FROM tasks WHERE id=?', taskId)
+    if (!row) throw new NotFoundError('Task unavailable')
+    const currentProj = row.project_id == null ? null : Number(row.project_id)
+    if (currentProj !== null && currentProj !== projectId) {
+      conflict('Task already belongs to another project')
+    }
+    yield* ensureTaskDependenciesCompatible(taskId, projectId)
+    if (currentProj === null) {
+      yield query('UPDATE tasks SET project_id=?, updated_at=?, version=version+1 WHERE id=?', projectId, new Date().toISOString(), taskId)
+    }
+    title = safeLabel(row.title)
+    meta.taskStatus = String(row.status)
+    meta.priority = String(row.priority)
+    meta.version = Number(row.version)
+  } else if (kind === 'asset') {
+    const [row] = yield query('SELECT id,name,kind FROM assets WHERE id=?', positiveId(resourceId))
+    if (!row) throw new NotFoundError('Asset unavailable')
+    title = safeLabel(row.name)
+    meta.assetKind = String(row.kind ?? '')
+  } else if (kind === 'monitor') {
+    const [row] = yield query('SELECT id,name,active,type FROM monitors WHERE id=?', positiveId(resourceId))
+    if (!row) throw new NotFoundError('Monitor unavailable')
+    title = safeLabel(row.name)
+    meta.active = Boolean(row.active)
+    meta.type = String(row.type ?? '')
+  } else if (kind === 'service') {
+    if (catalog.services) {
+      const found = catalog.services().find(s => s.id === resourceId)
+      if (!found) throw new NotFoundError('Service unavailable')
+      title = safeLabel(found.name)
+    } else if (pg) {
+      const [row] = yield query('SELECT id,name,kind FROM services WHERE id=?', resourceId)
+      if (!row) throw new NotFoundError('Service unavailable')
+      title = safeLabel(row.name)
+      meta.serviceKind = String(row.kind ?? 'service')
+    } else {
+      throw new NotFoundError('Service unavailable')
+    }
+  } else if (kind === 'host') {
+    if (catalog.hosts) {
+      const found = catalog.hosts().find(h => h.id === resourceId)
+      if (!found) throw new NotFoundError('Host unavailable')
+      title = safeLabel(found.name)
+    } else if (pg) {
+      const [row] = yield query('SELECT id,label FROM host_configs WHERE id=?', resourceId)
+      if (!row) throw new NotFoundError('Host unavailable')
+      title = safeLabel(row.label)
+    } else {
+      throw new NotFoundError('Host unavailable')
+    }
+  }
+
+  const [existing] = yield query(
+    'SELECT id,created_at FROM project_links WHERE project_id=? AND kind=? AND resource_id=?',
+    projectId,
+    kind,
+    resourceId,
+  )
+  if (existing) {
+    return {
+      created: false,
+      link: {
+        id: positiveId(existing.id),
+        kind,
+        resourceId,
+        title,
+        status: 'available',
+        ...(Object.keys(meta).length ? { meta } : {}),
+        createdAt: iso(existing.created_at),
+      },
+    }
+  }
+
+  const now = new Date().toISOString()
+  const [inserted] = yield query(
+    'INSERT INTO project_links(project_id,kind,resource_id,created_at) VALUES (?,?,?,?) RETURNING id,created_at',
+    projectId,
+    kind,
+    resourceId,
+    now,
+  )
+  return {
+    created: true,
+    link: {
+      id: positiveId(inserted.id),
+      kind,
+      resourceId,
+      title,
+      status: 'available',
+      ...(Object.keys(meta).length ? { meta } : {}),
+      createdAt: iso(inserted.created_at),
+    },
+  }
+}
+
+function* removeLink(
+  projectId: number,
+  spec: { linkId?: number; kind?: LinkKind; resourceId?: string },
+  pg: boolean,
+): Steps<{ ok: true }> {
+  if (pg) {
+    yield query("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('task_dependencies'))")
+  }
+  const [link] = spec.linkId !== undefined
+    ? yield query('SELECT id,kind,resource_id FROM project_links WHERE project_id=? AND id=?', projectId, spec.linkId)
+    : yield query('SELECT id,kind,resource_id FROM project_links WHERE project_id=? AND kind=? AND resource_id=?', projectId, spec.kind!, spec.resourceId!)
+  if (!link) throw new NotFoundError('Project link not found')
+
+  if (String(link.kind) === 'task') {
+    const taskId = positiveId(link.resource_id)
+    const [task] = yield query('SELECT id,project_id FROM tasks WHERE id=?', taskId)
+    if (task && Number(task.project_id) === projectId) {
+      yield* ensureTaskDependenciesCompatible(taskId, null)
+      yield query('UPDATE tasks SET project_id=NULL, updated_at=?, version=version+1 WHERE id=? AND project_id=?', new Date().toISOString(), taskId, projectId)
+    }
+  }
+  yield query('DELETE FROM project_links WHERE project_id=? AND id=?', projectId, positiveId(link.id))
+  return { ok: true }
+}
+
+function* suggestLinks(projectId: number, tag: string | undefined, catalog: ProjectCatalog, pg: boolean): Steps<SuggestionItem[]> {
+  const [proj] = yield query('SELECT id,name FROM projects WHERE id=?', projectId)
+  if (!proj) throw unavailable()
+  const keyword = (tag ?? String(proj.name)).trim().replace(/^#/, '')
+  if (!keyword) return []
+  const needle = keyword.toLowerCase()
+  const existingRows = yield query('SELECT kind,resource_id FROM project_links WHERE project_id=?', projectId)
+  const linked = new Set(existingRows.map(r => `${r.kind}:${r.resource_id}`))
+  const out: SuggestionItem[] = []
+  const push = (kind: LinkKind, resourceId: string, title: string) => {
+    if (linked.has(`${kind}:${resourceId}`)) return
+    if (out.length >= 40) return
+    out.push({ kind, resourceId, title: safeLabel(title), matchedTag: keyword })
+  }
+
+  // Notes matching tag or text
+  const noteRows = yield query(
+    `SELECT DISTINCT n.id, n.content FROM notes n
+     LEFT JOIN note_tags nt ON nt.note_id=n.id
+     LEFT JOIN tags t ON t.id=nt.tag_id
+     WHERE NOT n.archived AND (lower(COALESCE(t.name,''))=? OR lower(n.content) LIKE ?)
+     ORDER BY n.id DESC LIMIT 20`,
+    needle,
+    '%' + needle + '%',
+  )
+  for (const r of noteRows) push('note', String(r.id), noteTitle(r.content))
+
+  // Assets matching tag or name
+  const assetRows = yield query(
+    `SELECT DISTINCT a.id, a.name FROM assets a
+     LEFT JOIN asset_tags at ON at.asset_id=a.id
+     LEFT JOIN tags t ON t.id=at.tag_id
+     WHERE lower(COALESCE(t.name,''))=? OR lower(a.name) LIKE ?
+     ORDER BY a.id DESC LIMIT 20`,
+    needle,
+    '%' + needle + '%',
+  )
+  for (const r of assetRows) push('asset', String(r.id), String(r.name))
+
+  // Tasks matching title or description
+  const taskRows = yield query(
+    'SELECT id,title FROM tasks WHERE project_id IS NULL AND (lower(title) LIKE ? OR lower(description) LIKE ?) ORDER BY id DESC LIMIT 20',
+    '%' + needle + '%',
+    '%' + needle + '%',
+  )
+  for (const r of taskRows) push('task', String(r.id), String(r.title))
+
+  // Monitors matching name
+  const monRows = yield query(
+    'SELECT id,name FROM monitors WHERE lower(name) LIKE ? ORDER BY id DESC LIMIT 10',
+    '%' + needle + '%',
+  )
+  for (const r of monRows) push('monitor', String(r.id), String(r.name))
+
+  // Services matching name
+  const services = catalog.services
+    ? catalog.services()
+    : pg
+      ? (yield query('SELECT id,name FROM services ORDER BY name ASC LIMIT 50')).map(r => ({ id: String(r.id), name: String(r.name) }))
+      : []
+  for (const s of services) {
+    if (s.name.toLowerCase().includes(needle) || s.id.toLowerCase().includes(needle)) push('service', s.id, s.name)
+  }
+
+  // Hosts matching name
+  const hosts = catalog.hosts
+    ? catalog.hosts()
+    : pg
+      ? (yield query('SELECT id,label FROM host_configs ORDER BY label ASC LIMIT 50')).map(r => ({ id: String(r.id), name: String(r.label) }))
+      : []
+  for (const h of hosts) {
+    if (h.name.toLowerCase().includes(needle) || h.id.toLowerCase().includes(needle)) push('host', h.id, h.name)
+  }
+
+  return out
+}
+
+function makeStore(
+  run: <T>(steps: Steps<T>, write: boolean) => Promise<T>,
+  catalog: ProjectCatalog,
+  pg: boolean,
+): ProjectStore {
+  return {
+    list: filter => run(listProjects(filter, catalog, pg), false),
+    get: (id, opts = {}) => run(getProject(id, opts, catalog, pg), false),
+    create: input => run(createProject(input), true),
+    update: (id, version, patch) => run(updateProject(id, version, patch), true),
+    setArchived: (id, version, archived) => run(setArchived(id, version, archived), true),
+    addLink: (id, kind, resourceId) => run(addLink(id, kind, resourceId, catalog, pg), true),
+    removeLink: (id, spec) => run(removeLink(id, spec, pg), true),
+    suggest: (id, tag) => run(suggestLinks(id, tag, catalog, pg), false),
+  }
+}
+
+export function sqliteProjects(
+  exec: (sql: string, args: Value[]) => Rows,
+  transaction: <T>(fn: () => T) => T,
+  catalog: ProjectCatalog = {},
+): ProjectStore {
+  return makeStore(async (steps, write) => {
+    const run = () => {
+      let step = steps.next()
+      while (!step.done) {
+        const args = step.value.args.map(a => typeof a === 'boolean' ? (a ? 1 : 0) : a)
+        step = steps.next(exec(step.value.sql, args))
+      }
+      return step.value
+    }
+    return write ? transaction(run) : run()
+  }, catalog, false)
+}
+
+export function pgProjects(uow: UnitOfWork & QueryExecutor, catalog: ProjectCatalog = {}): ProjectStore {
+  return makeStore((steps, write) => {
+    const run = async () => {
+      let step = steps.next()
+      while (!step.done) {
+        let i = 0
+        const sql = step.value.sql.replace(/\?/g, () => '$' + ++i)
+        step = steps.next((await uow.query(sql, step.value.args)).rows)
+      }
+      return step.value
+    }
+    return write ? uow.withTransaction(run) : run()
+  }, catalog, true)
+}
+
+export { LINK_KINDS }

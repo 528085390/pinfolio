@@ -18,8 +18,16 @@ export function identity(row: Row) {
   const stored = String(row.scopes).split(',')
   const noteIds = stored.filter(s => /^note:[1-9][0-9]*$/.test(s)).map(s => positive(s.slice(5)))
   const taskIds = stored.filter(s => /^task:[1-9][0-9]*$/.test(s)).map(s => positive(s.slice(5)))
-  return { taskIds: stored.includes('task:*') ? '*' as const : taskIds, noteIds: stored.includes('note:*') ? '*' as const : noteIds, id: positive(row.id), scopes: scopes.filter(s => stored.includes(s)),
-    expiresAt: Number(row.expires_at), revokedAt: millis(row.revoked_at) }
+  const projectIds = stored.filter(s => /^project:[1-9][0-9]*$/.test(s)).map(s => positive(s.slice(8)))
+  return {
+    taskIds: stored.includes('task:*') ? '*' as const : taskIds,
+    noteIds: stored.includes('note:*') ? '*' as const : noteIds,
+    projectIds: stored.includes('project:*') ? '*' as const : projectIds,
+    id: positive(row.id),
+    scopes: scopes.filter(s => stored.includes(s)),
+    expiresAt: Number(row.expires_at),
+    revokedAt: millis(row.revoked_at),
+  }
 }
 
 // ID 仅由正整数校验后的白名单和签发回执决定。内容中出现某个 ID 不授予权限。
@@ -50,6 +58,12 @@ export class SqlAgentStore implements AgentStore {
       const existing = await this.run('SELECT id FROM tasks WHERE id IN (' + g.taskIds.map(() => '?').join(',') + ')', g.taskIds)
       if (existing.length !== g.taskIds.length) throw new ValidationError('Select existing tasks')
       range.push(...g.taskIds.map(id => 'task:' + id))
+    }
+    if (g.projectIds === '*') range.push('project:*')
+    else if (g.projectIds.length) {
+      const existing = await this.run('SELECT id FROM projects WHERE NOT archived AND id IN (' + g.projectIds.map(() => '?').join(',') + ')', g.projectIds)
+      if (existing.length !== g.projectIds.length) throw new ValidationError('Select existing, unarchived projects')
+      range.push(...g.projectIds.map(id => 'project:' + id))
     }
     if (g.noteIds !== '*' && g.noteIds.length) {
       const existing = await this.run('SELECT id FROM notes WHERE NOT archived AND id IN (' +

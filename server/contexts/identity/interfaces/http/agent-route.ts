@@ -124,9 +124,13 @@ export function createAgentRoute(access: AgentAccess, identity: IdentityUseCases
   const run = (action: Action) => (c: Context) => respond(c, requestId => {
     const token = /^Bearer\s+(\S+)$/i.exec(c.req.header('authorization') ?? '')?.[1] ?? ''
     return access.invoke(token, requestId, action,
-      () => c.req.method === 'GET' ? Promise.resolve(c.req.query()) : body(c),
+      async () => {
+        if (c.req.method === 'GET') return c.req.query()
+        const data = await body(c)
+        return action === 'task_note_undo' ? { ...data, noteId: c.req.param('noteId') } : data
+      },
       c.req.param('id'), c.req.header('idempotency-key'), fileTransport(c, attachments))
-  }, action === 'task_create' || action === 'inbox_capture' || action === 'note_create' || action === 'attachment_upload' ? 201 : 200)
+  }, action === 'task_create' || action === 'task_note_add' || action === 'proposal_create' || action === 'inbox_capture' || action === 'note_create' || action === 'attachment_upload' ? 201 : 200)
 
   agents.get('/agent/capabilities', run('capabilities'))
   agents.post('/agent/search', run('search'))
@@ -139,6 +143,11 @@ export function createAgentRoute(access: AgentAccess, identity: IdentityUseCases
   agents.post('/agent/tasks', run('task_create'))
   agents.patch('/agent/tasks/:id', run('task_update'))
   agents.post('/agent/tasks/:id/submit', run('task_submit'))
+  agents.post('/agent/tasks/:id/notes', run('task_note_add'))
+  agents.post('/agent/tasks/:id/notes/:noteId/undo', run('task_note_undo'))
+  agents.get('/agent/projects', run('project_list'))
+  agents.get('/agent/projects/:id', run('project_get'))
+  agents.post('/agent/proposals', run('proposal_create'))
   agents.post('/agent/inbox', run('inbox_capture'))
   agents.get('/agent/inbox', run('inbox_list'))
   agents.get('/agent/inbox/:id', run('inbox_get'))
