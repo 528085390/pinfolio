@@ -5,6 +5,8 @@ import { parseArgs } from 'node:util'
 import { call, ClientError, failure, login } from './agent-client.mjs'
 
 const commands = new Map([
+  ['tasks list', 'task_list'], ['tasks get', 'task_get'], ['tasks create', 'task_create'],
+  ['tasks update', 'task_update'], ['tasks submit', 'task_submit'],
   ['inbox add', 'inbox_capture'], ['inbox get', 'inbox_get'], ['inbox list', 'inbox_list'],
   ['notes search', 'note_search'], ['notes get', 'note_get'],
   ['attachments download', 'attachment_download'], ['attachments upload', 'attachment_upload'],
@@ -13,12 +15,14 @@ const commands = new Map([
 ])
 async function main() {
   if (process.argv[2] === 'login' && process.argv.length === 3) return login()
-  const usage = new ClientError('usage', 'Use inbox add|list|get, notes search|get|create|update, attachments upload|download, operations status, assets expiring, monitors status, services list or login')
+  const usage = new ClientError('usage', 'Use tasks list|get|create|update|submit, inbox add|list|get, notes search|get|create|update, attachments upload|download, operations status, assets expiring, monitors status, services list or login')
   const string = { type: 'string' }
   let parsed
   try {
     parsed = parseArgs({ allowPositionals: true, options: {
       json: { type: 'boolean' }, q: string, days: string, limit: string, cursor: string,
+      description: string, view: string, assignee: string, summary: string, 'result-note-id': string,
+      'due-date': string, 'due-at': string, 'source-kind': string, 'source-id': string,
       title: string, tags: string, priority: string, status: string, tag: string, 'source-type': string, 'source-url': string,
       out: string, note: string, key: string, version: string, content: string,
     } })
@@ -27,9 +31,9 @@ async function main() {
   const name = commands.get(group + ' ' + verb)
   if (!name || extra.length) throw usage
   const { json, out, note, ...args } = values
-  for (const field of ['source-type', 'source-url']) {
+  for (const field of ['source-type', 'source-url', 'due-date','due-at','result-note-id','source-kind','source-id']) {
     if (args[field] !== undefined) {
-      args[field === 'source-type' ? 'sourceType' : 'sourceUrl'] = args[field]
+      args[field.replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = args[field]
       delete args[field]
     }
   }
@@ -41,7 +45,8 @@ async function main() {
   if (value !== undefined) {
     if (name === 'note_search' && args.q === undefined) args.q = value
     else if (name === 'inbox_capture' && args.content === undefined) args.content = value
-    else if (['inbox_get', 'note_update', 'note_get', 'attachment_download'].includes(name)) args.id = value
+    else if (name === 'task_create' && args.title === undefined) args.title = value
+    else if (['task_update','task_submit','task_get','inbox_get', 'note_update', 'note_get', 'attachment_download'].includes(name)) args.id = value
     else if (name === 'attachment_upload') {
       const file = await stat(value)
       if (!file.isFile() || file.size > 8 * 1024 * 1024) throw usage
@@ -50,7 +55,7 @@ async function main() {
     }
     else throw usage
   }
-  for (const field of ['id', 'noteId', 'version', 'days', 'limit']) {
+  for (const field of ['id', 'sourceId', 'resultNoteId', 'noteId', 'version', 'days', 'limit']) {
     if (args[field] === undefined) continue
     if (!/^[1-9]\d*$/.test(args[field])) throw usage
     args[field] = Number(args[field])

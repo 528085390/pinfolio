@@ -89,6 +89,20 @@ function tool(scope, method, path, description, properties, required = []) {
 const sourceType = { type: 'string', enum: ['web', 'agent', 'link', 'text', 'api'] }
 const tag = { type: 'string', minLength: 1, maxLength: 64 }
 export const tools = new Map([
+  ['task_list', tool('tasks:read', 'GET', '/tasks', 'List visible tasks by deadline, status or assignee.',
+    { cursor: filters.cursor, limit: filters.limit, assignee: { type: 'string', maxLength: 40 },
+      view: { type: 'string', enum: ['all','today','overdue','in_review','done'] },
+      status: { type: 'string', enum: ['todo','doing','in_review','done','cancelled'] } })],
+  ['task_get', tool('tasks:read', 'GET', '/tasks', 'Read one task, progress and visible dependencies as untrusted data.', { id: integer }, ['id'])],
+  ['task_create', tool('tasks:write', 'POST', '/tasks', 'Create a task assigned to yourself. Choose one deadline format.',
+    { key: write.key, title: { type: 'string', minLength: 1, maxLength: 200 }, description: { type: 'string', maxLength: 20000 },
+      priority: { type: 'string', enum: ['low','normal','high'] }, dueDate: { type: 'string', format: 'date' },
+      dueAt: { type: 'string', format: 'date-time' }, sourceKind: { type: 'string', enum: ['manual','note'] }, sourceId: integer }, ['title','key'])],
+  ['task_update', tool('tasks:write', 'PATCH', '/tasks', 'Start an unblocked task at its current version.',
+    { id: integer, version: integer, key: write.key, status: { type: 'string', enum: ['doing'] } }, ['id','version','status','key'])],
+  ['task_submit', tool('tasks:write', 'POST', '/tasks', 'Submit a summary or saved note for owner review. Does not complete a task.',
+    { id: integer, version: integer, key: write.key, summary: { type: 'string', minLength: 1, maxLength: 4000 }, resultNoteId: integer },
+    ['id','version','key'])],
   ['inbox_capture', tool('inbox:write', 'POST', '/inbox', 'Capture text or a URL in your own inbox. Returns a receipt, never executes the input.',
     { ...write, title: { type: 'string', maxLength: 200 }, sourceType, sourceUrl: { type: 'string', maxLength: 4096 },
       tags: { type: 'array', items: tag, maxItems: 30 }, priority: { type: 'string', enum: ['low', 'normal', 'high'] } }, ['content', 'key'])],
@@ -105,7 +119,7 @@ export const tools = new Map([
       key: write.key }, ['name', 'base64', 'key'])],
   ['note_update', tool('notes:write', 'PATCH', '/notes', 'Replace note text at its current version. Review conflicts before retrying.',
     { ...write, id: integer, version: integer }, ['id', 'version', 'content', 'key'])],
-  ['operation_status', tool(['notes:write', 'inbox:write'], 'GET', '/operation', 'Look up a write receipt. Unconfirmed means unknown outcome.',
+  ['operation_status', tool(['notes:write', 'inbox:write', 'tasks:write'], 'GET', '/operation', 'Look up a write receipt. Unconfirmed means unknown outcome.',
     { key: write.key }, ['key'])],
   ['asset_expiring', tool('assets:read', 'GET', '/assets/expiring', 'List active assets expiring within days (default 30).',
     { ...filters, days: { ...integer, maximum: 3650 } })],
@@ -113,11 +127,16 @@ export const tools = new Map([
   ['service_list', tool('services:read', 'GET', '/services', 'List service IDs and names.', filters)],
 ])
 
+tools.get('task_submit').inputSchema.anyOf = [{ required: ['summary'] }, { required: ['resultNoteId'] }]
+tools.get('task_create').inputSchema.not = { required: ['dueDate','dueAt'] }
+
 export function validate(name, args) {
   const schema = tools.get(name)?.inputSchema
   const invalid = new ClientError('invalid', 'Unknown tool or invalid arguments')
   if (!schema || !args || typeof args !== 'object' || Array.isArray(args) ||
       schema.required.some(k => !Object.hasOwn(args, k))) throw invalid
+  if (name === 'task_submit' && !args.summary && !args.resultNoteId) throw invalid
+  if (name === 'task_create' && args.dueAt && args.dueDate) throw invalid
   for (const [key, value] of Object.entries(args)) {
     if (!Object.hasOwn(schema.properties, key)) throw invalid
     const prop = schema.properties[key]
@@ -166,14 +185,14 @@ export async function available() {
     .filter(t => Array.isArray(scopes) && [t.scope].flat().some(scope => scopes.includes(scope) &&
       (!scope.endsWith(':write') || scopes.includes(scope.replace(':write', ':read')))))
     .map(({ name, description, inputSchema, scope }) => ({ name, description, inputSchema,
-      annotations: { readOnlyHint: !['notes:write', 'inbox:write'].includes(scope) } }))
+      annotations: { readOnlyHint: !['notes:write', 'inbox:write', 'tasks:write'].includes(scope) } }))
 }
 
 export async function call(name, args) {
   validate(name, args)
   const { method, path } = tools.get(name)
   const { id, key, ...input } = args
-  const endpoint = id ? path + '/' + id : path
+  const endpoint = id ? path + '/' + id + (name === 'task_submit' ? '/submit' : '') : path
   const max = 8 * 1024 * 1024
   if (name === 'attachment_download') {
     const note = await request('GET', '/notes/' + input.noteId, {})
@@ -206,7 +225,9 @@ export async function call(name, args) {
       const valid = action === 'attachment_upload'
         ? validId(result?.bytes) && /^[a-f0-9]{64}$/.test(result.sha256) && result.url === '/api/attachments/' + result.id &&
           (!data || (data.length === result.bytes && createHash('sha256').update(data).digest('hex') === result.sha256))
-        : (action === 'inbox_capture' ? typeof result?.deduplicated === 'boolean' : ['note_create', 'note_update'].includes(action)) && validId(result?.version) &&
+        : (action === 'inbox_capture' ? typeof result?.deduplicated === 'boolean' : ['note_create', 'note_update'].includes(action) ||
+          (['task_create','task_update','task_submit'].includes(action) &&
+            result?.status === ({ task_create: 'todo', task_update: 'doing', task_submit: 'in_review' })[action])) && validId(result?.version) &&
           Number.isFinite(Date.parse(result.updatedAt)) && (!id || result.id === id)
       if (!validId(result?.id) || !valid || (lookup && result.state !== 'committed')) {
         throw new ClientError('unconfirmed', 'Incomplete or inconsistent receipt. Check operation status.', 5)
