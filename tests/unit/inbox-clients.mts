@@ -3,10 +3,10 @@ import { spawn } from 'node:child_process'
 import { serve } from '@hono/node-server'
 import type { Hono } from 'hono'
 
-export function clientRunner(url: string, dir?: string) {
+export function clientRunner(url: string, dir?: string, bundled = false) {
   return function run(args: string[], token: string | undefined, input = '', mcp = false, origin = url) {
     return new Promise<{ code: number | null; out: string; err: string }>((resolve, reject) => {
-      const child = spawn(process.execPath, [mcp ? 'tools/pinfolio-mcp.mjs' : 'tools/pinfolio.mjs', ...args], {
+      const child = spawn(process.execPath, [(bundled ? 'dist/' : 'tools/') + (mcp ? 'pinfolio-mcp.mjs' : 'pinfolio.mjs'), ...args], {
         env: { ...process.env, PINFOLIO_URL: origin, PINFOLIO_TOKEN: token, XDG_CONFIG_HOME: dir },
         timeout: 20000,
       })
