@@ -52,10 +52,10 @@ Paths are relative to `/api`. Owners require a same-origin session cookie. Agent
 | GET/PATCH | `/projects/:id` | Detail grouped by 6 kinds (`?q=` search) or update with `version` |
 | POST | `/projects/:id/archive`, `/restore` | Archive or restore with `version`; tasks and notes remain accessible |
 | POST | `/projects/:id/links` | Explicitly link `{kind,id}`; validates existence and task cross-project dependency invariants (409) |
-| DELETE | `/projects/:id/links/:linkId` | Unlink without deleting the source record; dependency conflicts return 409 |
+| DELETE | `/projects/:id/links/:linkId` | Unlink without deleting the source record; succeeds when no cross-project dependencies remain (or peer tasks are also unlinked), returns 409 if unlinking would break the same-project dependency invariant |
 | GET | `/projects/:id/suggestions` | Read-only tag suggestions (`?tag=`); requires explicit confirmation to link |
-| POST | `/tasks/:id/notes` | Append a plain-text progress note with `version` (no attachments) |
-| POST | `/tasks/:id/notes/:noteId/undo` | Compensate-undo the latest unmodified note with `version`, preserving history (409 on conflict) |
+| POST | `/tasks/:id/notes` | Append a plain-text progress note with `version` (no attachments); terminal tasks (`done`/`cancelled`) return 409 |
+| POST | `/tasks/:id/notes/:noteId/undo` | Compensate-undo the latest unmodified note with `version`, preserving history; terminal tasks, stale versions, or subsequent edits return 409 |
 | GET | `/collab/overview` | Collaboration overview: `agents`, `reviewQueue`, `receipts`, and `openProposalCount` |
 | GET | `/collab/activities`, `/collab/audit` | Separated progress history and redacted security audit streams |
 | GET | `/collab/proposals` | List structured proposals (advisory only, never executes commands) |

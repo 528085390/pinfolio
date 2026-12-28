@@ -43,3 +43,46 @@ test('PG17 projects/collab contract and independent schema restore', localPgOnly
     } finally { await container.close() }
   }))
 })
+
+test('P1-2: SQLite v18 deleted tail rows preserve sequence high-water marks on PG migration', localPgOnly, async t => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const { migrate, MIGRATIONS } = await import('../../server/migrations.js')
+  const { migrateSqliteToPg } = await import('../../server/db/pg/migrate-from-sqlite.js')
+  const { withTempPgCluster, withTestPgSchema } = await import('../helpers/pg-test-harness.mts')
+
+  const dataDir = mkdtempSync(join(tmpdir(), 'proj-mig-v18-'))
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }))
+  const sqlitePath = join(dataDir, 'pinboard.db')
+  const sqlite = new DatabaseSync(sqlitePath)
+  migrate(sqlite, MIGRATIONS)
+  const now = new Date().toISOString()
+  sqlite.exec(`
+    INSERT INTO tasks(id,title,created_by_kind,created_by_id,created_at,updated_at) VALUES (50,'t','owner','owner','${now}','${now}');
+    INSERT INTO projects(id,name,created_at,updated_at) VALUES (80,'deleted-proj','${now}','${now}');
+    INSERT INTO project_links(id,project_id,kind,resource_id,created_at) VALUES (90,80,'task','50','${now}');
+    INSERT INTO task_progress_notes(id,task_id,actor_kind,actor_id,actor_name,body,task_version,request_id,created_at) VALUES (100,50,'owner','owner','owner','deleted-note',1,'r','${now}');
+    INSERT INTO agent_proposals(id,actor_kind,actor_id,actor_name,action_type,risk_level,summary,created_at,updated_at) VALUES (110,'owner','owner','owner','advisory','low','deleted-prop','${now}','${now}');
+    UPDATE sqlite_sequence SET seq=80 WHERE name='projects';
+    UPDATE sqlite_sequence SET seq=90 WHERE name='project_links';
+    UPDATE sqlite_sequence SET seq=100 WHERE name='task_progress_notes';
+    UPDATE sqlite_sequence SET seq=110 WHERE name='agent_proposals';
+    DELETE FROM project_links;
+    DELETE FROM projects;
+    DELETE FROM task_progress_notes;
+    DELETE FROM agent_proposals;
+  `)
+  sqlite.close()
+
+  await withTempPgCluster(config => withTestPgSchema(config, async pool => {
+    const res = await migrateSqliteToPg({ sqlitePath, dataDir, pool })
+    assert.ok(res.sequencesCalibrated.includes('projects'))
+    const p = await pool.query<{ id: string }>("INSERT INTO projects(name,created_at,updated_at) VALUES ('new',NOW(),NOW()) RETURNING id")
+    assert.ok(Number(p.rows[0].id) > 80, `expected projects.id > 80, got ${p.rows[0].id}`)
+    const pl = await pool.query<{ id: string }>("INSERT INTO project_links(project_id,kind,resource_id,created_at) VALUES ($1,'task','50',NOW()) RETURNING id", [p.rows[0].id])
+    assert.ok(Number(pl.rows[0].id) > 90, `expected project_links.id > 90, got ${pl.rows[0].id}`)
+    const tn = await pool.query<{ id: string }>("INSERT INTO task_progress_notes(task_id,actor_kind,actor_id,actor_name,body,task_version,request_id,created_at) VALUES (50,'owner','owner','owner','new',2,'r2',NOW()) RETURNING id")
+    assert.ok(Number(tn.rows[0].id) > 100, `expected task_progress_notes.id > 100, got ${tn.rows[0].id}`)
+    const ap = await pool.query<{ id: string }>("INSERT INTO agent_proposals(actor_kind,actor_id,actor_name,action_type,risk_level,summary,created_at,updated_at) VALUES ('owner','owner','owner','advisory','low','new',NOW(),NOW()) RETURNING id")
+    assert.ok(Number(ap.rows[0].id) > 110, `expected agent_proposals.id > 110, got ${ap.rows[0].id}`)
+  }))
+})

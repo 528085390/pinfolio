@@ -280,10 +280,10 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | GET/PATCH | `/projects/:id` | 详情（按 6 类分组，支持 `?q=`）或带 `version` 乐观锁编辑 |
 | POST | `/projects/:id/archive`、`/restore` | 带 `version` 归档或恢复；旧任务与便签仍可独立访问 |
 | POST | `/projects/:id/links` | 显式关联 `{kind,id}`（`note`/`task`/`asset`/`service`/`host`/`monitor`）；校验源存在及任务跨项目依赖冲突（409） |
-| DELETE | `/projects/:id/links/:linkId` | 解除关联，绝不删除源记录；任务依赖冲突返回 409 |
+| DELETE | `/projects/:id/links/:linkId` | 解除关联，绝不删除源记录；无跨项目依赖（或对端任务同为未归属）时可正常解绑，若解绑会产生跨项目依赖则返回 409 |
 | GET | `/projects/:id/suggestions` | 只读标签推荐（`?tag=`），须显式确认才关联 |
-| POST | `/tasks/:id/notes` | 追加纯文本普通进度备注（带 `version`，不带附件） |
-| POST | `/tasks/:id/notes/:noteId/undo` | 补偿撤销最新未修改备注（带 `version`），保留原历史；旧版本或有后续编辑返回 409 |
+| POST | `/tasks/:id/notes` | 追加纯文本普通进度备注（带 `version`，不带附件）；终态任务（`done`/`cancelled`）返回 409 |
+| POST | `/tasks/:id/notes/:noteId/undo` | 补偿撤销最新未修改备注（带 `version`），保留原历史；终态任务、旧版本或有后续编辑返回 409 |
 | GET | `/collab/overview` | 协作面板三问概览：`agents`、`reviewQueue`、`receipts` 与 `openProposalCount` |
 | GET | `/collab/activities`、`/collab/audit` | 严格分离的业务进度流与脱敏安全审计流（支持 `agentId`/`taskId`/`status` 分页） |
 | GET | `/collab/proposals` | 结构化建议列表（仅建议不执行命令） |

@@ -266,5 +266,137 @@ export async function sliceCContract(
   assert.ok(acts.body.items.length >= 1)
   assert.equal(acts.body.items[0].actorName, 'Restricted Project Agent')
 
+  // 5. P2-7 regression coverage
+  // 5a. Invalid query parameters return 400 (including archived when called by Agent)
+  assert.equal((await ownerReq('GET', '/projects?archived=maybe')).status, 400)
+  assert.equal((await ownerReq('GET', '/projects?limit=51')).status, 400)
+  assert.equal((await ownerReq('GET', '/projects?limit=0')).status, 400)
+  assert.equal((await ownerReq('GET', '/projects?cursor=abc')).status, 400)
+  assert.equal((await ownerReq('GET', '/projects/not-a-number')).status, 400)
+
+  // 5b. projectIds: '*' without resource scopes => zero leakage in list, counts, taskProgress, search
+  const wildcardProjAgent = (await json(await ownerReq('POST', '/auth/agents', {
+    name: 'Wildcard Project Only',
+    scopes: ['projects:read'],
+    projectIds: '*',
+    expiresAt: futureIso,
+  }))).body
+  assert.equal((await agentReq(wildcardProjAgent.token, 'GET', '/projects?archived=bogus')).status, 400)
+  const wcList = await json(await agentReq(wildcardProjAgent.token, 'GET', '/projects'))
+  assert.equal(wcList.status, 200)
+  const wcP1 = wcList.body.items.find((x: any) => x.id === p1.id)
+  assert.ok(wcP1)
+  assert.deepEqual(wcP1.counts, { note: 0, task: 0, asset: 0, service: 0, host: 0, monitor: 0 })
+  const wcDetail = await json(await agentReq(wildcardProjAgent.token, 'GET', `/projects/${p1.id}`))
+  assert.equal(wcDetail.status, 200)
+  assert.equal(wcDetail.body.links.length, 0)
+  assert.equal(wcDetail.body.taskProgress, undefined)
+  assert.equal((await json(await agentReq(wildcardProjAgent.token, 'GET', `/projects/${p1.id}?q=Alpha`))).body.links.length, 0)
+
+  // 5c. Agent cannot access owner /collab/* endpoints (403)
+  assert.equal((await agentReq(wildcardProjAgent.token, 'GET', '/collab/overview')).status, 403)
+  assert.equal((await agentReq(wildcardProjAgent.token, 'GET', '/collab/proposals')).status, 403)
+  assert.equal((await agentReq(wildcardProjAgent.token, 'POST', `/collab/proposals/${propId}/acknowledge`, { version: 1 })).status, 403)
+  assert.equal((await agentReq(wildcardProjAgent.token, 'POST', `/collab/proposals/${propId}/dismiss`, { version: 1 })).status, 403)
+
+  // 5d. P2-2: addLink on unlinked task returns incremented meta.version
+  const freshUnlinkedTask = (await json(await ownerReq('POST', '/tasks', { title: 'Version Check Task' }))).body
+  const linkTaskRes = await json(await ownerReq('POST', `/projects/${p1.id}/links`, { kind: 'task', id: freshUnlinkedTask.id }))
+  assert.equal(linkTaskRes.status, 201)
+  assert.equal(linkTaskRes.body.link.meta.version, freshUnlinkedTask.version + 1)
+
+  // 5e. P1-3 & P2-4: note_undo idempotent replay preserves noteId/revertedNoteId; terminal tasks reject note_add/note_undo with 409
+  const undoTask = (await json(await ownerReq('POST', '/tasks', { title: 'Undo & Terminal Task' }))).body
+  const noteAgent1 = (await json(await ownerReq('POST', '/auth/agents', {
+    name: 'Note Agent 1',
+    scopes: ['tasks:read', 'tasks:write'],
+    taskIds: [undoTask.id],
+    expiresAt: futureIso,
+  }))).body
+  const noteAgent2 = (await json(await ownerReq('POST', '/auth/agents', {
+    name: 'Note Agent 2',
+    scopes: ['tasks:read', 'tasks:write'],
+    taskIds: [undoTask.id],
+    expiresAt: futureIso,
+  }))).body
+  const addedForUndo = await json(await agentReq(noteAgent1.token, 'POST', `/tasks/${undoTask.id}/notes`, {
+    version: undoTask.version,
+    body: 'First progress note by agent 1',
+  }, { 'Idempotency-Key': 'k-na1-' + randomUUID() }))
+  assert.equal(addedForUndo.status, 201)
+  // Agent 2 cannot undo Agent 1's note (403)
+  assert.equal((await agentReq(noteAgent2.token, 'POST', `/tasks/${undoTask.id}/notes/${addedForUndo.body.noteId}/undo`, {
+    version: addedForUndo.body.version,
+  }, { 'Idempotency-Key': 'k-na2-steal-' + randomUUID() })).status, 403)
+  // Agent 1 undo with idempotency key and replay -> exact same noteId & revertedNoteId
+  const undoKey = 'k-undo-replay-' + randomUUID()
+  const undoFirst = await json(await agentReq(noteAgent1.token, 'POST', `/tasks/${undoTask.id}/notes/${addedForUndo.body.noteId}/undo`, {
+    version: addedForUndo.body.version,
+  }, { 'Idempotency-Key': undoKey }))
+  assert.equal(undoFirst.status, 200)
+  const undoReplay = await json(await agentReq(noteAgent1.token, 'POST', `/tasks/${undoTask.id}/notes/${addedForUndo.body.noteId}/undo`, {
+    version: addedForUndo.body.version,
+  }, { 'Idempotency-Key': undoKey }))
+  assert.equal(undoReplay.status, 200)
+  assert.equal(undoReplay.body.noteId, undoFirst.body.noteId)
+  assert.equal(undoReplay.body.revertedNoteId, undoFirst.body.revertedNoteId)
+
+  // Concurrency race: addLink and note_undo on the same task concurrently
+  const raceTask = (await json(await ownerReq('POST', '/tasks', { title: 'Race Task' }))).body
+  const raceNote = await json(await ownerReq('POST', `/tasks/${raceTask.id}/notes`, {
+    version: raceTask.version,
+    body: 'Race note',
+  }))
+  const [raceLinkRes, raceUndoRes] = await Promise.all([
+    ownerReq('POST', `/projects/${p1.id}/links`, { kind: 'task', id: raceTask.id }),
+    ownerReq('POST', `/tasks/${raceTask.id}/notes/${raceNote.body.noteId}/undo`, { version: raceNote.body.version }),
+  ])
+  assert.ok([200, 201, 409].includes(raceLinkRes.status))
+  assert.ok([200, 409].includes(raceUndoRes.status))
+  assert.ok(!(raceLinkRes.status === 500 || raceUndoRes.status === 500))
+
+  // Terminal task: done & cancelled reject note_add and note_undo with 409
+  const doneTask = (await json(await ownerReq('POST', '/tasks', { title: 'Done Task' }))).body
+  const doneNote = await json(await ownerReq('POST', `/tasks/${doneTask.id}/notes`, {
+    version: doneTask.version,
+    body: 'Before done',
+  }))
+  const approved = await json(await ownerReq('POST', `/tasks/${doneTask.id}/approve`, { version: doneNote.body.version }))
+  assert.equal(approved.status, 200)
+  assert.equal((await ownerReq('POST', `/tasks/${doneTask.id}/notes`, { version: approved.body.version, body: 'After done' })).status, 409)
+  assert.equal((await ownerReq('POST', `/tasks/${doneTask.id}/notes/${doneNote.body.noteId}/undo`, { version: approved.body.version })).status, 409)
+
+  const cancelTask = (await json(await ownerReq('POST', '/tasks', { title: 'Cancel Task' }))).body
+  const cancelNote = await json(await ownerReq('POST', `/tasks/${cancelTask.id}/notes`, {
+    version: cancelTask.version,
+    body: 'Before cancel',
+  }))
+  const cancelled = await json(await ownerReq('POST', `/tasks/${cancelTask.id}/cancel`, { version: cancelNote.body.version }))
+  assert.equal(cancelled.status, 200)
+  assert.equal((await ownerReq('POST', `/tasks/${cancelTask.id}/notes`, { version: cancelled.body.version, body: 'After cancel' })).status, 409)
+  assert.equal((await ownerReq('POST', `/tasks/${cancelTask.id}/notes/${cancelNote.body.noteId}/undo`, { version: cancelled.body.version })).status, 409)
+
+  // 5f. P2-5: evidenceRefs secret redaction in proposals
+  const secretProp = await json(await agentReq(noteAgent1.token, 'POST', '/proposals', {
+    taskId: undoTask.id,
+    actionType: 'advisory',
+    riskLevel: 'low',
+    summary: 'Check redacted evidence',
+    evidenceRefs: [{ kind: 'receipt', id: 'ref-1', label: 'Bearer sk-1234567890abcdef1234567890' }],
+  }))
+  assert.equal(secretProp.status, 201)
+  assert.ok(!JSON.stringify(secretProp.body.evidenceRefs).includes('sk-1234567890abcdef1234567890'))
+
+  // 5g. P2-1: cursor-batched q search finds projects past 200 rows
+  for (let i = 0; i < 205; i++) {
+    await query(
+      `INSERT INTO projects(name,description,archived,version,created_at,updated_at)
+       VALUES ('Bulk-${i}','',${opts.pg ? 'FALSE' : '0'},1,'${new Date(now).toISOString()}','${new Date(now).toISOString()}')`,
+    )
+  }
+  const needleSearch = await json(await ownerReq('GET', '/projects?q=Project%20Alpha%20v2'))
+  assert.equal(needleSearch.status, 200)
+  assert.ok(needleSearch.body.items.some((x: any) => x.id === p1.id))
+
   return { p1, p2, legacy, restricted, noteAllowed, taskAllowed, propId, tokenSuffix: randomBytes(4).toString('hex') }
 }
