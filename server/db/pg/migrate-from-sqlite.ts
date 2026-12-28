@@ -55,6 +55,10 @@ const additionalTables = [
   { version: 17, table: 'tasks', filter: '1=1', columns: 'id, title, description, status, priority, due_date, due_at, assignee_kind, assignee_id, assignee_name, created_by_kind, created_by_id, created_by_name, source_kind, source_id, project_id, result_note_id, delivery_summary, review_note, version, created_at, updated_at, submitted_at, completed_at, cancelled_at' },
   { version: 17, table: 'task_dependencies', filter: '1=1', columns: 'task_id, depends_on_task_id, created_at' },
   { version: 17, table: 'task_activities', filter: '1=1', columns: 'id, task_id, actor_kind, actor_id, actor_name, action, from_status, to_status, summary, task_version, request_id, created_at' },
+  { version: 18, table: 'projects', filter: '1=1', columns: 'id, name, description, archived, version, created_at, updated_at, archived_at' },
+  { version: 18, table: 'project_links', filter: '1=1', columns: 'id, project_id, kind, resource_id, created_at' },
+  { version: 18, table: 'task_progress_notes', filter: '1=1', columns: 'id, task_id, actor_kind, actor_id, actor_name, body, reverted_by_id, reverts_note_id, task_version, request_id, created_at' },
+  { version: 18, table: 'agent_proposals', filter: '1=1', columns: 'id, task_id, project_id, actor_kind, actor_id, actor_name, action_type, risk_level, summary, evidence_refs, status, version, created_at, updated_at' },
 ]
 
 const ALL_TRUNCATE_TABLES = [

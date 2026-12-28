@@ -49,7 +49,7 @@ function digest(table: string, rows: Record<string, unknown>[]) {
   const hashes = rows.map(row => {
     const json = JSON.stringify(row, function (key, value) {
       if (typeof value === 'string' && (key.endsWith('_at') || key === 'missing_since') &&
-          (table === 'incidents' || table === 'task_dependencies' || table === 'push_watch' || table === 'inbox_items' || table === 'tasks' || table === 'task_activities')) return normalizeTime(value)
+          (table === 'incidents' || table === 'task_dependencies' || table === 'push_watch' || table === 'inbox_items' || table === 'tasks' || table === 'task_activities' || table === 'projects' || table === 'project_links' || table === 'task_progress_notes' || table === 'agent_proposals')) return normalizeTime(value)
       if (value && typeof value === 'object' && !Array.isArray(value)) {
         return Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]]))
       }
@@ -108,7 +108,7 @@ async function drill({ file, dryRun }: ReturnType<typeof options>) {
       const seq = actual.sequences[table]
       const rows = actual.tables[table]
       const original = snapshot.sequences[table]
-      const reserved = (table === 'notes' || table === 'attachments' || table === 'inbox_items' || table === 'tasks' || table === 'task_activities') && original.isCalled
+      const reserved = (table === 'notes' || table === 'attachments' || table === 'inbox_items' || table === 'tasks' || table === 'task_activities' || table === 'projects' || table === 'project_links' || table === 'task_progress_notes' || table === 'agent_proposals') && original.isCalled
       let max = reserved ? BigInt(original.lastValue) : 1n
       for (const row of rows) {
         const id = BigInt(String(row.id))

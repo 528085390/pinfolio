@@ -53,6 +53,10 @@ export const PG_IDENTITY_TABLES = [
   'inbox_items',
   'tasks',
   'task_activities',
+  'projects',
+  'project_links',
+  'task_progress_notes',
+  'agent_proposals',
 ] as const
 
 export type CanonicalColumnType =
