@@ -95,8 +95,10 @@ export class SqliteAssetsRepository implements AssetsRepository {
 
   async update(id: number, p: NormalizedAssetPayload, tags?: string[]): Promise<AssetView> {
     run(
-      'UPDATE assets SET name=?, kind=?, status=?, location=?, vendor=?, serial=?, price=?, currency=?, purchased_at=?, expires_at=?, url=?, notes=?, custom=?, updated_at=? WHERE id=?',
-      p.name, p.kind, p.status, p.location, p.vendor, p.serial, p.price, p.currency, p.purchased_at, p.expires_at, p.url, p.notes, p.custom, nowIso(), id,
+      `UPDATE assets SET name=?, kind=?, status=?, location=?, vendor=?, serial=?, price=?, currency=?, purchased_at=?,
+        deadline_revision = CASE WHEN COALESCE(expires_at,'') <> COALESCE(?,'') THEN deadline_revision + 1 ELSE deadline_revision END,
+        expires_at=?, url=?, notes=?, custom=?, updated_at=? WHERE id=?`,
+      p.name, p.kind, p.status, p.location, p.vendor, p.serial, p.price, p.currency, p.purchased_at, p.expires_at, p.expires_at, p.url, p.notes, p.custom, nowIso(), id,
     )
     if (tags !== undefined) setAssetTags(id, tags)
     return hydrateAssets(all<AssetRow>('SELECT * FROM assets WHERE id = ?', id))[0] as AssetView

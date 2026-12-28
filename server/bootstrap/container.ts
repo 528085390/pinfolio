@@ -239,6 +239,19 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
       },
     })
   }
+  if (process.env.ASSET_EXPIRY_SCAN !== '0') {
+    scheduler.register({
+      name: 'assets_expiry_scan',
+      intervalMs: 5 * 60_000,
+      run: async () => {
+        try {
+          await events.scanAssetExpiry()
+        } catch (err) {
+          console.warn('[events] asset expiry scan failed: ' + redactLogText((err as Error)?.message || String(err)))
+        }
+      },
+    })
+  }
   const incidentsRoute = createIncidentsRoute(new Incidents(new SqliteIncidents(db,
     content => notesRepo.createSync({ content, assetId: null, pinned: 0, done: 0, archived: 0 }).id)))
   const monitorsRoute = createMonitorsRouteFromUseCases(monitorsUseCases)
@@ -271,7 +284,11 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   // 7. Hosts
   const hostSamplesRepo = new SqliteHostSamplesRepository(db)
   const hostServiceRulesRepo = new JsonServiceRulesRepository()
-  const hostMetricsCollector = new HostMetricsCollectorAdapter(hostsConfigRepo, hostSamplesRepo)
+  const hostMetricsCollector = new HostMetricsCollectorAdapter(
+    hostsConfigRepo,
+    hostSamplesRepo,
+    (hostId, sample, observedAt) => events.evaluateHostSample(hostId, sample, observedAt),
+  )
   const hostMonitorBridge = new HostMonitorBridgeAdapter(monitorStore, getGlobalEngine, hostServiceRulesRepo)
   const hostsUseCases = new HostsUseCases({
     config: hostsConfigRepo,
@@ -306,6 +323,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
     state: new SqliteBackupStateRepository(db),
     local: new LocalBackupStorageAdapter(db),
     remote: new RemoteBackupStorageAdapter(db),
+    onRun: (run) => events.recordBackupRun(run),
   })
   const backupRoute = createBackupRouteFromUseCases(backupUseCases, {
     createStream: (filePath) => createReadStream(filePath),

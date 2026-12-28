@@ -5,11 +5,15 @@ import {
   parseConvertTaskInput,
   parseEventFilter,
   parseHandlingInput,
+  parseHostAlertRuleCreate,
+  parseHostAlertRuleUpdate,
   parseResetInput,
   parseSubscriptionCreate,
   parseSubscriptionUpdate,
   positive,
+  type BackupRunInput,
   type EventStore,
+  type HostMetricSampleInput,
   type PublishEventInput,
   type Row,
 } from '../domain/event.js'
@@ -112,6 +116,38 @@ export class Events {
 
   scanOverdueTasks(nowIso?: string) {
     return this.store.scanOverdueTasks(nowIso)
+  }
+
+  scanAssetExpiry(nowIso?: string) {
+    return this.store.scanAssetExpiry(nowIso)
+  }
+
+  recordBackupRun(input: BackupRunInput) {
+    return this.store.recordBackupRun(input)
+  }
+
+  reconcileBackupFailures() {
+    return this.store.reconcileBackupFailures()
+  }
+
+  listHostAlertRules() {
+    return this.store.listHostAlertRules()
+  }
+
+  createHostAlertRule(input: Row) {
+    return this.store.createHostAlertRule(parseHostAlertRuleCreate(input))
+  }
+
+  updateHostAlertRule(target: string, input: Row) {
+    return this.store.updateHostAlertRule(positive(target), parseHostAlertRuleUpdate(input))
+  }
+
+  deleteHostAlertRule(target: string) {
+    return this.store.deleteHostAlertRule(positive(target))
+  }
+
+  evaluateHostSample(hostId: string, sample: HostMetricSampleInput, observedAt?: string) {
+    return this.store.evaluateHostSample(hostId, sample, observedAt)
   }
 
   listSourceEventsForTask(taskId: number, agentId?: number) {

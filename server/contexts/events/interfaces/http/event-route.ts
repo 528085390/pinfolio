@@ -7,6 +7,13 @@ type Owner = (fn: (c: Context, requestId: string) => Promise<unknown>, status?: 
 export function createEventRoute(events: Events, owner: Owner) {
   const route = new Hono()
   route.get('/sources', owner(async () => events.sources()))
+  route.get('/host-alert-rules', owner(async () => ({ items: await events.listHostAlertRules() })))
+  route.post('/host-alert-rules', owner(async c => events.createHostAlertRule(await body(c)), 201))
+  route.patch('/host-alert-rules/:id', owner(async c => events.updateHostAlertRule(c.req.param('id')!, await body(c))))
+  route.delete('/host-alert-rules/:id', owner(async c => {
+    const ok = await events.deleteHostAlertRule(c.req.param('id')!)
+    return { ok }
+  }))
   route.get('/', owner(async c => events.list(c.req.query())))
   route.get('/:id', owner(async c => events.get(c.req.param('id')!)))
   route.post('/:id/handling', owner(async c => events.handle(c.req.param('id')!, await body(c), 'owner')))

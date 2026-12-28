@@ -5,14 +5,31 @@ export type Row = Record<string, unknown>
 export const EVENT_SOURCES = [
   { source: 'monitor', label: 'Monitor incidents', supported: true },
   { source: 'task', label: 'Task overdue', supported: true },
-  { source: 'backup', label: 'Backup', supported: false },
-  { source: 'asset', label: 'Asset expiry', supported: false },
-  { source: 'host', label: 'Host metrics', supported: false },
+  { source: 'backup', label: 'Backup failures', supported: true },
+  { source: 'asset', label: 'Asset expiry', supported: true },
+  { source: 'host', label: 'Host metrics (explicit rules only)', supported: true },
 ] as const
 
-export const SUPPORTED_SOURCES = ['monitor', 'task'] as const
+export const SUPPORTED_SOURCES = ['monitor', 'task', 'backup', 'asset', 'host'] as const
 export const ALL_SOURCE_NAMES = ['monitor', 'task', 'backup', 'asset', 'host'] as const
-export const EVENT_TYPES = ['monitor.incident.opened', 'monitor.incident.closed', 'task.overdue'] as const
+export const EVENT_TYPES = [
+  'monitor.incident.opened',
+  'monitor.incident.closed',
+  'task.overdue',
+  'backup.failed',
+  'asset.expiring',
+  'asset.expired',
+  'host.metric.alert.opened',
+  'host.metric.alert.closed',
+] as const
+export const HOST_ALERT_METRICS = ['cpu_pct', 'mem_pct', 'disk_pct'] as const
+export const HOST_ALERT_OPERATORS = ['gte', 'gt'] as const
+export const HOST_ALERT_SEVERITIES = ['warning', 'critical'] as const
+export type HostAlertMetric = typeof HOST_ALERT_METRICS[number]
+export type HostAlertOperator = typeof HOST_ALERT_OPERATORS[number]
+export type HostAlertSeverity = typeof HOST_ALERT_SEVERITIES[number]
+export const BACKUP_TRIGGERS = ['scheduled', 'manual', 'cli'] as const
+export type BackupTrigger = typeof BACKUP_TRIGGERS[number]
 export const EVENT_SEVERITIES = ['info', 'warning', 'critical'] as const
 export const HANDLING_STATUSES = ['new', 'acknowledged', 'resolved'] as const
 export const START_MODES = ['now', 'earliest', 'from_seq'] as const
@@ -55,7 +72,10 @@ export function sanitizeSummary(value: unknown, max = 240): string {
     .replace(/\0/g, '')
     .replace(/pfa_[\w-]{43}/g, '[redacted]')
     .replace(/pb_[\w-]{20,}/g, '[redacted]')
+    .replace(/enc:v1:[^\s]+/g, '[redacted]')
     .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/https?:\/\/\S+/gi, '[url]')
+    .replace(/(?:token|secret|password|apikey|api_key)\s*[:=]\s*\S+/gi, '[redacted]')
     .trim()
   return s.slice(0, max)
 }
@@ -284,6 +304,117 @@ export interface PublishEventInput {
   payload: Row
 }
 
+export interface HostAlertRuleCreateInput {
+  hostId: string
+  metric: HostAlertMetric
+  operator: HostAlertOperator
+  threshold: number
+  recoverThreshold: number
+  consecutiveSamples: number
+  severity: HostAlertSeverity
+  enabled: boolean
+}
+
+export interface HostAlertRuleUpdateInput {
+  hostId?: string
+  metric?: HostAlertMetric
+  operator?: HostAlertOperator
+  threshold?: number
+  recoverThreshold?: number
+  consecutiveSamples?: number
+  severity?: HostAlertSeverity
+  enabled?: boolean
+}
+
+function pctNumber(value: unknown, label: string): number {
+  const n = Number(value)
+  if (typeof value !== 'number' || !Number.isFinite(n) || n < 0 || n > 100) {
+    throw new ValidationError(label)
+  }
+  return n
+}
+
+export function parseHostAlertRuleCreate(input: Row): HostAlertRuleCreateInput {
+  const allowed = ['hostId', 'metric', 'operator', 'threshold', 'recoverThreshold', 'consecutiveSamples', 'severity', 'enabled']
+  if (Object.keys(input).some(k => !allowed.includes(k))) throw new ValidationError('Invalid host alert rule input')
+  const hostId = cleanText(input.hostId, 120, true)
+  const metric = String(input.metric ?? '')
+  if (!(HOST_ALERT_METRICS as readonly string[]).includes(metric)) throw new ValidationError('Invalid metric')
+  const operator = String(input.operator ?? 'gte')
+  if (!(HOST_ALERT_OPERATORS as readonly string[]).includes(operator)) throw new ValidationError('Invalid operator')
+  const threshold = pctNumber(input.threshold, 'threshold must be between 0 and 100')
+  const recoverThreshold = pctNumber(input.recoverThreshold, 'recoverThreshold must be between 0 and 100')
+  if (recoverThreshold > threshold) throw new ValidationError('recoverThreshold must be <= threshold')
+  const consecutiveSamples = input.consecutiveSamples === undefined ? 1 : positive(input.consecutiveSamples, 'consecutiveSamples must be a positive integer')
+  if (consecutiveSamples > 100) throw new ValidationError('consecutiveSamples exceeds 100')
+  const severity = String(input.severity ?? 'warning')
+  if (!(HOST_ALERT_SEVERITIES as readonly string[]).includes(severity)) throw new ValidationError('Invalid severity')
+  const enabled = input.enabled === undefined ? true : Boolean(input.enabled)
+  if (input.enabled !== undefined && typeof input.enabled !== 'boolean') throw new ValidationError('enabled must be boolean')
+  return {
+    hostId,
+    metric: metric as HostAlertMetric,
+    operator: operator as HostAlertOperator,
+    threshold,
+    recoverThreshold,
+    consecutiveSamples,
+    severity: severity as HostAlertSeverity,
+    enabled,
+  }
+}
+
+export function parseHostAlertRuleUpdate(input: Row): HostAlertRuleUpdateInput {
+  const allowed = ['hostId', 'metric', 'operator', 'threshold', 'recoverThreshold', 'consecutiveSamples', 'severity', 'enabled']
+  if (!Object.keys(input).length || Object.keys(input).some(k => !allowed.includes(k))) {
+    throw new ValidationError('Invalid host alert rule update')
+  }
+  const out: HostAlertRuleUpdateInput = {}
+  if ('hostId' in input) out.hostId = cleanText(input.hostId, 120, true)
+  if ('metric' in input) {
+    const metric = String(input.metric)
+    if (!(HOST_ALERT_METRICS as readonly string[]).includes(metric)) throw new ValidationError('Invalid metric')
+    out.metric = metric as HostAlertMetric
+  }
+  if ('operator' in input) {
+    const operator = String(input.operator)
+    if (!(HOST_ALERT_OPERATORS as readonly string[]).includes(operator)) throw new ValidationError('Invalid operator')
+    out.operator = operator as HostAlertOperator
+  }
+  if ('threshold' in input) out.threshold = pctNumber(input.threshold, 'threshold must be between 0 and 100')
+  if ('recoverThreshold' in input) out.recoverThreshold = pctNumber(input.recoverThreshold, 'recoverThreshold must be between 0 and 100')
+  if ('consecutiveSamples' in input) {
+    const c = positive(input.consecutiveSamples, 'consecutiveSamples must be a positive integer')
+    if (c > 100) throw new ValidationError('consecutiveSamples exceeds 100')
+    out.consecutiveSamples = c
+  }
+  if ('severity' in input) {
+    const sev = String(input.severity)
+    if (!(HOST_ALERT_SEVERITIES as readonly string[]).includes(sev)) throw new ValidationError('Invalid severity')
+    out.severity = sev as HostAlertSeverity
+  }
+  if ('enabled' in input) {
+    if (typeof input.enabled !== 'boolean') throw new ValidationError('enabled must be boolean')
+    out.enabled = input.enabled
+  }
+  return out
+}
+
+export interface HostMetricSampleInput {
+  cpu_pct?: number | null
+  mem_pct?: number | null
+  disk_pct?: number | null
+}
+
+export interface BackupRunInput {
+  runKey: string
+  trigger: BackupTrigger
+  status: 'running' | 'succeeded' | 'failed'
+  startedAt?: string
+  finishedAt?: string | null
+  errorSummary?: string
+  archiveName?: string
+}
+
 export interface EventStore {
   list(filter: EventListFilter): Promise<Row[]>
   get(id: number, agentId?: number): Promise<Row>
@@ -302,5 +433,13 @@ export interface EventStore {
   ackSubscription(agentId: number, id: number, seq: number): Promise<Row>
   publish(input: PublishEventInput): Promise<{ id: number; publishSeq: number; created: boolean }>
   scanOverdueTasks(nowIso?: string): Promise<{ scanned: number; created: number }>
+  scanAssetExpiry(nowIso?: string): Promise<{ scanned: number; created: number }>
+  recordBackupRun(input: BackupRunInput): Promise<{ id: number; runKey: string; status: string; eventCreated: boolean }>
+  reconcileBackupFailures(): Promise<{ scanned: number; created: number }>
+  listHostAlertRules(): Promise<Row[]>
+  createHostAlertRule(input: HostAlertRuleCreateInput): Promise<Row>
+  updateHostAlertRule(id: number, input: HostAlertRuleUpdateInput): Promise<Row>
+  deleteHostAlertRule(id: number): Promise<boolean>
+  evaluateHostSample(hostId: string, sample: HostMetricSampleInput, observedAt?: string): Promise<{ evaluated: number; opened: number; closed: number }>
   listSourceEventsForTask(taskId: number, agentId?: number): Promise<Row[]>
 }

@@ -24,6 +24,15 @@ export interface BackupUseCasesDeps {
   state: BackupStateRepository
   local: BackupLocalStoragePort
   remote: BackupRemoteStoragePort
+  onRun?: (run: {
+    runKey: string
+    trigger: 'scheduled' | 'manual' | 'cli'
+    status: 'succeeded' | 'failed'
+    startedAt: string
+    finishedAt: string
+    errorSummary?: string
+    archiveName?: string
+  }) => Promise<unknown> | unknown
 }
 
 export class BackupUseCases {
@@ -68,9 +77,11 @@ export class BackupUseCases {
     return this.deps.local.deleteLocal(name)
   }
 
-  async runBackup(opts: { only?: 'local' | 'remote'; date?: Date } = {}): Promise<RunReport> {
+  async runBackup(opts: { only?: 'local' | 'remote'; date?: Date; trigger?: 'scheduled' | 'manual' | 'cli'; runKey?: string } = {}): Promise<RunReport> {
     const now = opts.date ?? new Date()
     const at = now.toISOString()
+    const trigger = opts.trigger ?? 'manual'
+    const runKey = opts.runKey ?? `backup-${at.replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`
     const id = this.deps.state.getInstanceId()
     const report: RunReport = {}
     const needLocal = opts.only !== 'remote' && localEnabled()
@@ -161,6 +172,23 @@ export class BackupUseCases {
           const s: DestState = { ok: false, at, error: String((e as Error).message ?? e) }
           this.deps.state.writeState(REMOTE_STATE, s)
           report.remote = s
+        }
+      }
+
+      if (this.deps.onRun) {
+        const failedErr = (report.local && !report.local.ok ? report.local.error : '') || (report.remote && !report.remote.ok ? report.remote.error : '')
+        try {
+          await this.deps.onRun({
+            runKey,
+            trigger,
+            status: failedErr ? 'failed' : 'succeeded',
+            startedAt: at,
+            finishedAt: new Date().toISOString(),
+            errorSummary: failedErr || undefined,
+            archiveName: pkg?.name,
+          })
+        } catch (err) {
+          console.warn('[backup] failed to record backup_runs: ' + String((err as Error)?.message ?? err))
         }
       }
 

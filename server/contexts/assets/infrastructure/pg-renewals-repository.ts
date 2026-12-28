@@ -103,7 +103,7 @@ export class PgRenewalsRepository implements RenewalStore {
   async advance(id: number, due: string, next: string): Promise<string | undefined> {
     const res = await this.db.query<{ name: string }>(
       `UPDATE assets
-       SET expires_at = $1, updated_at = $2
+       SET expires_at = $1, deadline_revision = deadline_revision + 1, updated_at = $2
        WHERE id = $3 AND expires_at = $4 AND status <> 'retired'
        RETURNING name`,
       [next, new Date().toISOString(), id, due],

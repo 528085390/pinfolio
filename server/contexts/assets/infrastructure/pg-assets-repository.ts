@@ -358,7 +358,9 @@ export class PgAssetsRepository implements AssetsRepository {
       const res = await tx.query<any>(
         `UPDATE assets
          SET name=$1, kind=$2, status=$3, location=$4, vendor=$5, serial=$6,
-             price=$7, currency=$8, purchased_at=$9, expires_at=$10, url=$11,
+             price=$7, currency=$8, purchased_at=$9,
+             deadline_revision = CASE WHEN COALESCE(expires_at,'') <> COALESCE($10,'') THEN deadline_revision + 1 ELSE deadline_revision END,
+             expires_at=$10, url=$11,
              notes=$12, custom=$13::jsonb, updated_at=$14
          WHERE id=$15
          RETURNING *`,

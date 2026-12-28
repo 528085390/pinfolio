@@ -1,6 +1,6 @@
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
 import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from '../../../shared/domain/errors.js'
-import { shanghaiDay } from '../../../../shared/expiry.js'
+import { daysFrom, shanghaiDay } from '../../../../shared/expiry.js'
 import { authorize, type Agent } from '../../identity/domain/agent.js'
 import { identity, taskRange } from '../../identity/infrastructure/agent-store.js'
 import {
@@ -9,9 +9,13 @@ import {
   deriveDedupKey,
   positive,
   sanitizeSummary,
+  type BackupRunInput,
   type EventListFilter,
   type EventStore,
   type HandlingStatus,
+  type HostAlertRuleCreateInput,
+  type HostAlertRuleUpdateInput,
+  type HostMetricSampleInput,
   type PublishEventInput,
   type Row,
   type StartMode,
@@ -116,6 +120,9 @@ function* isEventVisible(row: Row, agent?: Agent): Steps<boolean> {
   const source = String(row.source)
   if (source === 'monitor') {
     return agent.scopes.includes('monitors:read')
+  }
+  if (source === 'asset') {
+    return agent.scopes.includes('assets:read')
   }
   if (source === 'task') {
     if (!agent.scopes.includes('tasks:read')) return false
@@ -692,6 +699,341 @@ function* listSourceEventsForTaskGen(taskId: number, agentId?: number): Steps<Ro
   return out
 }
 
+function* scanAssetExpiryGen(nowIsoStr: string | undefined, pg: boolean): Steps<{ scanned: number; created: number }> {
+  const now = nowIsoStr ? new Date(nowIsoStr) : new Date()
+  const nowStr = now.toISOString()
+  const today = shanghaiDay(now)
+  const rows = yield q(
+    `SELECT id, name, kind, status, expires_at, deadline_revision
+     FROM assets
+     WHERE expires_at IS NOT NULL AND expires_at <> '' AND status NOT IN ('retired','archived')`,
+  )
+  let created = 0
+  for (const r of rows) {
+    const expiresAt = String(r.expires_at ?? '').trim()
+    if (!expiresAt) continue
+    const days = daysFrom(expiresAt, today)
+    if (days === null || days > 30) continue
+    const assetId = num(r.id)
+    const rev = num(r.deadline_revision ?? 1)
+    let type: string
+    let threshold: string
+    let severity: 'info' | 'warning' | 'critical'
+    let summary: string
+    if (days < 0) {
+      type = 'asset.expired'
+      threshold = 'expired'
+      severity = 'critical'
+      summary = `Asset expired: ${String(r.name)} (${expiresAt})`
+    } else if (days <= 7) {
+      type = 'asset.expiring'
+      threshold = '7d'
+      severity = 'warning'
+      summary = `Asset expiring in ${days}d: ${String(r.name)} (${expiresAt})`
+    } else {
+      type = 'asset.expiring'
+      threshold = '30d'
+      severity = 'info'
+      summary = `Asset expiring in ${days}d: ${String(r.name)} (${expiresAt})`
+    }
+    const sourceKey = `asset:expiry:${assetId}:r${rev}:${threshold}`
+    const res = yield* publishGen({
+      type,
+      source: 'asset',
+      sourceKey,
+      resourceKind: 'asset',
+      resourceId: String(assetId),
+      occurredAt: `${expiresAt}T00:00:00.000Z`,
+      recordedAt: nowStr,
+      severity,
+      summary,
+      payload: {
+        assetId,
+        deadlineRevision: rev,
+        expiresAt,
+        threshold,
+        daysLeft: days,
+        name: sanitizeSummary(r.name, 120),
+      },
+    }, pg)
+    if (res.created) created++
+  }
+  return { scanned: rows.length, created }
+}
+
+function* emitBackupFailedForRun(runRow: Row, pg: boolean): Steps<boolean> {
+  const runKey = String(runRow.run_key)
+  const runId = num(runRow.id)
+  const occurredAt = runRow.finished_at ? iso(runRow.finished_at) : iso(runRow.started_at)
+  const errSummary = sanitizeSummary(runRow.error_summary || 'backup failed', 200)
+  const trigger = String(runRow.trigger)
+  const res = yield* publishGen({
+    type: 'backup.failed',
+    source: 'backup',
+    sourceKey: `backup:run:${runKey}:failed`,
+    resourceKind: 'backup',
+    resourceId: runKey,
+    occurredAt,
+    recordedAt: new Date().toISOString(),
+    severity: 'critical',
+    summary: `Backup failed (${trigger}): ${errSummary}`,
+    payload: {
+      runId,
+      runKey,
+      trigger,
+      errorSummary: errSummary,
+    },
+  }, pg)
+  yield q('UPDATE backup_runs SET event_emitted=? WHERE id=?', pg ? true : 1, runId)
+  return res.created
+}
+
+function* recordBackupRunGen(input: BackupRunInput, pg: boolean): Steps<{ id: number; runKey: string; status: string; eventCreated: boolean }> {
+  const nowStr = new Date().toISOString()
+  const startedAt = input.startedAt ?? nowStr
+  const finishedAt = input.status === 'running' ? null : (input.finishedAt ?? nowStr)
+  const errSummary = input.errorSummary ? sanitizeSummary(input.errorSummary, 240) : ''
+  const archiveName = input.archiveName ? sanitizeSummary(input.archiveName, 160) : ''
+  const [existing] = yield q('SELECT * FROM backup_runs WHERE run_key=?', input.runKey)
+  let runRow: Row
+  if (!existing) {
+    const [ins] = yield q(
+      `INSERT INTO backup_runs(run_key,trigger,status,started_at,finished_at,error_summary,archive_name,event_emitted)
+       VALUES (?,?,?,?,?,?,?,?) RETURNING *`,
+      input.runKey, input.trigger, input.status, startedAt, finishedAt, errSummary, archiveName, pg ? false : 0,
+    )
+    runRow = ins
+  } else {
+    const [upd] = yield q(
+      `UPDATE backup_runs
+       SET status=?, finished_at=?, error_summary=?, archive_name=?
+       WHERE run_key=? RETURNING *`,
+      input.status, finishedAt, errSummary, archiveName, input.runKey,
+    )
+    runRow = upd
+  }
+  let eventCreated = false
+  if (String(runRow.status) === 'failed' && !Boolean(runRow.event_emitted)) {
+    eventCreated = yield* emitBackupFailedForRun(runRow, pg)
+  }
+  return { id: num(runRow.id), runKey: String(runRow.run_key), status: String(runRow.status), eventCreated }
+}
+
+function* reconcileBackupFailuresGen(pg: boolean): Steps<{ scanned: number; created: number }> {
+  const rows = yield q(
+    `SELECT * FROM backup_runs WHERE status='failed' AND event_emitted=? ORDER BY id ASC LIMIT 200`,
+    pg ? false : 0,
+  )
+  let created = 0
+  for (const r of rows) {
+    if (yield* emitBackupFailedForRun(r, pg)) created++
+  }
+  return { scanned: rows.length, created }
+}
+
+function presentHostAlertRule(row: Row): Row {
+  return {
+    id: num(row.id),
+    hostId: String(row.host_id),
+    metric: String(row.metric),
+    operator: String(row.operator),
+    threshold: Number(row.threshold),
+    recoverThreshold: Number(row.recover_threshold),
+    consecutiveSamples: num(row.consecutive_samples),
+    severity: String(row.severity),
+    enabled: Boolean(row.enabled),
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
+  }
+}
+
+function* listHostAlertRulesGen(): Steps<Row[]> {
+  const rows = yield q('SELECT * FROM host_alert_rules ORDER BY id DESC')
+  return rows.map(presentHostAlertRule)
+}
+
+function* createHostAlertRuleGen(input: HostAlertRuleCreateInput, pg: boolean): Steps<Row> {
+  const nowStr = new Date().toISOString()
+  const [row] = yield q(
+    `INSERT INTO host_alert_rules(host_id,metric,operator,threshold,recover_threshold,consecutive_samples,severity,enabled,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING *`,
+    input.hostId, input.metric, input.operator, input.threshold, input.recoverThreshold,
+    input.consecutiveSamples, input.severity, pg ? input.enabled : Number(input.enabled), nowStr, nowStr,
+  )
+  return presentHostAlertRule(row)
+}
+
+function* updateHostAlertRuleGen(id: number, input: HostAlertRuleUpdateInput, pg: boolean): Steps<Row> {
+  const [cur] = yield q('SELECT * FROM host_alert_rules WHERE id=?', id)
+  if (!cur) throw new NotFoundError('Host alert rule unavailable')
+  const hostId = input.hostId ?? String(cur.host_id)
+  const metric = input.metric ?? String(cur.metric)
+  const operator = input.operator ?? String(cur.operator)
+  const threshold = input.threshold ?? Number(cur.threshold)
+  const recoverThreshold = input.recoverThreshold ?? Number(cur.recover_threshold)
+  if (recoverThreshold > threshold) throw new ValidationError('recoverThreshold must be <= threshold')
+  const consecutiveSamples = input.consecutiveSamples ?? num(cur.consecutive_samples)
+  const severity = input.severity ?? String(cur.severity)
+  const enabled = input.enabled ?? Boolean(cur.enabled)
+  const nowStr = new Date().toISOString()
+  const [row] = yield q(
+    `UPDATE host_alert_rules
+     SET host_id=?, metric=?, operator=?, threshold=?, recover_threshold=?, consecutive_samples=?, severity=?, enabled=?, updated_at=?
+     WHERE id=? RETURNING *`,
+    hostId, metric, operator, threshold, recoverThreshold, consecutiveSamples, severity,
+    pg ? enabled : Number(enabled), nowStr, id,
+  )
+  return presentHostAlertRule(row)
+}
+
+function* deleteHostAlertRuleGen(id: number): Steps<boolean> {
+  const rows = yield q('DELETE FROM host_alert_rules WHERE id=? RETURNING id', id)
+  return rows.length > 0
+}
+
+function isBreached(value: number, operator: string, threshold: number): boolean {
+  return operator === 'gt' ? value > threshold : value >= threshold
+}
+
+function* evaluateHostSampleGen(
+  hostId: string,
+  sample: HostMetricSampleInput,
+  observedAt: string | undefined,
+  pg: boolean,
+): Steps<{ evaluated: number; opened: number; closed: number }> {
+  const nowStr = observedAt ?? new Date().toISOString()
+  const rules = yield q(
+    `SELECT * FROM host_alert_rules WHERE enabled=? AND (host_id=? OR host_id='*') ORDER BY id ASC`,
+    pg ? true : 1, hostId,
+  )
+  let evaluated = 0
+  let opened = 0
+  let closed = 0
+  for (const rule of rules) {
+    const metric = String(rule.metric) as keyof HostMetricSampleInput
+    const rawVal = sample[metric]
+    if (typeof rawVal !== 'number' || !Number.isFinite(rawVal)) continue
+    evaluated++
+    const ruleId = num(rule.id)
+    const threshold = Number(rule.threshold)
+    const recoverThreshold = Number(rule.recover_threshold)
+    const operator = String(rule.operator)
+    const required = num(rule.consecutive_samples)
+    const severity = String(rule.severity) as 'warning' | 'critical'
+
+    const [openEp] = yield q(
+      `SELECT * FROM host_alert_episodes WHERE rule_id=? AND host_id=? AND status='open' LIMIT 1`,
+      ruleId, hostId,
+    )
+    const [latestEp] = yield q(
+      `SELECT * FROM host_alert_episodes WHERE rule_id=? AND host_id=? ORDER BY id DESC LIMIT 1`,
+      ruleId, hostId,
+    )
+
+    if (isBreached(rawVal, operator, threshold)) {
+      if (openEp) {
+        yield q(
+          `UPDATE host_alert_episodes SET last_value=?, breach_streak=breach_streak+1, updated_at=? WHERE id=?`,
+          rawVal, nowStr, num(openEp.id),
+        )
+        continue
+      }
+      // 尚未打开 episode：检查是否需要累积连续超标计数
+      const prevStreak = latestEp && String(latestEp.status) === 'closed' && !latestEp.closed_at
+        ? num(latestEp.breach_streak)
+        : 0
+      const nextStreak = prevStreak + 1
+      if (nextStreak < required) {
+        if (latestEp && String(latestEp.status) === 'closed' && !latestEp.closed_at) {
+          yield q(
+            `UPDATE host_alert_episodes SET breach_streak=?, last_value=?, updated_at=? WHERE id=?`,
+            nextStreak, rawVal, nowStr, num(latestEp.id),
+          )
+        } else {
+          yield q(
+            `INSERT INTO host_alert_episodes(rule_id,host_id,status,breach_streak,opened_at,closed_at,last_value,updated_at)
+             VALUES (?,?, 'closed', ?, ?, NULL, ?, ?)`,
+            ruleId, hostId, nextStreak, nowStr, rawVal, nowStr,
+          )
+        }
+        continue
+      }
+      let epId: number
+      if (latestEp && String(latestEp.status) === 'closed' && !latestEp.closed_at) {
+        const [upd] = yield q(
+          `UPDATE host_alert_episodes SET status='open', breach_streak=?, opened_at=?, last_value=?, updated_at=? WHERE id=? RETURNING id`,
+          nextStreak, nowStr, rawVal, nowStr, num(latestEp.id),
+        )
+        epId = num(upd.id)
+      } else {
+        const [ins] = yield q(
+          `INSERT INTO host_alert_episodes(rule_id,host_id,status,breach_streak,opened_at,closed_at,last_value,updated_at)
+           VALUES (?,?,'open',?,?,NULL,?,?) RETURNING id`,
+          ruleId, hostId, nextStreak, nowStr, rawVal, nowStr,
+        )
+        epId = num(ins.id)
+      }
+      const res = yield* publishGen({
+        type: 'host.metric.alert.opened',
+        source: 'host',
+        sourceKey: `host:alert:r${ruleId}:${hostId}:ep${epId}:opened`,
+        resourceKind: 'host',
+        resourceId: hostId,
+        occurredAt: nowStr,
+        recordedAt: nowStr,
+        severity,
+        summary: `Host alert opened: ${hostId} ${metric}=${rawVal.toFixed(1)}% (${operator === 'gt' ? '>' : '>='} ${threshold}%)`,
+        payload: {
+          ruleId,
+          episodeId: epId,
+          hostId,
+          metric,
+          operator,
+          threshold,
+          recoverThreshold,
+          value: rawVal,
+        },
+      }, pg)
+      if (res.created) opened++
+    } else if (openEp && rawVal <= recoverThreshold) {
+      const epId = num(openEp.id)
+      yield q(
+        `UPDATE host_alert_episodes SET status='closed', closed_at=?, last_value=?, updated_at=? WHERE id=?`,
+        nowStr, rawVal, nowStr, epId,
+      )
+      const res = yield* publishGen({
+        type: 'host.metric.alert.closed',
+        source: 'host',
+        sourceKey: `host:alert:r${ruleId}:${hostId}:ep${epId}:closed`,
+        resourceKind: 'host',
+        resourceId: hostId,
+        occurredAt: nowStr,
+        recordedAt: nowStr,
+        severity: 'info',
+        summary: `Host alert closed: ${hostId} ${metric}=${rawVal.toFixed(1)}% (<= ${recoverThreshold}%)`,
+        payload: {
+          ruleId,
+          episodeId: epId,
+          hostId,
+          metric,
+          operator,
+          threshold,
+          recoverThreshold,
+          value: rawVal,
+        },
+      }, pg)
+      if (res.created) closed++
+    } else if (latestEp && String(latestEp.status) === 'closed' && !latestEp.closed_at && rawVal <= recoverThreshold) {
+      // 未满连续次数即恢复：重置 pending breach streak
+      yield q(
+        `UPDATE host_alert_episodes SET breach_streak=0, last_value=?, closed_at=?, updated_at=? WHERE id=?`,
+        rawVal, nowStr, nowStr, num(latestEp.id),
+      )
+    }
+  }
+  return { evaluated, opened, closed }
+}
+
 function makeStore(run: <T>(steps: Steps<T>, write: boolean) => Promise<T>, pg: boolean): EventStore {
   return {
     list: f => run(listGen(f), false),
@@ -707,6 +1049,14 @@ function makeStore(run: <T>(steps: Steps<T>, write: boolean) => Promise<T>, pg: 
     ackSubscription: (agentId, id, seq) => run(ackSubGen(agentId, id, seq, pg), true),
     publish: input => run(publishGen(input, pg), true),
     scanOverdueTasks: nowIso => run(scanOverdueTasksGen(nowIso, pg), true),
+    scanAssetExpiry: nowIso => run(scanAssetExpiryGen(nowIso, pg), true),
+    recordBackupRun: input => run(recordBackupRunGen(input, pg), true),
+    reconcileBackupFailures: () => run(reconcileBackupFailuresGen(pg), true),
+    listHostAlertRules: () => run(listHostAlertRulesGen(), false),
+    createHostAlertRule: input => run(createHostAlertRuleGen(input, pg), true),
+    updateHostAlertRule: (id, input) => run(updateHostAlertRuleGen(id, input, pg), true),
+    deleteHostAlertRule: id => run(deleteHostAlertRuleGen(id), true),
+    evaluateHostSample: (hostId, sample, observedAt) => run(evaluateHostSampleGen(hostId, sample, observedAt, pg), true),
     listSourceEventsForTask: (taskId, agentId) => run(listSourceEventsForTaskGen(taskId, agentId), false),
   }
 }

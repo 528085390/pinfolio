@@ -113,13 +113,15 @@ function* get(target: number, agentId?: number): Steps<Row> {
       if (!agent.scopes.includes('events:read')) continue
       if (ev.source === 'monitor') {
         if (!agent.scopes.includes('monitors:read')) continue
+      } else if (ev.source === 'asset') {
+        if (!agent.scopes.includes('assets:read')) continue
       } else if (ev.source === 'task') {
         const refTaskId = Number(ev.resource_id)
         if (!Number.isSafeInteger(refTaskId) || refTaskId <= 0) continue
         const ok = yield query('SELECT id FROM tasks WHERE id=? AND ' + range.sql, refTaskId, ...range.args)
         if (!ok.length) continue
       } else {
-        // 显式白名单：未支持或未知来源对 Agent 默认不可见
+        // 显式白名单：backup / host / 未知来源对受限 Agent 默认不可见
         continue
       }
     }

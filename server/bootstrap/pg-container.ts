@@ -423,7 +423,11 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
   )
   const hostSamplesRepo = new PgHostsRepository(uow)
   const hostServiceRulesRepo = new JsonServiceRulesRepository()
-  const hostMetricsCollector = new HostMetricsCollectorAdapter(hostsConfigRepo, hostSamplesRepo)
+  const hostMetricsCollector = new HostMetricsCollectorAdapter(
+    hostsConfigRepo,
+    hostSamplesRepo,
+    (hostId, sample, observedAt) => events.evaluateHostSample(hostId, sample, observedAt),
+  )
   const hostMonitorBridge = new HostMonitorBridgeAdapter(
     monitorStore,
     () => monitorEngine,
@@ -496,19 +500,52 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     )
     return res.rows[0]?.value || 'pinfolio-pg17'
   }
-  const runPgBackup = async (override: Partial<CollectPgBackupOptions> = {}) => {
+  const runPgBackup = async (override: Partial<CollectPgBackupOptions> & { trigger?: 'scheduled' | 'manual' | 'cli'; runKey?: string } = {}) => {
+    const startedDate = override.date ?? new Date()
+    const startedAt = startedDate.toISOString()
+    const trigger = override.trigger ?? 'manual'
+    const runKey = override.runKey ?? `pg-backup-${startedAt.replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`
     const id = override.instanceId ?? (await getInstanceId())
-    return collectPgBackup({
-      pool,
-      dataDir,
-      date: override.date ?? new Date(),
-      instanceId: id,
-      outputDir: override.outputDir ?? backupDir,
-      fileName: override.fileName,
-      externalDriver: override.externalDriver,
-      externalBucket: override.externalBucket,
-      externalPrefix: override.externalPrefix,
-    })
+    try {
+      const result = await collectPgBackup({
+        pool,
+        dataDir,
+        date: startedDate,
+        instanceId: id,
+        outputDir: override.outputDir ?? backupDir,
+        fileName: override.fileName,
+        externalDriver: override.externalDriver,
+        externalBucket: override.externalBucket,
+        externalPrefix: override.externalPrefix,
+      })
+      try {
+        await events.recordBackupRun({
+          runKey,
+          trigger,
+          status: 'succeeded',
+          startedAt,
+          finishedAt: new Date().toISOString(),
+          archiveName: result.file ? result.file.split(/[/\\]/).pop() : '',
+        })
+      } catch (err) {
+        console.warn('[backup] failed to record backup_runs: ' + redactLogText((err as Error)?.message || String(err)))
+      }
+      return result
+    } catch (err) {
+      try {
+        await events.recordBackupRun({
+          runKey,
+          trigger,
+          status: 'failed',
+          startedAt,
+          finishedAt: new Date().toISOString(),
+          errorSummary: redactLogText((err as Error)?.message || String(err)),
+        })
+      } catch (recErr) {
+        console.warn('[backup] failed to record backup_runs: ' + redactLogText((recErr as Error)?.message || String(recErr)))
+      }
+      throw err
+    }
   }
 
   const listLocalInDir = () => listBackupDir(backupDir)
@@ -740,6 +777,19 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
       },
     })
   }
+  if (process.env.ASSET_EXPIRY_SCAN !== '0') {
+    scheduler.register({
+      name: 'assets_expiry_scan',
+      intervalMs: 5 * 60_000,
+      run: async () => {
+        try {
+          await events.scanAssetExpiry()
+        } catch (err) {
+          console.warn('[events] asset expiry scan failed: ' + redactLogText((err as Error)?.message || String(err)))
+        }
+      },
+    })
+  }
 
   scheduler.register({
     name: 'sessions_cleanup',
@@ -793,7 +843,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
       name: 'pg_backup',
       intervalMs: 24 * 60 * 60_000,
       run: async () => {
-        await runPgBackup()
+        await runPgBackup({ trigger: 'scheduled' })
       },
     })
   }

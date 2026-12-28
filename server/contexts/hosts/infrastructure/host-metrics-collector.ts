@@ -55,6 +55,18 @@ function readViaSsh(target: string, dir: string, id: string, refresh = false): P
   })
 }
 
+function extractHostAlertSample(raw: any): { cpu_pct?: number; mem_pct?: number; disk_pct?: number } {
+  const out: { cpu_pct?: number; mem_pct?: number; disk_pct?: number } = {}
+  const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100 ? v : undefined
+  const cpu = num(raw?.cpu_pct ?? raw?.cpu?.pct ?? raw?.cpu?.usage)
+  if (cpu !== undefined) out.cpu_pct = cpu
+  const mem = num(raw?.mem_pct ?? raw?.mem?.pct ?? raw?.memory?.pct)
+  if (mem !== undefined) out.mem_pct = mem
+  const disk = num(raw?.disk_pct ?? raw?.disk?.pct)
+  if (disk !== undefined) out.disk_pct = disk
+  return out
+}
+
 export class HostMetricsCollectorAdapter implements HostMetricsCollectorPort {
   private last: PollResult = { at: 0, ok: 0, failed: [] }
   private inflight: Promise<PollResult> | null = null
@@ -64,6 +76,7 @@ export class HostMetricsCollectorAdapter implements HostMetricsCollectorPort {
   constructor(
     private readonly config: HostsConfigRepository,
     private readonly samples: HostSamplesRepository,
+    private readonly onSample?: (hostId: string, sample: { cpu_pct?: number; mem_pct?: number; disk_pct?: number }, observedAt: string) => Promise<unknown>,
   ) {}
 
   lastPoll(): PollResult {
@@ -101,6 +114,16 @@ export class HostMetricsCollectorAdapter implements HostMetricsCollectorPort {
             }
             if (!j || typeof j.ts !== 'number' || typeof j.host !== 'string') throw new Error(t('不是指标 JSON'))
             await this.samples.saveSample?.(h.id, Math.floor(j.ts), j)
+            if (this.onSample) {
+              const extracted = extractHostAlertSample(j)
+              if (extracted.cpu_pct !== undefined || extracted.mem_pct !== undefined || extracted.disk_pct !== undefined) {
+                try {
+                  await this.onSample(h.id, extracted, new Date(Math.floor(j.ts) * 1000).toISOString())
+                } catch (err) {
+                  console.warn('[events] host alert evaluation failed: ' + redactLogText((err as Error)?.message || String(err)))
+                }
+              }
+            }
             return null
           } catch (e: any) {
             const msg = redactLogText(e?.name === 'TimeoutError' ? t('超时') : e?.message || e)

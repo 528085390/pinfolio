@@ -42,7 +42,7 @@ export class SqliteRenewals implements RenewalStore {
     return get<Renewal & { hash: string }>(`SELECT ${fields},request_hash hash FROM asset_renewals WHERE request_id=?`, key)
   }
   async advance(id: number, due: string, next: string) {
-    return get<{ name: string }>(`UPDATE assets SET expires_at=?,updated_at=?
+    return get<{ name: string }>(`UPDATE assets SET expires_at=?,deadline_revision=deadline_revision+1,updated_at=?
       WHERE id=? AND expires_at=? AND status!='retired' RETURNING name`, next, nowIso(), id, due)?.name
   }
   async insert(cmd: ReturnType<typeof command>, name: string, today: string, hash: string) {
