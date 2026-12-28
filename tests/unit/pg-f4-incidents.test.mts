@@ -29,7 +29,7 @@ test('PG17 F4 事件并发、游标、复盘与独立恢复', localPgOnly, async
     const version = (await pool.query('SHOW server_version')).rows[0].server_version
     t.diagnostic('PostgreSQL ' + version)
     assert.match(String(version), /^17[.]/)
-    assert.deepEqual((await migratePg(pool)).applied.slice(2), ['0003_incidents', '0004_notifications', '0005_agent_access', '0006_inbox', '0007_tasks', '0008_projects_collab'])
+    assert.deepEqual((await migratePg(pool)).applied.slice(2), ['0003_incidents', '0004_notifications', '0005_agent_access', '0006_inbox', '0007_tasks', '0008_projects_collab', '0009_events'])
     assert.equal((await migratePg(pool)).applied.length, 0)
     const container = await createPgAppContainer({ pool, dataDir, secretKey: Buffer.alloc(32, 7), testMode: true, ownsPool: false })
     try {

@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises'
 import { createGunzip } from 'node:zlib'
 import { migratePg } from '../../../db/pg/migrator.js'
 import type { PgPoolHandle } from '../../../db/pg/pool.js'
-import { PG_IDENTITY_TABLES } from '../../../db/pg/verify-migration.js'
+import { PG_HIGH_WATER_IDENTITY_TABLES, PG_IDENTITY_TABLES } from '../../../db/pg/verify-migration.js'
 import { parseManifest, safeMember, type ManifestExternal } from '../domain/core.js'
 import {
   PG_BACKUP_TABLES,
@@ -147,7 +147,7 @@ function serializePgParam(value: unknown): unknown {
 /**
  * 独立 PG17 备份恢复验证器，读取归档前拒绝活跃目录。
  * 1. 严格校验 manifest.json 与全部成员 SHA-256（任何不符立即中止，绝不触碰目标库）；
- * 2. 在单事务内按拓扑顺序恢复全部 41 张业务表并校准全部 23 张 IDENTITY 序列；
+ * 2. 在单事务内按拓扑顺序恢复全部 47 张业务表并校准全部 26 张 IDENTITY 序列；
  * 3. 可选将本地 uploads/ 与兼容配置文件解包到独立目录。
  */
 export async function restorePgBackup(
@@ -372,7 +372,7 @@ async function restoreVerified(
       for (const tbl of PG_IDENTITY_TABLES) {
         // 授权和上传回执在资源删除后仍然存在，不能把旧 ID 发给新资源。
         const seq = snapshot.sequences?.[tbl]
-        const floor = (tbl === 'notes' || tbl === 'attachments' || tbl === 'inbox_items' || tbl === 'tasks' || tbl === 'task_activities' || tbl === 'projects' || tbl === 'project_links' || tbl === 'task_progress_notes' || tbl === 'agent_proposals' || tbl === 'domain_events' || tbl === 'event_task_links' || tbl === 'event_subscriptions') && seq?.isCalled ? seq.lastValue : '0'
+        const floor = PG_HIGH_WATER_IDENTITY_TABLES.has(tbl) && seq?.isCalled ? seq.lastValue : '0'
         await client.query(
           `SELECT setval(
              pg_get_serial_sequence(current_schema() || '.' || $1, 'id'),

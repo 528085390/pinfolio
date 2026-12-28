@@ -98,7 +98,7 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
         assert.equal(cmp.summary.tablesMatched, 21)
         assert.equal(pgDigest.secrets.failedCount, 0)
 
-        // 校验全部 19 张 IDENTITY 表序列已校准（插入新行 id > max_old_id，零 23505）
+        // 校验全部 26 张 IDENTITY 表序列已校准（插入新行 id > max_old_id，零 23505）
         const seqChecks: Array<{ tbl: string; sql: string; params: unknown[] }> = [
           { tbl: 'tags', sql: 'INSERT INTO tags (name, color) VALUES ($1, $2) RETURNING id', params: ['r4a-seq-tag', '#123456'] },
           { tbl: 'field_defs', sql: 'INSERT INTO field_defs (key, label) VALUES ($1, $2) RETURNING id', params: ['r4a_seq_field', 'Seq Field'] },

@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util'
 import { exportPgSnapshot, PG_BACKUP_TABLES, type PgSnapshotPayload } from '../server/contexts/backup/infrastructure/pg-backup-collect.js'
 import { preparePgDrill } from '../server/contexts/backup/infrastructure/pg-backup-restore.js'
 import { loadMigrationFiles, resolveMigrationsDir } from '../server/db/pg/migrator.js'
-import { PG_IDENTITY_TABLES } from '../server/db/pg/verify-migration.js'
+import { PG_HIGH_WATER_IDENTITY_TABLES, PG_IDENTITY_TABLES } from '../server/db/pg/verify-migration.js'
 import { withDrillCluster } from './drill-cluster.js'
 
 const usage = 'node --import tsx tools/restore-drill.ts --backup <file.tar.gz> [--dry-run]'
@@ -108,7 +108,7 @@ async function drill({ file, dryRun }: ReturnType<typeof options>) {
       const seq = actual.sequences[table]
       const rows = actual.tables[table]
       const original = snapshot.sequences[table]
-      const reserved = (table === 'notes' || table === 'attachments' || table === 'inbox_items' || table === 'tasks' || table === 'task_activities' || table === 'projects' || table === 'project_links' || table === 'task_progress_notes' || table === 'agent_proposals') && original.isCalled
+      const reserved = PG_HIGH_WATER_IDENTITY_TABLES.has(table) && original.isCalled
       let max = reserved ? BigInt(original.lastValue) : 1n
       for (const row of rows) {
         const id = BigInt(String(row.id))

@@ -30,7 +30,7 @@ import { writeTarStream, type StreamTarEntry } from './tar.js'
 export const PG_SNAPSHOT_MEMBER = 'pg-snapshot.json'
 export const PG_SNAPSHOT_FORMAT = 'pinfolio-pg17-snapshot-v1'
 
-/** 41 张 PG17 业务表按严格外键依赖拓扑顺序排列（21 核心 + 4 服务台账 + host_configs + push_watch + 故障记录及游标 + 通知渠道及投递记录 + Agent 令牌及审计 + 收件箱 + 事务中心三表 + 项目空间与协作四表） */
+/** 47 张 PG 业务表按严格外键依赖拓扑顺序排列（21 核心 + 4 服务台账 + host_configs + push_watch + 故障记录及游标 + 通知渠道及投递记录 + Agent 令牌及审计 + 收件箱 + 事务中心三表 + 项目空间与协作四表 + 事件中心六表） */
 export const PG_BACKUP_TABLES = [
   'settings',
   'sessions',
