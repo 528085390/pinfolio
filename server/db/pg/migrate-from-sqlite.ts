@@ -707,7 +707,10 @@ export async function migrateSqliteToPg(
       const sequencesCalibrated: string[] = []
       for (const tbl of PG_IDENTITY_TABLES) {
         // 保留已删除资源的序列上界，避免迁库后复用授权或上传回执指向的 ID。
-        const floor = userVersion >= 15 && (tbl === 'notes' || tbl === 'attachments' || tbl === 'inbox_items' || tbl === 'tasks' || tbl === 'task_activities')
+        const preserveSeq =
+          (userVersion >= 15 && (tbl === 'notes' || tbl === 'attachments' || tbl === 'inbox_items' || tbl === 'tasks' || tbl === 'task_activities')) ||
+          (userVersion >= 18 && (tbl === 'projects' || tbl === 'project_links' || tbl === 'task_progress_notes' || tbl === 'agent_proposals'))
+        const floor = preserveSeq
           ? sqlite.prepare('SELECT CAST(seq AS TEXT) AS n FROM sqlite_sequence WHERE name=?').get(tbl)?.n ?? '0'
           : '0'
         await tx.query(

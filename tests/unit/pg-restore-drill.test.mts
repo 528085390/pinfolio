@@ -10,6 +10,7 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 import { encryptText } from '../../server/secrets/crypto.js'
 import { migratePg } from '../../server/db/pg/migrator.js'
 import { withLocale } from '../../server/i18n.js'
+import { PG_IDENTITY_TABLES } from '../../server/db/pg/verify-migration.js'
 import { collectPgBackup, PG_SNAPSHOT_MEMBER, type PgSnapshotPayload } from '../../server/contexts/backup/infrastructure/pg-backup-collect.js'
 import { createTar, readTar } from '../../server/contexts/backup/infrastructure/tar.js'
 import { preparePgDrill } from '../../server/contexts/backup/infrastructure/pg-backup-restore.js'
@@ -183,7 +184,7 @@ test('PG17 临时集群演练检查归档、迁移和实际回读，成功或失
   assert.equal(result.restored, true)
   assert.match(result.postgres, /^17\./)
   assert.deepEqual(result.migrations, ['0001_initial', '0002_push_watch', '0003_incidents', '0004_notifications', '0005_agent_access', '0006_inbox', '0007_tasks', '0008_projects_collab'])
-  assert.equal(result.sequences, 19)
+  assert.equal(result.sequences, PG_IDENTITY_TABLES.length)
   assert.deepEqual(result.counts, dry.counts)
   assert.equal(Object.keys(result.checksums).length, 41)
   assert.match(result.checksums.notification_channels, /^[a-f0-9]{64}$/)
