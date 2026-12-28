@@ -30,7 +30,7 @@ import { writeTarStream, type StreamTarEntry } from './tar.js'
 export const PG_SNAPSHOT_MEMBER = 'pg-snapshot.json'
 export const PG_SNAPSHOT_FORMAT = 'pinfolio-pg17-snapshot-v1'
 
-/** 34 张 PG17 业务表按严格外键依赖拓扑顺序排列（21 核心 + 4 服务台账 + host_configs + push_watch + 故障记录及游标 + 通知渠道及投递记录 + Agent 令牌及审计 + 收件箱） */
+/** 37 张 PG17 业务表按严格外键依赖拓扑顺序排列（21 核心 + 4 服务台账 + host_configs + push_watch + 故障记录及游标 + 通知渠道及投递记录 + Agent 令牌及审计 + 收件箱 + 事务中心三表） */
 export const PG_BACKUP_TABLES = [
   'settings',
   'sessions',
@@ -54,6 +54,9 @@ export const PG_BACKUP_TABLES = [
   'agent_tokens',
   'agent_audit',
   'inbox_items',
+  'tasks',
+  'task_dependencies',
+  'task_activities',
   'heartbeats',
   'mail_accounts',
   'mail_local_read',
@@ -198,6 +201,9 @@ export async function exportPgSnapshot(
         agent_tokens: ['id'],
         agent_audit: ['id'],
         inbox_items: ['id'],
+        tasks: ['id'],
+        task_dependencies: ['task_id', 'depends_on_task_id'],
+        task_activities: ['id'],
         mail_messages: ['account_id', 'folder', 'uid'],
         mail_bodies: ['account_id', 'folder', 'uid'],
         host_metrics: ['host', 'ts'],
@@ -223,6 +229,8 @@ export async function exportPgSnapshot(
             const where = cursor.length ? ` WHERE (${columns}) > (${params})` : ''
             const res = await client.query<Record<string, unknown>>(
               `SELECT ${tbl === 'incidents' ? '*, opened_at::text, last_at::text, ended_at::text' :
+                tbl === 'tasks' ? '*, due_at::text, created_at::text, updated_at::text, submitted_at::text, completed_at::text, cancelled_at::text' :
+                tbl === 'task_dependencies' || tbl === 'task_activities' ? '*, created_at::text' :
                 tbl === 'inbox_items' ? '*, captured_at::text, updated_at::text, converted_at::text, dismissed_at::text' : '*'} FROM ${tbl}${where} ORDER BY ${columns} LIMIT $1`,
               [PAGE_SIZE, ...cursor],
             )

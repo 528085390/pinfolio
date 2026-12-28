@@ -51,6 +51,8 @@ export const PG_IDENTITY_TABLES = [
   'agent_tokens',
   'agent_audit',
   'inbox_items',
+  'tasks',
+  'task_activities',
 ] as const
 
 export type CanonicalColumnType =

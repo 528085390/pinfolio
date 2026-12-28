@@ -170,7 +170,7 @@ test('PG17 临时集群演练检查归档、迁移和实际回读，成功或失
   const dry = invoke(0, ['--dry-run'])
   assert.equal(dry.archiveSha256, archiveSha256)
   assert.equal(dry.restored, false)
-  assert.equal(dry.tables, 34)
+  assert.equal(dry.tables, 37)
   assert.equal(dry.counts.notification_channels, 1)
   assert.equal(dry.counts.notification_deliveries, 1)
   assert.equal(dry.counts.agent_tokens, 1)
@@ -182,10 +182,10 @@ test('PG17 临时集群演练检查归档、迁移和实际回读，成功或失
   assert.equal(result.archiveSha256, archiveSha256)
   assert.equal(result.restored, true)
   assert.match(result.postgres, /^17\./)
-  assert.deepEqual(result.migrations, ['0001_initial', '0002_push_watch', '0003_incidents', '0004_notifications', '0005_agent_access', '0006_inbox'])
-  assert.equal(result.sequences, 17)
+  assert.deepEqual(result.migrations, ['0001_initial', '0002_push_watch', '0003_incidents', '0004_notifications', '0005_agent_access', '0006_inbox', '0007_tasks'])
+  assert.equal(result.sequences, 19)
   assert.deepEqual(result.counts, dry.counts)
-  assert.equal(Object.keys(result.checksums).length, 34)
+  assert.equal(Object.keys(result.checksums).length, 37)
   assert.match(result.checksums.notification_channels, /^[a-f0-9]{64}$/)
   assert.match(result.checksums.notification_deliveries, /^[a-f0-9]{64}$/)
   assert.match(result.checksums.inbox_items, /^[a-f0-9]{64}$/)
@@ -212,9 +212,42 @@ test('PG17 临时集群演练检查归档、迁移和实际回读，成功或失
     }
     writeFileSync(file, gzipSync(createTar(entries)))
   }
-  // 合成 0005 上版归档，走实际恢复入口，旧身份不扩权。
+  // 0006 逻辑包在升级后的空 schema 恢复。
   repack(s => {
     s.schemaMigrations.pop()
+    for (const table of ['tasks','task_dependencies','task_activities']) {
+      delete s.tables[table]
+      delete s.sequences[table]
+    }
+    for (const row of s.tables.agent_audit) {
+      delete row.task_status
+      delete row.task_result_note_id
+    }
+  })
+  const v6 = await preparePgDrill(file)
+  assert.ok(v6.ok)
+  await withTempPgCluster(config => withTestPgSchema(config, async pool => {
+    assert.ok((await v6.restore(pool)).ok)
+    assert.equal((await pool.query('SELECT * FROM tasks')).rows.length, 0)
+    assert.equal((await pool.query('SELECT * FROM inbox_items')).rows.length, 1)
+    assert.deepEqual((await pool.query('SELECT scopes FROM agent_tokens')).rows, [{ scopes: 'notes:read' }])
+  }))
+  for (const table of ['tasks','task_activities']) {
+    repack(s => { delete s.sequences[table] })
+    assert.equal(invoke(1, ['--dry-run']).error, 'invalid-archive-or-snapshot')
+  }
+  // 合成 0005 上版归档，走实际恢复入口，旧身份不扩权。
+  repack(s => {
+    s.schemaMigrations.splice(-2)
+    delete s.tables.tasks
+    delete s.tables.task_dependencies
+    delete s.tables.task_activities
+    delete s.sequences.tasks
+    delete s.sequences.task_activities
+    for (const row of s.tables.agent_audit) {
+      delete row.task_status
+      delete row.task_result_note_id
+    }
     delete s.tables.inbox_items
     delete s.sequences.inbox_items
     for (const row of s.tables.agent_audit) delete row.deduplicated
@@ -237,7 +270,7 @@ test('PG17 临时集群演练检查归档、迁移和实际回读，成功或失
   assert.equal(invoke(1).error, 'invalid-archive-or-snapshot')
   repack(s => { delete s.sequences.attachments })
   assert.equal(invoke(1, ['--dry-run']).error, 'invalid-archive-or-snapshot')
-  for (const table of ['notification_channels', 'notification_deliveries', 'agent_tokens', 'agent_audit', 'inbox_items'] as const) {
+  for (const table of ['notification_channels', 'notification_deliveries', 'agent_tokens', 'agent_audit', 'inbox_items', 'tasks', 'task_dependencies', 'task_activities'] as const) {
     repack(s => { delete s.tables[table] })
     assert.equal(invoke(1, ['--dry-run']).error, 'invalid-archive-or-snapshot')
   }

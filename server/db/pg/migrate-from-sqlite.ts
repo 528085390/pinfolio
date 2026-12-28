@@ -52,6 +52,9 @@ const additionalTables = [
   { version: 15, table: 'agent_tokens', filter: '1=1', columns: 'id, name, description, token_hash, scopes, created_at, expires_at, revoked_at, last_used_at' },
   { version: 15, table: 'agent_audit', filter: '1=1', columns: 'id, agent_id, action, resource_id, occurred_at, status, request_id, key_hash, input_hash, note_version, note_updated_at' },
   { version: 16, table: 'inbox_items', filter: '1=1', columns: 'id, title, content, source_type, source_url, normalized_url, content_fingerprint, priority, tags, status, version, space_key, created_by_kind, created_by_id, created_by_name, target_kind, target_id, origin_item_id, captured_at, updated_at, converted_at, dismissed_at' },
+  { version: 17, table: 'tasks', filter: '1=1', columns: 'id, title, description, status, priority, due_date, due_at, assignee_kind, assignee_id, assignee_name, created_by_kind, created_by_id, created_by_name, source_kind, source_id, project_id, result_note_id, delivery_summary, review_note, version, created_at, updated_at, submitted_at, completed_at, cancelled_at' },
+  { version: 17, table: 'task_dependencies', filter: '1=1', columns: 'task_id, depends_on_task_id, created_at' },
+  { version: 17, table: 'task_activities', filter: '1=1', columns: 'id, task_id, actor_kind, actor_id, actor_name, action, from_status, to_status, summary, task_version, request_id, created_at' },
 ]
 
 const ALL_TRUNCATE_TABLES = [
@@ -485,7 +488,7 @@ function sanitizeServicesJsonFks(
 }
 
 /**
- * 离线 SQLite v10 至 v16→ PostgreSQL 17 全量迁库引擎。
+ * 离线 SQLite v10 至 v17→ PostgreSQL 17 全量迁库引擎。
  * - 严格只读打开源 SQLite（非空 WAL 自动在隔离临时副本打开）；
  * - 按 rowid 游标分批读取，在同一事务内写入，避免 193 MB 大库 OOM；
  * - 全量外键孤儿过滤与可空悬空外键置 NULL 诊断。
@@ -617,7 +620,8 @@ export async function migrateSqliteToPg(
       }
 
       for (const { table, columns: base, filter } of extra) {
-        const columns = table === 'agent_audit' && userVersion >= 16 ? base + ', deduplicated' : base
+        const columns = table === 'agent_audit' && userVersion >= 16 ? base + ', deduplicated' +
+          (userVersion >= 17 ? ', task_status, task_result_note_id' : '') : base
         const fields = columns.split(', ')
         const select = fields.map(field => field === 'note_id'
           ? 'CASE WHEN note_id IN (SELECT id FROM notes) THEN note_id END AS note_id'
@@ -699,7 +703,7 @@ export async function migrateSqliteToPg(
       const sequencesCalibrated: string[] = []
       for (const tbl of PG_IDENTITY_TABLES) {
         // 保留已删除资源的序列上界，避免迁库后复用授权或上传回执指向的 ID。
-        const floor = userVersion >= 15 && (tbl === 'notes' || tbl === 'attachments' || tbl === 'inbox_items')
+        const floor = userVersion >= 15 && (tbl === 'notes' || tbl === 'attachments' || tbl === 'inbox_items' || tbl === 'tasks' || tbl === 'task_activities')
           ? sqlite.prepare('SELECT CAST(seq AS TEXT) AS n FROM sqlite_sequence WHERE name=?').get(tbl)?.n ?? '0'
           : '0'
         await tx.query(

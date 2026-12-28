@@ -98,7 +98,7 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
         assert.equal(cmp.summary.tablesMatched, 21)
         assert.equal(pgDigest.secrets.failedCount, 0)
 
-        // 校验全部 17 张 IDENTITY 表序列已校准（插入新行 id > max_old_id，零 23505）
+        // 校验全部 19 张 IDENTITY 表序列已校准（插入新行 id > max_old_id，零 23505）
         const seqChecks: Array<{ tbl: string; sql: string; params: unknown[] }> = [
           { tbl: 'tags', sql: 'INSERT INTO tags (name, color) VALUES ($1, $2) RETURNING id', params: ['r4a-seq-tag', '#123456'] },
           { tbl: 'field_defs', sql: 'INSERT INTO field_defs (key, label) VALUES ($1, $2) RETURNING id', params: ['r4a_seq_field', 'Seq Field'] },
@@ -110,6 +110,8 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
           { tbl: 'heartbeats', sql: "INSERT INTO heartbeats (monitor_id, status, time) VALUES (1, 1, NOW()) RETURNING id", params: [] },
           { tbl: 'incidents', sql: "INSERT INTO incidents(monitor_id,kind,opened_at,last_at) VALUES (1,'down',NOW(),NOW()) RETURNING id", params: [] },
           { tbl: 'agent_tokens', sql: "INSERT INTO agent_tokens(name,token_hash,scopes,created_at,expires_at) VALUES ('test',repeat('a',64),'notes:read',1,2) RETURNING id", params: [] },
+          { tbl: 'tasks', sql: "INSERT INTO tasks(title,created_by_kind,created_by_id,created_at,updated_at) VALUES ('seq','owner','owner',NOW(),NOW()) RETURNING id", params: [] },
+          { tbl: 'task_activities', sql: "INSERT INTO task_activities(task_id,actor_kind,actor_id,actor_name,action,to_status,task_version,request_id,created_at) SELECT MAX(id),'owner','owner','owner','create','todo',1,'seq',NOW() FROM tasks RETURNING id", params: [] },
           { tbl: 'inbox_items', sql: "INSERT INTO inbox_items(title,content,source_type,content_fingerprint,space_key,created_by_kind,captured_at,updated_at) VALUES ('title','body','text','test','owner','owner',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id", params: [] },
           { tbl: 'agent_audit', sql: "INSERT INTO agent_audit(agent_id,action,occurred_at,status,request_id) SELECT MAX(id),'search',1,200,'test' FROM agent_tokens RETURNING id", params: [] },
           { tbl: 'notification_channels', sql: "INSERT INTO notification_channels(kind,enabled,events,target,gap,retries,timeout) VALUES ('webhook',0,',down,','sealed',30,3,10) RETURNING id", params: [] },

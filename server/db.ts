@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
+import { verifyTaskSnapshot } from './schema/tasks.js'
 import { migrate } from './migrations.js'
 import { DATA_DIR, DB_PATH, ROOT } from './shared/infrastructure/paths.js'
 import { nowIso } from './shared/infrastructure/time.js'
@@ -21,6 +22,7 @@ db.exec('PRAGMA temp_store = MEMORY')
 
 // 表结构演进走有序迁移（server/migrations.ts）：每步一个事务，只追加、不改旧步。
 migrate(db, undefined, { dataDir: DATA_DIR })
+verifyTaskSnapshot(db)
 
 export function all<T = any>(sql: string, ...params: any[]): T[] {
   return db.prepare(sql).all(...params) as T[]

@@ -465,3 +465,7 @@ Migration 0005 and SQLite v15 add automatic note versioning, hashed Agent identi
 [PG17 0006](../server/db/pg/migrations/0006_inbox.sql) 和 [SQLite v16](../server/schema/inbox.ts) 追加 inbox_items。标签在 PG 存 JSONB 数组，在 SQLite 存 JSON 文本。按空间、状态、捕获时间和 ID 分页，空间内指纹索引允许所有者显式另存。目标便签和原箱项 ID 只作回链。离线迁库按源版本复制新列和箱项，保留便签、附件、箱项已用序列上界。当前 34 张业务表，17 条自增序列。
 
 agent_audit 的空 agent_id 专指所有者，部分唯一索引保证所有者键不重复。deduplicated 保存原回执的去重结果。SQLite 在 v16 事务内重建审计表保留原行，既有令牌的 scopes 不变。旧包没有收件箱时按空表恢复。
+
+## 0007 事务中心
+
+追加 `0007_tasks.sql` 与 SQLite v17。扩展收件箱转换目标，保留旧 ID、历史上界和回执。新增 tasks、task_dependencies、task_activities，PG 逻辑包合计 37 张业务表和 19 条序列。任务及活动的序列校准取源已用上界与现存最大 ID 的较大者。依赖两端和活动引用任务，成果与来源仅保存软引用。agent_audit 增加任务状态与成果 ID 用于原键回放。授权沿用 agent_tokens.scopes，旧令牌无任务权限。SQLite 整库副本启动和备份时检查任务表及序列。回退先关闭新写入，保留表和回执。
