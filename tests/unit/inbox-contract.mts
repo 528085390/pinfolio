@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { checkInboxClients } from './inbox-clients.mts'
 import type { Hono } from 'hono'
 
 export async function contract(app: Hono, sql: (query: string) => Promise<readonly Record<string, unknown>[]>, pg = false) {
@@ -26,6 +27,8 @@ export async function contract(app: Hono, sql: (query: string) => Promise<readon
   await send(401, 'inbox')
   const setup = await request('auth/setup', '', { password: 'inbox-test-pass-123' })
   cookie = setup.headers.get('set-cookie')!.split(';')[0]
+  const cross = await app.request('/api/inbox', { headers: { Cookie: cookie, Origin: 'https://other.example.org' } })
+  assert.equal(cross.status, 403)
   const input = { sourceUrl: 'HTTPS://EXAMPLE.org:443/a/../B?y=%2F&x=1#A', content: 'original /api/attachments/1', tags: ['seed'] }
   const first = await send(201, 'inbox', '', input, 'first')
   assert.equal(first.deduplicated, false)
@@ -104,6 +107,7 @@ export async function contract(app: Hono, sql: (query: string) => Promise<readon
   assert.equal((await send(201, machine, a.token, input, 'other')).deduplicated, true)
   await send(409, machine, a.token, { content: 'x' }, key)
   await send(400, machine, a.token, { ...input, allowDuplicate: true }, 'dup')
+  await send(400, machine, a.token, { content: a.token }, 'credential')
   await send(400, machine, a.token, input)
   const op = 'agent/operation'
   assert.deepEqual(await send(200, op, a.token, undefined, key), { state: 'committed', action: 'inbox_capture', ...captured })
@@ -128,5 +132,8 @@ export async function contract(app: Hono, sql: (query: string) => Promise<readon
   await sql("UPDATE agent_tokens SET scopes='inbox:read,inbox:write' WHERE id=" + mixed.id)
   await send(403, op, mixed.token, undefined, 'shared-key')
   assert.doesNotMatch(JSON.stringify(await sql('SELECT * FROM agent_audit')), /pfa_|private-once|original|Curated/)
+  const client = await grant('client', scopes)
+  await checkInboxClients(app, client.token, reader.token, () =>
+    sql("UPDATE agent_tokens SET scopes='inbox:read' WHERE id=" + client.id))
   return { legacy, a, captured, key }
 }
