@@ -24,6 +24,7 @@ export interface BackupUseCasesDeps {
   state: BackupStateRepository
   local: BackupLocalStoragePort
   remote: BackupRemoteStoragePort
+  redactError?: (msg: string) => string
   onRun?: (run: {
     runKey: string
     trigger: 'scheduled' | 'manual' | 'cli'
@@ -33,6 +34,18 @@ export interface BackupUseCasesDeps {
     errorSummary?: string
     archiveName?: string
   }) => Promise<unknown> | unknown
+}
+
+function defaultRedactError(raw: string): string {
+  return String(raw ?? '')
+    .replace(/\0/g, '')
+    .replace(/pfa_[\w-]{43}/g, '[redacted]')
+    .replace(/pb_[\w-]{20,}/g, '[redacted]')
+    .replace(/enc:v1:[^\s]+/g, '[redacted]')
+    .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/(?:postgres(?:ql)?|mysql|https?):\/\/[^\s]+/gi, '[url]')
+    .replace(/(?:token|secret|password|apikey|api_key)\s*[:=]\s*\S+/gi, '[redacted]')
+    .slice(0, 240)
 }
 
 export class BackupUseCases {
@@ -177,6 +190,7 @@ export class BackupUseCases {
 
       if (this.deps.onRun) {
         const failedErr = (report.local && !report.local.ok ? report.local.error : '') || (report.remote && !report.remote.ok ? report.remote.error : '')
+        const redact = this.deps.redactError ?? defaultRedactError
         try {
           await this.deps.onRun({
             runKey,
@@ -184,11 +198,12 @@ export class BackupUseCases {
             status: failedErr ? 'failed' : 'succeeded',
             startedAt: at,
             finishedAt: new Date().toISOString(),
-            errorSummary: failedErr || undefined,
+            errorSummary: failedErr ? redact(failedErr) : undefined,
             archiveName: pkg?.name,
           })
         } catch (err) {
-          console.warn('[backup] failed to record backup_runs: ' + String((err as Error)?.message ?? err))
+          const msg = err instanceof Error ? err.message : String(err)
+          console.warn('[backup] failed to record backup_runs: ' + redact(msg))
         }
       }
 

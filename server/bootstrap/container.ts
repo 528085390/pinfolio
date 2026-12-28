@@ -258,6 +258,19 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
       },
     })
   }
+  if (process.env.BACKUP_FAILURE_RECONCILE !== '0') {
+    scheduler.register({
+      name: 'backup_failures_reconcile',
+      intervalMs: 60_000,
+      run: async () => {
+        try {
+          await events.reconcileBackupFailures()
+        } catch (err) {
+          console.warn('[events] backup failure reconcile failed: ' + redactLogText((err as Error)?.message || String(err)))
+        }
+      },
+    })
+  }
   if (process.env.EVENT_WEBHOOK_WORKER !== '0') {
     scheduler.register({
       name: 'event_webhook_dispatch',
@@ -342,6 +355,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
     state: new SqliteBackupStateRepository(db),
     local: new LocalBackupStorageAdapter(db),
     remote: new RemoteBackupStorageAdapter(db),
+    redactError: msg => redactLogText(msg),
     onRun: (run) => events.recordBackupRun(run),
   })
   const backupRoute = createBackupRouteFromUseCases(backupUseCases, {

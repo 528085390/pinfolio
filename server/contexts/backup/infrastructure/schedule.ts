@@ -29,7 +29,7 @@ export function startBackupScheduler(db: DatabaseSync): () => void {
     timer = setTimeout(async () => {
       try {
         const { runBackup } = await import('../../../backup/run.js')
-        const r = await runBackup(db)
+        const r = await runBackup(db, { trigger: 'scheduled' })
         console.log('[backup] 定时备份完成', JSON.stringify(r))
       } catch (e) {
         console.error('[backup] 定时备份失败:', String(e))

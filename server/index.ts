@@ -59,6 +59,10 @@ if (hasPgConnectionTarget(pgConfig)) {
           const { DATA_DIR } = await import('./shared/infrastructure/paths.js')
           const { collectPgBackup } = await import('./contexts/backup/infrastructure/pg-backup-collect.js')
           const { pruneBackupDir } = await import('./contexts/backup/infrastructure/local-retention.js')
+          const { PgUnitOfWork } = await import('./db/pg/uow.js')
+          const { pgEvents } = await import('./contexts/events/infrastructure/event-store.js')
+          const { redactLogText } = await import('./secrets/crypto.js')
+          const { randomUUID } = await import('node:crypto')
           const dataDir = process.env.PINBOARD_DATA ? resolve(process.env.PINBOARD_DATA) : DATA_DIR
           const backupDir = process.env.BACKUP_DIR ? resolve(process.env.BACKUP_DIR) : join(dataDir, 'backups')
           const keep = Math.max(1, Number(process.env.BACKUP_KEEP ?? 14) || 14)
@@ -66,20 +70,52 @@ if (hasPgConnectionTarget(pgConfig)) {
             "SELECT value FROM settings WHERE key = 'instance_id'",
           ).catch(() => ({ rows: [] as Array<{ value: string }> }))
           const instanceId = idRes.rows[0]?.value || 'pinfolio-pg17'
-          const res = await collectPgBackup({
-            pool,
-            dataDir,
-            date: new Date(),
-            instanceId,
-            outputDir: backupDir,
-          })
+          const startedDate = new Date()
+          const startedAt = startedDate.toISOString()
+          const runKey = `pg-cli-${startedAt.replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`
+          const eventsStore = pgEvents(new PgUnitOfWork(pool))
           try {
-            pruneBackupDir(backupDir, keep, basename(res.file))
-          } catch {
-            console.warn('[backup] Could not prune local archives')
+            const res = await collectPgBackup({
+              pool,
+              dataDir,
+              date: startedDate,
+              instanceId,
+              outputDir: backupDir,
+            })
+            try {
+              await eventsStore.recordBackupRun({
+                runKey,
+                trigger: 'cli',
+                status: 'succeeded',
+                startedAt,
+                finishedAt: new Date().toISOString(),
+                archiveName: basename(res.file),
+              })
+            } catch (recErr) {
+              console.warn('[backup] failed to record backup_runs: ' + redactLogText((recErr as Error)?.message || String(recErr)))
+            }
+            try {
+              pruneBackupDir(backupDir, keep, basename(res.file))
+            } catch {
+              console.warn('[backup] Could not prune local archives')
+            }
+            console.log('  ' + t('本机文件') + '  ->  ' + t('成功：') + `${basename(res.file)} (${res.size} B)`)
+            process.exitCode = 0
+          } catch (backupErr) {
+            try {
+              await eventsStore.recordBackupRun({
+                runKey,
+                trigger: 'cli',
+                status: 'failed',
+                startedAt,
+                finishedAt: new Date().toISOString(),
+                errorSummary: redactLogText((backupErr as Error)?.message || String(backupErr)),
+              })
+            } catch (recErr) {
+              console.warn('[backup] failed to record backup_runs: ' + redactLogText((recErr as Error)?.message || String(recErr)))
+            }
+            throw backupErr
           }
-          console.log('  ' + t('本机文件') + '  ->  ' + t('成功：') + `${basename(res.file)} (${res.size} B)`)
-          process.exitCode = 0
         }
       }
     } catch (err) {
@@ -129,7 +165,7 @@ if (hasPgConnectionTarget(pgConfig)) {
 
   if (isBackup) {
     const only = argv.includes('--local') ? 'local' : argv.includes('--remote') ? 'remote' : undefined
-    const report = await runBackup(db, { only })
+    const report = await runBackup(db, { only, trigger: 'cli' })
     for (const [dest, r] of Object.entries(report)) {
       console.log('  ' + (dest === 'local' ? t('本机文件') : t('远端数据库')) + '  ->  ' + (r.ok ? t('成功：') + (r.detail || '') : t('失败：') + (r.error || '')))
     }

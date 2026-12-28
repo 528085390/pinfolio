@@ -792,6 +792,19 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
       },
     })
   }
+  if (process.env.BACKUP_FAILURE_RECONCILE !== '0') {
+    scheduler.register({
+      name: 'backup_failures_reconcile',
+      intervalMs: 60_000,
+      run: async () => {
+        try {
+          await events.reconcileBackupFailures()
+        } catch (err) {
+          console.warn('[events] backup failure reconcile failed: ' + redactLogText((err as Error)?.message || String(err)))
+        }
+      },
+    })
+  }
   if (process.env.EVENT_WEBHOOK_WORKER !== '0') {
     scheduler.register({
       name: 'event_webhook_dispatch',
