@@ -587,7 +587,7 @@ export default function EventsPage({
                 <div key={r.id} className="ev-card" style={{ marginBottom: 8 }}>
                   <div className="ev-card-head">
                     <span>
-                      <strong>{r.hostId}</strong> · <code>{r.metric} {r.operator === 'gt' ? '>' : '>='} {r.threshold}%</code> ({t('恢复')} &lt;= {r.recoverThreshold}%, {r.consecutiveSamples}x)
+                      <strong>{r.hostId}</strong> · <code>{r.metric} {r.operator === 'gt' ? '>' : '>='} {r.threshold}%</code> ({t('恢复阈值')} &lt;= {r.recoverThreshold}%, {r.consecutiveSamples}x)
                     </span>
                     <div className="ev-actions">
                       <button className="btn btn-sm" disabled={busy} onClick={() => void toggleRule(r)}>{r.enabled ? t('禁用') : t('启用')}</button>

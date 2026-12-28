@@ -93,16 +93,16 @@ export async function sliceDContract(
     return (await json(r)) as { id: number; token: string }
   }
 
-  // 0. Sources contract: monitor & task supported, backup/asset/host explicitly unsupported
+  // 0. Sources contract: all 5 sources supported since Slice E
   const sourcesRes = await ownerReq('/events/sources')
   assert.equal(sourcesRes.status, 200)
   const sourcesBody = (await json(sourcesRes)) as { items: Array<{ source: string; supported: boolean }> }
   const sourceMap = new Map(sourcesBody.items.map(s => [s.source, s.supported]))
   assert.equal(sourceMap.get('monitor'), true)
   assert.equal(sourceMap.get('task'), true)
-  assert.equal(sourceMap.get('backup'), false)
-  assert.equal(sourceMap.get('asset'), false)
-  assert.equal(sourceMap.get('host'), false)
+  assert.equal(sourceMap.get('backup'), true)
+  assert.equal(sourceMap.get('asset'), true)
+  assert.equal(sourceMap.get('host'), true)
 
   // 1. Monitor 3 consecutive down heartbeats -> 1 opened; recovery -> 1 closed
   const monId = await hooks.createMonitor('Primary API')

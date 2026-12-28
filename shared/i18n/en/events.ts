@@ -81,7 +81,7 @@ export const events: Dict = {
   '禁用': 'Disable',
   '启用': 'Enable',
   '预览载荷': 'Preview payload',
-  '测试发送': 'Test send',
+  '测试发送': 'Send test',
   '轮换密钥': 'Rotate secret',
   '含 resourceRef': 'With resourceRef',
   '最小载荷': 'Minimal payload',
@@ -99,5 +99,5 @@ export const events: Dict = {
   '连续采样次数': 'Consecutive samples',
   '添加规则': 'Add rule',
   '未配置规则不会自动猜测告警': 'No rules configured; alerts are never guessed automatically.',
-  '恢复': 'Recover',
+  '恢复阈值': 'Recover at',
 }

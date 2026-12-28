@@ -206,12 +206,12 @@ function makeWebhookStore(
   }
 
   return {
-    list: () => run((function* () {
+    list: () => run((function* (): Steps<Row[]> {
       const rows = yield q('SELECT * FROM event_webhook_subscriptions ORDER BY id DESC')
       return rows.map(presentSubscription)
     })(), false),
 
-    create: (input: WebhookCreateInput) => run((function* () {
+    create: (input: WebhookCreateInput) => run((function* (): Steps<{ subscription: Row; secret: string }> {
       const nowStr = new Date().toISOString()
       const [state] = yield q('SELECT last_seq FROM event_publish_state WHERE id=1')
       const startSeq = num(state?.last_seq ?? 0)
@@ -237,7 +237,7 @@ function makeWebhookStore(
       return { subscription: presentSubscription(row), secret }
     })(), true),
 
-    update: (id: number, input: WebhookUpdateInput) => run((function* () {
+    update: (id: number, input: WebhookUpdateInput) => run((function* (): Steps<Row> {
       const [cur] = yield q('SELECT * FROM event_webhook_subscriptions WHERE id=?', id)
       if (!cur) throw new NotFoundError('Webhook subscription unavailable')
       const nowStr = new Date().toISOString()
@@ -275,12 +275,12 @@ function makeWebhookStore(
       return presentSubscription(row)
     })(), true),
 
-    delete: (id: number) => run((function* () {
+    delete: (id: number) => run((function* (): Steps<boolean> {
       const rows = yield q('DELETE FROM event_webhook_subscriptions WHERE id=? RETURNING id', id)
       return rows.length > 0
     })(), true),
 
-    rotateSecret: (id: number, graceMs = WEBHOOK_DEFAULT_ROTATION_GRACE_MS) => run((function* () {
+    rotateSecret: (id: number, graceMs = WEBHOOK_DEFAULT_ROTATION_GRACE_MS) => run((function* (): Steps<{ subscription: Row; secret: string; prevSecretExpiresAt: string }> {
       const [cur] = yield q('SELECT * FROM event_webhook_subscriptions WHERE id=?', id)
       if (!cur) throw new NotFoundError('Webhook subscription unavailable')
       const nowMs = Date.now()
@@ -302,7 +302,7 @@ function makeWebhookStore(
       }
     })(), true),
 
-    preview: (id: number) => run((function* () {
+    preview: (id: number) => run((function* (): Steps<Row> {
       const [sub] = yield q('SELECT * FROM event_webhook_subscriptions WHERE id=?', id)
       if (!sub) throw new NotFoundError('Webhook subscription unavailable')
       const nowMs = Date.now()
@@ -335,7 +335,7 @@ function makeWebhookStore(
     })(), false),
 
     async testSend(id: number): Promise<Row> {
-      const sub = await run((function* () {
+      const sub = await run((function* (): Steps<Row> {
         const [row] = yield q('SELECT * FROM event_webhook_subscriptions WHERE id=?', id)
         if (!row) throw new NotFoundError('Webhook subscription unavailable')
         return row
@@ -371,7 +371,7 @@ function makeWebhookStore(
       }
     },
 
-    listDeliveries: (filter: WebhookDeliveryFilter) => run((function* () {
+    listDeliveries: (filter: WebhookDeliveryFilter) => run((function* (): Steps<{ items: Row[]; nextCursor: string | null }> {
       const where: string[] = ['1=1']
       const args: Value[] = []
       if (filter.subscriptionId) { where.push('subscription_id=?'); args.push(filter.subscriptionId) }
@@ -390,7 +390,7 @@ function makeWebhookStore(
       }
     })(), false),
 
-    replayDelivery: (id: number) => run((function* () {
+    replayDelivery: (id: number) => run((function* (): Steps<Row> {
       const [orig] = yield q('SELECT * FROM event_webhook_deliveries WHERE id=?', id)
       if (!orig) throw new NotFoundError('Webhook delivery unavailable')
       const subId = num(orig.subscription_id)
@@ -423,7 +423,7 @@ function makeWebhookStore(
       const nowStr = new Date(nowMs).toISOString()
       const leaseUntil = new Date(nowMs + leaseMs).toISOString()
 
-      const claimed = await run((function* () {
+      const claimed = await run((function* (): Steps<Row[]> {
         const due = yield q(
           `SELECT d.*, s.url AS sub_url, s.enabled AS sub_enabled, s.include_resource_ref AS sub_include_ref,
                   s.secret_enc AS sub_secret_enc, s.prev_secret_enc AS sub_prev_secret_enc, s.prev_secret_expires_at AS sub_prev_secret_expires_at,
@@ -469,7 +469,7 @@ function makeWebhookStore(
 
       for (const item of claimed) {
         // 发送前二次确认未被禁用
-        const [fresh] = await run((function* () {
+        const [fresh] = await run((function* (): Steps<Rows> {
           return yield q('SELECT enabled FROM event_webhook_subscriptions WHERE id=?', num(item.subscription_id))
         })(), false)
         if (!fresh || !Boolean(fresh.enabled)) {

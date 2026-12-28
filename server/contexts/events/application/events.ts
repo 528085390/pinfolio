@@ -82,6 +82,10 @@ export class Events {
     return this.requireWebhooks().dispatchOnce(nowIso)
   }
 
+  enqueuePendingWebhooks() {
+    return this.requireWebhooks().enqueuePending()
+  }
+
   sources() {
     return { items: [...EVENT_SOURCES] }
   }
