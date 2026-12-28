@@ -5,6 +5,7 @@ import { common } from './common'
 import { format } from './format'
 import { shell } from './shell'
 import { auth } from './auth'
+import { tasks } from './tasks'
 import { inbox } from './inbox'
 import { notes } from './notes'
 import { assets } from './assets'
@@ -23,6 +24,7 @@ export const en: Dict = {
   ...shell,
   ...auth,
   ...inbox,
+  ...tasks,
   ...notes,
   ...assets,
   ...monitors,

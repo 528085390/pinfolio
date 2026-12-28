@@ -4,7 +4,7 @@ import { request } from '../../lib/api'
 import { t } from '../../lib/i18n'
 import '../../styles/inbox.css'
 
-type Agent = { name: string; id: number; scopes: string[]; expiresAt: number; revokedAt: number | null }
+type Agent = { taskIds: number[] | '*'; name: string; id: number; scopes: string[]; expiresAt: number; revokedAt: number | null }
 
 export function AgentCard() {
   const [items, setItems] = useState<Agent[]>([])
@@ -12,10 +12,12 @@ export function AgentCard() {
   const [name, setName] = useState('')
   const [expiry, setExpiry] = useState('')
   const [scopes, setScopes] = useState<string[]>([])
+  const [range, setRange] = useState('')
   const [fresh, setFresh] = useState('')
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const choices = {
+    'tasks:read': t('读取获准任务'), 'tasks:write': t('创建、开始和交付任务'),
     'inbox:read': t('读取自己的箱项'), 'inbox:write': t('投递到自己的收件箱'),
     'notes:read': t('读取自己创建的便签'), 'notes:write': t('创建和更新自己的便签'),
     'assets:read': t('查看到期资产'), 'monitors:read': t('查看观测状态'), 'services:read': t('查看服务列表'),
@@ -44,10 +46,12 @@ export function AgentCard() {
       e.preventDefault()
       void act(async () => {
         setFresh('')
+        const taskIds = !scopes.includes('tasks:read') || !range.trim() ? [] :
+          range.trim() === '*' ? '*' : range.trim().split(/[,，\s]+/).map(Number)
         const data = await request<{ token: string }>('/auth/agents', { method: 'POST',
-          body: JSON.stringify({ name, scopes, expiresAt: new Date(expiry).toISOString() }) })
+          body: JSON.stringify({ name, scopes, taskIds, expiresAt: new Date(expiry).toISOString() }) })
         setFresh(data.token)
-        setScopes([]); setName(''); setExpiry('')
+        setRange(''); setScopes([]); setName(''); setExpiry('')
         await load()
       })
     }}>
@@ -58,13 +62,17 @@ export function AgentCard() {
       <div className="ib-scopes">{Object.entries(choices).map(([scope, label]) =>
         <label key={scope}><input type="checkbox" checked={scopes.includes(scope)}
           onChange={e => toggle(scope, e.target.checked)} /> {label} <code>{scope}</code></label>)}</div>
-      <button className="btn btn-primary" disabled={busy || !scopes.length || !name.trim() || !(Date.parse(expiry) > Date.now())}>{t('签发 Agent 令牌')}</button>
+      {scopes.includes('tasks:read') && <label>{t('额外任务 ID，逗号分隔，* 表示全部')}
+        <input className="input" value={range} onChange={e => setRange(e.target.value)} />
+        <small>{t('留空仅限自己创建或当前指派的任务。')}</small></label>}
+      <button className="btn btn-primary"  disabled={busy || !scopes.length || !name.trim() || !(Date.parse(expiry) > Date.now())}>{t('签发 Agent 令牌')}</button>
     </form>
     {failed && <div className="alert">{t('令牌操作失败，请重新核对列表。')} <button className="btn btn-sm" onClick={() => act(() => load())}>{t('刷新')}</button></div>}
     {fresh && <div className="ib-feedback">{t('令牌仅显示一次，请立即安全保存。')} <code>{fresh}</code>
       <button className="btn btn-sm" onClick={() => setFresh('')}>{t('关闭')}</button></div>}
     {items.map(item => <div className="ib-agent" key={item.id}>
-      <div><strong>{item.name} #{item.id}</strong><div>{item.scopes.join(' · ')}</div>{new Date(item.expiresAt).toLocaleString()}</div>
+      <div><strong>{item.name} #{item.id}</strong><div>{item.scopes.join(' · ')}</div>
+        {item.scopes.includes('tasks:read') && <div>{t('额外任务范围')} {item.taskIds === '*' ? t('全部') : item.taskIds.join(', ') || '—'}</div>}{new Date(item.expiresAt).toLocaleString()}</div>
       {item.revokedAt ? t('已撤销') : <button className="btn btn-sm" disabled={busy} onClick={() => {
         if (window.confirm(t('撤销此 Agent 令牌？'))) void act(async () => {
           await request('/auth/agents/' + item.id + '/revoke', { method: 'POST', body: '{}' })

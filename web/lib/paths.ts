@@ -4,11 +4,12 @@
 
 import { t } from './i18n'
 
-export type Page = 'notes' | 'inbox' | 'mail' | 'assets' | 'monitors' | 'hosts' | 'services' | 'backup' | 'settings'
+export type Page = 'notes' | 'tasks' | 'inbox' | 'mail' | 'assets' | 'monitors' | 'hosts' | 'services' | 'backup' | 'settings'
 
 /** 每个页面在地址栏里的规范路径。改这里等于改 URL 约定。 */
 export const PATHS: Record<Page, string> = {
   notes: '/notes',
+  tasks: '/tasks',
   inbox: '/inbox',
   mail: '/mail',
   assets: '/assets',
@@ -22,6 +23,7 @@ export const PATHS: Record<Page, string> = {
 // 用 getter：调用方照旧写 TITLES[page]，取值时才知道当前语言（模块加载期就调 t() 会把语言冻住）
 export const TITLES: Record<Page, string> = {
   get notes() { return t('便签') },
+  get tasks() { return t('事务中心') },
   get inbox() { return t('收件箱') },
   get mail() { return t('邮件') },
   get assets() { return t('资产台账') },
@@ -46,7 +48,7 @@ function stripBase(pathname: string, base: string): string {
 
 export function pageFromPath(pathname: string, base = ''): Page {
   const p = stripBase(pathname, base).replace(/\/+$/, '').toLowerCase()
-  if (p === '/inbox' || p === '/mail' || p === '/assets' || p === '/monitors' || p === '/hosts' || p === '/services' || p === '/backup' || p === '/settings') return p.slice(1) as Page
+  if (p === '/tasks' || p === '/inbox' || p === '/mail' || p === '/assets' || p === '/monitors' || p === '/hosts' || p === '/services' || p === '/backup' || p === '/settings') return p.slice(1) as Page
   return 'notes'
 }
 

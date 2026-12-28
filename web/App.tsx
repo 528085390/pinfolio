@@ -18,6 +18,7 @@ import { useShell } from './app/useShell'
 import { Spinner } from './components/ui'
 import { t, useLocale } from './lib/i18n'
 
+const TasksPage = lazy(() => import('./pages/TasksPage'))
 const InboxPage = lazy(() => import('./pages/InboxPage'))
 const MailPage = lazy(() => import('./pages/MailPage').then((m) => ({ default: m.MailPage })))
 const HostsPage = lazy(() => import('./pages/HostsPage').then((m) => ({ default: m.HostsPage })))
@@ -29,10 +30,12 @@ export function App() {
   const s = useShell()
   // 仅当前登录界面持有，切页和关闭详情不会丢失尚未确认的请求。
   const [inboxAttempts] = useState(() => new Map<string, Attempt>())
+  const [taskTarget, setTaskTarget] = useState<number>()
   const [noteTarget, setNoteTarget] = useState<number>()
   const [mailTarget, setMailTarget] = useState<{ key: number; message: MailTarget }>()
   const [incidentTarget, setIncidentTarget] = useState<{ monitorId: number; id?: number }>()
   useEffect(() => {
+    if (s.page !== 'tasks') setTaskTarget(undefined)
     if (s.page !== 'notes') setNoteTarget(undefined)
     if (s.page !== 'mail') setMailTarget(undefined)
     if (s.page !== 'monitors') setIncidentTarget(undefined)
@@ -109,7 +112,9 @@ export function App() {
               {s.page === 'notes' ? (
             <NotesPage focusId={noteTarget} onFocusDone={() => setNoteTarget(undefined)} tags={s.tags} refreshMeta={s.refreshMeta} onOpenAsset={s.openAsset} archivedCount={s.stats?.archived ?? 0} />
           ) : s.page === 'inbox' ? (
-            <InboxPage attempts={inboxAttempts} refreshMeta={s.refreshMeta} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
+            <InboxPage openTask={id => { setTaskTarget(id); s.setPage('tasks') }} attempts={inboxAttempts} refreshMeta={s.refreshMeta} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
+          ) : s.page === 'tasks' ? (
+            <TasksPage target={taskTarget} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
           ) : s.page === 'mail' ? (
             <MailPage key={mailTarget?.key} target={mailTarget?.message} onSummary={s.setMailSum} />
           ) : s.page === 'assets' ? (

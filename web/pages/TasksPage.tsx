@@ -1,0 +1,247 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ChevronRight, CircleCheck, ListChecks, Plus, X } from 'lucide-react'
+import { request } from '../lib/api'
+import { t } from '../lib/i18n'
+import { Spinner } from '../components/ui'
+import '../styles/inbox.css'
+import '../styles/tasks.css'
+
+type Link = { id: number; title: string; status: string }
+type Task = Link & {
+  version: number; description: string; blocked: boolean; overdue: boolean; priority: string
+  assigneeKind: string; assigneeId: string; assigneeName: string; dueDate?: string; dueAt?: string
+  createdByName: string; sourceKind: string; sourceId?: number; resultNote?: { status: string; id?: number }
+  dependencies: Link[]; dependents: Link[]; deliverySummary?: string; reviewNote?: string
+  activities: { id: number; action: string; actorKind: string; actorName: string; createdAt: string; taskVersion: number }[]
+}
+type Agent = { id: number; name: string; scopes: string[]; revokedAt: number | null; expiresAt: number }
+type Page<T> = { items: T[]; nextCursor: string | null }
+type Props = { target?: number; openNote: (id: number) => void }
+type Save = (path: string, data: object, method?: string) => void
+
+const views = () => ({ today: t('今天'), overdue: t('逾期'), in_review: t('待我验收'), done: t('已完成'), all: t('全部') })
+const priority = (): Record<string,string> => ({ normal: t('普通优先级'), high: t('高优先级'), low: t('低优先级') })
+const state = (key: string) => (({ todo: t('待办'), doing: t('进行中'), in_review: t('待我验收'), done: t('已完成'),
+  cancelled: t('已取消') } as Record<string,string>)[key])
+const activity = (key: string) => (({ create: t('创建任务'), update: t('更新任务'), submit: t('提交验收'),
+  approve: t('验收通过'), reject: t('退回修改'), cancel: t('取消任务'), reopen: t('重新开启'),
+  add_dependency: t('添加前置'), remove_dependency: t('移除前置') } as Record<string,string>)[key])
+const local = (iso: string) => {
+  const value = new Date(iso)
+  return new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0,23)
+}
+const deadline = (row: Task) => row.dueAt ? new Date(row.dueAt).toLocaleString() : row.dueDate
+const assignee = (row: Task) => row.assigneeKind === 'owner' ? t('自己') : row.assigneeName + ' #' + row.assigneeId
+
+function Editor({ row, save }: { row?: Task; save: Save }) {
+  const [agents, setAgents] = useState<Agent[]>([])
+  const [failed, setFailed] = useState(false)
+  const [mode, setMode] = useState(row?.dueDate ? 'date' : row?.dueAt ? 'time' : '')
+  useEffect(() => {
+    let active = true
+    async function load() {
+      const list: Agent[] = []
+      let cursor: string | null = null
+      do {
+        const page: Page<Agent> = await request('/auth/agents?limit=50' + (cursor ? '&cursor=' + cursor : ''))
+        list.push(...page.items.filter(a => !a.revokedAt && a.expiresAt > Date.now() && a.scopes.includes('tasks:read')))
+        cursor = page.nextCursor
+      } while (active && cursor)
+      if (active) setAgents(list)
+    }
+    load().catch(() => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [])
+  return <form className="task-edit" onSubmit={e => {
+    e.preventDefault()
+    const data = new FormData(e.currentTarget)
+    const who = String(data.get('assignee'))
+    const due = String(data.get('due'))
+    save(row ? '/tasks/' + row.id : '/tasks', {
+      title: data.get('title'), description: data.get('description'), priority: data.get('priority'),
+      ...(row ? { version: row.version } : {}), ...(who === row?.assigneeId ? {} :
+        { assigneeKind: who === 'owner' ? 'owner' : 'agent', assigneeId: who }),
+      dueDate: mode === 'date' ? due : null, dueAt: mode === 'time' ? new Date(due).toISOString() : null,
+    }, row ? 'PATCH' : 'POST')
+  }}>
+    <label>{t('任务标题')}<input className="input" name="title" maxLength={200} required defaultValue={row?.title} /></label>
+    <label>{t('任务说明')}<textarea className="input" name="description" maxLength={20000} rows={3} defaultValue={row?.description} /></label>
+    <div className="task-pair">
+      <label>{t('负责人')}<select name="assignee" className="input" defaultValue={row?.assigneeId ?? 'owner'}>
+        <option value="owner">{t('自己')}</option>
+        {row?.assigneeKind === 'agent' && <option value={row.assigneeId}>{assignee(row)}</option>}
+        {agents.filter(a => String(a.id) !== row?.assigneeId).map(a => <option value={a.id} key={a.id}>{a.name} #{a.id}</option>)}
+      </select></label>
+      <label>{t('优先级')}<select name="priority" className="input" defaultValue={row?.priority}>
+        {Object.entries(priority()).map(([k,v]) => <option key={k} value={k}>{v}</option>)}
+      </select></label>
+      <label>{t('截止方式')}<select className="input" value={mode} onChange={e => setMode(e.target.value)}>
+        <option value="">{t('无截止时间')}</option><option value="date">{t('自然日（上海）')}</option>
+        <option value="time">{t('精确时刻（本地）')}</option>
+      </select></label>
+      {mode && <label>{t('截止时间')}<input key={mode} name="due" className="input" required
+        type={mode === 'date' ? 'date' : 'datetime-local'} step={mode === 'date' ? 1 : 'any'}
+        defaultValue={mode === 'date' ? row?.dueDate ?? '' : row?.dueAt ? local(row.dueAt) : ''} /></label>}
+    </div>
+    {failed && <div role="alert">{t('负责人列表加载失败')}</div>}
+    <button className="btn btn-primary">{row ? t('保存修改') : t('创建任务')}</button>
+  </form>
+}
+
+function Details({ row, save, openNote, open }: Props & { row: Task; save: Save; open: (id: number) => void }) {
+  const [summary, setSummary] = useState('')
+  const [note, setNote] = useState('')
+  const [reason, setReason] = useState('')
+  const [dependency, setDependency] = useState('')
+  const [editing, edit] = useState(false)
+  const path = '/tasks/' + row.id
+  const post = (action: string, data = {}, method = 'POST') => save(path + action, { version: row.version, ...data }, method)
+  const active = ['doing','todo'].includes(row.status)
+  const closed = ['done','cancelled'].includes(row.status)
+  const unavailable = row.resultNote?.status === 'unavailable'
+  return <>
+    <div className="ib-meta"><span className="ib-source">{state(row.status)}</span>{assignee(row)} · {priority()[row.priority]}
+      <span className={row.overdue ? 'ib-high' : ''}>{deadline(row) || t('无截止时间')}</span></div>
+    <h3>{row.title}</h3>
+    {row.blocked && <div className="task-warning" role="status">{t('前置任务尚未完成。取消前置任务后仍需移除依赖。')}</div>}
+    <section><h4>{t('要求')}</h4>
+      {editing ? <Editor row={row} save={save} /> : <pre>{row.description}</pre>}
+      {active && <button className="btn btn-sm" onClick={() => edit(!editing)}>{editing ? t('取消编辑') : t('编辑任务')}</button>}
+    </section>
+    <section><h4>{t('资料')}</h4>
+      {row.sourceKind === 'inbox' && <p>{t('收件箱')} #{row.sourceId}</p>}
+      {row.sourceKind === 'note' && <button className="btn" onClick={() => openNote(row.sourceId!)}>{t('来源便签')} #{row.sourceId}</button>}
+      <strong>{t('前置任务')}</strong>
+      {row.dependencies.map(dep => <div className="task-link" key={dep.id}>
+        <button className="ib-result" onClick={() => open(dep.id)}>#{dep.id} {dep.title} · {state(dep.status)}</button>
+        {!closed && <button className="btn btn-sm" onClick={() => post('/dependencies/' + dep.id, {}, 'DELETE')}>{t('移除前置')}</button>}
+      </div>)}
+      {!closed && <div className="task-link"><input type="number" min="1" className="input" placeholder={t('前置任务 ID')}
+        aria-label={t('前置任务 ID')} value={dependency} onChange={e => setDependency(e.target.value)} />
+        <button className="btn" disabled={!dependency} onClick={() => post('/dependencies',{ dependsOnTaskId: Number(dependency) })}>{t('添加前置')}</button></div>}
+      {row.dependents.map(d => <button className="ib-result" key={d.id} onClick={() => open(d.id)}>{t('后续任务')} #{d.id} {d.title}</button>)}
+    </section>
+    <section><h4>{t('进展')}</h4>
+      {row.status === 'todo' && <button className="btn" disabled={row.blocked} onClick={() => post('',{status:'doing'},'PATCH')}>{t('开始任务')}</button>}
+      <ol>{row.activities.map(a => <li key={a.id}>v{a.taskVersion} · {a.actorKind === 'owner' ? t('自己') : a.actorName} · {activity(a.action)}
+        <time>{new Date(a.createdAt).toLocaleString()}</time></li>)}</ol>
+    </section>
+    <section><h4>{t('交付')}</h4>
+      {row.deliverySummary && <pre>{row.deliverySummary}</pre>}
+      {unavailable ? <div role="alert" className="task-warning">{t('成果便签不可用，请在验收前核实交付内容。')}</div> :
+        row.resultNote?.id && <button className="btn" onClick={() => openNote(row.resultNote!.id!)}>{t('成果便签')} #{row.resultNote.id}</button>}
+      {active && <>
+        <label>{t('交付说明')}<textarea className="input" rows={2} maxLength={4000} value={summary} onChange={e => setSummary(e.target.value)} /></label>
+        <label>{t('已保存的成果便签 ID')}<input className="input" type="number" min="1" value={note} onChange={e => setNote(e.target.value)} /></label>
+        <button className="btn btn-primary" disabled={row.blocked || (!summary.trim() && !note)}
+          onClick={() => post('/submit',{summary,resultNoteId: note ? Number(note) : null})}>{t('提交验收')}</button>
+      </>}
+    </section>
+    <section><h4>{t('决策')}</h4>
+      {row.reviewNote && <pre>{row.reviewNote}</pre>}
+      {(closed || row.status === 'in_review') && <label>{closed ? t('重开理由（必填）') : t('退回理由（必填）')}
+        <textarea className="input" maxLength={2000} rows={2} value={reason} onChange={e => setReason(e.target.value)} /></label>}
+      <div className="ib-actions">
+        {closed ? <button className="btn" disabled={!reason.trim()} onClick={() => post('/reopen',{reason})}>{t('重新开启')}</button> : <>
+          <button className="btn" onClick={() => post('/cancel')}>{t('取消任务')}</button>
+          {row.status === 'in_review' && <button className="btn" disabled={row.blocked || !reason.trim()} onClick={() => post('/reject',{reason})}>{t('退回修改')}</button>}
+          {(row.status === 'in_review' || row.assigneeKind === 'owner') && <button className="btn btn-primary" disabled={row.blocked}
+            onClick={() => { if (!unavailable || window.confirm(t('成果便签不可用，仍然验收？'))) post('/approve') }}>
+            <CircleCheck size={15} />{row.status === 'in_review' ? t('验收通过') : t('确认完成')}</button>}
+        </>}
+      </div>
+    </section>
+  </>
+}
+
+function Panel({ target, open, close, changed, openNote }: Props & {
+  open: (id: number) => void; close: () => void; changed: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [row, setRow] = useState<Task>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [epoch, reload] = useState(0)
+  const retry = useRef<{ path: string; init: RequestInit } | null>(null)
+  useLayoutEffect(() => {
+    const el = dialog.current!
+    el.showModal()
+    return () => el.close()
+  }, [])
+  useEffect(() => {
+    if (!target) return
+    let active = true
+    setError('')
+    request<Task>('/tasks/' + target).then(result => { if (active) setRow(result) })
+      .catch(() => { if (active) setError(t('加载失败，重试')) })
+    return () => { active = false }
+  }, [target, epoch])
+  async function send(path: string, init: RequestInit) {
+    setBusy(true)
+    setError('')
+    try {
+      const result = await request<{id:number; version:number}>(path, init)
+      if (!result?.id || !result.version) throw new Error()
+      retry.current = null
+      changed()
+      if (target) { setRow(undefined); reload(n => n+1) }
+      else open(result.id)
+    } catch (e) {
+      const status = (e as {status?:number}).status
+      if (!status || status >= 500 || status === 408) {
+        retry.current = {path,init}
+        setError(t('待核对，已保留本次请求。'))
+      } else {
+        retry.current = null
+        setError(status === 409 ? t('任务已变更或依赖冲突，请刷新核对。') : t('未能保存，请检查输入和权限。'))
+      }
+    } finally { setBusy(false) }
+  }
+  const save: Save = (path,data,method='POST') => void send(path, {method,body:JSON.stringify(data),headers:{'Idempotency-Key':crypto.randomUUID()}})
+  return <dialog ref={dialog} className="ib-detail task-panel" aria-label={target ? t('任务详情') : t('新建任务')} onCancel={close}>
+    <header><strong>{target ? t('任务详情') + ' #' + target : t('新建任务')}</strong>
+      <button className="btn btn-ghost" aria-label={t('关闭')} onClick={close}><X size={16} /></button></header>
+    {error && <div className="task-warning" role="alert">{error}
+      {retry.current ? <button className="btn" disabled={busy} onClick={() => send(retry.current!.path,retry.current!.init)}>{t('用原键重试')}</button> :
+        target && <button className="btn" onClick={() => { setRow(undefined); reload(n => n+1) }}>{t('刷新记录')}</button>}</div>}
+    <fieldset disabled={busy || !!retry.current}>
+      {!target ? <Editor save={save}/> : row ? <Details row={row} save={save} open={open} openNote={openNote}/> : !error && <Spinner/>}
+    </fieldset>
+  </dialog>
+}
+
+export default function TasksPage({ target, openNote }: Props) {
+  const [selected, select] = useState(target)
+  const [view, setView] = useState('all')
+  const [page, setPage] = useState<Page<Task>>()
+  const [failed, fail] = useState(false)
+  const [epoch, refresh] = useState(0)
+  const serial = useRef(0)
+  async function load(cursor?: string) {
+    const n = ++serial.current
+    fail(false)
+    try {
+      const result = await request<Page<Task>>('/tasks?view=' + view + (cursor ? '&cursor=' + cursor : ''))
+      if (n === serial.current) setPage(old => cursor && old ? { ...result, items: old.items.concat(result.items) } : result)
+    } catch { if (n === serial.current) fail(true) }
+  }
+  useEffect(() => { setPage(undefined); void load() }, [view,epoch])
+  return <div className="page-wide ib-page tasks-page">
+    <div className="task-toolbar"><div className="ib-actions">
+      {Object.entries(views()).map(([key,label]) => <button key={key} className="btn btn-sm" aria-pressed={key === view}
+        onClick={() => setView(key)}>{label}</button>)}
+    </div><button className="btn btn-primary" onClick={() => select(0)}><Plus size={16}/>{t('新建任务')}</button></div>
+    {failed ? <button className="btn" onClick={() => load()}>{t('加载失败，重试')}</button> : !page ? <Spinner/> :
+      !page.items.length ? <div className="empty"><ListChecks size={24}/>{t('此视图暂无任务')}</div> :
+      <div className="ib-list">{page.items.map(item => <button key={item.id} className="ib-row" onClick={() => select(item.id)}>
+        <span><strong>#{item.id} · {item.title}</strong><span className="ib-meta">
+          <span className="ib-source">{state(item.status)}</span>{assignee(item)}
+          <span className={item.priority === 'high' ? 'ib-high' : ''}>{priority()[item.priority]}</span>
+          {item.blocked && <span className="ib-high">{t('受阻')}</span>}
+          <span className={item.overdue ? 'ib-high' : ''}>{item.overdue && t('逾期')} {deadline(item)}</span>
+        </span></span><ChevronRight size={16}/></button>)}</div>}
+    {page?.nextCursor && <button className="btn" onClick={() => load(page.nextCursor!)}>{t('加载更多')}</button>}
+    {selected !== undefined && <Panel key={selected} target={selected} open={select} openNote={openNote}
+      changed={() => refresh(n => n+1)} close={() => select(undefined)} />}
+  </div>
+}
