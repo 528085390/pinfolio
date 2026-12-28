@@ -118,6 +118,12 @@ node dist/pinfolio.mjs operations status --key handoff-42 --json
 
 `projects:read` 默认关闭。`projectIds` 为正整数数组或显式 `"*"`，默认空数组。加入项目不会扩大或替代任何源资源权限；所有计数、链接列表、搜索与任务进度均先按实时权限过滤，悬挂链接对 Agent 直接隐藏。
 
+## 事件可见性与 `event.v1` Webhook 验签契约
+
+受限 Agent 读取事件须与源资源实时权限取交集：`monitor` 需 `events:read` + `monitors:read`，`asset` 需 `events:read` + `assets:read`，`task` 需 `events:read` + `tasks:read` + `taskRange`；`backup` 与 `host` 事件仅所有者可见。所有 Webhook 与主机告警规则管理接口对 Agent 一律返回 `403`。
+
+可选 `event.v1` Webhook 采用**至少一次**语义与最小安全载荷（`schemaVersion`、`eventId`、`deliveryId`、`type`、`source`、`severity`、`occurredAt`、`recordedAt`、脱敏 `summary`，以及显式开启才附带的 `resourceRef: { kind, id }`）。严禁出现便签正文、附件、邮件、目标 URL 或 token。签名算法为 `HMAC_SHA256(secret, "${timestamp}.${rawBody}")`，请求头为 `X-Pinfolio-Signature: t=${ts},v1=${sig1}[,v1=${sigPrev}]`（默认 5 分钟 / 300s 防重放窗口，使用 `timingSafeEqual` 恒定时间比对，密钥轮换兼容期内双签）。接收端须按 `eventId` / `X-Pinfolio-Event-Id` 幂等去重。
+
 ```sh
 node dist/pinfolio.mjs projects list --json
 node dist/pinfolio.mjs projects get 1 --json

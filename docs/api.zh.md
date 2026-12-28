@@ -298,7 +298,7 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 
 | 方法 | 路径 | 行为 |
 |---|---|---|
-| GET | `/events/sources` | 返回 5 类来源（`monitor`、`task` 已支持；`backup`、`asset`、`host` 明确标示未支持） |
+| GET | `/events/sources` | 返回 5 类来源（`monitor`、`task`、`backup`、`asset`、`host` 全部支持；`host` 仅由显式启用规则触发） |
 | GET | `/events` | 所有者按 `publish_seq DESC` 倒序分页（支持 `source`/`type`/`severity`/`handlingStatus`/`from`/`to`） |
 | GET | `/events/:id` | 不可变事实、处置状态/版本/操作人/理由、原对象引用及 `linkedTasks` |
 | POST | `/events/:id/handling` | 带 `version` 乐观锁更新 `new`/`acknowledged`/`resolved`（退回必填 `reason`，冲突 409，绝不改事实或回写监控故障） |
@@ -308,3 +308,8 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | POST | `/agent/subscriptions/:id/reset` | 显式重建游标并同步 `filter_version` 与 `authz_version` |
 | GET | `/agent/subscriptions/:id/events` | 严格按 `publish_seq ASC` 拉流；筛选变更、权限变更或过期返回 `409 CURSOR_REBUILD_REQUIRED`（含 `earliestSeq`/`latestSeq`/`reason`） |
 | POST | `/agent/subscriptions/:id/ack` | 幂等推进 `acked_seq`（禁止超 `delivered_seq`，不影响其他订阅、所有者处置或原故障） |
+| GET/POST/PATCH/DELETE | `/events/host-alert-rules`, `/events/host-alert-rules/:id` | 仅所有者可管理主机指标告警规则（`cpu_pct`/`mem_pct`/`disk_pct`，`recoverThreshold <= threshold`，无规则不猜测告警）；Agent 返回 `403` |
+| GET/POST/PATCH/DELETE | `/events/webhooks`, `/events/webhooks/:id` | 仅所有者可管理可选 `event.v1` Webhook（默认关闭、默认强制 HTTPS、最小安全载荷、`includeResourceRef` 显式开启）；禁用同事务将 `pending` 置为 `cancelled`，`in_flight` 保留原状态可见 |
+| POST | `/events/webhooks/:id/rotate-secret`、`/preview`、`/test` | 轮换 HMAC-SHA256 密钥（默认 24h 双签兼容期，明文仅返一次）、预览载荷/签名头，或发送合成测试（不写 `domain_events`） |
+| GET | `/events/webhook-deliveries` | 分页查看投递日志（支持 `subscriptionId`/`eventId`/`status` 过滤） |
+| POST | `/events/webhook-deliveries/:id/replay` | 仅所有者可手动重投（沿用原 `eventId` 不新建业务事件，订阅禁用返回 `409`） |

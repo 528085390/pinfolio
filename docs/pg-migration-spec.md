@@ -477,3 +477,7 @@ agent_audit 的空 agent_id 专指所有者，部分唯一索引保证所有者�
 ## 0009 事件日志与独立消费游标
 
 追加 `0009_events.sql` 与 SQLite v19。新增 `event_publish_state`（单行提交发布序列与保留底界）、`domain_events`、`event_handlings`、`event_task_links`、`event_subscriptions`、`event_checkpoints`，并为 `tasks` 追加 `deadline_revision`、为 `agent_tokens` 追加 `authz_version`。PG 逻辑包合计 47 张业务表和 26 条自增序列。三张新自增表（`domain_events`、`event_task_links`、`event_subscriptions`）同样保留源序列高水位上界；`event_publish_state` 单行表在迁库与恢复时完整同步。旧令牌升级默认无 `events:read` 与 `events:ack`。
+
+## 0010 扩展事件源与可选 `event.v1` Webhook
+
+追加 `0010_event_webhooks_sources.sql` 与 SQLite v20。新增 `backup_runs`、`host_alert_rules`、`host_alert_episodes`、`event_webhook_subscriptions`、`event_webhook_deliveries`，并为 `assets` 追加 `deadline_revision`（更新到期日或续费时递增）。PG 逻辑包合计 52 张业务表和 31 条自增序列。新增的 5 张自增表全部纳入 `PG_HIGH_WATER_IDENTITY_TABLES`，迁库与恢复均保留序列高水位上界。`event_webhook_subscriptions` 默认 `enabled = false`、`include_resource_ref = false`，签名密钥以 `enc:v1:` 加密存储并支持 `prev_secret_enc` / `prev_secret_expires_at` 轮换双签兼容期。

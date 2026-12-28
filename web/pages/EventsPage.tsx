@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, BellRing, CheckCircle2, ChevronRight, ListPlus, RefreshCw, X } from 'lucide-react'
+import { AlertTriangle, BellRing, CheckCircle2, ChevronRight, KeyRound, ListPlus, Plus, RefreshCw, RotateCcw, Send, Trash2, Webhook, X } from 'lucide-react'
 import { request } from '../lib/api'
 import { t } from '../lib/i18n'
 import { Spinner } from '../components/ui'
@@ -26,6 +26,46 @@ type EventItem = {
   linkedTasks?: LinkedTask[]
 }
 type Page<T> = { items: T[]; nextCursor: string | null }
+type WebhookSub = {
+  id: number
+  name: string
+  url: string
+  enabled: boolean
+  sources: string[]
+  types: string[]
+  severities: string[]
+  includeResourceRef: boolean
+  secretFingerprint: string
+  prevSecretExpiresAt: string | null
+  lastDispatchedSeq: number
+  createdAt: string
+  updatedAt: string
+}
+type WebhookDelivery = {
+  id: number
+  subscriptionId: number
+  eventId: number
+  deliveryKey: string
+  attemptNo: number
+  maxAttempts: number
+  status: 'pending' | 'in_flight' | 'succeeded' | 'failed' | 'cancelled'
+  nextAttemptAt: string
+  lastHttpStatus: number | null
+  lastError: string
+  isReplay: boolean
+  updatedAt: string
+}
+type HostAlertRule = {
+  id: number
+  hostId: string
+  metric: 'cpu_pct' | 'mem_pct' | 'disk_pct'
+  operator: 'gte' | 'gt'
+  threshold: number
+  recoverThreshold: number
+  consecutiveSamples: number
+  severity: 'warning' | 'critical'
+  enabled: boolean
+}
 
 const handlingLabel = (s: string) => ({
   new: t('未处理'),
@@ -58,6 +98,7 @@ export default function EventsPage({
   openTask: (id: number) => void
   openMonitor: (id: number) => void
 }) {
+  const [tab, setTab] = useState<'stream' | 'webhooks' | 'host-rules'>('stream')
   const [sources, setSources] = useState<SourceInfo[]>([])
   const [items, setItems] = useState<EventItem[]>([])
   const [cursor, setCursor] = useState<string | null>(null)
@@ -77,6 +118,28 @@ export default function EventsPage({
   const [taskTitle, setTaskTitle] = useState('')
   const [taskDesc, setTaskDesc] = useState('')
   const [taskPriority, setTaskPriority] = useState<'low' | 'normal' | 'high'>('normal')
+
+  // Webhook panel state
+  const [webhooks, setWebhooks] = useState<WebhookSub[]>([])
+  const [deliveries, setDeliveries] = useState<WebhookDelivery[]>([])
+  const [whName, setWhName] = useState('')
+  const [whUrl, setWhUrl] = useState('')
+  const [whRef, setWhRef] = useState(false)
+  const [whMsg, setWhMsg] = useState('')
+  const [whError, setWhError] = useState('')
+  const [revealedSecret, setRevealedSecret] = useState<{ name: string; secret: string } | null>(null)
+  const [previewData, setPreviewData] = useState<Record<string, unknown> | null>(null)
+
+  // Host alert rules state
+  const [rules, setRules] = useState<HostAlertRule[]>([])
+  const [ruleHost, setRuleHost] = useState('*')
+  const [ruleMetric, setRuleMetric] = useState<'cpu_pct' | 'mem_pct' | 'disk_pct'>('cpu_pct')
+  const [ruleOp, setRuleOp] = useState<'gte' | 'gt'>('gte')
+  const [ruleThreshold, setRuleThreshold] = useState(90)
+  const [ruleRecover, setRuleRecover] = useState(80)
+  const [ruleSamples, setRuleSamples] = useState(1)
+  const [ruleSev, setRuleSev] = useState<'warning' | 'critical'>('warning')
+  const [ruleError, setRuleError] = useState('')
 
   const aliveRef = useRef(true)
   const listSerialRef = useRef(0)
@@ -137,8 +200,37 @@ export default function EventsPage({
     }
   }, [])
 
+  const loadWebhooks = useCallback(async () => {
+    setWhError('')
+    try {
+      const [subs, dels] = await Promise.all([
+        request<{ items: WebhookSub[] }>('/events/webhooks'),
+        request<Page<WebhookDelivery>>('/events/webhook-deliveries?limit=20'),
+      ])
+      if (!aliveRef.current) return
+      setWebhooks(subs.items)
+      setDeliveries(dels.items)
+    } catch {
+      if (aliveRef.current) setWhError(t('Webhook 列表加载失败'))
+    }
+  }, [])
+
+  const loadRules = useCallback(async () => {
+    setRuleError('')
+    try {
+      const res = await request<{ items: HostAlertRule[] }>('/events/host-alert-rules')
+      if (aliveRef.current) setRules(res.items)
+    } catch {
+      if (aliveRef.current) setRuleError(t('主机告警规则加载失败'))
+    }
+  }, [])
+
   useEffect(() => { void loadSources() }, [loadSources])
   useEffect(() => { void loadList() }, [loadList])
+  useEffect(() => {
+    if (tab === 'webhooks') void loadWebhooks()
+    else if (tab === 'host-rules') void loadRules()
+  }, [tab, loadWebhooks, loadRules])
   useEffect(() => {
     if (selectedId) {
       setDetail(null)
@@ -195,6 +287,165 @@ export default function EventsPage({
     }
   }
 
+  async function createWebhook(e: React.FormEvent) {
+    e.preventDefault()
+    setBusy(true); setWhError(''); setWhMsg('')
+    try {
+      const res = await request<{ subscription: WebhookSub; secret: string }>('/events/webhooks', {
+        method: 'POST',
+        body: JSON.stringify({ name: whName, url: whUrl, enabled: false, includeResourceRef: whRef }),
+      })
+      if (!aliveRef.current) return
+      setRevealedSecret({ name: res.subscription.name, secret: res.secret })
+      setWhName(''); setWhUrl(''); setWhRef(false)
+      await loadWebhooks()
+    } catch {
+      if (aliveRef.current) setWhError(t('创建 Webhook 失败（须为合法 https:// 公网端点）'))
+    } finally {
+      if (aliveRef.current) setBusy(false)
+    }
+  }
+
+  async function toggleWebhook(sub: WebhookSub) {
+    setBusy(true); setWhError(''); setWhMsg('')
+    try {
+      await request('/events/webhooks/' + sub.id, {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled: !sub.enabled }),
+      })
+      if (!aliveRef.current) return
+      if (sub.enabled) setWhMsg(t('已禁用订阅：待发送记录已取消，在途请求无法撤回'))
+      await loadWebhooks()
+    } catch {
+      if (aliveRef.current) setWhError(t('更新 Webhook 状态失败'))
+    } finally {
+      if (aliveRef.current) setBusy(false)
+    }
+  }
+
+  async function deleteWebhook(id: number) {
+    setBusy(true); setWhError('')
+    try {
+      await request('/events/webhooks/' + id, { method: 'DELETE' })
+      if (aliveRef.current) await loadWebhooks()
+    } catch {
+      if (aliveRef.current) setWhError(t('删除 Webhook 失败'))
+    } finally {
+      if (aliveRef.current) setBusy(false)
+    }
+  }
+
+  async function rotateSecret(sub: WebhookSub) {
+    setBusy(true); setWhError(''); setWhMsg('')
+    try {
+      const res = await request<{ secret: string; prevSecretExpiresAt: string }>('/events/webhooks/' + sub.id + '/rotate-secret', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      })
+      if (!aliveRef.current) return
+      setRevealedSecret({ name: sub.name, secret: res.secret })
+      setWhMsg(t('密钥已轮换，旧密钥保留双签名兼容期至 ') + new Date(res.prevSecretExpiresAt).toLocaleString())
+      await loadWebhooks()
+    } catch {
+      if (aliveRef.current) setWhError(t('轮换密钥失败'))
+    } finally {
+      if (aliveRef.current) setBusy(false)
+    }
+  }
+
+  async function previewWebhook(id: number) {
+    setWhError('')
+    try {
+      const res = await request<Record<string, unknown>>('/events/webhooks/' + id + '/preview', { method: 'POST', body: '{}' })
+      if (aliveRef.current) setPreviewData(res)
+    } catch {
+      if (aliveRef.current) setWhError(t('预览载荷失败'))
+    }
+  }
+
+  async function testWebhook(id: number) {
+    setBusy(true); setWhError(''); setWhMsg('')
+    try {
+      const res = await request<{ ok: boolean; statusCode: number | null; durationMs: number; error?: string }>('/events/webhooks/' + id + '/test', {
+        method: 'POST', body: '{}',
+      })
+      if (!aliveRef.current) return
+      setWhMsg(res.ok ? t('测试投递成功') + ` (HTTP ${res.statusCode}, ${res.durationMs}ms)` : t('测试投递失败') + `: ${res.error || res.statusCode}`)
+    } catch {
+      if (aliveRef.current) setWhError(t('测试投递失败'))
+    } finally {
+      if (aliveRef.current) setBusy(false)
+    }
+  }
+
+  async function replayDelivery(id: number) {
+    setBusy(true); setWhError(''); setWhMsg('')
+    try {
+      await request('/events/webhook-deliveries/' + id + '/replay', { method: 'POST', body: '{}' })
+      if (!aliveRef.current) return
+      setWhMsg(t('已加入重投队列'))
+      await loadWebhooks()
+    } catch (e) {
+      if (!aliveRef.current) return
+      const st = (e as { status?: number }).status
+      setWhError(st === 409 ? t('订阅已禁用，无法重投') : t('手动重投失败'))
+    } finally {
+      if (aliveRef.current) setBusy(false)
+    }
+  }
+
+  async function createRule(e: React.FormEvent) {
+    e.preventDefault()
+    setBusy(true); setRuleError('')
+    try {
+      await request('/events/host-alert-rules', {
+        method: 'POST',
+        body: JSON.stringify({
+          hostId: ruleHost,
+          metric: ruleMetric,
+          operator: ruleOp,
+          threshold: Number(ruleThreshold),
+          recoverThreshold: Number(ruleRecover),
+          consecutiveSamples: Number(ruleSamples),
+          severity: ruleSev,
+          enabled: true,
+        }),
+      })
+      if (aliveRef.current) await loadRules()
+    } catch {
+      if (aliveRef.current) setRuleError(t('创建规则失败（恢复阈值须不高于告警阈值）'))
+    } finally {
+      if (aliveRef.current) setBusy(false)
+    }
+  }
+
+  async function toggleRule(rule: HostAlertRule) {
+    setBusy(true); setRuleError('')
+    try {
+      await request('/events/host-alert-rules/' + rule.id, {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled: !rule.enabled }),
+      })
+      if (aliveRef.current) await loadRules()
+    } catch {
+      if (aliveRef.current) setRuleError(t('更新规则失败'))
+    } finally {
+      if (aliveRef.current) setBusy(false)
+    }
+  }
+
+  async function deleteRule(id: number) {
+    setBusy(true); setRuleError('')
+    try {
+      await request('/events/host-alert-rules/' + id, { method: 'DELETE' })
+      if (aliveRef.current) await loadRules()
+    } catch {
+      if (aliveRef.current) setRuleError(t('删除规则失败'))
+    } finally {
+      if (aliveRef.current) setBusy(false)
+    }
+  }
+
   return (
     <div className="page-wide ib-page events-page">
       <div className="ev-sources" aria-label={t('事件来源状态')}>
@@ -205,17 +456,172 @@ export default function EventsPage({
         ))}
       </div>
 
+      <div className="ev-filters" role="tablist" aria-label={t('事件中心视图')}>
+        <button role="tab" aria-selected={tab === 'stream'} className={`btn btn-sm ${tab === 'stream' ? 'btn-primary' : ''}`} onClick={() => setTab('stream')}>
+          <BellRing size={14} /> {t('事件流')}
+        </button>
+        <button role="tab" aria-selected={tab === 'webhooks'} className={`btn btn-sm ${tab === 'webhooks' ? 'btn-primary' : ''}`} onClick={() => setTab('webhooks')}>
+          <Webhook size={14} /> {t('Webhook 投递')}
+        </button>
+        <button role="tab" aria-selected={tab === 'host-rules'} className={`btn btn-sm ${tab === 'host-rules' ? 'btn-primary' : ''}`} onClick={() => setTab('host-rules')}>
+          <AlertTriangle size={14} /> {t('主机告警规则')}
+        </button>
+      </div>
+
+      {tab === 'webhooks' && (
+        <div className="ev-section">
+          {whError && <div className="alert"><AlertTriangle size={14} /> {whError}</div>}
+          {whMsg && <div className="ev-reason">{whMsg}</div>}
+          {revealedSecret && (
+            <div className="ev-card" style={{ marginBottom: 12 }}>
+              <div className="ev-card-head">
+                <strong><KeyRound size={14} /> {t('一次性签名密钥')} ({revealedSecret.name})</strong>
+                <button className="btn btn-ghost btn-sm" onClick={() => setRevealedSecret(null)}><X size={14} /></button>
+              </div>
+              <p className="ev-muted">{t('此明文密钥仅显示一次，请立即保存：')}</p>
+              <code style={{ wordBreak: 'break-all' }}>{revealedSecret.secret}</code>
+            </div>
+          )}
+          <form className="ev-filters" onSubmit={e => void createWebhook(e)}>
+            <input className="input" required maxLength={80} placeholder={t('订阅名称')} value={whName} onChange={e => setWhName(e.target.value)} />
+            <input className="input" required type="url" placeholder="https://example.com/webhook" value={whUrl} onChange={e => setWhUrl(e.target.value)} style={{ minWidth: 240 }} />
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+              <input type="checkbox" checked={whRef} onChange={e => setWhRef(e.target.checked)} /> {t('包含 resourceRef')}
+            </label>
+            <button className="btn btn-primary btn-sm" disabled={busy}><Plus size={14} /> {t('新建 Webhook（默认关闭）')}</button>
+            <button type="button" className="btn btn-sm" onClick={() => void loadWebhooks()}><RefreshCw size={14} /> {t('刷新')}</button>
+          </form>
+          {!webhooks.length ? (
+            <div className="empty">{t('尚未配置 event.v1 Webhook 订阅')}</div>
+          ) : (
+            <div className="ib-list" style={{ marginBottom: 16 }}>
+              {webhooks.map(sub => (
+                <div key={sub.id} className="ev-card" style={{ marginBottom: 8 }}>
+                  <div className="ev-card-head">
+                    <strong>{sub.name} <span className={`ev-source-pill ${sub.enabled ? 'is-on' : 'is-off'}`}>{sub.enabled ? t('已启用') : t('已禁用')}</span></strong>
+                    <div className="ev-actions">
+                      <button className="btn btn-sm" disabled={busy} onClick={() => void toggleWebhook(sub)}>{sub.enabled ? t('禁用') : t('启用')}</button>
+                      <button className="btn btn-sm" disabled={busy} onClick={() => void previewWebhook(sub.id)}>{t('预览载荷')}</button>
+                      <button className="btn btn-sm" disabled={busy} onClick={() => void testWebhook(sub.id)}><Send size={13} /> {t('测试发送')}</button>
+                      <button className="btn btn-sm" disabled={busy} onClick={() => void rotateSecret(sub)}><KeyRound size={13} /> {t('轮换密钥')}</button>
+                      <button className="btn btn-sm" disabled={busy} onClick={() => void deleteWebhook(sub.id)}><Trash2 size={13} /></button>
+                    </div>
+                  </div>
+                  <div className="ev-meta-line">
+                    <code>{sub.url}</code>
+                    <span>{sub.secretFingerprint}</span>
+                    <span>{sub.includeResourceRef ? t('含 resourceRef') : t('最小载荷')}</span>
+                    {sub.prevSecretExpiresAt && <span>{t('双签兼容至')} {new Date(sub.prevSecretExpiresAt).toLocaleString()}</span>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          {previewData && (
+            <div className="ev-card" style={{ marginBottom: 16 }}>
+              <div className="ev-card-head">
+                <strong>{t('event.v1 载荷预览')}</strong>
+                <button className="btn btn-ghost btn-sm" onClick={() => setPreviewData(null)}><X size={14} /></button>
+              </div>
+              <pre style={{ overflow: 'auto', fontSize: 12 }}>{JSON.stringify(previewData, null, 2)}</pre>
+            </div>
+          )}
+          <h4>{t('投递日志')}</h4>
+          {!deliveries.length ? (
+            <div className="empty">{t('暂无投递记录')}</div>
+          ) : (
+            <div className="ib-list">
+              {deliveries.map(d => (
+                <div key={d.id} className="ev-card" style={{ marginBottom: 6 }}>
+                  <div className="ev-card-head">
+                    <span>
+                      <strong>#{d.id}</strong> · event #{d.eventId} · <span className="ib-source">{d.status}</span>
+                      {d.isReplay && <span className="ib-source" style={{ marginLeft: 6 }}>{t('重投')}</span>}
+                      {d.status === 'in_flight' && <span className="ev-muted" style={{ marginLeft: 6 }}>({t('在途不可撤回')})</span>}
+                    </span>
+                    <button className="btn btn-sm" disabled={busy} onClick={() => void replayDelivery(d.id)}>
+                      <RotateCcw size={13} /> {t('手动重投')}
+                    </button>
+                  </div>
+                  <div className="ev-meta-line">
+                    <span>{t('尝试')} {d.attemptNo}/{d.maxAttempts}</span>
+                    {d.lastHttpStatus !== null && <span>HTTP {d.lastHttpStatus}</span>}
+                    {d.lastError && <span>{d.lastError}</span>}
+                    <time>{new Date(d.updatedAt).toLocaleString()}</time>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'host-rules' && (
+        <div className="ev-section">
+          {ruleError && <div className="alert"><AlertTriangle size={14} /> {ruleError}</div>}
+          <form className="ev-filters" onSubmit={e => void createRule(e)}>
+            <input className="input" required maxLength={120} placeholder={t('主机 ID 或 *')} value={ruleHost} onChange={e => setRuleHost(e.target.value)} />
+            <select className="input" value={ruleMetric} onChange={e => setRuleMetric(e.target.value as 'cpu_pct' | 'mem_pct' | 'disk_pct')}>
+              <option value="cpu_pct">cpu_pct</option>
+              <option value="mem_pct">mem_pct</option>
+              <option value="disk_pct">disk_pct</option>
+            </select>
+            <select className="input" value={ruleOp} onChange={e => setRuleOp(e.target.value as 'gte' | 'gt')}>
+              <option value="gte">&gt;=</option>
+              <option value="gt">&gt;</option>
+            </select>
+            <input className="input" type="number" min={0} max={100} style={{ width: 84 }} value={ruleThreshold} onChange={e => setRuleThreshold(Number(e.target.value))} title={t('告警阈值 %')} />
+            <input className="input" type="number" min={0} max={100} style={{ width: 84 }} value={ruleRecover} onChange={e => setRuleRecover(Number(e.target.value))} title={t('恢复阈值 %')} />
+            <input className="input" type="number" min={1} max={100} style={{ width: 72 }} value={ruleSamples} onChange={e => setRuleSamples(Number(e.target.value))} title={t('连续采样次数')} />
+            <select className="input" value={ruleSev} onChange={e => setRuleSev(e.target.value as 'warning' | 'critical')}>
+              <option value="warning">{t('警告')}</option>
+              <option value="critical">{t('严重')}</option>
+            </select>
+            <button className="btn btn-primary btn-sm" disabled={busy}><Plus size={14} /> {t('添加规则')}</button>
+          </form>
+          {!rules.length ? (
+            <div className="empty">{t('未配置规则不会自动猜测告警')}</div>
+          ) : (
+            <div className="ib-list">
+              {rules.map(r => (
+                <div key={r.id} className="ev-card" style={{ marginBottom: 8 }}>
+                  <div className="ev-card-head">
+                    <span>
+                      <strong>{r.hostId}</strong> · <code>{r.metric} {r.operator === 'gt' ? '>' : '>='} {r.threshold}%</code> ({t('恢复')} &lt;= {r.recoverThreshold}%, {r.consecutiveSamples}x)
+                    </span>
+                    <div className="ev-actions">
+                      <button className="btn btn-sm" disabled={busy} onClick={() => void toggleRule(r)}>{r.enabled ? t('禁用') : t('启用')}</button>
+                      <button className="btn btn-sm" disabled={busy} onClick={() => void deleteRule(r.id)}><Trash2 size={13} /></button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'stream' && (
+        <>
       <div className="ev-filters">
         <select className="input" aria-label={t('来源')} value={source} onChange={e => setSource(e.target.value)}>
           <option value="">{t('全部来源')}</option>
           <option value="monitor">{t('监控故障')}</option>
           <option value="task">{t('任务逾期')}</option>
+          <option value="backup">{t('备份')}</option>
+          <option value="asset">{t('资产到期')}</option>
+          <option value="host">{t('主机指标')}</option>
         </select>
         <select className="input" aria-label={t('类型')} value={type} onChange={e => setType(e.target.value)}>
           <option value="">{t('全部类型')}</option>
           <option value="monitor.incident.opened">monitor.incident.opened</option>
           <option value="monitor.incident.closed">monitor.incident.closed</option>
           <option value="task.overdue">task.overdue</option>
+          <option value="backup.failed">backup.failed</option>
+          <option value="asset.expiring">asset.expiring</option>
+          <option value="asset.expired">asset.expired</option>
+          <option value="host.metric.alert.opened">host.metric.alert.opened</option>
+          <option value="host.metric.alert.closed">host.metric.alert.closed</option>
         </select>
         <select className="input" aria-label={t('严重级')} value={severity} onChange={e => setSeverity(e.target.value)}>
           <option value="">{t('全部级别')}</option>
@@ -395,6 +801,8 @@ export default function EventsPage({
           )}
         </aside>
       </div>
+        </>
+      )}
     </div>
   )
 }

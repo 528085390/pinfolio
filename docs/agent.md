@@ -99,6 +99,12 @@ With inbox:read and inbox:write, call inbox_capture with `{"content":"example","
 
 tasks:write requires tasks:read. No new scopes are granted on upgrade. Explicit taskIds (positive integer array, default empty, or "*") supplement tasks created by or currently assigned to this identity. Reassignment removes assignment-based access. Task grants never authorize a note or attachment. Save the result note before submitting its ID, or provide a summary. in_review awaits owner acceptance. Query operation_status using the same key and identity after response loss. Retry unconfirmed requests unchanged and re-read on 409. Run pnpm build:clients first. The detail example is abbreviated.
 
+## Event visibility and `event.v1` webhook contract
+
+Event visibility for restricted Agents is intersected with live resource scopes: `monitor` requires `events:read` + `monitors:read`, `asset` requires `events:read` + `assets:read`, `task` requires `events:read` + `tasks:read` + `taskRange`; `backup` and `host` events are owner-only (never exposed to restricted Agents). All webhook and host-alert-rule management routes return `403` to Agents.
+
+Optional `event.v1` outbound webhooks deliver **at-least-once** with a minimal payload (`schemaVersion`, `eventId`, `deliveryId`, `type`, `source`, `severity`, `occurredAt`, `recordedAt`, redacted `summary`, and optional `resourceRef: { kind, id }` only when enabled). Never include note bodies, attachments, emails, target URLs, or tokens. Each request is signed with `HMAC_SHA256(secret, "${timestamp}.${rawBody}")` in `X-Pinfolio-Signature: t=${ts},v1=${sig1}[,v1=${sigPrev}]` (300s replay window, constant-time `timingSafeEqual` verification, dual signatures during secret rotation grace). Receivers must deduplicate by `(eventId)` / `X-Pinfolio-Event-Id`.
+
 ```sh
 node dist/pinfolio.mjs tasks list --view all --json
 node dist/pinfolio.mjs tasks get 42 --json

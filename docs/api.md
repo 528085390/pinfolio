@@ -70,7 +70,7 @@ Paths are relative to `/api`. Owners require a same-origin session cookie. Agent
 
 | Method | Path | Behavior |
 |---|---|---|
-| GET | `/events/sources` | List event sources (`monitor`, `task` supported; `backup`, `asset`, `host` marked unsupported) |
+| GET | `/events/sources` | List all 5 event sources (`monitor`, `task`, `backup`, `asset`, `host` all supported; `host` triggers only from explicit enabled rules) |
 | GET | `/events` | Owner browse ordered by `publish_seq DESC` (`source`, `type`, `severity`, `handlingStatus`, `from`, `to`, `cursor`, `limit`) |
 | GET | `/events/:id` | Immutable event fact, owner handling state/version, source ref, and `linkedTasks` |
 | POST | `/events/:id/handling` | Optimistic-locked handling transition (`version`, `status`: `new`/`acknowledged`/`resolved`, `reason` required when reverting) |
@@ -80,3 +80,8 @@ Paths are relative to `/api`. Owners require a same-origin session cookie. Agent
 | POST | `/agent/subscriptions/:id/reset` | Explicitly rebuild cursor to `now`, `earliest`, or validated `from_seq` |
 | GET | `/agent/subscriptions/:id/events` | Incremental pull ordered by `publish_seq ASC`; returns `409 CURSOR_REBUILD_REQUIRED` with `earliestSeq`, `latestSeq`, `reason` on filter/authz/retention drift |
 | POST | `/agent/subscriptions/:id/ack` | Idempotent `acked_seq` advance (`seq <= delivered_seq`, never mutates owner handling or incidents) |
+| GET/POST/PATCH/DELETE | `/events/host-alert-rules`, `/events/host-alert-rules/:id` | Owner-only host metric alert rules (`cpu_pct`/`mem_pct`/`disk_pct`, `recoverThreshold <= threshold`, consecutive samples); Agents receive `403` |
+| GET/POST/PATCH/DELETE | `/events/webhooks`, `/events/webhooks/:id` | Owner-only optional `event.v1` webhooks (disabled by default, HTTPS-only, minimal payload, `includeResourceRef` opt-in); disabling cancels `pending` deliveries while leaving `in_flight` visible |
+| POST | `/events/webhooks/:id/rotate-secret`, `/preview`, `/test` | Rotate HMAC-SHA256 signing secret (24h default dual-sign grace), preview minimal `event.v1` payload/headers, or send signed synthetic test without writing `domain_events` |
+| GET | `/events/webhook-deliveries` | Paginated delivery log (`subscriptionId`, `eventId`, `status`, `cursor`, `limit`) |
+| POST | `/events/webhook-deliveries/:id/replay` | Owner-only manual replay reusing original `eventId` and stable `delivery_key` derivation (`409` if subscription disabled) |
