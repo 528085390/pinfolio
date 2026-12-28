@@ -59,8 +59,8 @@ export function command(action: Action, input: Row, actor: Actor, target?: strin
   if (agent && !['create','update','submit'].includes(action)) throw new ForbiddenError()
   if (create || action === 'update') {
     if (agent && ('assigneeKind' in input || 'assigneeId' in input || 'priority' in input && !create ||
-      (!create && Object.keys(input).some(k => !['version','status'].includes(k))) ||
-      ('status' in input && input.status !== 'doing'))) throw new ForbiddenError()
+      (!create && (Object.keys(input).some(k => !['version','status'].includes(k)) ||
+      ('status' in input && input.status !== 'doing'))))) throw new ForbiddenError()
     fields(input, ['title','description','priority','dueDate','dueAt','assigneeKind','assigneeId',
       ...(create ? ['sourceKind','sourceId'] : ['version','status'])])
     if (create || 'title' in input) patch.title = text(input.title, 200, true)

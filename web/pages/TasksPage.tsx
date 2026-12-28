@@ -225,7 +225,11 @@ export default function TasksPage({ target, openNote }: Props) {
       if (n === serial.current) setPage(old => cursor && old ? { ...result, items: old.items.concat(result.items) } : result)
     } catch { if (n === serial.current) fail(true) }
   }
-  useEffect(() => { setPage(undefined); void load() }, [view,epoch])
+  useEffect(() => {
+    setPage(undefined)
+    void load()
+    return () => { serial.current += 1 }
+  }, [view,epoch])
   return <div className="page-wide ib-page tasks-page">
     <div className="task-toolbar"><div className="ib-actions">
       {Object.entries(views()).map(([key,label]) => <button key={key} className="btn btn-sm" aria-pressed={key === view}

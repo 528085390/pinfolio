@@ -97,17 +97,17 @@ async function respond(c: Context, fn: (requestId: string) => Promise<unknown>, 
 }
 
 export const sameOrigin = async (c: Context, next: () => Promise<void>) => {
-    const site = c.req.header('sec-fetch-site')
-    const origin = c.req.header('origin')
-    const url = new URL(c.req.url)
-    if (isHttps(c)) url.protocol = 'https:'
-    if ((site && site !== 'same-origin' && site !== 'none') || (origin && origin !== url.origin)) {
-      c.header('Cache-Control', 'no-store')
-      const { code, message } = new ForbiddenError()
-      return c.json({ error: message, code, message, requestId: c.get('requestId') }, 403)
-    }
-    return next()
+  const site = c.req.header('sec-fetch-site')
+  const origin = c.req.header('origin')
+  const url = new URL(c.req.url)
+  if (isHttps(c)) url.protocol = 'https:'
+  if ((site && site !== 'same-origin' && site !== 'none') || (origin && origin !== url.origin)) {
+    c.header('Cache-Control', 'no-store')
+    const { code, message } = new ForbiddenError()
+    return c.json({ error: message, code, message, requestId: c.get('requestId') }, 403)
   }
+  return next()
+}
 
 export function ownerHandler(identity: IdentityUseCases, demo: () => unknown) {
   return (fn: (c: Context, requestId: string) => Promise<unknown>, status: 200 | 201 = 200) => (c: Context) =>
