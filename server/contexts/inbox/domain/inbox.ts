@@ -11,6 +11,7 @@ const priorities = ['low', 'normal', 'high']
 export function invalid(): never { throw new ValidationError('Invalid inbox input') }
 export function conflict(): never { throw new ConflictError('Inbox item changed. Refresh before continuing.') }
 export function id(value: unknown) {
+  if (typeof value !== 'string' && typeof value !== 'number') invalid()
   const n = Number(value)
   if (!Number.isSafeInteger(n) || n < 1 || (value !== n && value !== String(n))) invalid()
   return n
@@ -44,6 +45,7 @@ export function normalizeUrl(raw: string) {
 }
 
 export function capture(input: Input, agent: boolean) {
+  if (agent && /pfa_[\w-]{43}/.test(JSON.stringify(input))) invalid()
   const common = ['title', 'content', 'sourceType', 'sourceUrl', 'priority', 'tags']
   fields(input, agent ? common : [...common, 'allowDuplicate', 'originItemId'])
   const content = str(input.content === undefined ? '' : input.content, 16000)

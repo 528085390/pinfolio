@@ -1,3 +1,4 @@
+// v15 的 agent_id 非空。重建审计表，保留已有身份、历史回执、索引和外键。
 export const INBOX_SCHEMA = `
 CREATE TABLE inbox_items (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -32,7 +33,6 @@ CREATE INDEX inbox_page ON inbox_items(space_key, status, captured_at DESC, id D
 CREATE INDEX inbox_owner_page ON inbox_items(status, captured_at DESC, id DESC);
 CREATE INDEX inbox_duplicates ON inbox_items(space_key, content_fingerprint);
 
--- v15 的 agent_id 非空。重建审计表，保留已有身份、历史回执、索引和外键。
 ALTER TABLE agent_audit RENAME TO old_agent_audit;
 CREATE TABLE agent_audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

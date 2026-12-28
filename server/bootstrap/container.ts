@@ -117,7 +117,7 @@ export interface ContainerOptions {
 
 /**
  * 统一组合根（Composition Root）：
- * 集中组装全部 9 个限界上下文的 infrastructure 适配器与 application 用例，
+ * 集中组装全部 10 个限界上下文的 infrastructure 适配器与 application 用例，
  * 并以纯依赖注入方式创建各自 interfaces/http/ 路由与中间件。
  */
 export function createContainer({ db, dataDir }: ContainerOptions) {

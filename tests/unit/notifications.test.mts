@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
-import { migrate } from '../../server/migrations.js'
+import { migrate, MIGRATIONS } from '../../server/migrations.js'
 import { decryptText } from '../../server/secrets/crypto.js'
 import { SqlNotifications } from '../../server/contexts/monitoring/infrastructure/notification-store.js'
 import { NotificationTransport, publicAddress } from '../../server/contexts/monitoring/infrastructure/notification-transport.js'
@@ -39,7 +39,7 @@ test('SQLite v14 subscriptions, rollback, test queue, retry, minimum gap and lea
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())
   db.exec('PRAGMA foreign_keys=ON')
-  assert.equal(migrate(db), 15)
+  assert.equal(migrate(db), MIGRATIONS.at(-1)!.version)
   const store = new SqlNotifications(async (sql, args) => db.prepare(sql).all(...args))
   let now = Date.now()
   const messages: unknown[] = []

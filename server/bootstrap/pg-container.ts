@@ -175,7 +175,7 @@ function parseRangeHeader(header: string | null | undefined, total: number): { s
 
 /**
  * PG17 全栈组合根（显式异步工厂，导入零副作用）。
- * 完整装配全部 8 个限界上下文的 PG17 适配器、统一 Scheduler、只读 /api/ready 探针与优雅停机。
+ * 完整装配全部 10 个限界上下文的 PG17 适配器、统一 Scheduler、只读 /api/ready 探针与优雅停机。
  */
 export async function createPgAppContainer(opts: PgAppContainerOptions) {
   const { pool, dataDir } = opts

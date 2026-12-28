@@ -96,10 +96,12 @@ export class AgentAccess {
         return download.response
       }
       if (action === 'attachment_upload' || action === 'operation') {
+        if (action === 'operation' && !(agent.scopes.includes('inbox:write') && agent.scopes.includes('inbox:read'))) {
+          authorize(agent, 'notes:write')
+        }
         if (!key || !/^[a-zA-Z0-9._:-]{1,128}$/.test(key)) throw new ValidationError('Invalid Idempotency-Key')
         const keyHash = receiptHash(token, 'key', key)
         if (action === 'operation') {
-          authorize(agent, agent.scopes.includes('inbox:write') ? 'inbox:write' : 'notes:write')
           const result = await this.store.operation(agent.id, keyHash, undefined, agent)
           status = 200
           return result ? { state: 'committed', ...result } : { state: 'unconfirmed' }
