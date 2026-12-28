@@ -12,10 +12,11 @@ const commands = new Map([
   ['attachments download', 'attachment_download'], ['attachments upload', 'attachment_upload'],
   ['operations status', 'operation_status'], ['notes create', 'note_create'], ['notes update', 'note_update'],
   ['assets expiring', 'asset_expiring'], ['monitors status', 'monitor_status'], ['services list', 'service_list'],
+  ['projects list', 'project_list'], ['projects get', 'project_get'],
 ])
 async function main() {
   if (process.argv[2] === 'login' && process.argv.length === 3) return login()
-  const usage = new ClientError('usage', 'Use tasks list|get|create|update|submit, inbox add|list|get, notes search|get|create|update, attachments upload|download, operations status, assets expiring, monitors status, services list or login')
+  const usage = new ClientError('usage', 'Use projects list|get, tasks list|get|create|update|submit, inbox add|list|get, notes search|get|create|update, attachments upload|download, operations status, assets expiring, monitors status, services list or login')
   const string = { type: 'string' }
   let parsed
   try {
@@ -46,7 +47,7 @@ async function main() {
     if (name === 'note_search' && args.q === undefined) args.q = value
     else if (name === 'inbox_capture' && args.content === undefined) args.content = value
     else if (name === 'task_create' && args.title === undefined) args.title = value
-    else if (['task_update','task_submit','task_get','inbox_get', 'note_update', 'note_get', 'attachment_download'].includes(name)) args.id = value
+    else if (['project_get','task_update','task_submit','task_get','inbox_get', 'note_update', 'note_get', 'attachment_download'].includes(name)) args.id = value
     else if (name === 'attachment_upload') {
       const file = await stat(value)
       if (!file.isFile() || file.size > 8 * 1024 * 1024) throw usage

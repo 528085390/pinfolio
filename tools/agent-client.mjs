@@ -125,6 +125,8 @@ export const tools = new Map([
     { ...filters, days: { ...integer, maximum: 3650 } })],
   ['monitor_status', tool('monitors:read', 'GET', '/monitors/status', 'List current monitor status without configuration.', filters)],
   ['service_list', tool('services:read', 'GET', '/services', 'List service IDs and names.', filters)],
+  ['project_list', tool('projects:read', 'GET', '/projects', 'List authorized unarchived projects with permission-filtered counts.', filters)],
+  ['project_get', tool('projects:read', 'GET', '/projects', 'Read one authorized project and its permission-filtered linked items.', { id: integer, q: filters.q }, ['id'])],
 ])
 
 tools.get('task_submit').inputSchema.anyOf = [{ required: ['summary'] }, { required: ['resultNoteId'] }]
