@@ -34,18 +34,18 @@
     "smoke:desktop": "node tools/desktop/smoke.mjs"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.5",
-    "hono": "^4.9.0",
-    "imapflow": "^2.9.1",
-    "mailparser": "^3.12.4",
-    "mysql2": "^3.24.6",
+    "@hono/node-server": "^2.2.0",
+    "hono": "^5.0.5",
+    "imapflow": "^2.15.2",
+    "mailparser": "^3.15.10",
+    "mysql2": "^3.27.0",
     "pg": "^8.23.1",
-    "socks": "^2.8.10",
-    "ssh2": "^1.17.0",
-    "undici": "^8.12.3"
+    "socks": "^2.8.11",
+    "ssh2": "^2.0.0",
+    "undici": "^8.14.1"
   },
   "devDependencies": {
-    "@types/mailparser": "^3.9.0",
+    "@types/mailparser": "^3.10.0",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.2.0",
