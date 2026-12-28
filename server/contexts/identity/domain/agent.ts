@@ -1,6 +1,6 @@
 import { ConflictError, ForbiddenError, UnauthorizedError, ValidationError } from '../../../shared/domain/errors.js'
 
-export const scopes = ['notes:read', 'notes:write', 'assets:read', 'monitors:read', 'services:read', 'inbox:read', 'inbox:write', 'tasks:read', 'tasks:write', 'projects:read'] as const
+export const scopes = ['notes:read', 'notes:write', 'assets:read', 'monitors:read', 'services:read', 'inbox:read', 'inbox:write', 'tasks:read', 'tasks:write', 'projects:read', 'events:read', 'events:ack'] as const
 export type Scope = typeof scopes[number]
 export type NoteRange = number[] | '*'
 export type Agent = { noteIds: NoteRange; taskIds: NoteRange; projectIds: NoteRange; id: number; scopes: Scope[]; expiresAt: number; revokedAt: number | null }
@@ -9,6 +9,9 @@ export type Action = 'capabilities' | 'search' | 'asset_expiring' | 'monitor_sta
   'note_create' | 'note_update' | 'note_get' | 'attachment_upload' | 'attachment_download' | 'operation' | 'inbox_capture' | 'inbox_get' | 'inbox_list' | 'denied'
   | 'task_list' | 'task_get' | 'task_create' | 'task_update' | 'task_submit'
   | 'task_note_add' | 'task_note_undo' | 'project_list' | 'project_get' | 'proposal_create'
+  | 'event_list' | 'event_get' | 'event_convert_task'
+  | 'event_sub_create' | 'event_sub_list' | 'event_sub_update' | 'event_sub_delete'
+  | 'event_sub_reset' | 'event_sub_pull' | 'event_sub_ack'
 export type Audit = { agentId: number; requestId: string; action: Action; resourceId?: number }
 export type Intent = Audit & { keyHash: string; inputHash: string }
 export type Write = Intent & { content: string; version?: number }
@@ -39,6 +42,7 @@ export function grant(body: Row): Grant {
       (list.includes('tasks:write') && !list.includes('tasks:read')) ||
       (list.includes('inbox:write') && !list.includes('inbox:read')) ||
       (list.includes('notes:write') && !list.includes('notes:read')) ||
+      (list.includes('events:ack') && !list.includes('events:read')) ||
       (noteIds !== '*' && (!Array.isArray(noteIds) || noteIds.length > 200))) {
     throw new ValidationError('Invalid name, description, scopes or expiry')
   }
@@ -60,6 +64,7 @@ export function authorize(agent: Agent, scope?: Scope) {
   if (scope === 'tasks:write' && !agent.scopes.includes('tasks:read')) throw new ForbiddenError()
   if (scope === 'inbox:write' && !agent.scopes.includes('inbox:read')) throw new ForbiddenError()
   if (scope === 'notes:write' && !agent.scopes.includes('notes:read')) throw new ForbiddenError()
+  if (scope === 'events:ack' && !agent.scopes.includes('events:read')) throw new ForbiddenError()
   if (scope && !agent.scopes.includes(scope)) throw new ForbiddenError()
 }
 
@@ -76,6 +81,7 @@ export interface AgentStore {
   issue(grant: Grant, hash: string): Promise<number>
   list(page: Page, audit: boolean, agentId?: number): Promise<Row[]>
   revoke(id: number): Promise<boolean>
+  update?(id: number, input: { scopes: Scope[]; noteIds: NoteRange; taskIds: NoteRange; projectIds: NoteRange }): Promise<boolean>
   identify(hash: string): Promise<Agent | undefined>
   audit(call: Audit, status: number): Promise<void>
   read(action: Action, query: Query, agent: Agent): Promise<Row[]>

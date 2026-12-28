@@ -8,6 +8,10 @@ const required: Record<Exclude<Action, 'capabilities' | 'denied' | 'operation' |
   task_note_add: 'tasks:write', task_note_undo: 'tasks:write',
   task_list: 'tasks:read', task_get: 'tasks:read',
   project_list: 'projects:read', project_get: 'projects:read',
+  event_list: 'events:read', event_get: 'events:read', event_convert_task: 'events:read',
+  event_sub_create: 'events:read', event_sub_list: 'events:read', event_sub_update: 'events:read',
+  event_sub_delete: 'events:read', event_sub_reset: 'events:read', event_sub_pull: 'events:read',
+  event_sub_ack: 'events:ack',
   inbox_capture: 'inbox:write', inbox_list: 'inbox:read', inbox_get: 'inbox:read',
   search: 'notes:read', note_create: 'notes:write', note_update: 'notes:write',
   asset_expiring: 'assets:read', monitor_status: 'monitors:read', service_list: 'services:read',
@@ -43,6 +47,19 @@ interface CollabPort {
   createProposal(input: Row, actor: { agentId?: number; requestId: string }): Promise<unknown>
 }
 
+interface EventsPort {
+  list(input: Row, agentId?: number): Promise<unknown>
+  get(id: string, agentId?: number): Promise<unknown>
+  convertToTask(id: string, input: Row, actor: { agentId?: number; requestId: string; key?: string; token?: string }): Promise<{ task: { id: number }; link: Row; deduplicated: boolean; replayed: boolean }>
+  createSubscription(agentId: number, input: Row): Promise<unknown>
+  listSubscriptions(agentId: number): Promise<unknown>
+  updateSubscription(agentId: number, id: string, input: Row): Promise<unknown>
+  deleteSubscription(agentId: number, id: string): Promise<unknown>
+  resetSubscription(agentId: number, id: string, input: Row): Promise<unknown>
+  pullSubscription(agentId: number, id: string, input: Row): Promise<unknown>
+  ackSubscription(agentId: number, id: string, input: Row): Promise<unknown>
+}
+
 interface InboxPort {
   list(input: Row, agentId: number): Promise<unknown>
   get(itemId: string, agentId: number): Promise<unknown>
@@ -57,6 +74,7 @@ export class AgentAccess {
     private tasks?: TaskPort,
     private projects?: ProjectPort,
     private collab?: CollabPort,
+    private events?: EventsPort,
   ) {}
 
   async issue(body: Row) {
@@ -75,6 +93,34 @@ export class AgentAccess {
   async revoke(id: string) {
     if (!await this.store.revoke(positive(id))) throw new NotFoundError('Unknown agent')
     return { ok: true }
+  }
+
+  async update(id: string, body: Row) {
+    const agentId = positive(id)
+    const allowed = ['scopes', 'noteIds', 'taskIds', 'projectIds']
+    if (!Object.keys(body).length || Object.keys(body).some(k => !allowed.includes(k))) {
+      throw new ValidationError('Invalid update')
+    }
+    const existingList = await this.store.list({ limit: 1 }, false, agentId)
+    const existing = existingList[0]
+    if (!existing) throw new NotFoundError('Unknown agent')
+    const merged = grant({
+      name: String(existing.name),
+      description: String(existing.description ?? ''),
+      expiresAt: new Date(Math.max(Number(existing.expiresAt), Date.now() + 86_400_000)).toISOString(),
+      scopes: body.scopes ?? existing.scopes,
+      noteIds: body.noteIds ?? existing.noteIds,
+      taskIds: body.taskIds ?? existing.taskIds,
+      projectIds: body.projectIds ?? existing.projectIds,
+    })
+    if (!this.store.update) throw new ForbiddenError()
+    await this.store.update(agentId, {
+      scopes: merged.scopes,
+      noteIds: merged.noteIds,
+      taskIds: merged.taskIds,
+      projectIds: merged.projectIds,
+    })
+    return { ok: true, id: agentId }
   }
 
   async invoke(token: string, requestId: string, action: Action, input: () => Promise<Row>, id?: string, key?: string,
@@ -100,6 +146,68 @@ export class AgentAccess {
           ...(agent.scopes.includes('tasks:read') ? { taskIds: agent.taskIds } : {}),
           ...(agent.scopes.includes('projects:read') ? { projectIds: agent.projectIds } : {}),
         }
+      }
+      if (action === 'event_list' || action === 'event_get' || action === 'event_convert_task' ||
+        action === 'event_sub_create' || action === 'event_sub_list' || action === 'event_sub_update' ||
+        action === 'event_sub_delete' || action === 'event_sub_reset' || action === 'event_sub_pull' ||
+        action === 'event_sub_ack') {
+        if (!this.events) throw new ForbiddenError()
+        if (action === 'event_list') {
+          const result = await this.events.list(await input(), agent.id)
+          status = 200
+          return result
+        }
+        if (action === 'event_get') {
+          const result = await this.events.get(id!, agent.id)
+          status = 200
+          return result
+        }
+        if (action === 'event_convert_task') {
+          authorize(agent, 'tasks:write')
+          const saved = await this.events.convertToTask(id!, await input(), {
+            agentId: agent.id,
+            requestId,
+            key,
+            token,
+          })
+          recorded = !saved.replayed && !saved.deduplicated
+          call.resourceId = saved.task.id
+          status = saved.deduplicated ? 200 : 201
+          return saved
+        }
+        if (action === 'event_sub_create') {
+          const result = await this.events.createSubscription(agent.id, await input())
+          status = 201
+          return result
+        }
+        if (action === 'event_sub_list') {
+          const result = await this.events.listSubscriptions(agent.id)
+          status = 200
+          return result
+        }
+        if (action === 'event_sub_update') {
+          const result = await this.events.updateSubscription(agent.id, id!, await input())
+          status = 200
+          return result
+        }
+        if (action === 'event_sub_delete') {
+          await this.events.deleteSubscription(agent.id, id!)
+          status = 200
+          return { ok: true }
+        }
+        if (action === 'event_sub_reset') {
+          const result = await this.events.resetSubscription(agent.id, id!, await input())
+          status = 200
+          return result
+        }
+        if (action === 'event_sub_pull') {
+          const result = await this.events.pullSubscription(agent.id, id!, await input())
+          status = 200
+          return result
+        }
+        const result = await this.events.ackSubscription(agent.id, id!, await input())
+        status = 200
+        return result
       }
       if (action === 'project_list' || action === 'project_get') {
         if (!this.projects) throw new ForbiddenError()

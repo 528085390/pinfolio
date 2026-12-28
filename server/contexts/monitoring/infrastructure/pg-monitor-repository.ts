@@ -1,4 +1,5 @@
 import { pendingMonitors, pendingBeats, projectIncidents, pgParams } from './incident-statements.js'
+import { publishEventInPgTx } from '../../events/infrastructure/event-store.js'
 import type { IncidentBeat, WatchChange } from '../domain/incident.js'
 import { MONITORS_WITH_WATCH, watchRow } from './watch-row.js'
 import { encryptText, isEncrypted } from '../../../secrets/crypto.js'
@@ -172,15 +173,58 @@ export class PgMonitorRepository implements MonitorRepository {
 
   private async project(tx: QueryExecutor, id: number, change?: WatchChange) {
     // 写心跳也先锁监控行，保证同项序列号与提交顺序一致。重置监视行前锁住断报状态。
-    const monitor = (await tx.query<{ active: boolean }>(
-      'SELECT active FROM monitors WHERE id = $1 FOR UPDATE', [id])).rows[0]
+    const monitor = (await tx.query<{ name: string; active: boolean }>(
+      'SELECT name, active FROM monitors WHERE id = $1 FOR UPDATE', [id])).rows[0]
     if (!monitor) return
     const watch = (await tx.query<{ missing_since: Date | null }>(
       'SELECT missing_since FROM push_watch WHERE monitor_id = $1 FOR UPDATE', [id])).rows[0]
     // BIGINT 游标以驱动原始值回写，避免超大 ID 的精度损失。
     const beats = (await tx.query<IncidentBeat>(pgParams(pendingBeats), [id, id])).rows
+    const monitorName = String(monitor.name ?? '')
     for (const [sql, args] of projectIncidents(id, monitor.active, beats, watch?.missing_since ?? null, change)) {
-      await tx.query(pgParams(sql), args)
+      if (sql.startsWith('INSERT INTO incidents')) {
+        const res = await tx.query<{ id: string | number; kind: string; opened_at: Date | string; occurrences: number }>(
+          pgParams(sql + ' RETURNING id, kind, opened_at, occurrences'), args,
+        )
+        for (const inc of res.rows) {
+          if (Number(inc.occurrences) === 1) {
+            const incidentId = Number(inc.id)
+            const occurredAt = inc.opened_at instanceof Date ? inc.opened_at.toISOString() : String(inc.opened_at)
+            await publishEventInPgTx(tx, {
+              type: 'monitor.incident.opened',
+              source: 'monitor',
+              sourceKey: `monitor:incident:${incidentId}:opened`,
+              resourceKind: 'monitor',
+              resourceId: String(id),
+              occurredAt,
+              severity: inc.kind === 'missing' ? 'warning' : 'critical',
+              summary: `Monitor incident opened: ${monitorName || `#${id}`} (${String(inc.kind)})`,
+              payload: { incidentId, monitorId: id, monitorName, kind: String(inc.kind) },
+            })
+          }
+        }
+      } else if (sql.startsWith('UPDATE incidents SET ended_at')) {
+        const res = await tx.query<{ id: string | number; kind: string; opened_at: Date | string; ended_at: Date | string; end_reason: string | null }>(
+          pgParams(sql + ' RETURNING id, kind, opened_at, ended_at, end_reason'), args,
+        )
+        for (const inc of res.rows) {
+          const incidentId = Number(inc.id)
+          const occurredAt = inc.ended_at instanceof Date ? inc.ended_at.toISOString() : String(inc.ended_at)
+          await publishEventInPgTx(tx, {
+            type: 'monitor.incident.closed',
+            source: 'monitor',
+            sourceKey: `monitor:incident:${incidentId}:closed`,
+            resourceKind: 'monitor',
+            resourceId: String(id),
+            occurredAt,
+            severity: 'info',
+            summary: `Monitor incident closed: ${monitorName || `#${id}`} (${String(inc.end_reason ?? 'recovered')})`,
+            payload: { incidentId, monitorId: id, monitorName, kind: String(inc.kind), endReason: String(inc.end_reason ?? 'recovered') },
+          })
+        }
+      } else {
+        await tx.query(pgParams(sql), args)
+      }
     }
   }
 

@@ -1,4 +1,5 @@
 import { pendingMonitors, pendingBeats, projectIncidents } from './incident-statements.js'
+import { publishEventInSqliteTx } from '../../events/infrastructure/event-store.js'
 import type { IncidentBeat, WatchChange } from '../domain/incident.js'
 import { MONITORS_WITH_WATCH, watchRow } from './watch-row.js'
 import type { DatabaseSync } from 'node:sqlite'
@@ -113,12 +114,52 @@ export class MonitorStore implements MonitorRepository {
   }
 
   private project(id: number, change?: WatchChange) {
-    const row = this.db.prepare(`SELECT m.active, w.missing_since FROM monitors m
+    const row = this.db.prepare(`SELECT m.name, m.active, w.missing_since FROM monitors m
       LEFT JOIN push_watch w ON m.id = w.monitor_id WHERE m.id = ?`).get(id)
     if (!row) return
     const beats = this.db.prepare(pendingBeats).all(id, id) as unknown as IncidentBeat[]
+    const hasEvents = Boolean(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='domain_events'").get())
+    const exec = (sql: string, args: Array<string | number | boolean | null>) =>
+      this.db.prepare(sql).all(...args.map(v => typeof v === 'boolean' ? Number(v) : v)) as Array<Record<string, unknown>>
+    const monitorName = String(row.name ?? '')
     for (const [sql, args] of projectIncidents(id, !!row.active, beats, row.missing_since as string | null, change)) {
-      this.db.prepare(sql).run(...args)
+      if (hasEvents && sql.startsWith('INSERT INTO incidents')) {
+        const rows = this.db.prepare(sql + ' RETURNING id, kind, opened_at, occurrences').all(...args) as Array<Record<string, unknown>>
+        for (const inc of rows) {
+          if (Number(inc.occurrences) === 1) {
+            const incidentId = Number(inc.id)
+            publishEventInSqliteTx(exec, {
+              type: 'monitor.incident.opened',
+              source: 'monitor',
+              sourceKey: `monitor:incident:${incidentId}:opened`,
+              resourceKind: 'monitor',
+              resourceId: String(id),
+              occurredAt: String(inc.opened_at),
+              severity: inc.kind === 'missing' ? 'warning' : 'critical',
+              summary: `Monitor incident opened: ${monitorName || `#${id}`} (${String(inc.kind)})`,
+              payload: { incidentId, monitorId: id, monitorName, kind: String(inc.kind) },
+            })
+          }
+        }
+      } else if (hasEvents && sql.startsWith('UPDATE incidents SET ended_at')) {
+        const rows = this.db.prepare(sql + ' RETURNING id, kind, opened_at, ended_at, end_reason').all(...args) as Array<Record<string, unknown>>
+        for (const inc of rows) {
+          const incidentId = Number(inc.id)
+          publishEventInSqliteTx(exec, {
+            type: 'monitor.incident.closed',
+            source: 'monitor',
+            sourceKey: `monitor:incident:${incidentId}:closed`,
+            resourceKind: 'monitor',
+            resourceId: String(id),
+            occurredAt: String(inc.ended_at),
+            severity: 'info',
+            summary: `Monitor incident closed: ${monitorName || `#${id}`} (${String(inc.end_reason ?? 'recovered')})`,
+            payload: { incidentId, monitorId: id, monitorName, kind: String(inc.kind), endReason: String(inc.end_reason ?? 'recovered') },
+          })
+        }
+      } else {
+        this.db.prepare(sql).run(...args)
+      }
     }
   }
 

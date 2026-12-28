@@ -31,6 +31,9 @@ import { createProjectRoute } from '../contexts/projects/interfaces/http/project
 import { Collab } from '../contexts/collab/application/collab.js'
 import { sqliteCollab } from '../contexts/collab/infrastructure/collab-store.js'
 import { createCollabRoute } from '../contexts/collab/interfaces/http/collab-route.js'
+import { Events } from '../contexts/events/application/events.js'
+import { sqliteEvents } from '../contexts/events/infrastructure/event-store.js'
+import { createEventRoute } from '../contexts/events/interfaces/http/event-route.js'
 import { Inbox } from '../contexts/inbox/application/inbox.js'
 import { sqliteInbox } from '../contexts/inbox/infrastructure/inbox-store.js'
 import { createInboxRoute } from '../contexts/inbox/interfaces/http/inbox-route.js'
@@ -161,7 +164,13 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   const projectRoute = createProjectRoute(projects, ownerHandler(identityUseCases, demoInfo))
   const collab = new Collab(sqliteCollab((sql, args) => db.prepare(sql).all(...(args as Array<string | number | null>)), withTransaction))
   const collabRoute = createCollabRoute(collab, ownerHandler(identityUseCases, demoInfo))
-  const agents = createAgentRoute(new AgentAccess(agentStore, inbox, tasks, projects, collab), identityUseCases, demoInfo, attachmentsRoute)
+  const events = new Events(
+    sqliteEvents((sql, args) => db.prepare(sql).all(...args.map(v => typeof v === 'boolean' ? Number(v) : v)), withTransaction),
+    receiptHash,
+    () => loadKey(dataDir).toString('hex'),
+  )
+  const eventRoute = createEventRoute(events, ownerHandler(identityUseCases, demoInfo))
+  const agents = createAgentRoute(new AgentAccess(agentStore, inbox, tasks, projects, collab, events), identityUseCases, demoInfo, attachmentsRoute)
   const notesUseCases = new NotesUseCases(notesRepo)
   const notesRoute = createNotesRoute(notesUseCases)
 
@@ -217,6 +226,13 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   const notificationsRoute = createNotificationsRoute(notifications)
   scheduler.register(notifications.job())
   scheduler.register(pushWatchJob(monitorStore, () => monitorStore.reconcileIncidents()))
+  if (process.env.TASK_OVERDUE_SCAN !== '0') {
+    scheduler.register({
+      name: 'tasks_overdue_scan',
+      intervalMs: 60_000,
+      run: async () => { await events.scanOverdueTasks() },
+    })
+  }
   const incidentsRoute = createIncidentsRoute(new Incidents(new SqliteIncidents(db,
     content => notesRepo.createSync({ content, assetId: null, pinned: 0, done: 0, archived: 0 }).id)))
   const monitorsRoute = createMonitorsRouteFromUseCases(monitorsUseCases)
@@ -293,7 +309,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   return {
     searchRoute: createSearchRoute(new Search(new SqlSearchIndex('sqlite',
       async (sql, args) => db.prepare(sql).all(...args), () => servicesRepo.loadSync().services))),
-    identity: { useCases: identityUseCases, authMiddleware, agents, inboxRoute, taskRoute, projectRoute, collabRoute, route: authRoute },
+    identity: { useCases: identityUseCases, authMiddleware, agents, inboxRoute, taskRoute, projectRoute, collabRoute, eventRoute, events, route: authRoute },
     services: { useCases: servicesUseCases, route: servicesRoute },
     notes: { useCases: notesUseCases, route: notesRoute },
     assets: {

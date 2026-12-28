@@ -28,6 +28,7 @@ const ALL_CONTEXTS = [
   'hosts',
   'backup',
   'search',
+  'events',
 ] as const
 
 const FORBIDDEN_PACKAGES = new Set([

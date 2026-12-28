@@ -92,7 +92,8 @@ async function respond(c: Context, fn: (requestId: string) => Promise<unknown>, 
   } catch (error) {
     const { code, message, status } = error instanceof DomainError ? error
       : { code: 'internal', message: 'Request failed', status: 500 }
-    return c.json({ error: message, code, message, requestId }, status as 400 | 401 | 403 | 404 | 409 | 413 | 415 | 500)
+    const details = error instanceof DomainError && error.details ? error.details : undefined
+    return c.json({ error: message, code, message, requestId, ...(details ?? {}) }, status as 400 | 401 | 403 | 404 | 409 | 413 | 415 | 500)
   }
 }
 
@@ -130,7 +131,7 @@ export function createAgentRoute(access: AgentAccess, identity: IdentityUseCases
         return action === 'task_note_undo' ? { ...data, noteId: c.req.param('noteId') } : data
       },
       c.req.param('id'), c.req.header('idempotency-key'), fileTransport(c, attachments))
-  }, action === 'task_create' || action === 'task_note_add' || action === 'proposal_create' || action === 'inbox_capture' || action === 'note_create' || action === 'attachment_upload' ? 201 : 200)
+  }, action === 'task_create' || action === 'task_note_add' || action === 'proposal_create' || action === 'inbox_capture' || action === 'note_create' || action === 'attachment_upload' || action === 'event_sub_create' || action === 'event_convert_task' ? 201 : 200)
 
   agents.get('/agent/capabilities', run('capabilities'))
   agents.post('/agent/search', run('search'))
@@ -148,6 +149,16 @@ export function createAgentRoute(access: AgentAccess, identity: IdentityUseCases
   agents.get('/agent/projects', run('project_list'))
   agents.get('/agent/projects/:id', run('project_get'))
   agents.post('/agent/proposals', run('proposal_create'))
+  agents.get('/agent/events', run('event_list'))
+  agents.get('/agent/events/:id', run('event_get'))
+  agents.post('/agent/events/:id/tasks', run('event_convert_task'))
+  agents.post('/agent/subscriptions', run('event_sub_create'))
+  agents.get('/agent/subscriptions', run('event_sub_list'))
+  agents.patch('/agent/subscriptions/:id', run('event_sub_update'))
+  agents.delete('/agent/subscriptions/:id', run('event_sub_delete'))
+  agents.post('/agent/subscriptions/:id/reset', run('event_sub_reset'))
+  agents.get('/agent/subscriptions/:id/events', run('event_sub_pull'))
+  agents.post('/agent/subscriptions/:id/ack', run('event_sub_ack'))
   agents.post('/agent/inbox', run('inbox_capture'))
   agents.get('/agent/inbox', run('inbox_list'))
   agents.get('/agent/inbox/:id', run('inbox_get'))
@@ -168,6 +179,9 @@ export function createAgentRoute(access: AgentAccess, identity: IdentityUseCases
   agents.post('/auth/agents/:id/revoke', admin(async c => {
     await body(c)
     return access.revoke(c.req.param('id')!)
+  }))
+  agents.patch('/auth/agents/:id', admin(async c => {
+    return access.update(c.req.param('id')!, await body(c))
   }))
   return agents
 }

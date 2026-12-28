@@ -84,8 +84,21 @@ export class SqlAgentStore implements AgentStore {
   }
 
   async revoke(id: number) {
-    return (await this.run('UPDATE agent_tokens SET revoked_at=COALESCE(revoked_at,?) WHERE id=? RETURNING id',
+    return (await this.run('UPDATE agent_tokens SET revoked_at=COALESCE(revoked_at,?), authz_version=authz_version+1 WHERE id=? RETURNING id',
       [Date.now(), id])).length > 0
+  }
+
+  async update(id: number, input: { scopes: import('../domain/agent.js').Scope[]; noteIds: import('../domain/agent.js').NoteRange; taskIds: import('../domain/agent.js').NoteRange; projectIds: import('../domain/agent.js').NoteRange }) {
+    const range: string[] = input.noteIds === '*' ? ['note:*'] : input.noteIds.map(n => 'note:' + n)
+    if (input.taskIds === '*') range.push('task:*')
+    else range.push(...input.taskIds.map(n => 'task:' + n))
+    if (input.projectIds === '*') range.push('project:*')
+    else range.push(...input.projectIds.map(n => 'project:' + n))
+    const nextScopes = [...input.scopes, ...range].join(',')
+    return (await this.run(
+      'UPDATE agent_tokens SET scopes=?, authz_version=authz_version+1 WHERE id=? RETURNING id',
+      [nextScopes, id],
+    )).length > 0
   }
 
   async list({ limit, cursor }: Page, audit: boolean, id?: number) {

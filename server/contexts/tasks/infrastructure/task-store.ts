@@ -101,6 +101,39 @@ function* get(target: number, agentId?: number): Steps<Row> {
     requestId: r.request_id,
     createdAt: iso(r.created_at),
   }))
+  const linkEvs = yield query(
+    `SELECT e.id, e.publish_seq, e.type, e.source, e.resource_kind, e.resource_id, e.severity, e.summary, e.occurred_at, e.recorded_at, l.created_at AS linked_at
+     FROM event_task_links l JOIN domain_events e ON e.id = l.event_id
+     WHERE l.task_id=? ORDER BY l.id DESC`,
+    target,
+  )
+  const sourceEvents: Row[] = []
+  for (const ev of linkEvs) {
+    if (agent) {
+      if (!agent.scopes.includes('events:read')) continue
+      if (ev.source === 'monitor' && !agent.scopes.includes('monitors:read')) continue
+      if (ev.source === 'task') {
+        const refTaskId = Number(ev.resource_id)
+        if (!Number.isSafeInteger(refTaskId) || refTaskId <= 0) continue
+        const ok = yield query('SELECT id FROM tasks WHERE id=? AND ' + range.sql, refTaskId, ...range.args)
+        if (!ok.length) continue
+      }
+    }
+    sourceEvents.push({
+      id: id(ev.id),
+      publishSeq: Number(ev.publish_seq),
+      type: String(ev.type),
+      source: String(ev.source),
+      resourceKind: String(ev.resource_kind),
+      resourceId: String(ev.resource_id),
+      severity: String(ev.severity),
+      summary: String(ev.summary),
+      occurredAt: iso(ev.occurred_at),
+      recordedAt: iso(ev.recorded_at),
+      linkedAt: iso(ev.linked_at),
+    })
+  }
+  result.sourceEvents = sourceEvents
   return result
 }
 
@@ -191,8 +224,13 @@ function* mutate(cmd: Command, pg: boolean): Steps<{ result: Receipt; replayed: 
   else {
     if (cmd.dependency) yield* edge(cmd, current, now)
     patch.updated_at = now
+    const dueDateChanged = 'due_date' in patch && (patch.due_date ?? null) !== (current.due_date ?? null)
+    const curDueAt = current.due_at ? iso(current.due_at) : null
+    const nextDueAt = 'due_at' in patch ? (patch.due_at ? iso(patch.due_at) : null) : curDueAt
+    const dueAtChanged = 'due_at' in patch && nextDueAt !== curDueAt
+    const deadlineBump = (dueDateChanged || dueAtChanged) ? ',deadline_revision=deadline_revision+1' : ''
     const [saved] = yield query('UPDATE tasks SET ' + Object.keys(patch).map(k => k + '=?').join(',') +
-      ',version=version+1 WHERE id=? AND version=? RETURNING *', ...Object.values(patch), target, id(current.version))
+      ',version=version+1' + deadlineBump + ' WHERE id=? AND version=? RETURNING *', ...Object.values(patch), target, id(current.version))
     if (!saved) conflict()
     row = saved
     yield* record(row, cmd.action, actor, String(current.status), requestId, now)
