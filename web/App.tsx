@@ -19,6 +19,8 @@ import { Spinner } from './components/ui'
 import { t, useLocale } from './lib/i18n'
 
 const TasksPage = lazy(() => import('./pages/TasksPage'))
+const ProjectsPage = lazy(() => import('./pages/ProjectsPage'))
+const CollabPage = lazy(() => import('./pages/CollabPage'))
 const InboxPage = lazy(() => import('./pages/InboxPage'))
 const MailPage = lazy(() => import('./pages/MailPage').then((m) => ({ default: m.MailPage })))
 const HostsPage = lazy(() => import('./pages/HostsPage').then((m) => ({ default: m.HostsPage })))
@@ -115,6 +117,17 @@ export function App() {
             <InboxPage openTask={id => { setTaskTarget(id); s.setPage('tasks') }} attempts={inboxAttempts} refreshMeta={s.refreshMeta} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
           ) : s.page === 'tasks' ? (
             <TasksPage target={taskTarget} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
+          ) : s.page === 'projects' ? (
+            <ProjectsPage onJump={(kind, resourceId) => {
+              if (kind === 'note') { setNoteTarget(Number(resourceId)); s.setPage('notes') }
+              else if (kind === 'task') { setTaskTarget(Number(resourceId)); s.setPage('tasks') }
+              else if (kind === 'asset') s.openAsset(Number(resourceId))
+              else if (kind === 'monitor') s.openMonitor(Number(resourceId))
+              else if (kind === 'service') jump({ kind: 'service', id: resourceId })
+              else if (kind === 'host') jump({ kind: 'host', id: resourceId })
+            }} />
+          ) : s.page === 'collab' ? (
+            <CollabPage openTask={id => { setTaskTarget(id); s.setPage('tasks') }} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
           ) : s.page === 'mail' ? (
             <MailPage key={mailTarget?.key} target={mailTarget?.message} onSummary={s.setMailSum} />
           ) : s.page === 'assets' ? (

@@ -13,6 +13,7 @@ type Task = Link & {
   createdByName: string; sourceKind: string; sourceId?: number; resultNote?: { status: string; id?: number }
   dependencies: Link[]; dependents: Link[]; deliverySummary?: string; reviewNote?: string
   activities: { id: number; action: string; actorKind: string; actorName: string; createdAt: string; taskVersion: number }[]
+  progressNotes?: { id: number; actorKind: string; actorName: string; body: string; revertedById: number | null; revertsNoteId: number | null; taskVersion: number; createdAt: string }[]
 }
 type Agent = { id: number; name: string; scopes: string[]; revokedAt: number | null; expiresAt: number }
 type Page<T> = { items: T[]; nextCursor: string | null }
@@ -25,7 +26,8 @@ const state = (key: string) => (({ todo: t('待办'), doing: t('进行中'), in_
   cancelled: t('已取消') } as Record<string,string>)[key])
 const activity = (key: string) => (({ create: t('创建任务'), update: t('更新任务'), submit: t('提交验收'),
   approve: t('验收通过'), reject: t('退回修改'), cancel: t('取消任务'), reopen: t('重新开启'),
-  add_dependency: t('添加前置'), remove_dependency: t('移除前置') } as Record<string,string>)[key])
+  add_dependency: t('添加前置'), remove_dependency: t('移除前置'),
+  note_add: t('追加进度备注'), note_undo: t('补偿撤销记录') } as Record<string,string>)[key])
 const local = (iso: string) => {
   const value = new Date(iso)
   return new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0,23)
@@ -93,6 +95,7 @@ function Details({ row, save, openNote, open }: Props & { row: Task; save: Save;
   const [note, setNote] = useState('')
   const [reason, setReason] = useState('')
   const [dependency, setDependency] = useState('')
+  const [noteBody, setNoteBody] = useState('')
   const [editing, edit] = useState(false)
   const path = '/tasks/' + row.id
   const post = (action: string, data = {}, method = 'POST') => save(path + action, { version: row.version, ...data }, method)
@@ -125,6 +128,18 @@ function Details({ row, save, openNote, open }: Props & { row: Task; save: Save;
       {row.status === 'todo' && <button className="btn" disabled={row.blocked} onClick={() => post('',{status:'doing'},'PATCH')}>{t('开始任务')}</button>}
       <ol>{row.activities.map(a => <li key={a.id}>v{a.taskVersion} · {a.actorKind === 'owner' ? t('自己') : a.actorName} · {activity(a.action)}
         <time>{new Date(a.createdAt).toLocaleString()}</time></li>)}</ol>
+      <strong>{t('普通进度备注')}</strong>
+      <div className="task-link">
+        <input className="input" maxLength={4000} placeholder={t('输入纯文本进度备注（不含附件）')}
+          value={noteBody} onChange={e => setNoteBody(e.target.value)} />
+        <button className="btn btn-sm" disabled={!noteBody.trim()} onClick={() => { post('/notes', { body: noteBody }); setNoteBody('') }}>{t('保存备注')}</button>
+      </div>
+      {!!row.progressNotes?.length && <ol>{row.progressNotes.map(pn => <li key={pn.id}>
+        <span className={pn.revertedById ? 'collab-reverted' : ''}>#{pn.id} · {pn.actorName} · {pn.body}</span>
+        {pn.revertedById ? <span className="proj-badge">{t('已撤销补偿')}</span>
+          : pn.revertsNoteId ? <span className="proj-badge">{t('补偿撤销记录')}</span>
+            : pn.taskVersion === row.version ? <button className="btn btn-sm" onClick={() => post('/notes/' + pn.id + '/undo')}>{t('撤销此备注')}</button> : null}
+      </li>)}</ol>}
     </section>
     <section><h4>{t('交付')}</h4>
       {row.deliverySummary && <pre>{row.deliverySummary}</pre>}
