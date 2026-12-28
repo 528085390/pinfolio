@@ -16,7 +16,11 @@ export function createTaskRoute(tasks: Tasks, owner: ReturnType<typeof ownerHand
   }, action === 'create' ? 201 : 200)
   app.post('/', write('create'))
   app.patch('/:id', write('update'))
-  for (const action of ['submit','approve','reject','cancel','reopen'] as const) app.post('/:id/' + action, write(action))
+  app.post('/:id/submit', write('submit'))
+  app.post('/:id/approve', write('approve'))
+  app.post('/:id/reject', write('reject'))
+  app.post('/:id/cancel', write('cancel'))
+  app.post('/:id/reopen', write('reopen'))
   app.post('/:id/dependencies', write('add_dependency'))
   app.delete('/:id/dependencies/:depId', write('remove_dependency'))
   return app

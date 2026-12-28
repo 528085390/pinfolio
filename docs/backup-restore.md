@@ -36,7 +36,7 @@ node --import tsx tools/restore-drill.ts --backup /readonly/sample.tar.gz
 
 Both modes accept project-generated PG archives with `manifest.json` first (up to 16 MiB). The reader limits decompression to the declared member sizes plus tar headers, padding and end blocks, with a 1 GiB ceiling on the uncompressed tar. It rejects links and trailing data. Allow additional memory for the parsed snapshot and database readback.
 
-Preflight checks the embedded manifest, snapshot tables and migration checksums without starting PostgreSQL. Both modes report `archiveSha256` for the exact bytes read. Compare it with the independently recorded hash. The full run creates and removes a password-protected, loopback-only PG17 cluster. Require exit code `0` and `restored: true` in the JSON report for a successful restore. This checkout requires migrations 0001–0006. The drill checks row counts and hashes for all 34 business tables, including channels and deliveries, and verifies all 17 identity sequences. Exit `1` indicates a failed check, execution or cleanup. Exit `2` indicates invalid arguments or an external target. See the [operator guide](backup-restore.zh.md#pg17-恢复演练) for resource needs, cleanup and limits. Verify key access, external objects and PITR separately.
+Preflight checks the embedded manifest, snapshot tables and migration checksums without starting PostgreSQL. Both modes report `archiveSha256` for the exact bytes read. Compare it with the independently recorded hash. The full run creates and removes a password-protected, loopback-only PG17 cluster. Require exit code `0` and `restored: true` in the JSON report for a successful restore. This checkout requires migrations 0001–0007. The drill checks row counts and hashes for all 37 business tables, including channels and deliveries, and verifies all 19 identity sequences. Exit `1` indicates a failed check, execution or cleanup. Exit `2` indicates invalid arguments or an external target. See the [operator guide](backup-restore.zh.md#pg17-恢复演练) for resource needs, cleanup and limits. Verify key access, external objects and PITR separately.
 
 ## Agent restore
 
@@ -45,3 +45,7 @@ SQLite v15 and PG17 migration 0005 include agent_tokens, agent_audit and notes.v
 Restore in isolation. A snapshot can revive later revocations and lose subsequent writes and receipts. Review grants and last use, revoke or rotate credentials, then reconcile writes before resuming retries or exposing the service.
 
 Never reuse deleted note or file IDs. For these two tables restore keeps the higher of the largest present ID and the source sequence's last used value. Verify grants, links, staged files and byte hashes. Restore external objects separately. A receipt alone cannot establish file availability.
+
+## Task upgrade and restore
+
+PG17 0007 and SQLite v17 add tasks, task_dependencies and task_activities. Restore tasks before edges and activities. Preserve both sequence high-water marks and compare receipts, references and token grants. A 0006 or v16 backup starts with empty tasks and unchanged grants. A 0007 snapshot must include all three tables and both sequences. SQLite verifies its full database copy on startup. Pause writes and preserve receipts before rollback.

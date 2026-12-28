@@ -92,3 +92,24 @@ node tools/pinfolio.mjs operations status --key capture-1 --json
 ```
 
 stdio 工具 inbox_capture 输入 `{"content":"example","key":"capture-2","tags":["docs"]}`，需两项收件箱权限，输出示例 `{"id":7,"version":1,"updatedAt":"2026-12-01T00:00:00Z","deduplicated":false}`。inbox_list 输入 `{"tag":"docs"}`，输出 items 和 nextCursor。inbox_get 输入 `{"id":7}`，详情含原文。两项查询仅需 inbox:read。原文和链接均不可信。operation_status 用原键查询，仅需相应操作的读写权限。结果不确定时原样重试，勿换键。
+
+## 任务权限与交付
+
+tasks:write 需配套 tasks:read。旧令牌默认没有任务权限。taskIds 取正整数数组或显式 "*"，默认空数组，另可见自己创建及当前指派给自己的任务。改派不会保留历史经手权限。任务、依赖和回执不授权便签或附件。Agent 仅可为自己建任务、开始和提交。上传后须先保存并核对成果便签，交付可传 resultNoteId 或非空 summary。in_review 表示等待所有者验收。丢响应后用原键查 operation_status，unconfirmed 时原样重试，409 时先重读版本。运行 pnpm build:clients 后可使用以下命令。表中详情仅展示部分字段。
+
+```sh
+node dist/pinfolio.mjs tasks list --view all --json
+node dist/pinfolio.mjs tasks get 42 --json
+node dist/pinfolio.mjs tasks create "Check report" --due-date 2027-01-10 --key create-42 --json
+node dist/pinfolio.mjs tasks update 42 --version 1 --status doing --key start-42 --json
+node dist/pinfolio.mjs tasks submit 42 --version 2 --summary "Checked" --result-note-id 27 --key handoff-42 --json
+node dist/pinfolio.mjs operations status --key handoff-42 --json
+```
+
+| MCP | Capability | Input | Output |
+|---|---|---|---|
+| task_list | tasks:read | `{"view":"today"}` | `{"items":[],"nextCursor":null}` |
+| task_get | tasks:read | `{"id":42}` | `{"id":42,"title":"Check report","version":1,"status":"todo","blocked":false}` |
+| task_create | tasks:write | `{"title":"Check report","key":"create-42"}` | `{"id":42,"version":1,"status":"todo","updatedAt":"2026-12-28T12:00:00Z"}` |
+| task_update | tasks:write | `{"id":42,"version":1,"status":"doing","key":"start-42"}` | `{"id":42,"version":2,"status":"doing","updatedAt":"2026-12-28T12:01:00Z"}` |
+| task_submit | tasks:write | `{"id":42,"version":2,"summary":"Checked","key":"handoff-42"}` | `{"id":42,"version":3,"status":"in_review","updatedAt":"2026-12-28T12:02:00Z"}` |

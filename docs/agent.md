@@ -94,3 +94,24 @@ node tools/pinfolio.mjs operations status --key capture-1 --json
 ```
 
 With inbox:read and inbox:write, call inbox_capture with `{"content":"example","key":"capture-2","tags":["docs"]}`. Example receipt `{"id":7,"version":1,"updatedAt":"2026-12-01T00:00:00Z","deduplicated":false}`. With inbox:read, inbox_list accepts `{"tag":"docs"}` and returns items and nextCursor. inbox_get accepts `{"id":7}` and returns the capture including untrusted text. All tools are scoped to this Agent. Query operation_status with the same key using the original operation's permissions. Retry an unknown result with the same key and payload.
+
+## Task grants and delivery
+
+tasks:write requires tasks:read. No new scopes are granted on upgrade. Explicit taskIds (positive integer array, default empty, or "*") supplement tasks created by or currently assigned to this identity. Reassignment removes assignment-based access. Task grants never authorize a note or attachment. Save the result note before submitting its ID, or provide a summary. in_review awaits owner acceptance. Query operation_status using the same key and identity after response loss. Retry unconfirmed requests unchanged and re-read on 409. Run pnpm build:clients first. The detail example is abbreviated.
+
+```sh
+node dist/pinfolio.mjs tasks list --view all --json
+node dist/pinfolio.mjs tasks get 42 --json
+node dist/pinfolio.mjs tasks create "Check report" --due-date 2027-01-10 --key create-42 --json
+node dist/pinfolio.mjs tasks update 42 --version 1 --status doing --key start-42 --json
+node dist/pinfolio.mjs tasks submit 42 --version 2 --summary "Checked" --result-note-id 27 --key handoff-42 --json
+node dist/pinfolio.mjs operations status --key handoff-42 --json
+```
+
+| MCP | Capability | Input | Output |
+|---|---|---|---|
+| task_list | tasks:read | `{"view":"today"}` | `{"items":[],"nextCursor":null}` |
+| task_get | tasks:read | `{"id":42}` | `{"id":42,"title":"Check report","version":1,"status":"todo","blocked":false}` |
+| task_create | tasks:write | `{"title":"Check report","key":"create-42"}` | `{"id":42,"version":1,"status":"todo","updatedAt":"2026-12-28T12:00:00Z"}` |
+| task_update | tasks:write | `{"id":42,"version":1,"status":"doing","key":"start-42"}` | `{"id":42,"version":2,"status":"doing","updatedAt":"2026-12-28T12:01:00Z"}` |
+| task_submit | tasks:write | `{"id":42,"version":2,"summary":"Checked","key":"handoff-42"}` | `{"id":42,"version":3,"status":"in_review","updatedAt":"2026-12-28T12:02:00Z"}` |

@@ -16,7 +16,7 @@ Review the [outbound checklist](upgrade.zh.md#升级前核对出站目标) and [
 
 Roll back code and corresponding data together. See the [migration list](upgrade.zh.md#数据库演进).
 
-Run the [restore drill](backup-restore.md#pg17-restore-drill) on the first new PG17 logical backup using matching source. Verify all 33 application tables and 16 sequences. Preserve the highest IDs ever used for notes and attachments. Before rollback, stop delivery and preserve the queue. Isolate outbound traffic until restored deliveries have been reviewed.
+Run the [restore drill](backup-restore.md#pg17-restore-drill) on the first new PG17 logical backup using matching source. Verify all 37 application tables and 19 sequences. Preserve the highest IDs ever used for notes and attachments. Before rollback, stop delivery and preserve the queue. Isolate outbound traffic until restored deliveries have been reviewed.
 
 **Windows desktop**. Electron remains the official release and update channel. The [Rust preview](desktop.zh.md#rust-桌面预览) installs alongside it with separate sessions and draft queues. Resolve uncertain submissions, sync all pending drafts and exit the original client before switching to avoid hotkey conflicts. Keep cookies and queues separate. Server backups exclude [offline drafts](desktop.zh.md#断网随手记).
 
@@ -29,3 +29,7 @@ When upgrading from a schema older than PostgreSQL migration 0003 or SQLite v13,
 Follow the [Agent guide](agent.md) ([Chinese](agent.zh.md)) to issue a separate expiring token per client. Omitting `scopes` grants only `notes:read`. Omitting `noteIds` grants no existing notes. Writes need both read and write scopes. Downloads require a currently linked, authorized note. Restricted tokens cannot access mail, credentials, backups, deletion or administration. Keep full-access script tokens away from Agents.
 
 Before rollback, pause clients and save the revocation list and receipts. Restoring a snapshot can reactivate revoked tokens and lose later writes and receipts. Follow the [restore checklist](backup-restore.md#agent-restore) to reconcile grants and writes before reopening access or resuming retries.
+
+## Task upgrade and restore
+
+PG17 0007 and SQLite v17 add tasks, task_dependencies and task_activities. Restore tasks before edges and activities. Preserve both sequence high-water marks and compare receipts, references and token grants. A 0006 or v16 backup starts with empty tasks and unchanged grants. A 0007 snapshot must include all three tables and both sequences. SQLite verifies its full database copy on startup. Pause writes and preserve receipts before rollback.

@@ -238,7 +238,7 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | GET | `/inbox/:id` | 含完整 content、创建者快照、来源、状态时间、version、originItemId、targetKind 和 targetId |
 | POST | `/inbox` | 录入。仅此入口接受 allowDuplicate=true 和可选 originItemId，原箱项必须是所有者空间的同指纹记录 |
 | PATCH | `/inbox/:id` | 必传 version。可改 title、tags、priority，或将 status 从 pending 改为 dismissed，反向恢复用 pending。已转换项不可改 |
-| POST | `/inbox/:id/convert` | 待整理项传 version，可选 content、tags，200 返回 id、version、updatedAt 和 noteId |
+| POST | `/inbox/:id/convert` | 待整理项传 version，targetKind 默认 note，可选 task。可改 content，便签可带 tags。200 返回 id、version、updatedAt 和 noteId 或 taskId |
 | GET | `/agent/inbox` | inbox:read，仅本身份，参数同网页列表，禁止 space |
 | GET | `/agent/inbox/:id` | inbox:read，本身份箱项，省略目标便签引用 |
 | POST | `/agent/inbox` | inbox:read 和 inbox:write，必传 Idempotency-Key，禁止另存或指定身份 |
@@ -246,3 +246,26 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 录入 JSON 例 `{"content":"摘录","sourceUrl":"https://example.org/a?b=1#part","priority":"high","tags":["docs"]}`。content 最多 16000 字符，sourceUrl 为 HTTP(S) 链接，最多 4096 字符，至少提供一项。单独粘贴链接会自动识别。title 最多 200 字符，省略时取主机名或首行。sourceType 可选 web、link、text、agent、api，priority 可选 low、normal（默认）、high。tags 最多 30 项，每项最多 64 字符，沿用便签标签字符规则。列表按 capturedAt、id 倒序，q 匹配标题、正文和链接，limit 默认 20、最大 50，返回 `{items,nextCursor}`。
 
 录入 201 返回 `{id,version,updatedAt,deduplicated}`，按 id 回读当前详情。网页写可带 Idempotency-Key。相同身份和键重试同操作及输入，返回首次成功回执。异键同空间命中返回原 ID 和 deduplicated=true，保留分类与状态。转换后只回链，目标被删也不自动重建。
+
+## 事务中心
+
+以下路径相对 `/api`。所有者需同源 Cookie，会话外访问返回 401。Agent 缺 scope 或调用所有者操作返回 403。目标不存在或不可见返回 404，参数错误 400，版本、键、状态、环路或阻塞冲突 409。错误为 `{error,code,message,requestId}`，error 等于 message。
+
+| 方法 | 路径 | 行为 |
+|---|---|---|
+| GET/POST | `/tasks` | 列表或创建。标题 title 必填，description 可选，priority 为 low、normal 或 high。assigneeKind 默认 owner，指派 agent 时传 assigneeId |
+| GET/PATCH | `/tasks/:id` | 详情含 dependencies、dependents、activities 和成果状态。未提交时可带 version 修改要求、期限、负责人或开始 doing，所有者自办可直接 done |
+| POST | `/tasks/:id/submit` | 从 todo 或 doing 提交，需 summary 或可读、已保存、未归档的 resultNoteId |
+| POST | `/tasks/:id/approve` | 验收 in_review 或直接完成所有者自办任务 |
+| POST | `/tasks/:id/reject` | 必传 reason，退回 doing |
+| POST | `/tasks/:id/cancel` | 取消未完成任务 |
+| POST | `/tasks/:id/reopen` | 完成或取消后必传 reason，回到 todo |
+| POST | `/tasks/:id/dependencies` | 传 dependsOnTaskId，加前置，禁止自身、跨项目和环 |
+| DELETE | `/tasks/:id/dependencies/:depId` | 移除前置 |
+| GET/POST | `/agent/tasks` | tasks:read 列表，另有 tasks:write 可创建自办任务 |
+| GET/PATCH | `/agent/tasks/:id` | 读取获准任务，写仅可带 version 开始 doing |
+| POST | `/agent/tasks/:id/submit` | 按同一交付规则进入 in_review，不能验收 |
+
+列表支持 view（all、today、overdue、in_review、done）、status、assignee（owner 或 Agent ID）、cursor 和 limit，按 ID 倒序返回 `{items,nextCursor}`，默认 20、最大 50。dueDate 是上海自然日，dueAt 须带 Z 或偏移，存 UTC，二者互斥。任一前置未完成都派生 blocked，包括已取消。sourceKind 可用 note 并传已授权 sourceId。成果不可读时仅返回 `resultNote: {status:"unavailable"}`。
+
+变更传 version，依赖编辑可选版本。Agent 写必带 Idempotency-Key，所有者可选。返回 id、version、status、updatedAt，交付引用可用时另有 resultNoteId。重放使用相同身份、原键、原请求。详见[受限令牌](agent.zh.md#任务权限与交付)。

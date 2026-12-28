@@ -401,7 +401,7 @@ BEGIN
 END $$;
 ```
 
-上述动态 `DO` 块覆盖应用 0006 后全部 17 张带 `IDENTITY` 主键的表，迁库工具已自动校准。手动核对时先保留源库便签和附件的已用序列值，再运行上述模板，不能降到已删除 ID 以下。
+上述动态 `DO` 块覆盖应用 0007 后全部 19 张带 `IDENTITY` 主键的表，迁库工具已自动校准。手动核对时先保留源库便签和附件的已用序列值，再运行上述模板，不能降到已删除 ID 以下。
 
 ## 迁库前孤儿行诊断 SQL
 
@@ -423,7 +423,7 @@ SELECT 'mail_local_read' AS tbl, COUNT(*) AS orphans FROM mail_local_read WHERE 
 
 ## R4-A 落地工具与验证清单（阶段 21）
 
-- **离线迁库引擎与 CLI**：[migrate-from-sqlite.ts](../server/db/pg/migrate-from-sqlite.ts) + [tools/migrate-sqlite-to-pg.ts](../tools/migrate-sqlite-to-pg.ts)（从环境变量 `DATABASE_URL` 读取目标连接串，严格只读打开源 SQLite，兼容 v10 至 v16，跳过外键孤儿行并输出诊断，批量拓扑迁入 21 表 + `services.json`/`metrics.json` + 增量表 + 17 张 `IDENTITY` 序列 `current_schema()` 动态校准）。
+- **离线迁库引擎与 CLI**：[migrate-from-sqlite.ts](../server/db/pg/migrate-from-sqlite.ts) + [tools/migrate-sqlite-to-pg.ts](../tools/migrate-sqlite-to-pg.ts)（从环境变量 `DATABASE_URL` 读取目标连接串，严格只读打开源 SQLite，兼容 v10 至 v17，跳过外键孤儿行并输出诊断，批量拓扑迁入 21 表 + `services.json`/`metrics.json` + 增量表 + 19 张 `IDENTITY` 序列 `current_schema()` 动态校准）。
 - **统一跨引擎零差异对账**：[verify-migration.ts](../server/db/pg/verify-migration.ts)（唯一真源，`tests/helpers/migration-verifier.mts` 直接复用导出）实现 `extractPgDigest` 与 `compareMigrationDigests`。
 - **PG17 备份恢复与 WAL 归档模板**：[pg-backup-collect.ts](../server/contexts/backup/infrastructure/pg-backup-collect.ts)、[pg-backup-restore.ts](../server/contexts/backup/infrastructure/pg-backup-restore.ts) 与 `deploy/pg17/`。
 - **PG17 全栈组合根与端到端闭环**：[pg-container.ts](../server/bootstrap/pg-container.ts)（含只读 `GET /api/ready` 探针与优雅排空停机）、[server/app.ts](../server/app.ts) 按 `DATABASE_URL` 选择 PG17 启动（无配置时默认保持 SQLite 零回退），以及端到端黄金实测 [pg-r4a-e2e-migration.test.mts](../tests/unit/pg-r4a-e2e-migration.test.mts)。
@@ -462,7 +462,7 @@ Migration 0005 and SQLite v15 add automatic note versioning, hashed Agent identi
 
 ## 0006 收件箱
 
-[PG17 0006](../server/db/pg/migrations/0006_inbox.sql) 和 [SQLite v16](../server/schema/inbox.ts) 追加 inbox_items。标签在 PG 存 JSONB 数组，在 SQLite 存 JSON 文本。按空间、状态、捕获时间和 ID 分页，空间内指纹索引允许所有者显式另存。目标便签和原箱项 ID 只作回链。离线迁库按源版本复制新列和箱项，保留便签、附件、箱项已用序列上界。当前 34 张业务表，17 条自增序列。
+[PG17 0006](../server/db/pg/migrations/0006_inbox.sql) 和 [SQLite v16](../server/schema/inbox.ts) 追加 inbox_items。标签在 PG 存 JSONB 数组，在 SQLite 存 JSON 文本。按空间、状态、捕获时间和 ID 分页，空间内指纹索引允许所有者显式另存。目标便签和原箱项 ID 只作回链。离线迁库按源版本复制新列和箱项，保留便签、附件、箱项已用序列上界。该版本 34 张业务表，17 条自增序列。
 
 agent_audit 的空 agent_id 专指所有者，部分唯一索引保证所有者键不重复。deduplicated 保存原回执的去重结果。SQLite 在 v16 事务内重建审计表保留原行，既有令牌的 scopes 不变。旧包没有收件箱时按空表恢复。
 

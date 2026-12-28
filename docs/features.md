@@ -27,3 +27,7 @@ Use the [CLI and MCP tools](agent.md) to search and read selected notes and down
 ## Inbox
 
 Paste text or a link, review its source and author, filter by status, source or tag, and edit classification. Dismiss and restore items or save a pending item as a regular note. Open the note from its original item. Duplicate captures preserve prior edits. Owners can explicitly save a linked copy. Retry an uncertain write with its original key. [Agents](agent.md#inbox) have separate collection spaces.
+
+## Tasks
+
+Convert an inbox item to a task, or create and assign work in Tasks. Switch between Today, Overdue, Awaiting my review, Done and All. Dates follow Shanghai days and precise times use local input. Remove or replace cancelled prerequisites to unblock work. Check the requirements, references, progress and delivery before approving. Missing result notes show a warning. Requesting changes and reopening require a reason.

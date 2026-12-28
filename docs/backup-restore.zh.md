@@ -128,8 +128,8 @@ node --import tsx tools/restore-drill.ts --backup "$archive"
 $LASTEXITCODE
 ```
 
-- [预检与演练入口](../tools/restore-drill.ts) 只读指定的逻辑包，检查内嵌清单、成员大小及 SHA-256、快照格式、实例与时间、业务表集合、迁移版本及 SQL 摘要。当前要求完整 0001–0006。旧包请按对应代码和恢复手册另行核验。`--dry-run` 不要求安装 PG，也不建库，报告中的行数来自快照。
-- 完整演练要求 `PG_BIN_DIR` 指向含 `postgres`、`initdb`、`pg_ctl` 的 17.x 目录。Linux 可用 `export PG_BIN_DIR=/usr/lib/postgresql/17/bin`。不读取 `.env`，不接受 `--target` 或连接参数，拒绝继承 `DATABASE_URL`、`TEST_DATABASE_URL`、`PGDATA`、`PGHOST` 等目标设置。[临时集群](../tools/drill-cluster.ts) 使用随机回环端口、随机角色、SCRAM 口令和独立 schema，核对版本与目录后才写入。恢复后查实际表集合，回读包括令牌和审计记录在内的 34 张业务表比对行数、逐表 SHA-256 和迁移记录，检查 17 条序列校准结果，便签、附件和箱项还保留源序列已用上界。正常退出或检查失败均停库并删临时目录。
+- [预检与演练入口](../tools/restore-drill.ts) 只读指定的逻辑包，检查内嵌清单、成员大小及 SHA-256、快照格式、实例与时间、业务表集合、迁移版本及 SQL 摘要。当前要求完整 0001–0007。旧包请按对应代码和恢复手册另行核验。`--dry-run` 不要求安装 PG，也不建库，报告中的行数来自快照。
+- 完整演练要求 `PG_BIN_DIR` 指向含 `postgres`、`initdb`、`pg_ctl` 的 17.x 目录。Linux 可用 `export PG_BIN_DIR=/usr/lib/postgresql/17/bin`。不读取 `.env`，不接受 `--target` 或连接参数，拒绝继承 `DATABASE_URL`、`TEST_DATABASE_URL`、`PGDATA`、`PGHOST` 等目标设置。[临时集群](../tools/drill-cluster.ts) 使用随机回环端口、随机角色、SCRAM 口令和独立 schema，核对版本与目录后才写入。恢复后查实际表集合，回读包括令牌和审计记录在内的 37 张业务表比对行数、逐表 SHA-256 和迁移记录，检查 19 条序列校准结果，便签、附件和箱项还保留源序列已用上界。正常退出或检查失败均停库并删临时目录。
 - 成功时 stdout 输出单行 JSON，退出码 `0`。预检与完整演练都返回本次读取的整包摘要 `archiveSha256`，应与独立记录一致。自动验收还应要求 `restored: true`，并检查 `postgres`、`migrations`、`tables`、`counts`、`checksums`、`sequences` 和 `externalObjects`。失败看 stderr 的 `error`，`1` 表示校验、运行或清理失败，`2` 表示参数错误或拒绝外部目标。若遇 `cleanup` 或异常断电，按本次用户、时间及进程目录核对系统临时目录中的 `pinfolio-drill-*` 残留，确认对应临时实例已停止再处理，勿批量清理。报告按敏感数据保管。
 - 本次仅恢复数据库，包内附件、密钥和配置只校验成员摘要。桶内字节、密钥解密、应用登录、物理基备和 WAL/PITR 要分别验证。演练无法发现打包前已经缺失的数据。
 
@@ -142,7 +142,7 @@ $LASTEXITCODE
 ## PostgreSQL 17 逻辑快照与 WAL 归档（0.6.0 / R4-A）
 
 - **断报状态**。导出和还原都在 `monitors` 后处理 `push_watch`。旧快照未包含监视行时保持关闭。声明已应用 0002 的快照若缺失该表，恢复会在清库前拒绝。
-- **零外部二进制依赖的逻辑快照**：[pg-backup-collect.ts](../server/contexts/backup/infrastructure/pg-backup-collect.ts) 在单一 `REPEATABLE READ READ ONLY` 事务中导出全部 34 张 PG17 业务表（21 核心 + 4 张服务台账表 + `host_configs` + `push_watch` + `incidents` + `incident_cursor` + 两张通知表 + 两张 Agent 表 + `inbox_items`）及 17 张 `IDENTITY` 序列状态为 `pg-snapshot.json`，同时附带兼容 `data/services.json`、`data/metrics.json`、当日心跳 CSV、本地 `uploads/` 与 `manifest.json`（逐成员 SHA-256）。
+- **零外部二进制依赖的逻辑快照**：[pg-backup-collect.ts](../server/contexts/backup/infrastructure/pg-backup-collect.ts) 在单一 `REPEATABLE READ READ ONLY` 事务中导出全部 37 张 PG17 业务表（21 核心 + 4 张服务台账表 + `host_configs` + `push_watch` + `incidents` + `incident_cursor` + 两张通知表 + 两张 Agent 表 + `inbox_items` + 事务中心三表）及 19 张 `IDENTITY` 序列状态为 `pg-snapshot.json`，同时附带兼容 `data/services.json`、`data/metrics.json`、当日心跳 CSV、本地 `uploads/` 与 `manifest.json`（逐成员 SHA-256）。
 - **故障与复盘**。先恢复 notes、monitors 和 push_watch，再恢复 incidents、incident_cursor，最后导入心跳并校准序列。声明 0003 的快照缺少任一新表时拒绝清库。旧快照从恢复的心跳最大编号初始化每项游标。核验故障行数、未结束单唯一性、便签回链和消费进度。SQLite 备份随库包含两表。设置页 JSON 导出不能恢复故障历史。
 - **独立库恢复验证**：[pg-backup-restore.ts](../server/contexts/backup/infrastructure/pg-backup-restore.ts) 先严格校验 `manifest.json` 与全部成员路径/大小/SHA-256，再于单事务内按拓扑顺序恢复并执行 `setval` 序列校准。
 - **生产 WAL 归档与 PITR 模板**（决策 B：RPO ≤ 15 分钟）：位于 `deploy/pg17/`，包含 `postgresql.conf`（`wal_level = replica`、`archive_mode = on`、`archive_timeout = 900`、原子 `archive_command`）、`compose.pg17.example.yml` 与 `pitr-restore.sh`（时间点恢复与过期 WAL 清理）。
@@ -153,8 +153,12 @@ SQLite v14 整库备份含渠道和投递历史。PG 快照声明 0004 时，若
 
 ## Agent 恢复
 
-SQLite v15 整库和 PG17 0005 逻辑包包含 agent_tokens、agent_audit 和 notes.version。声明 0005 却缺表、便签版本或便签与附件序列状态时，恢复在清空目标前拒绝。先恢复身份再恢复审计，校准两表自增序列，保留写入回执与版本。旧源没有身份时从空表开始，便签初始版本为 1。SQLite v16 整库与 PG17 0006 包另含收件箱与所有者回执。旧包升级后收件箱为空，不增加旧令牌权限。声明 0006 的包必须包含 inbox_items 与序列，恢复保留已用 ID 上界。当前完整演练要求 34 表和 17 条序列。客户端明文令牌不随服务端备份。备份本身仍属敏感数据。
+SQLite v15 整库和 PG17 0005 逻辑包包含 agent_tokens、agent_audit 和 notes.version。声明 0005 却缺表、便签版本或便签与附件序列状态时，恢复在清空目标前拒绝。先恢复身份再恢复审计，校准两表自增序列，保留写入回执与版本。旧源没有身份时从空表开始，便签初始版本为 1。SQLite v16 整库与 PG17 0006 包另含收件箱与所有者回执。旧包升级后收件箱为空，不增加旧令牌权限。声明 0006 的包必须包含 inbox_items 与序列，恢复保留已用 ID 上界。当前完整演练要求 37 表和 19 条序列。客户端明文令牌不随服务端备份。备份本身仍属敏感数据。
 
 仅在隔离环境回读。备份之后撤销的令牌可能重新生效，备份之后的写入和回执也可能丢失。重新开放前用管理会话核对身份、有效期、最后使用与审计，撤销不再可信的授权并重新签发。先核对落库结果再恢复自动重试。
 
 便签和附件的 ID 不得重新分配给其他资源。恢复器按表内最大 ID 和源库已用序列值中的较大者校准这两条序列。核对授权范围、暂存和已绑定文件、note_attachments 关系及原文件摘要。对象存储另行恢复，回执无法证明文件字节可用。
+
+## 事务中心升级与恢复
+
+PG17 0007 和 SQLite v17 增加 tasks、task_dependencies、task_activities。先恢复任务，再恢复依赖和活动。保留任务和活动序列上界，核对任务回执、来源、成果引用及令牌范围。0006 或 v16 备份升级后任务为空，既有授权不扩大。PG 逻辑包必须含三表和两条新增序列，SQLite 整库副本启动时核验表和序列。回滚前停写并保存回执。
