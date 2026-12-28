@@ -1,6 +1,7 @@
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
 import { ConflictError, NotFoundError, UnauthorizedError } from '../../../shared/domain/errors.js'
 import { authorize } from '../../identity/domain/agent.js'
+import { fromInbox } from '../../tasks/infrastructure/task-store.js'
 import { identity } from '../../identity/infrastructure/agent-store.js'
 import { checkVersion, conflict, id, invalid, noteText, parseTags,
   type InboxStore, type Input, type Mutation, type Receipt } from '../domain/inbox.js'
@@ -79,10 +80,10 @@ function* mutate(cmd: Mutation, pg: boolean): Generator<Step, { result: Receipt;
       const result: Receipt = { id: id(prior.resource_id), version: id(prior.note_version), updatedAt: String(prior.note_updated_at) }
       if (action === 'inbox_capture') result.deduplicated = !!prior.deduplicated
       if (action === 'inbox_convert') {
-        const [item] = yield query('SELECT target_id FROM inbox_items WHERE id=?' +
+        const [item] = yield query('SELECT target_kind,target_id FROM inbox_items WHERE id=?' +
           (agentId ? ' AND space_key=?' : ''), result.id, ...(agentId ? [space(agentId)] : []))
         if (!item) throw unavailable()
-        result.noteId = id(item.target_id)
+        result[item.target_kind === 'task' ? 'taskId' : 'noteId'] = id(item.target_id)
       }
       return { result, replayed: true }
     }
@@ -116,10 +117,19 @@ function* mutate(cmd: Mutation, pg: boolean): Generator<Step, { result: Receipt;
     const convert = cmd.action === 'inbox_convert'
     checkVersion(current, edit, convert)
     const status = convert ? 'converted' : edit.status ?? String(current.status)
+    const kind = edit.targetKind ?? 'note'
+    let target: number | null = null
+    if (convert) {
+      if (kind === 'task') {
+        const content = edit.content ?? String(current.content)
+        const description = [content, current.source_url === content.trim() ? null : current.source_url].filter(Boolean).join('\n\n')
+        target = id((yield* fromInbox(current, description, cmd.requestId, now)).id)
+      } else target = id((yield { note: noteText(current, edit) })[0].id)
+    }
     const [updated] = yield convert
-      ? query(`UPDATE inbox_items SET status='converted',target_kind='note',target_id=?,converted_at=?,updated_at=?,
+      ? query(`UPDATE inbox_items SET status='converted',target_kind=?,target_id=?,converted_at=?,updated_at=?,
           version=version+1 WHERE id=? AND version=? AND status='pending' RETURNING *`,
-        id((yield { note: noteText(current, edit) })[0].id), now, now, cmd.id, edit.version)
+        kind, target, now, now, cmd.id, edit.version)
       : query(`UPDATE inbox_items SET title=?,tags=?,priority=?,status=?,dismissed_at=?,updated_at=?,version=version+1
           WHERE id=? AND version=? RETURNING *`, edit.title ?? String(current.title),
         JSON.stringify(edit.tags ?? parseTags(current.tags)), edit.priority ?? String(current.priority), status,
@@ -129,7 +139,7 @@ function* mutate(cmd: Mutation, pg: boolean): Generator<Step, { result: Receipt;
   }
   const result: Receipt = { id: id(row.id), version: id(row.version), updatedAt: iso(row.updated_at) }
   if (deduplicated !== undefined) result.deduplicated = deduplicated
-  if (action === 'inbox_convert') result.noteId = id(row.target_id)
+  if (action === 'inbox_convert') result[row.target_kind === 'task' ? 'taskId' : 'noteId'] = id(row.target_id)
   yield query(`INSERT INTO agent_audit(agent_id,action,resource_id,occurred_at,status,request_id,
     key_hash,input_hash,note_version,note_updated_at,deduplicated) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
     agentId ?? null, action, result.id, Date.now(), action === 'inbox_capture' ? 201 : 200, cmd.requestId,

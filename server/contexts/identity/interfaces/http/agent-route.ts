@@ -6,7 +6,7 @@ import { DomainError, ForbiddenError, PayloadTooLargeError, UnauthorizedError,
 import type { AgentAccess } from '../../application/agent-access.js'
 import type { IdentityUseCases } from '../../application/identity-use-cases.js'
 import type { Action, Row } from '../../domain/agent.js'
-import { clientIp, COOKIE_NAME, parseCookies } from './auth-middleware.js'
+import { isHttps, clientIp, COOKIE_NAME, parseCookies } from './auth-middleware.js'
 
 // 在授权之后才读正文。同时限制无 Content-Length 的分块请求。
 export async function body(c: Context): Promise<Row> {
@@ -96,6 +96,19 @@ async function respond(c: Context, fn: (requestId: string) => Promise<unknown>, 
   }
 }
 
+export const sameOrigin = async (c: Context, next: () => Promise<void>) => {
+    const site = c.req.header('sec-fetch-site')
+    const origin = c.req.header('origin')
+    const url = new URL(c.req.url)
+    if (isHttps(c)) url.protocol = 'https:'
+    if ((site && site !== 'same-origin' && site !== 'none') || (origin && origin !== url.origin)) {
+      c.header('Cache-Control', 'no-store')
+      const { code, message } = new ForbiddenError()
+      return c.json({ error: message, code, message, requestId: c.get('requestId') }, 403)
+    }
+    return next()
+  }
+
 export function ownerHandler(identity: IdentityUseCases, demo: () => unknown) {
   return (fn: (c: Context, requestId: string) => Promise<unknown>, status: 200 | 201 = 200) => (c: Context) =>
     respond(c, async requestId => {
@@ -113,7 +126,7 @@ export function createAgentRoute(access: AgentAccess, identity: IdentityUseCases
     return access.invoke(token, requestId, action,
       () => c.req.method === 'GET' ? Promise.resolve(c.req.query()) : body(c),
       c.req.param('id'), c.req.header('idempotency-key'), fileTransport(c, attachments))
-  }, action === 'inbox_capture' || action === 'note_create' || action === 'attachment_upload' ? 201 : 200)
+  }, action === 'task_create' || action === 'inbox_capture' || action === 'note_create' || action === 'attachment_upload' ? 201 : 200)
 
   agents.get('/agent/capabilities', run('capabilities'))
   agents.post('/agent/search', run('search'))
@@ -121,6 +134,11 @@ export function createAgentRoute(access: AgentAccess, identity: IdentityUseCases
   agents.get('/agent/notes/:id', run('note_get'))
   agents.get('/agent/attachments/:id', run('attachment_download'))
   agents.post('/agent/attachments', run('attachment_upload'))
+  agents.get('/agent/tasks', run('task_list'))
+  agents.get('/agent/tasks/:id', run('task_get'))
+  agents.post('/agent/tasks', run('task_create'))
+  agents.patch('/agent/tasks/:id', run('task_update'))
+  agents.post('/agent/tasks/:id/submit', run('task_submit'))
   agents.post('/agent/inbox', run('inbox_capture'))
   agents.get('/agent/inbox', run('inbox_list'))
   agents.get('/agent/inbox/:id', run('inbox_get'))

@@ -4,7 +4,7 @@ import { ConflictError, ValidationError } from '../../../shared/domain/errors.js
 export type Input = Record<string, unknown>
 export type Actor = { agentId?: number; requestId: string }
 export type Key = { keyHash: string; inputHash: string }
-export type Receipt = { id: number; version: number; updatedAt: string; noteId?: number; deduplicated?: boolean }
+export type Receipt = { id: number; version: number; updatedAt: string; noteId?: number; taskId?: number; deduplicated?: boolean }
 const sources = ['web', 'link', 'text', 'agent', 'api']
 const priorities = ['low', 'normal', 'high']
 
@@ -67,11 +67,12 @@ export function capture(input: Input, agent: boolean) {
 }
 
 export function change(input: Input, convert: boolean) {
-  fields(input, convert ? ['version', 'content', 'tags'] : ['version', 'title', 'tags', 'priority', 'status'])
+  fields(input, convert ? ['version', 'content', 'tags', 'targetKind'] : ['version', 'title', 'tags', 'priority', 'status'])
   if (!convert && Object.keys(input).length < 2) invalid()
   const title = input.title === undefined ? undefined : str(input.title, 200).trim()
   if (title === '') invalid()
   return { version: id(input.version), title,
+    targetKind: input.targetKind === undefined ? undefined : choice(input.targetKind, ['note','task']),
     status: input.status === undefined ? undefined : choice(input.status, ['pending', 'dismissed']),
     priority: input.priority === undefined ? undefined : choice(input.priority, priorities),
     tags: input.tags === undefined ? undefined : tags(input.tags),

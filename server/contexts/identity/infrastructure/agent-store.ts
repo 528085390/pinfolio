@@ -17,12 +17,21 @@ const label = (v: unknown) => redactSecrets(v).slice(0, 160)
 export function identity(row: Row) {
   const stored = String(row.scopes).split(',')
   const noteIds = stored.filter(s => /^note:[1-9][0-9]*$/.test(s)).map(s => positive(s.slice(5)))
-  return { noteIds: stored.includes('note:*') ? '*' as const : noteIds, id: positive(row.id), scopes: scopes.filter(s => stored.includes(s)),
+  const taskIds = stored.filter(s => /^task:[1-9][0-9]*$/.test(s)).map(s => positive(s.slice(5)))
+  return { taskIds: stored.includes('task:*') ? '*' as const : taskIds, noteIds: stored.includes('note:*') ? '*' as const : noteIds, id: positive(row.id), scopes: scopes.filter(s => stored.includes(s)),
     expiresAt: Number(row.expires_at), revokedAt: millis(row.revoked_at) }
 }
 
 // ID 仅由正整数校验后的白名单和签发回执决定。内容中出现某个 ID 不授予权限。
-function visible(agent: Agent) {
+export function taskRange(agent?: Agent) {
+  if (!agent || agent.taskIds === '*') return { sql: 'TRUE', args: [] }
+  const ids = agent.taskIds
+  const granted = ids.length ? 'tasks.id IN (' + ids.map(() => '?').join(',') + ') OR ' : ''
+  return { sql: '(' + granted + "(tasks.assignee_kind='agent' AND tasks.assignee_id=?) OR " +
+    "(tasks.created_by_kind='agent' AND tasks.created_by_id=?))", args: [...ids, String(agent.id), String(agent.id)] }
+}
+
+export function visible(agent: Agent) {
   if (agent.noteIds === '*') return { sql: 'TRUE', args: [] }
   const ids = agent.noteIds
   const allowed = ids.length ? 'notes.id IN (' + ids.map(() => '?').join(',') + ') OR ' : ''
@@ -36,6 +45,12 @@ export class SqlAgentStore implements AgentStore {
 
   async issue(g: Grant, hash: string) {
     const range = g.noteIds === '*' ? ['note:*'] : g.noteIds.map(id => 'note:' + id)
+    if (g.taskIds === '*') range.push('task:*')
+    else if (g.taskIds.length) {
+      const existing = await this.run('SELECT id FROM tasks WHERE id IN (' + g.taskIds.map(() => '?').join(',') + ')', g.taskIds)
+      if (existing.length !== g.taskIds.length) throw new ValidationError('Select existing tasks')
+      range.push(...g.taskIds.map(id => 'task:' + id))
+    }
     if (g.noteIds !== '*' && g.noteIds.length) {
       const existing = await this.run('SELECT id FROM notes WHERE NOT archived AND id IN (' +
         g.noteIds.map(() => '?').join(',') + ')', g.noteIds)
@@ -96,6 +111,18 @@ export class SqlAgentStore implements AgentStore {
     if (!row) return
     if (inputHash && inputHash !== row.input_hash) throw new ConflictError('Idempotency key reused')
     const id = positive(row.resource_id)
+    if (reader && row.task_status) {
+      authorize(reader, 'tasks:write')
+      const range = taskRange(reader)
+      if (!(await this.run('SELECT id FROM tasks WHERE id=? AND ' + range.sql, [id, ...range.args])).length) {
+        throw new NotFoundError('Task unavailable')
+      }
+      const notes = visible(reader)
+      const resultNoteId = row.task_result_note_id && reader.scopes.includes('notes:read') &&
+        (await this.run('SELECT id FROM notes WHERE id=? AND NOT archived AND ' + notes.sql,
+          [positive(row.task_result_note_id), ...notes.args])).length ? positive(row.task_result_note_id) : undefined
+      return { action: row.action, id, version: row.note_version, updatedAt: row.note_updated_at, status: row.task_status, resultNoteId }
+    }
     if (row.action === 'inbox_capture') {
       if (reader) authorize(reader, 'inbox:write')
       return { action: row.action, id, version: row.note_version, updatedAt: row.note_updated_at, deduplicated: !!row.deduplicated }
@@ -218,7 +245,7 @@ function auditValues(call: Audit, status: number, saved?: { write: Intent; resul
 }
 
 const access = 'SELECT id,scopes,expires_at,revoked_at FROM agent_tokens WHERE id=?'
-const prior = 'SELECT action,resource_id,input_hash,note_version,note_updated_at,deduplicated FROM agent_audit WHERE agent_id=? AND key_hash=?'
+const prior = 'SELECT action,resource_id,input_hash,note_version,note_updated_at,deduplicated,task_status,task_result_note_id FROM agent_audit WHERE agent_id=? AND key_hash=?'
 const target = 'SELECT content,version FROM notes WHERE id=? AND NOT archived'
 const links = 'SELECT attachment_id FROM note_attachments WHERE note_id=?'
 function staged(w: Write, current: readonly Row[], pg: boolean) {

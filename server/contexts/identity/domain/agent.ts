@@ -1,12 +1,13 @@
 import { ConflictError, ForbiddenError, UnauthorizedError, ValidationError } from '../../../shared/domain/errors.js'
 
-export const scopes = ['notes:read', 'notes:write', 'assets:read', 'monitors:read', 'services:read', 'inbox:read', 'inbox:write'] as const
+export const scopes = ['notes:read', 'notes:write', 'assets:read', 'monitors:read', 'services:read', 'inbox:read', 'inbox:write', 'tasks:read', 'tasks:write'] as const
 export type Scope = typeof scopes[number]
 export type NoteRange = number[] | '*'
-export type Agent = { noteIds: NoteRange; id: number; scopes: Scope[]; expiresAt: number; revokedAt: number | null }
-export type Grant = { noteIds: NoteRange; createdAt: number; name: string; description: string; scopes: Scope[]; expiresAt: number }
+export type Agent = { noteIds: NoteRange; taskIds: NoteRange; id: number; scopes: Scope[]; expiresAt: number; revokedAt: number | null }
+export type Grant = { noteIds: NoteRange; taskIds: NoteRange; createdAt: number; name: string; description: string; scopes: Scope[]; expiresAt: number }
 export type Action = 'capabilities' | 'search' | 'asset_expiring' | 'monitor_status' | 'service_list' |
   'note_create' | 'note_update' | 'note_get' | 'attachment_upload' | 'attachment_download' | 'operation' | 'inbox_capture' | 'inbox_get' | 'inbox_list' | 'denied'
+  | 'task_list' | 'task_get' | 'task_create' | 'task_update' | 'task_submit'
 export type Audit = { agentId: number; requestId: string; action: Action; resourceId?: number }
 export type Intent = Audit & { keyHash: string; inputHash: string }
 export type Write = Intent & { content: string; version?: number }
@@ -25,24 +26,27 @@ export function positive(value: unknown): number {
 
 export function grant(body: Row): Grant {
   const createdAt = Date.now()
-  const { noteIds = [], name, description = '', scopes: list = ['notes:read'], expiresAt } = body
+  const { taskIds = [], noteIds = [], name, description = '', scopes: list = ['notes:read'], expiresAt } = body
   const expiry = typeof expiresAt === 'string' && /^\d{4}-\d\d-\d\dT.+(?:Z|[+-]\d\d:\d\d)$/.test(expiresAt) ? Date.parse(expiresAt) : NaN
   if (typeof name !== 'string' || !name.trim() || name.length > 80 ||
       typeof description !== 'string' || description.length > 500 ||
-      /\0|pfa_[\w-]{43}/.test(name + description) || Object.keys(body).some(k => !['name', 'description', 'scopes', 'expiresAt', 'noteIds'].includes(k)) ||
+      /\0|pfa_[\w-]{43}/.test(name + description) || Object.keys(body).some(k => !['name', 'description', 'scopes', 'expiresAt', 'noteIds', 'taskIds'].includes(k)) ||
       !Array.isArray(list) || !list.length || list.length > scopes.length ||
       list.some(s => !scopes.includes(s)) || !Number.isFinite(expiry) || expiry <= createdAt ||
+      (taskIds !== '*' && (!Array.isArray(taskIds) || taskIds.length > 200)) ||
+      (list.includes('tasks:write') && !list.includes('tasks:read')) ||
       (list.includes('inbox:write') && !list.includes('inbox:read')) ||
       (list.includes('notes:write') && !list.includes('notes:read')) ||
       (noteIds !== '*' && (!Array.isArray(noteIds) || noteIds.length > 200))) {
     throw new ValidationError('Invalid name, description, scopes or expiry')
   }
   const range: NoteRange = noteIds === '*' ? '*' : [...new Set<number>(noteIds.map(positive))]
-  return { noteIds: range, createdAt, name: name.trim(), description, scopes: [...new Set<Scope>(list)], expiresAt: expiry }
+  return { taskIds: taskIds === '*' ? '*' : [...new Set<number>(taskIds.map(positive))], noteIds: range, createdAt, name: name.trim(), description, scopes: [...new Set<Scope>(list)], expiresAt: expiry }
 }
 
 export function authorize(agent: Agent, scope?: Scope) {
   if (agent.revokedAt !== null || !(agent.expiresAt > Date.now())) throw new UnauthorizedError()
+  if (scope === 'tasks:write' && !agent.scopes.includes('tasks:read')) throw new ForbiddenError()
   if (scope === 'inbox:write' && !agent.scopes.includes('inbox:read')) throw new ForbiddenError()
   if (scope === 'notes:write' && !agent.scopes.includes('notes:read')) throw new ForbiddenError()
   if (scope && !agent.scopes.includes(scope)) throw new ForbiddenError()

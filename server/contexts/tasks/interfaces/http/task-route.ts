@@ -1,0 +1,23 @@
+import { Hono, type Context } from 'hono'
+import { body, sameOrigin, type ownerHandler } from '../../../identity/interfaces/http/agent-route.js'
+import type { Tasks } from '../../application/tasks.js'
+import type { Action } from '../../domain/task.js'
+
+export function createTaskRoute(tasks: Tasks, owner: ReturnType<typeof ownerHandler>) {
+  const app = new Hono()
+  app.use('*', sameOrigin)
+  app.get('/', owner(c => tasks.list(c.req.query())))
+  app.get('/:id', owner(c => tasks.get(c.req.param('id')!)))
+  const write = (action: Action) => owner(async (c: Context, requestId) => {
+    const input = action === 'remove_dependency'
+      ? { ...(c.req.header('content-type') ? await body(c) : c.req.query()), dependsOnTaskId: c.req.param('depId') }
+      : await body(c)
+    return (await tasks.write(action, input, { requestId }, c.req.param('id'), c.req.header('idempotency-key'))).result
+  }, action === 'create' ? 201 : 200)
+  app.post('/', write('create'))
+  app.patch('/:id', write('update'))
+  for (const action of ['submit','approve','reject','cancel','reopen'] as const) app.post('/:id/' + action, write(action))
+  app.post('/:id/dependencies', write('add_dependency'))
+  app.delete('/:id/dependencies/:depId', write('remove_dependency'))
+  return app
+}

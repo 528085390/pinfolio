@@ -4,6 +4,8 @@ import { authorize, grant, positive, type Action, type AgentStore, type Audit, t
 
 const required: Record<Exclude<Action, 'capabilities' | 'denied' | 'operation'>, Scope> = {
   note_get: 'notes:read', attachment_download: 'notes:read', attachment_upload: 'notes:write',
+  task_create: 'tasks:write', task_update: 'tasks:write', task_submit: 'tasks:write',
+  task_list: 'tasks:read', task_get: 'tasks:read',
   inbox_capture: 'inbox:write', inbox_list: 'inbox:read', inbox_get: 'inbox:read',
   search: 'notes:read', note_create: 'notes:write', note_update: 'notes:write',
   asset_expiring: 'assets:read', monitor_status: 'monitors:read', service_list: 'services:read',
@@ -23,6 +25,13 @@ function page(items: Row[], limit: number) {
   return { items: items.slice(0, limit), nextCursor: items.length > limit ? String(items[limit - 1].id) : null }
 }
 
+interface TaskPort {
+  list(input: Row, agentId: number): Promise<unknown>
+  get(target: string, agentId: number): Promise<unknown>
+  write(action: 'create' | 'update' | 'submit', input: Row, actor: Audit, target: string | undefined,
+    key: string | undefined, token: string): Promise<{ result: { id: number }; replayed: boolean }>
+}
+
 interface InboxPort {
   list(input: Row, agentId: number): Promise<unknown>
   get(itemId: string, agentId: number): Promise<unknown>
@@ -31,7 +40,7 @@ interface InboxPort {
 
 export class AgentAccess {
   private uploads = new Set<string>()
-  constructor(private store: AgentStore, private inbox?: InboxPort) {}
+  constructor(private store: AgentStore, private inbox?: InboxPort, private tasks?: TaskPort) {}
 
   async issue(body: Row) {
     const input = grant(body)
@@ -68,7 +77,21 @@ export class AgentAccess {
       if (action === 'denied') throw new ForbiddenError()
       if (action === 'capabilities') {
         status = 200
-        return { scopes: agent.scopes, noteIds: agent.noteIds }
+        return { scopes: agent.scopes, noteIds: agent.noteIds, ...(agent.scopes.includes('tasks:read') ? { taskIds: agent.taskIds } : {}) }
+      }
+      if (action === 'task_list' || action === 'task_get' || action === 'task_create' || action === 'task_update' || action === 'task_submit') {
+        if (!this.tasks) throw new ForbiddenError()
+        if (action === 'task_list' || action === 'task_get') {
+          const result = action === 'task_get' ? await this.tasks.get(id!, agent.id) : await this.tasks.list(await input(), agent.id)
+          status = 200
+          return result
+        }
+        const saved = await this.tasks.write(action === 'task_create' ? 'create' : action === 'task_submit' ? 'submit' : 'update',
+          await input(), call, id, key, token)
+        recorded = !saved.replayed
+        call.resourceId = saved.result.id
+        status = action === 'task_create' ? 201 : 200
+        return saved.result
       }
       if (action === 'inbox_capture' || action === 'inbox_get' || action === 'inbox_list') {
         if (!this.inbox) throw new ForbiddenError()
@@ -96,7 +119,8 @@ export class AgentAccess {
         return download.response
       }
       if (action === 'attachment_upload' || action === 'operation') {
-        if (action === 'operation' && !(agent.scopes.includes('inbox:write') && agent.scopes.includes('inbox:read'))) {
+        if (action === 'operation' && !(agent.scopes.includes('tasks:write') && agent.scopes.includes('tasks:read')) &&
+          !(agent.scopes.includes('inbox:write') && agent.scopes.includes('inbox:read'))) {
           authorize(agent, 'notes:write')
         }
         if (!key || !/^[a-zA-Z0-9._:-]{1,128}$/.test(key)) throw new ValidationError('Invalid Idempotency-Key')
