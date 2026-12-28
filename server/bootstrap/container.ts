@@ -33,6 +33,7 @@ import { sqliteCollab } from '../contexts/collab/infrastructure/collab-store.js'
 import { createCollabRoute } from '../contexts/collab/interfaces/http/collab-route.js'
 import { Events } from '../contexts/events/application/events.js'
 import { sqliteEvents } from '../contexts/events/infrastructure/event-store.js'
+import { sqliteEventWebhooks } from '../contexts/events/infrastructure/webhook-store.js'
 import { createEventRoute } from '../contexts/events/interfaces/http/event-route.js'
 import { Inbox } from '../contexts/inbox/application/inbox.js'
 import { sqliteInbox } from '../contexts/inbox/infrastructure/inbox-store.js'
@@ -168,6 +169,11 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
     sqliteEvents((sql, args) => db.prepare(sql).all(...args.map(v => typeof v === 'boolean' ? Number(v) : v)), withTransaction),
     receiptHash,
     () => loadKey(dataDir).toString('hex'),
+    sqliteEventWebhooks(
+      (sql, args) => db.prepare(sql).all(...args.map(v => typeof v === 'boolean' ? Number(v) : v)),
+      withTransaction,
+      { getKey: () => loadKey(dataDir) },
+    ),
   )
   const eventRoute = createEventRoute(events, ownerHandler(identityUseCases, demoInfo))
   const agents = createAgentRoute(new AgentAccess(agentStore, inbox, tasks, projects, collab, events), identityUseCases, demoInfo, attachmentsRoute)
@@ -248,6 +254,19 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
           await events.scanAssetExpiry()
         } catch (err) {
           console.warn('[events] asset expiry scan failed: ' + redactLogText((err as Error)?.message || String(err)))
+        }
+      },
+    })
+  }
+  if (process.env.EVENT_WEBHOOK_WORKER !== '0') {
+    scheduler.register({
+      name: 'event_webhook_dispatch',
+      intervalMs: 5_000,
+      run: async () => {
+        try {
+          await events.dispatchWebhooksOnce()
+        } catch (err) {
+          console.warn('[events] webhook dispatch failed: ' + redactLogText((err as Error)?.message || String(err)))
         }
       },
     })

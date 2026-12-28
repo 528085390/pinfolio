@@ -18,12 +18,69 @@ import {
   type Row,
 } from '../domain/event.js'
 
+import {
+  parseWebhookCreate,
+  parseWebhookDeliveryFilter,
+  parseWebhookUpdate,
+  type EventWebhookStore,
+} from '../domain/webhook.js'
+
 export class Events {
   constructor(
     private store: EventStore,
     private hash: (secret: string, kind: 'key' | 'input', value: string) => string,
     private ownerKey: () => string,
+    private webhooks?: EventWebhookStore,
+    private allowInsecureWebhookLoopback = false,
   ) {}
+
+  private requireWebhooks(): EventWebhookStore {
+    if (!this.webhooks) throw new Error('Event webhooks not configured')
+    return this.webhooks
+  }
+
+  listWebhooks() {
+    return this.requireWebhooks().list()
+  }
+
+  createWebhook(input: Row) {
+    return this.requireWebhooks().create(parseWebhookCreate(input, this.allowInsecureWebhookLoopback))
+  }
+
+  updateWebhook(target: string, input: Row) {
+    return this.requireWebhooks().update(positive(target), parseWebhookUpdate(input, this.allowInsecureWebhookLoopback))
+  }
+
+  deleteWebhook(target: string) {
+    return this.requireWebhooks().delete(positive(target))
+  }
+
+  rotateWebhookSecret(target: string, input: Row = {}) {
+    const allowed = ['graceSeconds']
+    if (Object.keys(input).some(k => !allowed.includes(k))) throw new ValidationError('Invalid rotate input')
+    const graceMs = input.graceSeconds === undefined ? undefined : nonNegative(input.graceSeconds, 'graceSeconds must be non-negative') * 1000
+    return this.requireWebhooks().rotateSecret(positive(target), graceMs)
+  }
+
+  previewWebhook(target: string) {
+    return this.requireWebhooks().preview(positive(target))
+  }
+
+  testWebhook(target: string) {
+    return this.requireWebhooks().testSend(positive(target))
+  }
+
+  listWebhookDeliveries(input: Row) {
+    return this.requireWebhooks().listDeliveries(parseWebhookDeliveryFilter(input))
+  }
+
+  replayWebhookDelivery(target: string) {
+    return this.requireWebhooks().replayDelivery(positive(target))
+  }
+
+  dispatchWebhooksOnce(nowIso?: string) {
+    return this.requireWebhooks().dispatchOnce(nowIso)
+  }
 
   sources() {
     return { items: [...EVENT_SOURCES] }
