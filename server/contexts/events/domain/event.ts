@@ -194,15 +194,8 @@ export function parseSubscriptionCreate(input: Row): SubscriptionCreateInput {
   const sources = parseStringArray(input.sources, ALL_SOURCE_NAMES)
   const types = parseStringArray(input.types)
   const severities = parseStringArray(input.severities, EVENT_SEVERITIES)
-  const startMode = String(input.startMode ?? 'now')
-  if (!(START_MODES as readonly string[]).includes(startMode)) throw new ValidationError('Invalid startMode')
-  let fromSeq: number | undefined
-  if (startMode === 'from_seq') {
-    fromSeq = nonNegative(input.fromSeq, 'fromSeq must be a non-negative integer')
-  } else if (input.fromSeq !== undefined) {
-    throw new ValidationError('fromSeq is only allowed when startMode is from_seq')
-  }
-  return { name, sources, types, severities, startMode: startMode as StartMode, fromSeq }
+  const { startMode = 'now', fromSeq } = input
+  return { name, sources, types, severities, ...parseStartPosition(startMode, fromSeq) }
 }
 
 export interface SubscriptionUpdateInput {
@@ -233,13 +226,17 @@ export function parseSubscriptionUpdate(input: Row): SubscriptionUpdateInput {
 export function parseResetInput(input: Row): { startMode: StartMode; fromSeq?: number } {
   const allowed = ['startMode', 'fromSeq']
   if (Object.keys(input).some(k => !allowed.includes(k))) throw new ValidationError('Invalid reset input')
-  const startMode = String(input.startMode ?? 'now')
-  if (!(START_MODES as readonly string[]).includes(startMode)) throw new ValidationError('Invalid startMode')
+  if (input.startMode === undefined) throw new ValidationError('Explicit startMode required: reset may skip or duplicate events')
+  return parseStartPosition(input.startMode, input.fromSeq)
+}
+
+function parseStartPosition(startMode: unknown, fromSeq: unknown): { startMode: StartMode; fromSeq?: number } {
   if (startMode === 'from_seq') {
-    return { startMode, fromSeq: nonNegative(input.fromSeq, 'fromSeq must be a non-negative integer') }
+    return { startMode, fromSeq: nonNegative(fromSeq, 'fromSeq must be a non-negative integer') }
   }
-  if (input.fromSeq !== undefined) throw new ValidationError('fromSeq is only allowed when startMode is from_seq')
-  return { startMode: startMode as StartMode }
+  if (startMode !== 'now' && startMode !== 'earliest') throw new ValidationError('Invalid startMode')
+  if (fromSeq !== undefined) throw new ValidationError('fromSeq is only allowed when startMode is from_seq')
+  return { startMode }
 }
 
 export function parseConvertTaskInput(input: Row, isAgent: boolean): {

@@ -88,6 +88,13 @@ function tool(scope, method, path, description, properties, required = []) {
 }
 const sourceType = { type: 'string', enum: ['web', 'agent', 'link', 'text', 'api'] }
 const tag = { type: 'string', minLength: 1, maxLength: 64 }
+const eventSource = { type: 'string', enum: ['monitor', 'task', 'backup', 'asset', 'host'] }
+const eventSeverity = { type: 'string', enum: ['info', 'warning', 'critical'] }
+const startPosition = {
+  startMode: { type: 'string', enum: ['now', 'earliest', 'from_seq'],
+    description: 'now skips backlog, earliest replays retained events, from_seq reads after fromSeq.' },
+  fromSeq: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+}
 const taskPriority = { type: 'string', enum: ['low','normal','high'] }
 const catalogId = { type: 'string', minLength: 1, maxLength: 200, pattern: '^(?![\\s\\S]*\\u0000)\\s*\\S' }
 export const tools = new Map([
@@ -162,9 +169,9 @@ export const tools = new Map([
   ['project_get', tool('projects:read', 'GET', '/projects', 'Read one authorized project and its permission-filtered linked items.', { id: integer, q: filters.q }, ['id'])],
   ['event_list', tool('events:read', 'GET', '/events', 'List visible domain events in reverse recorded order.', {
     cursor: filters.cursor, limit: filters.limit,
-    source: { type: 'string', enum: ['monitor', 'task', 'backup', 'asset', 'host'] },
+    source: eventSource,
     type: { type: 'string', minLength: 1, maxLength: 100 },
-    severity: { type: 'string', enum: ['info', 'warning', 'critical'] },
+    severity: eventSeverity,
     handlingStatus: { type: 'string', enum: ['new', 'acknowledged', 'resolved'] },
   })],
   ['event_get', tool('events:read', 'GET', '/events', 'Read one visible domain event and its visible linked tasks.', { id: integer }, ['id'])],
@@ -175,31 +182,40 @@ export const tools = new Map([
     id: integer, seq: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
   }, ['id', 'seq'])],
   ['event_sub_list', tool('events:read', 'GET', '/subscriptions', 'List your own event subscriptions and checkpoints.', {})],
-  ['event_sub_create', tool('events:read', 'POST', '/subscriptions', 'Create an independent event subscription cursor.', {
+  ['event_sub_create', tool('events:read', 'POST', '/subscriptions', 'Create your own event cursor. Defaults to now. Filters cannot grant source access.', {
     name: { type: 'string', minLength: 1, maxLength: 80 },
-    sources: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 32 }, maxItems: 10 },
+    sources: { type: 'array', items: eventSource, maxItems: 20 },
     types: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 100 }, maxItems: 20 },
-    severities: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 20 }, maxItems: 3 },
-    startMode: { type: 'string', enum: ['now', 'earliest', 'from_seq'] },
-    fromSeq: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+    severities: { type: 'array', items: eventSeverity, maxItems: 20 },
+    ...startPosition,
   })],
-  ['event_sub_reset', tool('events:read', 'POST', '/subscriptions', 'Explicitly rebuild a subscription cursor.', {
-    id: integer,
-    startMode: { type: 'string', enum: ['now', 'earliest', 'from_seq'] },
-    fromSeq: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
-  }, ['id'])],
+  ['event_sub_reset', tool('events:read', 'POST', '/subscriptions',
+    'Reset your own cursor only after explicit confirmation. This can skip unread events or cause duplicate processing.',
+    { id: integer, ...startPosition }, ['id','startMode'])],
 ])
 
+for (const name of ['event_sub_create','event_sub_reset']) {
+  const schema = tools.get(name).inputSchema
+  schema.if = { required: ['startMode'], properties: { startMode: { const: 'from_seq' } } }
+  schema.then = { required: ['fromSeq'] }
+  schema.else = { not: { required: ['fromSeq'] } }
+}
 tools.get('task_submit').inputSchema.anyOf = [{ required: ['summary'] }, { required: ['resultNoteId'] }]
 tools.get('queue_submit').inputSchema.anyOf = [{ required: ['summary'] }, { required: ['resultNoteId'] }]
 tools.get('task_create').inputSchema.not = { required: ['dueDate','dueAt'] }
 
 export function validate(name, args) {
   const schema = tools.get(name)?.inputSchema
-  const invalid = new ClientError('invalid', 'Unknown tool or invalid arguments')
+  const invalid = new ClientError('invalid', name === 'event_sub_reset'
+    ? 'Explicit startMode required (now, earliest or from_seq with fromSeq). Reset can skip events or cause duplicates.'
+    : 'Unknown tool or invalid arguments')
   if (!schema || !args || typeof args !== 'object' || Array.isArray(args) ||
       schema.required.some(k => !Object.hasOwn(args, k))) throw invalid
   if ((name === 'task_submit' || name === 'queue_submit') && !args.summary && !args.resultNoteId) throw invalid
+  if (name === 'event_sub_create' || name === 'event_sub_reset') {
+    if ((args.startMode === 'from_seq') !== Object.hasOwn(args, 'fromSeq')) throw invalid
+    if (typeof args.name === 'string' && (!args.name.trim() || /\0|[\uD800-\uDFFF]/u.test(args.name))) throw invalid
+  }
   if (name === 'task_list' && typeof args.q === 'string' && /\0|[\uD800-\uDFFF]/u.test(args.q)) throw invalid
   if (name === 'task_create' && args.dueAt && args.dueDate) throw invalid
   for (const [key, value] of Object.entries(args)) {
@@ -209,8 +225,12 @@ export function validate(name, args) {
       : schema.properties[key]
     if (name === 'relation_list' && key === 'cursor' && !Number.isSafeInteger(Number(value))) throw invalid
     if (prop.type === 'array') {
-      if (!Array.isArray(value) || value.length > prop.maxItems || value.some(item =>
-        typeof item !== 'string' || item.length < prop.items.minLength || item.length > prop.items.maxLength)) throw invalid
+      if (!Array.isArray(value) || value.length > prop.maxItems) throw invalid
+      for (const item of value) {
+        if (typeof item !== 'string' || item.length < prop.items.minLength || item.length > prop.items.maxLength) throw invalid
+        if (name === 'event_sub_create' && (!item.trim() || item.length > 100 || item.includes('\0'))) throw invalid
+        if (prop.items.enum && !prop.items.enum.includes(item.trim())) throw invalid
+      }
       continue
     }
     if (prop.enum && !prop.enum.includes(value)) throw invalid
@@ -241,17 +261,18 @@ async function request(method, path, args, key, binary, download = false) {
     const status = response.status
     const id = response.headers.get('x-request-id')
     const exit = [401, 403].includes(status) ? 3 : status === 409 ? 4 : status >= 500 ? 1 : 2
-    const message = status === 409 ? 'Version conflict or key reuse. Check the original request and reload.' : 'Request rejected'
+    const message = status !== 409 ? 'Request rejected'
+      : path.startsWith('/subscriptions/') ? 'Check subscription cursor, permissions and delivered sequence before retrying. Do not reset automatically.'
+        : 'Version conflict or key reuse. Check the original request and reload.'
     throw new ClientError('http_' + status, message, exit, /^[0-9a-f-]{36}$/i.test(id) ? id : undefined)
   }
   return download ? response : response.json()
 }
 
-const MCP_HIDDEN_TOOLS = new Set(['event_sub_list', 'event_sub_create', 'event_sub_reset'])
 export async function available() {
   const { scopes } = await request('GET', '/capabilities', {})
   return Array.from(tools, ([name, spec]) => ({ name, ...spec }))
-    .filter(t => !MCP_HIDDEN_TOOLS.has(t.name) && Array.isArray(scopes) && [t.scope].flat().some(scope => scopes.includes(scope) &&
+    .filter(t => Array.isArray(scopes) && [t.scope].flat().some(scope => scopes.includes(scope) &&
       (!scope.endsWith(':write') || scopes.includes(scope.replace(':write', ':read'))) &&
       (scope !== 'events:ack' || scopes.includes('events:read')) &&
       (!scope.startsWith('queue:') || (scopes.includes('tasks:read') && scopes.includes('tasks:write')))))

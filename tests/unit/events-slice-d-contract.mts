@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { resolve } from 'node:path'
+import type { Hono } from 'hono'
+import { withAgentSession } from './agent-session.mts'
 
 function runProc(cmd: string, args: string[], opts: { env: NodeJS.ProcessEnv; input?: string; timeout?: number }) {
   return new Promise<{ status: number | null; stdout: string; stderr: string }>((res, rej) => {
@@ -36,10 +38,8 @@ export type SliceDHooks = {
   }) => Promise<{ id: number; publishSeq: number; created: boolean }>
 }
 
-type App = { request: (path: string, init?: RequestInit) => Response | Promise<Response> }
-
 export async function sliceDContract(
-  app: App,
+  app: Hono,
   query: (sql: string) => Promise<readonly Record<string, unknown>[]>,
   hooks: SliceDHooks,
 ) {
@@ -406,12 +406,86 @@ export async function sliceDContract(
   assert.equal(retAck.status, 409)
   assert.equal(((await json(retAck)) as { code: string; reason: string }).reason, 'retention_expired')
 
+  // 全程在同一 MCP 会话自助配置，夹具经实际发布事务入库。
+  const consumer = await issue({ name: 'consumer', scopes: ['events:read', 'events:ack', 'monitors:read'] })
+  await withAgentSession(app, consumer.token, async ({ cli, rpc, call }) => {
+    const discover = async () => (await rpc('tools/list')).result.tools.map((t: any) => t.name)
+    const tools = (await rpc('tools/list')).result.tools
+    const tool = (name: string) => tools.find((t: any) => t.name === name)
+    assert.equal(tool('event_sub_list')?.annotations.readOnlyHint, true)
+    assert.equal(tool('event_sub_create').annotations.readOnlyHint, false)
+    assert.equal(tool('event_sub_reset').annotations.readOnlyHint, false)
+    assert.match(tool('event_sub_reset').description, /skip.*duplicate/i)
+    assert.deepEqual(tool('event_sub_reset').inputSchema.required, ['id','startMode'])
+    assert.deepEqual((await call('event_sub_list')).items, [])
+    await call('event_sub_reset', { id: subNow.id, startMode: 'now' }, 'http_404')
+    const sub = await call('event_sub_create', { name: 'watch', sources: ['monitor'],
+      types: ['monitor.incident.opened'], severities: ['warning'], startMode: 'now' })
+    assert.deepEqual((await call('event_sub_list')).items, [sub])
+    const { id } = sub
+    const message = await hooks.publishRaw({
+      type: 'monitor.incident.opened', source: 'monitor', sourceKey: 'monitor:incident:mcp',
+      resourceKind: 'monitor', resourceId: String(monId), occurredAt: new Date().toISOString(),
+      severity: 'warning', summary: 'MCP test message', payload: { monitorId: monId },
+    })
+    assert.ok(message.created)
+    for (const args of [{ id }, { id, startMode: 'from_seq' }, { id, startMode: 'now', fromSeq: 0 }]) {
+      assert.equal((await rpc('tools/call', { name: 'event_sub_reset', arguments: args })).error.code, -32602)
+    }
+    for (const args of [{ sources: ['unknown'] }, { severities: ['bad'] }, { startMode: 'from_seq' }, { fromSeq: 0 }]) {
+      assert.equal((await rpc('tools/call', { name: 'event_sub_create', arguments: args })).error.code, -32602)
+    }
+    for (const startMode of [undefined, null, ['now']]) {
+      const rejected = await agentReq(consumer.token, '/subscriptions/' + id + '/reset', {
+        method: 'POST', body: JSON.stringify({ startMode }),
+      })
+      assert.equal(rejected.status, 400)
+    }
+    const pull = () => call('event_pull', { id })
+    const { items } = await pull()
+    assert.deepEqual(items.map((e: any) => e.id), [message.id])
+    const seq = items[0].publishSeq
+    assert.equal((await call('event_ack', { id, seq })).ackedSeq, seq)
+    assert.deepEqual((await pull()).items, [])
+    const reset = await call('event_sub_reset', { id, startMode: 'from_seq', fromSeq: sub.ackedSeq })
+    assert.equal(reset.ackedSeq, sub.ackedSeq)
+    assert.deepEqual((await pull()).items, items)
+    const command = ['events','subscriptions','reset','--subscription',String(id)]
+    const missingMode = await cli(...command)
+    assert.equal(missingMode.code, 2)
+    assert.match(JSON.parse(missingMode.err).message, /skip.*duplicate/i)
+    assert.equal((await cli(...command, '--start-mode','from_seq')).code, 2)
+    assert.equal((await cli(...command, '--start-mode','earliest','--from-seq','1')).code, 2)
+    assert.equal(JSON.parse((await cli('events','subscriptions','list')).out).items[0].id, id)
+    assert.equal(JSON.parse((await cli(...command,'--start-mode','now')).out).ackedSeq, seq)
+    const patch = async (scopes: string[]) => {
+      const response = await ownerReq('/auth/agents/' + consumer.id, { method: 'PATCH', body: JSON.stringify({ scopes }) })
+      assert.equal(response.status, 200)
+    }
+    await patch(['events:read'])
+    assert.ok(!(await discover()).includes('event_ack'))
+    await call('event_ack', { id, seq }, 'http_403')
+    await call('event_pull', { id }, 'http_409')
+    await call('event_sub_reset', { id, startMode: 'earliest' })
+    assert.deepEqual((await pull()).items, [])
+    await patch(['notes:read'])
+    assert.ok(!(await discover()).some((name: string) => name.startsWith('event_')))
+    await call('event_sub_create', {}, 'http_403')
+    await call('event_sub_list', {}, 'http_403')
+    await call('event_sub_reset', { id, startMode: 'now' }, 'http_403')
+    assert.equal((await ownerReq('/auth/agents/' + consumer.id + '/revoke', { method: 'POST', body: '{}' })).status, 200)
+    assert.equal((await rpc('tools/list')).error.code, -32603)
+    await call('event_sub_list', {}, 'http_401')
+    await call('relation_list', { kind: 'project', id: 1 }, 'http_401')
+    await call('task_list', { q: 'test' }, 'http_401')
+  })
   return { legacy, aFull, openedEv, lateEv, convertedTaskId: cr1.task.id }
 }
 
 export async function runCliAndMcpSubprocessSmoke(baseUrl: string, token: string, subId: number) {
-  const cliPath = resolve(process.cwd(), 'tools/pinfolio.mjs')
-  const mcpPath = resolve(process.cwd(), 'tools/pinfolio-mcp.mjs')
+  const dir = process.env.TEST_BUNDLED_CLIENTS === '1' ? 'dist' : 'tools'
+  const cliPath = resolve(process.cwd(), dir, 'pinfolio.mjs')
+  const mcpPath = resolve(process.cwd(), dir, 'pinfolio-mcp.mjs')
   const env = { ...process.env, PINFOLIO_URL: baseUrl, PINFOLIO_TOKEN: token }
 
   const cliList = await runProc(process.execPath, [cliPath, 'events', 'list', '--limit', '5'], { env, timeout: 15_000 })

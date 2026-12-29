@@ -72,11 +72,11 @@ async function main() {
     args.leaseProof = process.env.PINFOLIO_LEASE_PROOF
   }
   if (args.tags !== undefined) args.tags = args.tags.split(',').map(t => t.trim())
-  if (args.sources !== undefined) args.sources = args.sources.split(',').map(t => t.trim()).filter(Boolean)
-  if (args.types !== undefined) args.types = args.types.split(',').map(t => t.trim()).filter(Boolean)
-  if (args.severities !== undefined) args.severities = args.severities.split(',').map(t => t.trim()).filter(Boolean)
+  for (const field of ['sources', 'types', 'severities']) {
+    if (args[field] !== undefined) args[field] = args[field].split(',').map(t => t.trim())
+  }
   if (subscription !== undefined) {
-    if (!['event_pull', 'event_ack', 'event_sub_reset'].includes(name)) throw usage
+    if (value !== undefined || !['event_pull', 'event_ack', 'event_sub_reset'].includes(name)) throw usage
     args.id = subscription
   }
   if (name === 'attachment_download') {
