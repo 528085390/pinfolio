@@ -98,6 +98,7 @@ export function MonitorsPage({
         getCurrentFilter={(): MonitorViewFilter => {
           const f: MonitorViewFilter = {}
           if (M.status === 'down') f.states = ['down', 'missing']
+          else if (M.status === 'pending') f.states = ['pending', 'waiting_first']
           else if (M.status) f.states = [M.status as NonNullable<MonitorViewFilter['states']>[number]]
           if (M.group !== '') {
             const g = M.groups.find((gr) => gr.id === M.group)

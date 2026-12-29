@@ -42,7 +42,7 @@ export function SavedViewsBar({
   const [views, setViews] = useState<SavedViewDto[]>([])
   const [editorOpen, setEditorOpen] = useState(false)
   const [editing, setEditing] = useState<SavedViewDto | null>(null)
-  const [initialFilter, setInitialFilter] = useState<ViewFilter | undefined>()
+  const [initial, setInitial] = useState<{ filter: ViewFilter; sort?: string }>()
   const [error, setError] = useState('')
   const [moving, setMoving] = useState(false)
   const [notice, setNotice] = useState('')
@@ -84,7 +84,7 @@ export function SavedViewsBar({
   useEffect(() => {
     if (externalEditView) {
       setEditing(externalEditView)
-      setInitialFilter(undefined)
+      setInitial(undefined)
       setEditorOpen(true)
       onClearExternalEdit?.()
     }
@@ -215,9 +215,12 @@ export function SavedViewsBar({
           <button
             type="button"
             className="btn btn-sm"
+            disabled={activeViewId !== null && !activeView}
             onClick={() => {
               setEditing(null)
-              setInitialFilter(getCurrentFilter())
+              setInitial(activeView
+                ? { filter: activeView.filter, sort: activeView.sort }
+                : { filter: getCurrentFilter(), sort: getCurrentSort?.() })
               setEditorOpen(true)
             }}
           >
@@ -266,8 +269,8 @@ export function SavedViewsBar({
         open={editorOpen}
         resourceKind={resourceKind}
         editing={editing}
-        initialFilter={initialFilter}
-        initialSort={getCurrentSort?.()}
+        initialFilter={initial?.filter}
+        initialSort={initial?.sort}
         tags={tags}
         onClose={() => setEditorOpen(false)}
         onSaved={(saved) => {

@@ -54,6 +54,8 @@ Actions are restricted to creating/linking tasks (reusing the manual owner dedup
 
 ## Saved views and Home widgets
 
+**Save Current View** starts with the selected view’s filters and sort, including relative dates and project or tag references. In the default list it uses temporary filters. Give the new view a name, or use **Edit** and **Overwrite existing view** to change the original.
+
 Move left or right within the same pin and favorite group. Boundary buttons are disabled. If another edit conflicts, check the refreshed list before retrying.
 
 Tasks, Notes, Inbox, Assets and Monitors provide **Save Current View** to store structured filters and sort order without duplicating source records or removing built-in views. Views support names, optional icons, pinning, favorites, reordering, duplication, live preview (choose **Overwrite existing view** or **Save as new view**) and deletion. Relative date ranges (today, this week, next 7 or 30 days, overdue, etc.) recalculate on every read in the instance time zone (`Asia/Shanghai` by default) and are mutually exclusive with fixed start/end dates. Completed or cancelled tasks are never listed as overdue, and retired assets are excluded from expiry filters.

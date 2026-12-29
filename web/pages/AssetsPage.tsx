@@ -46,6 +46,7 @@ export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setO
         onClearExternalEdit={() => setEditView(null)}
         onChanged={() => setSvRev((n) => n + 1)}
         tags={tags}
+        getCurrentSort={() => A.expiryFilter ? 'expires_asc' : 'status_updated_desc'}
         getCurrentFilter={(): AssetViewFilter => {
           const f: AssetViewFilter = {}
           if (A.status) f.statuses = [A.status as NonNullable<AssetViewFilter['statuses']>[number]]

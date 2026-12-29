@@ -138,7 +138,7 @@ try {
       icon: 'flag',
       resourceKind: 'task',
       filter: { priorities: ['high'], projectId, dueMode: 'relative', duePreset: 'next7d' },
-      sort: 'queue',
+      sort: 'due_desc',
       pinned: true,
     }),
   })
@@ -186,6 +186,55 @@ try {
   await page.waitForSelector('.sv-results', { timeout: 10000 })
   await page.waitForSelector('.sv-results-head:has-text("共 7 条")', { timeout: 10000 })
 
+  async function saveCurrent(name, expected) {
+    await page.locator('.sv-bar').getByText('保存当前视图', { exact: true }).click()
+    await page.getByLabel('视图名称').fill(name)
+    const response = page.waitForResponse(r => r.url().endsWith('/api/views') && r.request().method() === 'POST')
+    await page.locator('.sv-form').getByText('保存视图', { exact: true }).click()
+    const created = await response
+    assert.equal(created.status(), 201)
+    const { id } = await created.json()
+    const saved = (await ownerApi('/views/' + id)).data
+    assert.notEqual(id, expected.id)
+    assert.deepEqual(saved.filter, expected.filter, name)
+    assert.equal(saved.sort, expected.sort, name)
+    await page.locator(`.sv-chip.is-active[title="${name}"]`).waitFor()
+    return saved
+  }
+
+  const sources = [taskView.data, noteView.data]
+  for (const [resourceKind, filter, sort] of [
+    ['inbox', { priority: 'high', tags: ['sv'] }, 'captured_asc'],
+    ['asset', { statuses: ['active'], expiryMode: 'relative', expiryPreset: 'next7d' }, 'expires_desc'],
+    ['monitor', { states: ['paused'] }, 'name_asc'],
+  ]) {
+    const result = await ownerApi('/views', {
+      method: 'POST', body: JSON.stringify({ name: 'SV-' + resourceKind, resourceKind, filter, sort }),
+    })
+    assert.equal(result.status, 201)
+    sources.push(result.data)
+  }
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    for (const source of sources) {
+      const kind = source.resourceKind
+      await page.goto(BASE + '/' + (kind === 'inbox' ? kind : kind + 's'))
+      await page.locator(`.sv-chip[title="${source.name}"]`).click()
+      await saveCurrent(`Copy-${width}-${kind}`, source)
+      if (kind === 'task') {
+        await page.locator('.sv-result-title', { hasText: 'SV-HIGH-TARGET' }).waitFor()
+        await page.locator('.sv-chip').getByText('默认列表').click()
+        await page.locator('.task-filters').getByLabel('优先级').selectOption('low')
+        await page.locator('.task-filters input').fill('SV-Fill')
+        await saveCurrent(`Temp-${width}`, { filter: { priorities: ['low'], q: 'SV-Fill' }, sort: 'newest' })
+      }
+    }
+    console.log(`[e2e-saved-views] ${width}px: 5 filter/sort copies + temporary task filters`)
+  }
+  await page.goto(BASE + '/notes')
+  await page.locator('.sv-chip[title="SV Tagged Notes"]').click()
+  await page.waitForSelector('.sv-results-head:has-text("共 7 条")')
+
   // 7. 删除被引用标签 → 刷新显示「筛选条件失效」且不退化为全库 505 条
   const delTag = await api(`/tags/${tagId}`, { method: 'DELETE' })
   assert.equal(delTag.status, 200)
@@ -215,7 +264,7 @@ try {
     for (const name of names) {
       const created = await ownerApi('/views', {
         method: 'POST', body: JSON.stringify({
-          name, resourceKind: 'task', filter: {}, pinned: width === 390, favorite: width === 390,
+          name, resourceKind: 'task', filter: {}, pinned: width === 390, favorite: true,
         }),
       })
       assert.equal(created.status, 201)

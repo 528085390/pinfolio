@@ -440,6 +440,8 @@ export default function TasksPage({ target, openNote, initialView, initialSavedV
       externalEditView={editView}
       onClearExternalEdit={() => setEditView(null)}
       onChanged={() => setSvRev((n) => n + 1)}
+      getCurrentSort={() => view === 'today' || view === 'overdue' || view === 'todo' || filters.status === 'todo'
+        ? 'queue' : 'newest'}
       getCurrentFilter={(): TaskViewFilter => {
         const f: TaskViewFilter = {}
         const st = fixedStatus(view) || filters.status
