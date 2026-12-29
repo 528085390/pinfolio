@@ -1,6 +1,6 @@
 import { ConflictError, ForbiddenError, UnauthorizedError, ValidationError } from '../../../shared/domain/errors.js'
 
-export const scopes = ['notes:read', 'notes:write', 'assets:read', 'monitors:read', 'services:read', 'inbox:read', 'inbox:write', 'tasks:read', 'tasks:write', 'projects:read', 'events:read', 'events:ack'] as const
+export const scopes = ['notes:read', 'notes:write', 'assets:read', 'monitors:read', 'services:read', 'inbox:read', 'inbox:write', 'tasks:read', 'tasks:write', 'projects:read', 'relations:read', 'events:read', 'events:ack'] as const
 export type Scope = typeof scopes[number]
 export type NoteRange = number[] | '*'
 export type Agent = { noteIds: NoteRange; taskIds: NoteRange; projectIds: NoteRange; id: number; scopes: Scope[]; expiresAt: number; revokedAt: number | null }
@@ -9,6 +9,7 @@ export type Action = 'capabilities' | 'search' | 'asset_expiring' | 'monitor_sta
   'note_create' | 'note_update' | 'note_get' | 'attachment_upload' | 'attachment_download' | 'operation' | 'inbox_capture' | 'inbox_get' | 'inbox_list' | 'denied'
   | 'task_list' | 'task_get' | 'task_create' | 'task_update' | 'task_submit'
   | 'task_note_add' | 'task_note_undo' | 'project_list' | 'project_get' | 'proposal_create'
+  | 'relation_list'
   | 'event_list' | 'event_get' | 'event_convert_task'
   | 'event_sub_create' | 'event_sub_list' | 'event_sub_update' | 'event_sub_delete'
   | 'event_sub_reset' | 'event_sub_pull' | 'event_sub_ack'

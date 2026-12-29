@@ -7,6 +7,7 @@ const required: Record<Exclude<Action, 'capabilities' | 'denied' | 'operation' |
   task_create: 'tasks:write', task_update: 'tasks:write', task_submit: 'tasks:write',
   task_note_add: 'tasks:write', task_note_undo: 'tasks:write',
   task_list: 'tasks:read', task_get: 'tasks:read',
+  relation_list: 'relations:read',
   project_list: 'projects:read', project_get: 'projects:read',
   event_list: 'events:read', event_get: 'events:read', event_convert_task: 'events:read',
   event_sub_create: 'events:read', event_sub_list: 'events:read', event_sub_update: 'events:read',
@@ -75,6 +76,7 @@ export class AgentAccess {
     private projects?: ProjectPort,
     private collab?: CollabPort,
     private events?: EventsPort,
+    private relations?: { list(input: Row, agentId: number): Promise<unknown> },
   ) {}
 
   async issue(body: Row) {
@@ -206,6 +208,12 @@ export class AgentAccess {
           return result
         }
         const result = await this.events.ackSubscription(agent.id, id!, await input())
+        status = 200
+        return result
+      }
+      if (action === 'relation_list') {
+        if (!this.relations) throw new ForbiddenError()
+        const result = await this.relations.list(await input(), agent.id)
         status = 200
         return result
       }

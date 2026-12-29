@@ -19,6 +19,7 @@ export function AgentCard() {
   const [failed, setFailed] = useState(false)
   const choices = {
     'tasks:read': t('读取获准任务'), 'tasks:write': t('创建、开始和交付任务'),
+    'relations:read': t('读取两端均获准的关联'),
     'projects:read': t('读取获准项目'),
     'events:read': t('读取获准事件'), 'events:ack': t('确认事件消费游标'),
     'inbox:read': t('读取自己的箱项'), 'inbox:write': t('投递到自己的收件箱'),

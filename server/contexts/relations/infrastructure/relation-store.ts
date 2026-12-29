@@ -1,5 +1,7 @@
 import type { UnitOfWork } from '../../../shared/domain/unit-of-work.js'
-import { ConflictError, NotFoundError } from '../../../shared/domain/errors.js'
+import { authorize, type Agent, type Scope } from '../../identity/domain/agent.js'
+import { identity, visible, taskRange } from '../../identity/infrastructure/agent-store.js'
+import { ConflictError, UnauthorizedError, NotFoundError } from '../../../shared/domain/errors.js'
 import { redactSecrets } from '../../../secrets/crypto.js'
 import { key, resource, type Command, type Receipt, type Result, type CandidateFilter, type Filter, type RelationStore } from '../domain/relation.js'
 import type { Resource, ResourceRef, Relation, RelationPage, ManualEdge, ManualType } from '../../../../shared/relations.js'
@@ -17,10 +19,39 @@ const fields = {
   inbox: ['inbox_items','title','status'],
 } as const
 
+// 主机没有对应的机器读权限。事件与事件中心沿用相同的来源权限交集。
+function range(kind: keyof typeof fields, agent: Agent) {
+  if (kind === 'note') {
+    const allowed = visible(agent)
+    return { sql: 'NOT archived AND ' + allowed.sql, args: allowed.args }
+  }
+  if (kind === 'project') {
+    const ids = agent.projectIds
+    return { sql: ids === '*' ? 'NOT archived' : ids.length
+      ? 'NOT archived AND id IN (' + ids.map(() => '?').join(',') + ')' : 'FALSE', args: ids === '*' ? [] : ids }
+  }
+  if (kind === 'task') return taskRange(agent)
+  if (kind === 'inbox') return { sql: 'space_key=?', args: ['agent:' + agent.id] }
+  if (kind === 'event') {
+    const clauses = ['FALSE']
+    if (agent.scopes.includes('monitors:read')) clauses.push("source='monitor'")
+    if (agent.scopes.includes('assets:read')) clauses.push("source='asset'")
+    if (agent.scopes.includes('tasks:read')) {
+      const tasks = taskRange(agent)
+      clauses.push("(source='task' AND EXISTS(SELECT 1 FROM tasks WHERE CAST(tasks.id AS TEXT)=domain_events.resource_id AND " + tasks.sql + '))')
+      return { sql: clauses.join(' OR '), args: tasks.args }
+    }
+    return { sql: clauses.join(' OR '), args: [] }
+  }
+  return { sql: 'TRUE', args: [] }
+}
+
 // 批量按种类取必要字段，正文只读标题片段。服务和主机保留字符串键。
-function* resolve(refs: ResourceRef[], snapshot: Snapshot): Steps<Map<string,Resource>> {
+function* resolve(refs: ResourceRef[], snapshot: Snapshot, agent?: Agent): Steps<Map<string,Resource>> {
   const out = new Map<string,Resource>()
   for (const kind of new Set(refs.map(r => r.kind))) {
+    const scope = kind === 'inbox' ? 'inbox:read' : kind + 's:read'
+    if (agent && (kind === 'host' || !agent.scopes.includes(scope as Scope))) continue
     const ids = new Set(refs.filter(r => r.kind === kind).map(r => r.id))
     if (kind === 'service' || kind === 'host') {
       const data = yield* load(snapshot, kind === 'host')
@@ -34,8 +65,9 @@ function* resolve(refs: ResourceRef[], snapshot: Snapshot): Steps<Map<string,Res
       continue
     }
     const [table,title,state,archived] = fields[kind]
+    const auth = agent ? range(kind,agent) : { sql: 'TRUE', args: [] }
     const rows = yield q(`SELECT id,${title} AS label,${state} AS state,${archived ?? 'FALSE'} AS archived
-      FROM ${table} WHERE id IN (${[...ids].map(() => '?').join(',')})`, ...ids)
+      FROM ${table} WHERE id IN (${[...ids].map(() => '?').join(',')}) AND (${auth.sql})`, ...ids, ...auth.args)
     for (const row of rows) {
       const stableRef = { kind, id: Number(row.id) }
       out.set(key(stableRef), { stableRef, title: label(row.label), status: String(row.state), archived: Boolean(row.archived) })
@@ -123,8 +155,15 @@ function* candidates({ kind, cursor, term }: CandidateFilter, snapshot: Snapshot
   return { items: page.map(ref => found.get(key(ref))!), nextCursor: refs.length > size ? String(cursor + size) : null }
 }
 
-function* list({ root, limit, direction, cursor }: Filter, readers: Reader[], snapshot: Snapshot): Steps<RelationPage> {
-  if (!(yield* resolve([root], snapshot)).size) throw unavailable()
+function* list({ root, limit, direction, cursor, agentId }: Filter, readers: Reader[], snapshot: Snapshot): Steps<RelationPage> {
+  let agent: Agent | undefined
+  if (agentId !== undefined) {
+    const [row] = yield q('SELECT id,scopes,expires_at,revoked_at FROM agent_tokens WHERE id=?',agentId)
+    if (!row) throw new UnauthorizedError()
+    agent = identity(row)
+    authorize(agent,'relations:read')
+  }
+  if (!(yield* resolve([root], snapshot, agent)).size) throw unavailable()
   const unique = new Map<string,Relation>()
   for (const read of readers) {
     for (const edge of yield* read(root, snapshot)) {
@@ -153,6 +192,23 @@ function* list({ root, limit, direction, cursor }: Filter, readers: Reader[], sn
     })
   }
   const ordered = [...unique.keys()].sort()
+  if (agent) {
+    // 仅以可见边累计偏移。额外读取一条可见边才产生下一页，不返回全局递增边 ID。
+    const items: Relation[] = []
+    let seen = 0
+    for (let offset = 0; offset < ordered.length; offset += 50) {
+      const batch = ordered.slice(offset,offset+50).map(k => unique.get(k)!)
+        .filter(i => !i.edge || !invalid.has(i.edge.id))
+      const targets = yield* resolve(batch.map(i => i.stableRef), snapshot, agent)
+      for (const { edge, ...item } of batch) {
+        const target = targets.get(key(item.stableRef))
+        if (!target || seen++ < cursor) continue
+        if (items.length === limit) return { items, nextCursor: String(cursor + limit) }
+        items.push({ ...item, ...target })
+      }
+    }
+    return { items, nextCursor: null }
+  }
   const items = ordered.slice(cursor,cursor + limit).map(k => unique.get(k)!)
   const targets = yield* resolve(items.map(i => i.stableRef), snapshot)
   return { items: items.map(i => i.edge && invalid.has(i.edge.id) ? i : ({ ...i, ...targets.get(key(i.stableRef)) })),

@@ -16,7 +16,7 @@ export function resource(input: unknown): ResourceRef {
 }
 
 export const key = (ref: ResourceRef) => ref.kind + ':' + ref.id
-export type Filter = { root: ResourceRef; direction: Direction; cursor: number; limit: number }
+export type Filter = { agentId?: number; root: ResourceRef; direction: Direction; cursor: number; limit: number }
 export type Command = EdgeInput | { id: number; version: number }
 export type Receipt = { keyHash: string; inputHash: string }
 export type CandidateFilter = { kind: Kind; term: string; cursor: number }

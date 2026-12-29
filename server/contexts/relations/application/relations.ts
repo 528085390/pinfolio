@@ -31,10 +31,10 @@ export class Relations {
     return this.store.candidates({ kind, term: term.toLowerCase(), cursor: input.cursor === undefined ? 0 : positive(input.cursor) })
   }
 
-  list(input: Record<string, unknown>) {
+  list(input: Record<string, unknown>, agentId?: number) {
     const { direction = 'both', limit = 20, cursor } = input
     if (direction !== 'both' && direction !== 'in' && direction !== 'out') throw new ValidationError('Invalid direction')
     if (positive(limit) > 50) throw new ValidationError('Invalid limit')
-    return this.store.list({ root: resource(input), direction, limit: Number(limit), cursor: cursor === undefined ? 0 : positive(cursor) })
+    return this.store.list({ agentId, root: resource(input), direction, limit: Number(limit), cursor: cursor === undefined ? 0 : positive(cursor) })
   }
 }

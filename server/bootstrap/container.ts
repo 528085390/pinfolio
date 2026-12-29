@@ -185,7 +185,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
     [workflow, deployments], { ledger: () => servicesRepo.loadSync(), hosts: () => hostsConfigRepo.getConfig().hosts })
   const relations = new Relations(relationStore, receiptHash, () => loadKey(dataDir).toString('hex'))
   const relationRoute = createRelationRoute(relations, ownerHandler(identityUseCases, demoInfo))
-  const agents = createAgentRoute(new AgentAccess(agentStore, inbox, tasks, projects, collab, events), identityUseCases, demoInfo, attachmentsRoute)
+  const agents = createAgentRoute(new AgentAccess(agentStore, inbox, tasks, projects, collab, events, relations), identityUseCases, demoInfo, attachmentsRoute)
   const notesUseCases = new NotesUseCases(notesRepo)
   const notesRoute = createNotesRoute(notesUseCases)
 

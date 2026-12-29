@@ -157,7 +157,7 @@ export async function sliceCContract(
   const fromRef = { kind: 'note', id: noteAllowed.id }
   const toRef = { kind: 'service', id: serviceId }
   const link = { fromRef, toRef, relationType: 'related' }
-  const add = (data: unknown, key = randomUUID()) => ownerReq('POST','/relations',data,{ 'Idempotency-Key': key }).then(json)
+  const add = async (data: unknown, key = randomUUID()) => json(await ownerReq('POST','/relations',data,{ 'Idempotency-Key': key }))
   const receipt = randomUUID()
   const [forward, backward] = await Promise.all([add(link,receipt),add({ ...link,fromRef: toRef,toRef: fromRef })])
   assert.equal(forward.status,201)
@@ -215,6 +215,38 @@ export async function sliceCContract(
   }))).body
   assert.equal((await agentReq(legacy.token, 'GET', '/projects')).status, 403)
   assert.equal((await agentReq(legacy.token, 'GET', `/projects/${p1.id}`)).status, 403)
+
+  const linksPath = '/relations?kind=note&id=' + noteAllowed.id + '&limit=1'
+  assert.equal((await agentReq(legacy.token,'GET',linksPath)).status,403)
+  const reader = (await json(await ownerReq('POST','/auth/agents',{
+    name: 'Link reader', scopes: ['notes:read','projects:read','relations:read'],
+    noteIds: [noteAllowed.id], projectIds: [p1.id], expiresAt: futureIso,
+  }))).body
+  const visibleLinks = async (path: string) => json(await agentReq(reader.token,'GET',path))
+  for (const [path,expected] of [[linksPath,{ kind: 'project', id: p1.id }],
+    ['/relations?kind=project&id=' + p1.id + '&limit=1',fromRef]] as const) {
+    const res = await visibleLinks(path)
+    assert.equal(res.status,200)
+    assert.deepEqual(res.body.items.map((i: any) => i.stableRef),[expected])
+    assert.deepEqual(Object.keys(res.body).sort(),['items','nextCursor'])
+    assert.equal(res.body.nextCursor,null)
+    assert.doesNotMatch(JSON.stringify(res.body),/SECRET|svc-alpha|unavailable/)
+  }
+  for (const id of [noteHidden.id,999999]) {
+    const denied = await visibleLinks('/relations?kind=note&id=' + id)
+    assert.equal(denied.status,404)
+    assert.equal(denied.body.message,'Resource unavailable')
+  }
+  assert.equal((await agentReq(reader.token,'POST','/relations',link)).status,403)
+  assert.equal((await agentReq(reader.token,'GET','/relations/candidates?kind=note')).status,403)
+  assert.equal((await ownerReq('POST','/relations',link,{ authorization: 'Bearer ' + reader.token })).status,403)
+  const editReader = (patch: unknown) => ownerReq('PATCH','/auth/agents/' + reader.id,patch)
+  assert.equal((await editReader({ projectIds: [] })).status,200)
+  assert.deepEqual((await visibleLinks(linksPath)).body,{ items: [],nextCursor: null })
+  assert.equal((await editReader({ noteIds: [] })).status,200)
+  assert.equal((await visibleLinks(linksPath)).status,404)
+  assert.equal((await editReader({ scopes: ['notes:read'] })).status,200)
+  assert.equal((await visibleLinks(linksPath)).status,403)
 
   // Restricted Agent: ONLY projects:read + notes:read (noteAllowed ONLY) + tasks:read/write (taskAllowed ONLY)
   // NO assets:read, NO monitors:read, NO services:read, NO host access!

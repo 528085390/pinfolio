@@ -146,6 +146,7 @@ export function createAgentRoute(access: AgentAccess, identity: IdentityUseCases
   agents.post('/agent/tasks/:id/submit', run('task_submit'))
   agents.post('/agent/tasks/:id/notes', run('task_note_add'))
   agents.post('/agent/tasks/:id/notes/:noteId/undo', run('task_note_undo'))
+  agents.get('/agent/relations', run('relation_list'))
   agents.get('/agent/projects', run('project_list'))
   agents.get('/agent/projects/:id', run('project_get'))
   agents.post('/agent/proposals', run('proposal_create'))

@@ -306,6 +306,20 @@ export async function sliceDContract(
   const cr2 = (await json(c2)) as { task: { id: number }; link: { dedupKey: string } }
   assert.equal(cr1.task.id, cr2.task.id, 'concurrent event-to-task conversion must create only 1 task')
 
+  const eventRef = { kind: 'event', id: openedEv.id }
+  const taskRef = { kind: 'task', id: cr1.task.id }
+  const extra = await ownerReq('/relations',{ method: 'POST',
+    body: JSON.stringify({ fromRef: eventRef, toRef: taskRef, relationType: 'references' }) })
+  assert.equal(extra.status,201)
+  const manual = await extra.json() as { id: number; version: number }
+  assert.equal((await ownerReq('/relations/' + manual.id + '?version=' + manual.version,{ method: 'DELETE' })).status,200)
+  for (const [root,other] of [[eventRef,taskRef],[taskRef,eventRef]]) {
+    const page = await (await ownerReq('/relations?kind=' + root.kind + '&id=' + root.id)).json() as {
+      items: { relationship: string; stableRef: unknown }[]
+    }
+    assert.deepEqual(page.items.filter(i => i.relationship === 'eventTask').map(i => i.stableRef),[other])
+  }
+
   // Bidirectional trace: task detail has sourceEvents, event detail has linkedTasks
   const taskAfter = (await json(await agentReq(aFull.token, `/tasks/${cr1.task.id}`))) as { sourceEvents: Array<{ id: number }> }
   assert.ok(taskAfter.sourceEvents.some(e => e.id === openedEv.id))

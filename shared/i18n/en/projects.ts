@@ -1,6 +1,7 @@
 import type { Dict } from '../core'
 
 export const projects: Dict = {
+  '读取两端均获准的关联': 'Read links between authorized resources',
   '双向关联': 'Related',
   '文档说明': 'Documents',
   '资源引用': 'References',

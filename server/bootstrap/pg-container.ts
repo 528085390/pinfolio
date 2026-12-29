@@ -339,7 +339,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
   })
   const relations = new Relations(relationStore, receiptHash, () => (opts.secretKey ?? loadKey(dataDir)).toString('hex'))
   const relationRoute = createRelationRoute(relations, ownerHandler(identityUseCases, demoInfo))
-  const agents = createAgentRoute(new AgentAccess(agentStore, inbox, tasks, projects, collab, events), identityUseCases, demoInfo, attachmentsRoute)
+  const agents = createAgentRoute(new AgentAccess(agentStore, inbox, tasks, projects, collab, events, relations), identityUseCases, demoInfo, attachmentsRoute)
 
   // 4. Assets, Tags, Fields, Renewals
   const assetsRepo = new PgAssetsRepository(uow, uow)
