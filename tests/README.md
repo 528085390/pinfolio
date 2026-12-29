@@ -28,7 +28,7 @@
 
 `node --test tests/queue-bridge.test.mjs` 可单独运行[进程测试](queue-bridge.test.mjs)。它只用 Node 内置模块、回环 HTTP 替身和合成令牌，验证短连接与长连接上的空队列轮询、503 退避与恢复、等待时停止、`--once` 和 `--dry-run`。POSIX 发送 SIGINT 和 SIGTERM，Windows 通过不保持子进程存活的 IPC 触发同一组信号处理器。
 
-该脚本也随 `ci` 分组运行。构建后设置 `E2E_ONLY=e2e-queue,queue-bridge`，再执行 `node tests/run.mjs --only=ci`，可同时验证[队列页面与租约](e2e-queue.mjs)。
+该脚本也随 `ci` 分组运行。构建后设置 `E2E_ONLY=e2e-queue,queue-bridge`，再执行 `node tests/run.mjs --only=ci`，可同时验证[队列页面与租约](e2e-queue.mjs)。设置 `E2E_ONLY=e2e-task-refresh` 可运行[任务详情刷新与草稿保护回归](e2e-task-refresh.mjs)（1280×844 与 390×844、中英文、手动/自动同步、离线过期提示与恢复、竞态丢弃、草稿保护与版本对比、关闭/切页/结项停轮询）；纯逻辑单测见 [task-sync.test.mts](unit/task-sync.test.mts)。
 
 ## 保存视图
 
