@@ -1,3 +1,7 @@
+import { navigateProject } from '../lib/router'
+import { ProjectCreate, type ProjectAttempt } from './ProjectCreate'
+import { ProjectProgress, ProjectTasks, type Progress } from './ProjectTasks'
+import type { Tag } from '../lib/api'
 import { Relations } from '../components/Relations'
 import { useEffect, useRef, useState } from 'react'
 import { Archive, FolderInput, FolderKanban, Globe, Plus, Sparkles, Unlink } from 'lucide-react'
@@ -29,6 +33,9 @@ type ProjectLink = {
 }
 
 type ProjectDetail = ProjectSummary & {
+  phase: string
+  taskProgress: Progress
+  nextCursor: string | null
   links: ProjectLink[]
   grouped: Record<LinkKind, ProjectLink[]>
 }
@@ -37,14 +44,25 @@ type Suggestion = { kind: LinkKind; resourceId: string; title: string; matchedTa
 type Page<T> = { items: T[]; nextCursor: string | null }
 
 export type ProjectsPageProps = {
-  target?: { id: number; archived: boolean }
+  attempts: Map<number, ProjectAttempt>
+  tags: Tag[]
+  refreshMeta: () => void
   onJump: (kind: LinkKind, resourceId: string) => void
 }
 
-export default function ProjectsPage({ onJump, target }: ProjectsPageProps) {
-  const [archived, setArchived] = useState(target?.archived ?? false)
+function readProject() {
+  const raw = new URLSearchParams(window.location.search).get('project')
+  if (raw === null) return undefined
+  const id = Number(raw)
+  return Number.isSafeInteger(id) && id > 0 && String(id) === raw ? id : -1
+}
+
+export default function ProjectsPage({ onJump, tags, refreshMeta, attempts }: ProjectsPageProps) {
+  const [archived, setArchived] = useState(false)
+  const [revision, revise] = useState(0)
+  const [copied, copy] = useState(false)
   const [list, setList] = useState<Page<ProjectSummary>>()
-  const [selectedId, setSelectedId] = useState<number>()
+  const [selectedId, setSelectedId] = useState(readProject)
   const [detail, setDetail] = useState<ProjectDetail>()
   const [loadingList, setLoadingList] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -57,6 +75,7 @@ export default function ProjectsPage({ onJump, target }: ProjectsPageProps) {
 
   const [editMode, setEditMode] = useState(false)
   const [editName, setEditName] = useState('')
+  const [editPhase, setEditPhase] = useState('')
   const [editDesc, setEditDesc] = useState('')
 
   const [tagQuery, setTagQuery] = useState('')
@@ -94,17 +113,35 @@ export default function ProjectsPage({ onJump, target }: ProjectsPageProps) {
     }
   }
 
-  async function loadDetail(id: number) {
+  async function loadDetail(id: number, cursor?: string) {
+    if (id !== readProject() || !mounted.current) return
     const n = ++detailSerial.current
     setError('')
     try {
-      const data = await request<ProjectDetail>('/projects/' + id)
+      const data = await request<ProjectDetail>('/projects/' + id + '?materials=1' + (cursor ? '&cursor=' + cursor : ''))
       if (n !== detailSerial.current || !mounted.current) return
+      if (cursor) {
+        setDetail(old => {
+          if (!old || old.id !== id) return old
+          const grouped = { ...old.grouped }
+          for (const k of KINDS) grouped[k] = grouped[k].concat(data.grouped[k])
+          return { ...old, grouped, nextCursor: data.nextCursor }
+        })
+        return
+      }
+      setSelectedNoteIds(ids => ids.filter(id => data.grouped.note.some(n => n.resourceId === String(id) && n.status === 'available')))
       setDetail(data)
+      setArchived(data.archived)
+      revise(n => n + 1)
+      setEditPhase(data.phase)
       setEditName(data.name)
       setEditDesc(data.description)
-    } catch {
-      if (n === detailSerial.current && mounted.current) setError(t('操作冲突，请刷新后重试。'))
+    } catch (e) {
+      if (n === detailSerial.current && mounted.current) {
+        const status = (e as { status?: number }).status
+        setError(status === 404 || status === 403 || id < 0 ? t('项目不存在或无权访问') : t('加载失败，重试'))
+        if (status === 403 || status === 404) setDetail(undefined)
+      }
     }
   }
 
@@ -117,19 +154,28 @@ export default function ProjectsPage({ onJump, target }: ProjectsPageProps) {
 
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
-    if (target) {
-      setArchived(target.archived)
-      setSelectedId(target.id)
-    }
-  }, [target])
+    const sync = () => setSelectedId(readProject())
+    window.addEventListener('popstate', sync)
+    return () => window.removeEventListener('popstate', sync)
+  }, [])
   useEffect(() => {
-    if (target && detail?.id === target.id && selectedId === target.id) heading.current?.scrollIntoView({ block: 'nearest' })
-  }, [target, detail, selectedId, loadingList])
+    if (detail && detail.id === selectedId) heading.current?.scrollIntoView({ block: 'nearest' })
+  }, [detail?.id, selectedId])
   function switchArchive(value: boolean) {
-    if (archived !== value) { setSelectedId(undefined); setArchived(value) }
+    if (archived !== value) { navigateProject(); setArchived(value) }
+  }
+
+  async function refresh() {
+    if (selectedId !== readProject() || !selectedId || !mounted.current) return
+    setSuggestions(null)
+    await Promise.all([loadDetail(selectedId), loadList()])
+    refreshMeta()
   }
 
   useEffect(() => {
+    setDetail(undefined)
+    copy(false)
+    setError('')
     setSuggestions(null)
     setEditMode(false)
     setSelectedNoteIds([])
@@ -167,24 +213,24 @@ export default function ProjectsPage({ onJump, target }: ProjectsPageProps) {
         setNewName(''); setNewDesc(''); setCreating(false)
         setArchived(false)
         await loadList()
-        setSelectedId(created.id)
+        if (mounted.current) navigateProject(created.id)
       })
     }}>
       <div className="proj-form-inline">
         <input className="input" required maxLength={120} placeholder={t('项目名称')} value={newName} onChange={e => setNewName(e.target.value)} />
-        <input className="input" maxLength={4000} placeholder={t('项目描述')} value={newDesc} onChange={e => setNewDesc(e.target.value)} />
+        <textarea className="input" maxLength={4000} placeholder={t('项目描述')} value={newDesc} onChange={e => setNewDesc(e.target.value)} />
         <button className="btn btn-primary" disabled={busy || !newName.trim()}>{t('保存项目')}</button>
         <button type="button" className="btn" onClick={() => setCreating(false)}>{t('关闭')}</button>
       </div>
     </form>}
 
     {failed ? <button className="btn" onClick={() => void loadList()}>{t('加载失败，重试')}</button> :
-      !list && loadingList ? <Spinner /> :
+      !list && loadingList && !selectedId ? <Spinner /> :
       <div className="proj-layout">
         <div className="proj-card">
           {!list?.items.length ? <div className="empty"><FolderKanban size={22} />{t('暂无项目')}</div> :
             list.items.map(p => <button key={p.id} className="proj-list-item" disabled={busy} aria-current={p.id === selectedId}
-              onClick={() => setSelectedId(p.id)}>
+              onClick={() => navigateProject(p.id)}>
               <strong>#{p.id} · {p.name}</strong>
               <span className="proj-counts">
                 {KINDS.filter(k => p.counts[k] > 0).map(k => <span key={k}>{kindLabel(k)} {p.counts[k]}</span>)}
@@ -226,13 +272,22 @@ export default function ProjectsPage({ onJump, target }: ProjectsPageProps) {
             </div>
           )}
           {!selectedId ? <div className="empty">{t('请选择一个项目查看关联资源')}</div> :
-            detail?.id !== selectedId ? <Spinner /> : <>
+            detail?.id !== selectedId ? error ? null : <Spinner /> : <>
               <div className="proj-head">
                 <div>
                   <h3 ref={heading} style={{ margin: 0 }}>#{detail.id} · {detail.name}</h3>
-                  {detail.description && <p className="muted" style={{ margin: '4px 0 0' }}>{detail.description}</p>}
+                  <p className="proj-goal">{detail.description || t('暂无项目描述')}</p>
+                  <div className="ib-meta">
+                    <span>{t('当前阶段')} · {detail.phase || t('未设定')}</span>
+                    <time dateTime={detail.updatedAt}>{t('最近更新')} · {new Date(detail.updatedAt).toLocaleString()}</time>
+                    {detail.archived && <strong>{t('已归档')}</strong>}
+                  </div>
                 </div>
                 <div className="ib-actions">
+                  <button className="btn btn-sm" onClick={async () => {
+                    try { await navigator.clipboard.writeText(window.location.href); copy(true) }
+                    catch { window.prompt(t('复制项目链接'), window.location.href) }
+                  }}>{copied ? t('已复制') : t('复制项目链接')}</button>
                   {!detail.archived && <button className="btn btn-sm" disabled={busy} onClick={() => setEditMode(v => !v)}>{t('编辑项目')}</button>}
                   <button className="btn btn-sm" disabled={busy} onClick={() => {
                     if (!detail.archived && !window.confirm(t('确定归档此项目？旧任务与便签仍可独立访问。'))) return
@@ -253,7 +308,7 @@ export default function ProjectsPage({ onJump, target }: ProjectsPageProps) {
                           restoreIds: res.orphanedProjectOnlyNotes.map(x => x.id),
                         })
                       }
-                      setSelectedId(undefined)
+                      if (readProject() === detail.id) navigateProject()
                       await loadList()
                     })
                   }}>{detail.archived ? t('恢复项目') : t('归档项目')}</button>
@@ -265,7 +320,7 @@ export default function ProjectsPage({ onJump, target }: ProjectsPageProps) {
                 void run(async () => {
                   await request('/projects/' + detail.id, {
                     method: 'PATCH',
-                    body: JSON.stringify({ name: editName, description: editDesc, version: detail.version }),
+                    body: JSON.stringify({ name: editName, description: editDesc, phase: editPhase, version: detail.version }),
                   })
                   setEditMode(false)
                   await loadDetail(detail.id)
@@ -273,17 +328,19 @@ export default function ProjectsPage({ onJump, target }: ProjectsPageProps) {
                 })
               }}>
                 <input className="input" required maxLength={120} value={editName} onChange={e => setEditName(e.target.value)} />
-                <input className="input" maxLength={4000} value={editDesc} onChange={e => setEditDesc(e.target.value)} />
+                <input className="input" maxLength={80} aria-label={t('当前阶段')} placeholder={t('当前阶段')}
+                  value={editPhase} onChange={e => setEditPhase(e.target.value)} />
+                <textarea className="input" maxLength={4000} value={editDesc} onChange={e => setEditDesc(e.target.value)} />
                 <button className="btn btn-primary btn-sm" disabled={busy}>{t('保存项目')}</button>
               </form>}
 
-              <Relations kind="project" id={detail.id} />
-              {!detail.archived && <ResourcePicker key={detail.id + ':' + detail.links.length} projectId={detail.id}
-                busy={busy} setBusy={setBusy} refresh={async () => {
-                  setSuggestions(null)
-                  await loadDetail(detail.id)
-                  await loadList()
-                }} />}
+              <ProjectProgress counts={detail.taskProgress} />
+              {!detail.archived && <ProjectCreate key={detail.id} project={detail} tags={tags} attempts={attempts}
+                busy={busy} setBusy={setBusy} refresh={refresh} open={onJump} />}
+              <Relations key={detail.id + ':' + revision} kind="project" id={detail.id} />
+              <h3 className="proj-section">{t('关联资料')}</h3>
+              {!detail.archived && <ResourcePicker key={'picker-' + detail.id} projectId={detail.id}
+                busy={busy} setBusy={setBusy} refresh={refresh} />}
 
               {KINDS.map(k => {
                 const items = detail.grouped[k]
@@ -299,7 +356,7 @@ export default function ProjectsPage({ onJump, target }: ProjectsPageProps) {
                 })
                 return <div className="proj-group" key={k}>
                   <div className="proj-group-head">
-                    <h4>{kindLabel(k)} ({items.length})</h4>
+                    <h4>{kindLabel(k)} ({detail.counts[k]})</h4>
                     {k === 'note' && !detail.archived && activeNotes.length > 0 && (
                       <div className="proj-note-batch">
                         <button
@@ -310,7 +367,7 @@ export default function ProjectsPage({ onJump, target }: ProjectsPageProps) {
                             setSelectedNoteIds(prev => prev.length === ids.length ? [] : ids)
                           }}
                         >
-                          {selectedNoteIds.length === activeNotes.length ? t('取消全选') : t('全选资料')}
+                          {selectedNoteIds.length === activeNotes.length ? t('取消全选') : detail.nextCursor ? t('全选已加载资料') : t('全选资料')}
                         </button>
                         {selectedNoteIds.length > 0 && (
                           <>
@@ -417,6 +474,14 @@ export default function ProjectsPage({ onJump, target }: ProjectsPageProps) {
                 </div>
               })}
 
+              {detail.nextCursor && <button className="btn" disabled={busy}
+                onClick={() => void run(() => loadDetail(detail.id, detail.nextCursor!))}>{t('加载更多资料')}</button>}
+              <ProjectTasks key={'tasks-' + detail.id} projectId={detail.id} revision={revision} busy={busy}
+                openNote={id => onJump('note', String(id))} refresh={refresh}
+                unlink={id => void run(async () => {
+                  await request('/projects/' + detail.id + '/links?kind=task&resourceId=' + id, { method: 'DELETE' })
+                  await refresh()
+                })} />
               {!detail.archived && <div className="proj-suggest">
                 <div className="proj-form-inline">
                   <strong><Sparkles size={14} /> {t('标签推荐关联')}</strong>

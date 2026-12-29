@@ -4,7 +4,7 @@
 .task-toolbar .ib-actions { justify-content: flex-start; gap: 6px; }
 .task-toolbar [aria-pressed="true"] { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent); }
 .task-filters {
-  display: grid; gap: 8px; grid-template-columns: minmax(180px, 2fr) repeat(3, minmax(0, 1fr)) auto;
+  display: grid; gap: 8px; grid-template-columns: minmax(180px, 2fr) repeat(4, minmax(0, 1fr)) auto;
 }
 .task-filters .input, .task-picker { min-width: 0; }
 .task-picker summary { color: var(--accent-strong); padding: 6px 0; }

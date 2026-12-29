@@ -8,6 +8,8 @@ import type { ImpactQuery } from '../server/contexts/services/domain/impact'
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import type { Attempt } from './pages/InboxPage'
 import { InboxUploadStore } from './pages/inbox/useInboxUpload'
+import { navigateProject } from './lib/router'
+import type { ProjectAttempt } from './pages/ProjectCreate'
 import { NotesPage } from './pages/NotesPage'
 import { AssetsPage } from './pages/AssetsPage'
 import type { RenewalTarget } from './pages/assets/RenewalDesk'
@@ -47,14 +49,13 @@ export function App() {
   const [eventTarget, setEventTarget] = useState<{ id?: number }>()
   const [taskTarget, setTaskTarget] = useState<number>()
   const [inboxTarget, setInboxTarget] = useState<{ id?: number }>()
-  const [projectTarget, setProjectTarget] = useState<{ id: number; archived: boolean }>()
+  const [projectAttempts] = useState(() => new Map<number, ProjectAttempt>())
   const [noteTarget, setNoteTarget] = useState<number>()
   const [mailTarget, setMailTarget] = useState<{ key: number; message: MailTarget }>()
   const [incidentTarget, setIncidentTarget] = useState<{ monitorId: number; id?: number }>()
   useEffect(() => {
     if (s.page !== 'tasks') { setTaskTarget(undefined); setTaskView(undefined) }
     if (s.page !== 'inbox') setInboxTarget(undefined)
-    if (s.page !== 'projects') setProjectTarget(undefined)
     if (s.page !== 'events') setEventTarget(undefined)
     if (s.page !== 'notes') setNoteTarget(undefined)
     if (s.page !== 'mail') setMailTarget(undefined)
@@ -69,8 +70,7 @@ export function App() {
         setInboxTarget(hit)
         return s.setPage('inbox')
       case 'project':
-        setProjectTarget(hit)
-        return s.setPage('projects')
+        return navigateProject(hit.id)
       case 'asset': return s.openAsset(hit.id)
       case 'monitor': return s.openMonitor(hit.id)
       case 'service': return jump({ kind: 'service', id: hit.id })
@@ -127,7 +127,7 @@ export function App() {
       case 'event': setEventTarget({ id: n }); return s.setPage('events')
       case 'task': setTaskTarget(n); return s.setPage('tasks')
       case 'inbox': setInboxTarget({ id: n }); return s.setPage('inbox')
-      case 'project': setProjectTarget({ id: n, archived: !!archived }); return s.setPage('projects')
+      case 'project': return navigateProject(n)
       case 'asset': return s.openAsset(n)
       case 'monitor': setRelationMonitor(n); return s.openMonitor(n)
       case 'host':
@@ -217,7 +217,7 @@ export function App() {
               onClearInitialSavedView={() => setSavedViewTarget(null)}
               target={taskTarget} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
           ) : s.page === 'projects' ? (
-            <ProjectsPage target={projectTarget} onJump={(kind, resourceId) => {
+            <ProjectsPage attempts={projectAttempts} tags={s.tags} refreshMeta={s.refreshMeta} onJump={(kind, resourceId) => {
               if (kind === 'note') { setNoteTarget(Number(resourceId)); s.setPage('notes') }
               else if (kind === 'task') { setTaskTarget(Number(resourceId)); s.setPage('tasks') }
               else if (kind === 'asset') s.openAsset(Number(resourceId))

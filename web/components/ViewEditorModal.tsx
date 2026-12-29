@@ -1,3 +1,4 @@
+import { ProjectFilter } from './ProjectFilter'
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, X } from 'lucide-react'
 import {
@@ -42,7 +43,6 @@ import {
 import { taskPriorities, taskState } from '../lib/workflow'
 import { Modal } from './ui'
 
-type ProjectOpt = { id: number; name: string; archived?: boolean }
 type AgentOpt = { id: number; name: string }
 
 function toggleIn<T extends string | number>(arr: T[] | undefined, value: T): T[] | undefined {
@@ -83,7 +83,6 @@ export function ViewEditorModal({
   const [error, setError] = useState('')
   const [conflict, setConflict] = useState(false)
 
-  const [projects, setProjects] = useState<ProjectOpt[]>([])
   const [agents, setAgents] = useState<AgentOpt[]>([])
   const [preview, setPreview] = useState<Omit<ViewResultResponse, 'view'> | null>(null)
   const [previewLoading, setPreviewLoading] = useState(false)
@@ -108,21 +107,6 @@ export function ViewEditorModal({
   useEffect(() => {
     if (!open) return
     let active = true
-    if (resourceKind === 'task') {
-      request<ProjectOpt[] | { items: ProjectOpt[] }>('/projects')
-        .then((res) => { if (active) setProjects(Array.isArray(res) ? res : (res.items ?? [])) })
-        .catch(() => {})
-      request<ProjectOpt[] | { items: ProjectOpt[] }>('/projects?archived=true')
-        .then((res) => {
-          if (!active) return
-          const archived = Array.isArray(res) ? res : (res.items ?? [])
-          setProjects((prev) => {
-            const seen = new Set(prev.map((p) => p.id))
-            return [...prev, ...archived.filter((p) => !seen.has(p.id)).map((p) => ({ ...p, archived: true }))]
-          })
-        })
-        .catch(() => {})
-    }
     if (resourceKind === 'task' || resourceKind === 'inbox') {
       request<{ items: AgentOpt[] }>('/auth/agents?limit=50')
         .then((res) => { if (active) setAgents(res.items ?? []) })
@@ -327,16 +311,13 @@ export function ViewEditorModal({
               </label>
               <label>
                 {t('项目')}
-                <select className="input" value={tf.projectId ?? ''}
-                  onChange={(e) => setFilter({ ...tf, projectId: e.target.value ? Number(e.target.value) : undefined })}>
-                  <option value="">{t('不限')}</option>
-                  {tf.projectId !== undefined && !projects.some((p) => p.id === tf.projectId) && (
-                    <option value={tf.projectId}>{t('项目 #{id}（已删除）', { id: tf.projectId })}</option>
-                  )}
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name}{p.archived ? ` (${t('已归档')})` : ''}</option>
-                  ))}
-                </select>
+                <ProjectFilter value={String(tf.projectId ?? '')}
+                  change={id => setFilter({ ...tf, projectId: id ? Number(id) : undefined })} />
+              </label>
+              <label>
+                <input type="checkbox" checked={!!tf.blocked}
+                  onChange={e => setFilter({ ...tf, blocked: e.target.checked || undefined })} />
+                {t('仅受阻任务')}
               </label>
             </div>
             <div className="sv-row">

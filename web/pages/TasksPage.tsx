@@ -1,3 +1,4 @@
+import { ProjectFilter } from '../components/ProjectFilter'
 import { Relations } from '../components/Relations'
 import { SavedViewsBar } from '../components/SavedViewsBar'
 import { useSavedView, ViewResultsPanel } from '../components/ViewResultsPanel'
@@ -26,7 +27,8 @@ type QueueSummary = {
   queueState: string; queueAutoRetry: boolean; externalExecutionStopGuaranteed: boolean
   activeAttempt: QueueAttempt | null; attempts: QueueAttempt[]
 }
-type Task = Link & {
+export type Task = Link & {
+  blocker?: string
   projectId?: number; projectName?: string
   version: number; description: string; blocked: boolean; overdue: boolean; priority: string
   assigneeKind: string; assigneeId: string; assigneeName: string; dueDate?: string; dueAt?: string
@@ -55,10 +57,10 @@ const local = (iso: string) => {
   const value = new Date(iso)
   return new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0,23)
 }
-const deadline = (row: Task) => row.dueAt ? new Date(row.dueAt).toLocaleString() : row.dueDate
-const assignee = (row: Task) => row.assigneeKind === 'owner' ? t('自己') : row.assigneeName + ' #' + row.assigneeId
+export const deadline = (row: Task) => row.dueAt ? new Date(row.dueAt).toLocaleString() : row.dueDate
+export const assignee = (row: Task) => row.assigneeKind === 'owner' ? t('自己') : row.assigneeName + ' #' + row.assigneeId
 
-const taskStatuses = () => Object.fromEntries(['todo','doing','in_review','done','cancelled'].map(k => [k, state(k)]))
+export const taskStatuses = () => Object.fromEntries(['todo','doing','in_review','done','cancelled'].map(k => [k, state(k)]))
 
 function TaskPicker({ taskId, note, selected, choose }: {
   taskId?: number; note?: boolean; selected?: Option; choose: (item?: Option) => void
@@ -78,7 +80,7 @@ function TaskPicker({ taskId, note, selected, choose }: {
   </details>
 }
 
-function useAssignees(activeOnly: boolean) {
+export function useAssignees(activeOnly: boolean) {
   const [agents, setAgents] = useState<Agent[]>([])
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -99,7 +101,7 @@ function useAssignees(activeOnly: boolean) {
   return { agents, failed }
 }
 
-function Editor({ row, save }: { row?: Task; save: Save }) {
+export function Editor({ row, save, inProject }: { row?: Task; save: Save; inProject?: boolean }) {
   const { agents, failed } = useAssignees(true)
   const [dependency, setDependency] = useState<Option>()
   const [mode, setMode] = useState(row?.dueDate ? 'date' : row?.dueAt ? 'time' : '')
@@ -170,7 +172,7 @@ function Editor({ row, save }: { row?: Task; save: Save }) {
           <span>{t('租约过期后允许有限自动重领')}</span></label>
       </div>}
     </div>}
-    {!row && <TaskPicker selected={dependency} choose={setDependency} />}
+    {!row && !inProject && <TaskPicker selected={dependency} choose={setDependency} />}
     {failed && <div role="alert">{t('负责人列表加载失败')}</div>}
     <button className="btn btn-primary">{row ? t('保存修改') : t('创建任务')}</button>
   </form>
@@ -325,7 +327,7 @@ function Details({ row, save, openNote, open, refresh }: Props & { refresh: () =
   </>
 }
 
-function Panel({ target, open, close, changed, openNote, onCreated }: Props & {
+export function Panel({ target, open, close, changed, openNote, onCreated }: Props & {
   open: (id: number) => void; close: () => void; changed: () => void; onCreated?: (id: number) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -389,7 +391,7 @@ function Panel({ target, open, close, changed, openNote, onCreated }: Props & {
   </dialog>
 }
 
-const defaults = { q: '', assignee: '', priority: '', status: '' }
+const defaults = { projectId: '', blocked: '', q: '', assignee: '', priority: '', status: '' }
 const fixedStatus = (view: string) => ['todo','in_review','done'].includes(view) ? view : ''
 
 export default function TasksPage({ target, openNote, initialView, initialSavedView, onClearInitialSavedView, clearTarget }: Props) {
@@ -450,6 +452,8 @@ export default function TasksPage({ target, openNote, initialView, initialSavedV
         const f: TaskViewFilter = {}
         const st = fixedStatus(view) || filters.status
         if (st) f.statuses = [st as NonNullable<TaskViewFilter['statuses']>[number]]
+        if (filters.projectId) f.projectId = Number(filters.projectId)
+        if (filters.blocked) f.blocked = true
         if (filters.priority) f.priorities = [filters.priority as NonNullable<TaskViewFilter['priorities']>[number]]
         if (filters.assignee === 'owner') f.assignee = { kind: 'owner' }
         else if (filters.assignee) f.assignee = { kind: 'agent', id: Number(filters.assignee) }
@@ -475,6 +479,7 @@ export default function TasksPage({ target, openNote, initialView, initialSavedV
     <div className="task-filters">
       <input className="input" type="search" maxLength={200} aria-label={t('搜索标题或说明')} placeholder={t('搜索标题或说明')}
         value={filters.q} onChange={e => setFilters({ ...filters, q: e.target.value })} />
+      <ProjectFilter value={filters.projectId} change={projectId => setFilters({ ...filters, projectId })} />
       <select className="input" aria-label={t('负责人')} value={filters.assignee}
         onChange={e => setFilters({ ...filters, assignee: e.target.value })}>
         <option value="">{t('全部负责人')}</option><option value="owner">{t('自己')}</option>
@@ -492,6 +497,8 @@ export default function TasksPage({ target, openNote, initialView, initialSavedV
       </select>
       <button className="btn" onClick={() => { setView('all'); setFilters(defaults) }}>{t('清空筛选')}</button>
     </div>
+    <label className="task-queue-check"><input type="checkbox" checked={!!filters.blocked}
+      onChange={e => setFilters({ ...filters, blocked: e.target.checked ? 'true' : '' })} />{t('仅受阻任务')}</label>
     {agentsFailed && <div role="alert">{t('负责人列表加载失败')}</div>}
     {page && <span className="ib-meta" role="status">{t('共 {n} 项任务', { n: page.total })}</span>}
     {failed ? <button className="btn" onClick={() => load()}>{t('加载失败，重试')}</button> : !page ? <Spinner/> :

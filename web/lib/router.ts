@@ -6,6 +6,13 @@ import { readHome, TITLES, pageFromPath, pathForPage, type Page } from './paths'
 export type { Page }
 export { pageFromPath, pathForPage } from './paths'
 
+export function navigateProject(id?: number) {
+  const url = new URL(pathForPage('projects', BASE), window.location.origin)
+  if (id) url.searchParams.set('project', String(id))
+  if (url.href !== window.location.href) window.history.pushState(null, '', url)
+  window.dispatchEvent(new PopStateEvent('popstate'))
+}
+
 function applyTitle(page: Page) {
   document.title = TITLES[page] + ' · pinfolio'
 }

@@ -9,9 +9,10 @@ import { t } from '../../lib/i18n'
  * 顶部输入框 + 置顶 / 标签 / 图片三个 chip + 标签弹层。
  * 草稿与标签弹层的状态在 useComposer，附件上传在 useAttachmentUpload。
  */
-export function Composer({ c, tags }: {
+export function Composer({ c, tags, inlineTags }: {
   c: ReturnType<typeof useComposer>
   tags: Tag[]
+  inlineTags?: boolean
 }) {
   const { att } = c
   return (
@@ -64,13 +65,13 @@ export function Composer({ c, tags }: {
                   </button>
                 ))}
               </div>
-              <button
+              {!inlineTags && <button
                 className="tag-pop-new"
                 onClick={() => { c.closeTagMenu(); c.setNewTagOpen(true) }}
                 type="button"
               >
                 <Plus size={12} /> {t('新建标签…')}
-              </button>
+              </button>}
             </div>
           ) : null}
         </div>

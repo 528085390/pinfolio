@@ -68,3 +68,36 @@
 @media (max-width: 540px) {
   .proj-link-actions .btn, .proj-note-batch .btn { min-height: 36px; }
 }
+
+.proj-goal { margin: 5px 0; white-space: pre-wrap; }
+.proj-progress, .proj-create, .proj-batch, .proj-options {
+  display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); font-size: 13px;
+}
+.proj-progress progress { width: 100%; height: 7px; accent-color: var(--accent); }
+.proj-section { margin: 6px 0 0; font-size: 15px; }
+.proj-options, .proj-batch { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
+.proj-options { max-height: 260px; overflow-y: auto; gap: 0; }
+.proj-options label { display: flex; align-items: center; gap: 8px; padding: 9px 4px; cursor: pointer; }
+.proj-options label:hover { background: var(--accent-soft); }
+.proj-create fieldset { min-width: 0; padding: 0; border: none; margin: 0; }
+.proj-create .composer { margin: 0; }
+.proj-create .task-edit label { display: grid; gap: 6px; min-width: 0; }
+.proj-create .task-edit .input { width: 100%; min-width: 0; }
+.proj-next { background: var(--accent-soft); padding: 12px; border-radius: 10px; }
+.proj-task-row {
+  display: grid; gap: 5px; text-align: left; min-width: 0; color: inherit; flex: 1 1 220px;
+  overflow-wrap: anywhere; font-size: 14px; border: 0; background: none; padding: 5px 0; cursor: pointer;
+}
+.proj-task-row:hover strong { color: var(--accent-strong); }
+.proj-next .proj-task-row { width: 100%; margin-top: 5px; }
+.proj-group { grid-template-columns: minmax(0, 1fr); }
+.proj-head > div, .proj-head .ib-meta, .proj-task-row .ib-meta { min-width: 0; flex-wrap: wrap; }
+@media (max-width: 960px) {
+  .proj-layout > .proj-card:first-child { max-height: 220px; overflow-y: auto; }
+}
+@media (max-width: 540px) {
+  .proj-create .task-pair { grid-template-columns: minmax(0, 1fr); }
+  .projects-page .btn { min-height: 38px; }
+  .proj-tasks .input { flex-basis: 120px; }
+  .proj-tasks input[type=search] { flex-basis: 100%; }
+}

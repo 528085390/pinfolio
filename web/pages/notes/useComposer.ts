@@ -5,6 +5,7 @@ import { api } from '../../lib/api'
 
 type Options = {
   visible: boolean
+  create?: (input: { content: string; pinned: boolean }) => Promise<{ id: number }>
   /** 保存成功后重新拉列表 */
   reload: () => Promise<void> | void
   refreshMeta: (createdId?: number) => void
@@ -15,7 +16,7 @@ type Options = {
  * 顶部 composer：草稿、置顶开关、标签弹层（含「往上还是往下展开」）、新建标签。
  * 标签弹层的方向/高度必须在这里算——.content 是滚动容器，往上顶出去就被裁掉且滚不回来。
  */
-export function useComposer({ visible, reload, refreshMeta, onError }: Options) {
+export function useComposer({ visible, reload, refreshMeta, onError, create }: Options) {
   const [draft, setDraft] = useState('')
   const [draftPinned, setDraftPinned] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -56,7 +57,7 @@ export function useComposer({ visible, reload, refreshMeta, onError }: Options) 
     if (!canSave || !att.allowSave()) return
     setSaving(true)
     try {
-      const created = await api.notes.create({ content, pinned: draftPinned })
+      const created = await (create ?? api.notes.create)({ content, pinned: draftPinned })
       att.clear()
       setDraft('')
       setDraftPinned(false)
