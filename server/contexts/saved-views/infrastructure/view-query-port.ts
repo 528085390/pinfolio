@@ -1,0 +1,742 @@
+import type { QueryExecutor } from '../../../shared/domain/unit-of-work.js'
+import { validDay } from '../../../../shared/expiry.js'
+import { monitorBucket } from '../../../../shared/monitor-status.js'
+import type {
+  AssetViewFilter,
+  InboxViewFilter,
+  MonitorViewFilter,
+  NoteViewFilter,
+  ResolvedWindow,
+  TaskViewFilter,
+  ViewFilter,
+  ViewFilterIssue,
+  ViewResourceKind,
+} from '../../../../shared/views.js'
+import {
+  dayInTimeZone,
+  resolveFixedDateWindow,
+  resolveRelativeDateWindow,
+} from '../domain/clock.js'
+import type { QueryPortResult, ResolvedRefSummary, ViewQueryPort } from '../domain/repositories.js'
+
+type Value = string | number | boolean | null
+type Row = Record<string, unknown>
+type QueryFn = (sql: string, args: Value[]) => Promise<readonly Row[]>
+
+const iso = (v: unknown) => (v == null ? null : v instanceof Date ? v.toISOString() : new Date(String(v)).toISOString())
+const bool = (v: unknown) => v === true || v === 1 || v === '1' || v === 'true'
+const pattern = (q: string) => '%' + q.replace(/[!%_]/g, '!$&') + '%'
+const likeMatch = (field: string, pg: boolean) =>
+  field + (pg ? ' COLLATE "C" ILIKE' : ' LIKE') + " ? ESCAPE '!'"
+
+function placeholders(count: number): string {
+  return Array.from({ length: count }, () => '?').join(', ')
+}
+
+function parseJsonArray(v: unknown): string[] {
+  if (Array.isArray(v)) return v.map(String)
+  if (typeof v === 'string') {
+    try {
+      const parsed = JSON.parse(v)
+      return Array.isArray(parsed) ? parsed.map(String) : []
+    } catch { return [] }
+  }
+  return []
+}
+
+function buildWindow(
+  mode: 'relative' | 'fixed' | undefined,
+  preset: string | undefined,
+  from: string | undefined,
+  to: string | undefined,
+  now: Date,
+  timeZone: string,
+): ResolvedWindow | null {
+  if (mode === 'relative' && preset) return resolveRelativeDateWindow(preset, now, timeZone)
+  if (mode === 'fixed' && (from || to)) return resolveFixedDateWindow(from, to, now, timeZone)
+  return null
+}
+
+function emptyResult(
+  resolvedWindow: ResolvedWindow | null,
+  issues: ViewFilterIssue[],
+  stale: boolean,
+  resolvedRefs: ResolvedRefSummary,
+): QueryPortResult {
+  return {
+    items: [],
+    total: 0,
+    totalExact: true,
+    hasMore: false,
+    nextCursor: null,
+    resolvedWindow,
+    issues,
+    stale,
+    resolvedRefs,
+  }
+}
+
+async function inspectRefsImpl(
+  run: QueryFn,
+  resourceKind: ViewResourceKind,
+  filter: ViewFilter,
+): Promise<{ issues: ViewFilterIssue[]; stale: boolean; resolvedRefs: ResolvedRefSummary }> {
+  const issues: ViewFilterIssue[] = []
+  const resolvedRefs: ResolvedRefSummary = {}
+
+  if (resourceKind === 'task') {
+    const f = filter as TaskViewFilter
+    if (f.projectId !== undefined) {
+      const [proj] = await run('SELECT id, name, archived FROM projects WHERE id=?', [f.projectId])
+      if (!proj) {
+        issues.push({ code: 'missing_project', field: 'projectId', refId: f.projectId, severity: 'error' })
+      } else {
+        const archived = bool(proj.archived)
+        resolvedRefs.project = { id: Number(proj.id), name: String(proj.name), archived }
+        if (archived) {
+          issues.push({
+            code: 'archived_project',
+            field: 'projectId',
+            refId: f.projectId,
+            severity: 'warning',
+            label: String(proj.name),
+          })
+        }
+      }
+    }
+    if (f.assignee?.kind === 'agent') {
+      const [ag] = await run('SELECT id, name, revoked_at, expires_at FROM agent_tokens WHERE id=?', [f.assignee.id])
+      if (!ag) {
+        issues.push({ code: 'missing_agent', field: 'assignee', refId: f.assignee.id, severity: 'error' })
+      } else {
+        const active = ag.revoked_at == null && Number(ag.expires_at) > Date.now()
+        resolvedRefs.agent = { id: Number(ag.id), name: String(ag.name), active }
+        if (!active) {
+          issues.push({
+            code: 'inactive_agent',
+            field: 'assignee',
+            refId: f.assignee.id,
+            severity: 'warning',
+            label: String(ag.name),
+          })
+        }
+      }
+    }
+  } else if (resourceKind === 'note') {
+    const f = filter as NoteViewFilter
+    if (f.tagIds?.length) {
+      const rows = await run(
+        `SELECT id, name, color FROM tags WHERE id IN (${placeholders(f.tagIds.length)})`,
+        f.tagIds,
+      )
+      const byId = new Map(rows.map((r) => [Number(r.id), { id: Number(r.id), name: String(r.name), color: String(r.color) }]))
+      resolvedRefs.tags = []
+      for (const tid of f.tagIds) {
+        const found = byId.get(tid)
+        if (!found) issues.push({ code: 'missing_tag', field: 'tagIds', refId: tid, severity: 'error' })
+        else resolvedRefs.tags.push(found)
+      }
+    }
+    if (f.assetId !== undefined) {
+      const [asset] = await run('SELECT id, name FROM assets WHERE id=?', [f.assetId])
+      if (!asset) issues.push({ code: 'missing_asset', field: 'assetId', refId: f.assetId, severity: 'error' })
+      else resolvedRefs.asset = { id: Number(asset.id), name: String(asset.name) }
+    }
+  } else if (resourceKind === 'asset') {
+    const f = filter as AssetViewFilter
+    if (f.tagIds?.length) {
+      const rows = await run(
+        `SELECT id, name, color FROM tags WHERE id IN (${placeholders(f.tagIds.length)})`,
+        f.tagIds,
+      )
+      const byId = new Map(rows.map((r) => [Number(r.id), { id: Number(r.id), name: String(r.name), color: String(r.color) }]))
+      resolvedRefs.tags = []
+      for (const tid of f.tagIds) {
+        const found = byId.get(tid)
+        if (!found) issues.push({ code: 'missing_tag', field: 'tagIds', refId: tid, severity: 'error' })
+        else resolvedRefs.tags.push(found)
+      }
+    }
+  } else if (resourceKind === 'inbox') {
+    const f = filter as InboxViewFilter
+    if (f.space?.kind === 'agent') {
+      const [ag] = await run('SELECT id, name, revoked_at, expires_at FROM agent_tokens WHERE id=?', [f.space.id])
+      if (!ag) issues.push({ code: 'missing_agent', field: 'space', refId: f.space.id, severity: 'error' })
+      else {
+        const active = ag.revoked_at == null && Number(ag.expires_at) > Date.now()
+        resolvedRefs.agent = { id: Number(ag.id), name: String(ag.name), active }
+      }
+    }
+  }
+
+  return { issues, stale: issues.some((i) => i.severity === 'error'), resolvedRefs }
+}
+
+async function queryTasks(
+  run: QueryFn,
+  pg: boolean,
+  f: TaskViewFilter,
+  sort: string,
+  limit: number,
+  offset: number,
+  now: Date,
+  timeZone: string,
+  refInfo: { issues: ViewFilterIssue[]; stale: boolean; resolvedRefs: ResolvedRefSummary },
+): Promise<QueryPortResult> {
+  const window = buildWindow(f.dueMode, f.duePreset, f.dueFrom, f.dueTo, now, timeZone)
+  if (refInfo.stale) return emptyResult(window, refInfo.issues, true, refInfo.resolvedRefs)
+
+  const today = dayInTimeZone(now, timeZone)
+  const nowIso = now.toISOString()
+  const where: string[] = ['1=1']
+  const args: Value[] = []
+  const add = (sql: string, ...vals: Value[]) => { where.push(sql); args.push(...vals) }
+
+  if (f.statuses?.length) {
+    add(`tasks.status IN (${placeholders(f.statuses.length)})`, ...f.statuses)
+  } else if (f.dueMode === 'relative' && f.duePreset && ['today', 'this_week', 'next7d', 'next30d', 'overdue'].includes(f.duePreset)) {
+    add("tasks.status NOT IN ('done','cancelled')")
+  }
+  if (f.priorities?.length) {
+    add(`tasks.priority IN (${placeholders(f.priorities.length)})`, ...f.priorities)
+  }
+  if (f.assignee) {
+    add('tasks.assignee_kind=?', f.assignee.kind)
+    add('tasks.assignee_id=?', f.assignee.kind === 'owner' ? 'owner' : String(f.assignee.id))
+  }
+  if (f.projectId !== undefined) {
+    add('tasks.project_id=?', f.projectId)
+  }
+  if (f.q) {
+    const p = pattern(f.q)
+    add(`(${likeMatch('tasks.title', pg)} OR ${likeMatch('tasks.description', pg)})`, p, p)
+  }
+
+  if (f.dueMode === 'relative' && f.duePreset) {
+    if (f.duePreset === 'overdue') {
+      // 已完成/取消任务绝不误列逾期
+      add("tasks.status NOT IN ('done','cancelled')")
+      add('((tasks.due_date IS NOT NULL AND tasks.due_date < ?) OR (tasks.due_at IS NOT NULL AND tasks.due_at < ?))', today, nowIso)
+    } else if (f.duePreset === 'undated') {
+      add('tasks.due_date IS NULL AND tasks.due_at IS NULL')
+    } else if (f.duePreset === 'today' && window?.startIso && window?.endIso) {
+      add('(tasks.due_date = ? OR (tasks.due_at >= ? AND tasks.due_at < ?))', today, window.startIso, window.endIso)
+    } else if (window?.dateFrom && window?.dateTo && window?.startIso && window?.endIso) {
+      add(
+        '((tasks.due_date IS NOT NULL AND tasks.due_date >= ? AND tasks.due_date <= ?) OR (tasks.due_at >= ? AND tasks.due_at < ?))',
+        window.dateFrom, window.dateTo, window.startIso, window.endIso,
+      )
+    }
+  } else if (f.dueMode === 'fixed' && window) {
+    const conds: string[] = []
+    if (f.dueFrom && window.startIso) {
+      conds.push('(tasks.due_date >= ? OR tasks.due_at >= ?)')
+      args.push(f.dueFrom, window.startIso)
+    }
+    if (f.dueTo && window.endIso) {
+      conds.push('(tasks.due_date <= ? OR tasks.due_at < ?)')
+      args.push(f.dueTo, window.endIso)
+    }
+    if (conds.length) where.push('(' + conds.join(' AND ') + ')')
+  }
+
+  const whereSql = where.join(' AND ')
+  const [countRow] = await run(`SELECT COUNT(*) AS total FROM tasks WHERE ${whereSql}`, args)
+  const total = Number(countRow?.total ?? 0)
+
+  const deadline = pg
+    ? `CAST(EXTRACT(EPOCH FROM COALESCE(tasks.due_at, (tasks.due_date || 'T15:59:59.999Z')::timestamptz)) * 1000 AS BIGINT)`
+    : `CAST(ROUND(unixepoch(COALESCE(tasks.due_at, tasks.due_date || 'T15:59:59.999Z'), 'subsec') * 1000) AS INTEGER)`
+  const orderSql =
+    sort === 'newest' ? 'tasks.id DESC'
+    : sort === 'due_asc' ? `COALESCE(${deadline}, 8640000000000000) ASC, tasks.id DESC`
+    : sort === 'due_desc' ? `CASE WHEN tasks.due_at IS NULL AND tasks.due_date IS NULL THEN 1 ELSE 0 END ASC, COALESCE(${deadline}, 0) DESC, tasks.id DESC`
+    : sort === 'submitted_desc' ? `CASE WHEN tasks.submitted_at IS NULL THEN 1 ELSE 0 END ASC, tasks.submitted_at DESC, tasks.id DESC`
+    : sort === 'updated_desc' ? 'tasks.updated_at DESC, tasks.id DESC'
+    : `CASE tasks.priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END ASC, COALESCE(${deadline}, 8640000000000000) ASC, tasks.id DESC`
+
+  const rows = await run(
+    `SELECT tasks.*,
+       EXISTS(SELECT 1 FROM task_dependencies d JOIN tasks p ON p.id=d.depends_on_task_id WHERE d.task_id=tasks.id AND p.status<>'done') AS blocked,
+       (SELECT name FROM projects WHERE id=tasks.project_id) AS project_name
+     FROM tasks WHERE ${whereSql}
+     ORDER BY ${orderSql}
+     LIMIT ? OFFSET ?`,
+    [...args, limit + 1, offset],
+  )
+  const page = rows.slice(0, limit)
+  const hasMore = rows.length > limit
+  const items = page.map((r) => {
+    const dueAt = r.due_at ? iso(r.due_at) : null
+    const status = String(r.status)
+    const active = status !== 'done' && status !== 'cancelled'
+    return {
+      id: Number(r.id),
+      title: String(r.title),
+      priority: String(r.priority),
+      status,
+      version: Number(r.version),
+      dueDate: r.due_date ? String(r.due_date) : null,
+      dueAt,
+      blocked: bool(r.blocked),
+      overdue: active && (dueAt ? dueAt < nowIso : !!r.due_date && String(r.due_date) < today),
+      assigneeKind: String(r.assignee_kind),
+      assigneeId: String(r.assignee_id),
+      assigneeName: String(r.assignee_name),
+      submittedAt: r.submitted_at ? iso(r.submitted_at) : null,
+      updatedAt: iso(r.updated_at),
+      ...(r.project_id != null ? { projectId: Number(r.project_id), projectName: r.project_name ? String(r.project_name) : '' } : {}),
+    }
+  })
+  return {
+    items,
+    total,
+    totalExact: true,
+    hasMore,
+    nextCursor: hasMore ? `o:${offset + page.length}` : null,
+    resolvedWindow: window,
+    issues: refInfo.issues,
+    stale: false,
+    resolvedRefs: refInfo.resolvedRefs,
+  }
+}
+
+async function queryNotes(
+  run: QueryFn,
+  pg: boolean,
+  f: NoteViewFilter,
+  sort: string,
+  limit: number,
+  offset: number,
+  refInfo: { issues: ViewFilterIssue[]; stale: boolean; resolvedRefs: ResolvedRefSummary },
+): Promise<QueryPortResult> {
+  if (refInfo.stale) return emptyResult(null, refInfo.issues, true, refInfo.resolvedRefs)
+
+  const where: string[] = ['1=1']
+  const args: Value[] = []
+  const add = (sql: string, ...vals: Value[]) => { where.push(sql); args.push(...vals) }
+
+  const archived = f.archived ?? '0'
+  if (archived !== 'all') add('n.archived=?', pg ? archived === '1' : archived === '1' ? 1 : 0)
+  if (f.done && f.done !== 'all') add('n.done=?', pg ? f.done === '1' : f.done === '1' ? 1 : 0)
+  if (f.pinned !== undefined) add('n.pinned=?', pg ? f.pinned : Number(f.pinned))
+  if (f.assetId !== undefined) add('n.asset_id=?', f.assetId)
+  if (f.q) add(likeMatch('n.content', pg), pattern(f.q))
+  if (f.tagIds?.length) {
+    for (const tid of f.tagIds) {
+      add('EXISTS (SELECT 1 FROM note_tags nt WHERE nt.note_id=n.id AND nt.tag_id=?)', tid)
+    }
+  }
+
+  const whereSql = where.join(' AND ')
+  const [countRow] = await run(`SELECT COUNT(*) AS total FROM notes n WHERE ${whereSql}`, args)
+  const total = Number(countRow?.total ?? 0)
+
+  const orderSql =
+    sort === 'newest' ? 'n.id DESC'
+    : sort === 'updated_desc' ? 'n.updated_at DESC, n.id DESC'
+    : 'n.pinned DESC, n.done ASC, n.created_at DESC, n.id DESC'
+
+  const rows = await run(
+    `SELECT n.id, n.content, n.pinned, n.archived, n.done, n.asset_id, n.version, n.created_at, n.updated_at
+     FROM notes n WHERE ${whereSql} ORDER BY ${orderSql} LIMIT ? OFFSET ?`,
+    [...args, limit + 1, offset],
+  )
+  const page = rows.slice(0, limit)
+  const hasMore = rows.length > limit
+  const noteIds = page.map((r) => Number(r.id))
+  const tagsByNote = new Map<number, Array<{ id: number; name: string; color: string }>>()
+  if (noteIds.length) {
+    const tagRows = await run(
+      `SELECT nt.note_id, t.id, t.name, t.color
+       FROM note_tags nt JOIN tags t ON t.id = nt.tag_id
+       WHERE nt.note_id IN (${placeholders(noteIds.length)})
+       ORDER BY t.id ASC`,
+      noteIds,
+    )
+    for (const tr of tagRows) {
+      const nid = Number(tr.note_id)
+      const arr = tagsByNote.get(nid) ?? []
+      arr.push({ id: Number(tr.id), name: String(tr.name), color: String(tr.color) })
+      tagsByNote.set(nid, arr)
+    }
+  }
+  const items = page.map((r) => ({
+    id: Number(r.id),
+    content: String(r.content),
+    title: String(r.content).trim().split('\n')[0]?.slice(0, 120) || '',
+    pinned: bool(r.pinned),
+    archived: bool(r.archived),
+    done: bool(r.done),
+    assetId: r.asset_id == null ? null : Number(r.asset_id),
+    version: Number(r.version ?? 1),
+    tags: tagsByNote.get(Number(r.id)) ?? [],
+    createdAt: iso(r.created_at),
+    updatedAt: iso(r.updated_at),
+  }))
+  return {
+    items,
+    total,
+    totalExact: true,
+    hasMore,
+    nextCursor: hasMore ? `o:${offset + page.length}` : null,
+    resolvedWindow: null,
+    issues: refInfo.issues,
+    stale: false,
+    resolvedRefs: refInfo.resolvedRefs,
+  }
+}
+
+async function queryInbox(
+  run: QueryFn,
+  pg: boolean,
+  f: InboxViewFilter,
+  sort: string,
+  limit: number,
+  offset: number,
+  now: Date,
+  timeZone: string,
+  refInfo: { issues: ViewFilterIssue[]; stale: boolean; resolvedRefs: ResolvedRefSummary },
+): Promise<QueryPortResult> {
+  const window = buildWindow(f.dateMode, f.datePreset, f.dateFrom, f.dateTo, now, timeZone)
+  if (refInfo.stale) return emptyResult(window, refInfo.issues, true, refInfo.resolvedRefs)
+
+  const where: string[] = ['1=1']
+  const args: Value[] = []
+  const add = (sql: string, ...vals: Value[]) => { where.push(sql); args.push(...vals) }
+
+  if (f.status && f.status !== 'all') add('status=?', f.status)
+  if (f.sourceType) add('source_type=?', f.sourceType)
+  if (f.priority) add('priority=?', f.priority)
+  if (f.space) add('space_key=?', f.space.kind === 'owner' ? 'owner' : 'agent:' + f.space.id)
+  if (f.tags?.length) {
+    for (const tag of f.tags) {
+      if (pg) add('tags @> ?::jsonb', JSON.stringify([tag]))
+      else add('EXISTS (SELECT 1 FROM json_each(tags) WHERE value=?)', tag)
+    }
+  }
+  if (f.q) {
+    const p = pattern(f.q)
+    add(`(${likeMatch('title', pg)} OR ${likeMatch('content', pg)} OR ${likeMatch("COALESCE(source_url,'')", pg)})`, p, p, p)
+  }
+  if (window) {
+    if (window.startIso) add('captured_at >= ?', window.startIso)
+    if (window.endIso) add('captured_at < ?', window.endIso)
+  }
+
+  const whereSql = where.join(' AND ')
+  const [countRow] = await run(`SELECT COUNT(*) AS total FROM inbox_items WHERE ${whereSql}`, args)
+  const total = Number(countRow?.total ?? 0)
+
+  const orderSql =
+    sort === 'captured_asc' ? 'captured_at ASC, id ASC'
+    : sort === 'priority_desc' ? "CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END ASC, captured_at DESC, id DESC"
+    : 'captured_at DESC, id DESC'
+
+  const rows = await run(
+    `SELECT id, title, source_type, source_url, priority, tags, status, version, space_key, created_by_kind, created_by_id, created_by_name, captured_at, updated_at
+     FROM inbox_items WHERE ${whereSql} ORDER BY ${orderSql} LIMIT ? OFFSET ?`,
+    [...args, limit + 1, offset],
+  )
+  const page = rows.slice(0, limit)
+  const hasMore = rows.length > limit
+  const items = page.map((r) => ({
+    id: Number(r.id),
+    title: String(r.title),
+    sourceType: String(r.source_type),
+    sourceUrl: r.source_url ? String(r.source_url) : null,
+    priority: String(r.priority),
+    tags: parseJsonArray(r.tags),
+    status: String(r.status),
+    version: Number(r.version),
+    spaceKey: String(r.space_key),
+    createdByName: String(r.created_by_name),
+    capturedAt: iso(r.captured_at),
+    updatedAt: iso(r.updated_at),
+  }))
+  return {
+    items,
+    total,
+    totalExact: true,
+    hasMore,
+    nextCursor: hasMore ? `o:${offset + page.length}` : null,
+    resolvedWindow: window,
+    issues: refInfo.issues,
+    stale: false,
+    resolvedRefs: refInfo.resolvedRefs,
+  }
+}
+
+async function queryAssets(
+  run: QueryFn,
+  pg: boolean,
+  f: AssetViewFilter,
+  sort: string,
+  limit: number,
+  offset: number,
+  now: Date,
+  timeZone: string,
+  refInfo: { issues: ViewFilterIssue[]; stale: boolean; resolvedRefs: ResolvedRefSummary },
+): Promise<QueryPortResult> {
+  const window = buildWindow(f.expiryMode, f.expiryPreset, f.expiryFrom, f.expiryTo, now, timeZone)
+  if (refInfo.stale) return emptyResult(window, refInfo.issues, true, refInfo.resolvedRefs)
+
+  const today = dayInTimeZone(now, timeZone)
+  const where: string[] = ['1=1']
+  const args: Value[] = []
+  const add = (sql: string, ...vals: Value[]) => { where.push(sql); args.push(...vals) }
+
+  if (f.statuses?.length) add(`a.status IN (${placeholders(f.statuses.length)})`, ...f.statuses)
+  if (f.kind) add('a.kind=?', f.kind)
+  if (f.q) {
+    const p = pattern(f.q)
+    add(
+      `(${likeMatch('a.name', pg)} OR ${likeMatch('a.vendor', pg)} OR ${likeMatch('a.serial', pg)} OR ${likeMatch('a.location', pg)} OR ${likeMatch('a.notes', pg)} OR ${likeMatch('a.url', pg)})`,
+      p, p, p, p, p, p,
+    )
+  }
+  if (f.tagIds?.length) {
+    for (const tid of f.tagIds) {
+      add('EXISTS (SELECT 1 FROM asset_tags at WHERE at.asset_id=a.id AND at.tag_id=?)', tid)
+    }
+  }
+
+  const dayPatternSql = pg
+    ? "a.expires_at ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'"
+    : "a.expires_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'"
+
+  if (f.expiryMode === 'relative' && f.expiryPreset) {
+    if (f.expiryPreset === 'undated') {
+      add("(a.expires_at IS NULL OR a.expires_at = '')")
+    } else if (f.expiryPreset === 'invalid') {
+      add("a.status <> 'retired' AND a.expires_at IS NOT NULL AND a.expires_at <> ''")
+      const candidates = await run('SELECT a.id, a.expires_at FROM assets a WHERE ' + where.join(' AND '), args)
+      const invalidIds = candidates.filter((r) => !validDay(r.expires_at)).map((r) => Number(r.id))
+      if (!invalidIds.length) return emptyResult(window, refInfo.issues, false, refInfo.resolvedRefs)
+      add(`a.id IN (${placeholders(invalidIds.length)})`, ...invalidIds)
+    } else {
+      add("a.status <> 'retired' AND a.expires_at IS NOT NULL AND a.expires_at <> '' AND " + dayPatternSql)
+      if (f.expiryPreset === 'overdue') {
+        add('a.expires_at < ?', today)
+      } else if (f.expiryPreset === 'today') {
+        add('a.expires_at = ?', today)
+      } else if (window?.dateFrom && window?.dateTo) {
+        add('a.expires_at >= ? AND a.expires_at <= ?', window.dateFrom, window.dateTo)
+      }
+    }
+  } else if (f.expiryMode === 'fixed' && window) {
+    add("a.status <> 'retired' AND a.expires_at IS NOT NULL AND a.expires_at <> '' AND " + dayPatternSql)
+    if (f.expiryFrom) add('a.expires_at >= ?', f.expiryFrom)
+    if (f.expiryTo) add('a.expires_at <= ?', f.expiryTo)
+  }
+
+  const whereSql = where.join(' AND ')
+  const [countRow] = await run(`SELECT COUNT(*) AS total FROM assets a WHERE ${whereSql}`, args)
+  const total = Number(countRow?.total ?? 0)
+
+  const orderSql =
+    sort === 'expires_asc' ? "CASE WHEN a.expires_at IS NULL OR a.expires_at='' THEN 1 ELSE 0 END ASC, a.expires_at ASC, a.id DESC"
+    : sort === 'expires_desc' ? "CASE WHEN a.expires_at IS NULL OR a.expires_at='' THEN 1 ELSE 0 END ASC, a.expires_at DESC, a.id DESC"
+    : sort === 'updated_desc' ? 'a.updated_at DESC, a.id DESC'
+    : sort === 'newest' ? 'a.id DESC'
+    : "CASE a.status WHEN 'active' THEN 0 WHEN 'idle' THEN 1 ELSE 2 END ASC, a.updated_at DESC, a.id DESC"
+
+  const rows = await run(
+    `SELECT a.id, a.name, a.kind, a.status, a.location, a.vendor, a.price, a.currency, a.expires_at, a.updated_at
+     FROM assets a WHERE ${whereSql} ORDER BY ${orderSql} LIMIT ? OFFSET ?`,
+    [...args, limit + 1, offset],
+  )
+  const page = rows.slice(0, limit)
+  const hasMore = rows.length > limit
+  const assetIds = page.map((r) => Number(r.id))
+  const tagsByAsset = new Map<number, Array<{ id: number; name: string; color: string }>>()
+  if (assetIds.length) {
+    const tagRows = await run(
+      `SELECT at.asset_id, t.id, t.name, t.color
+       FROM asset_tags at JOIN tags t ON t.id = at.tag_id
+       WHERE at.asset_id IN (${placeholders(assetIds.length)})
+       ORDER BY t.id ASC`,
+      assetIds,
+    )
+    for (const tr of tagRows) {
+      const aid = Number(tr.asset_id)
+      const arr = tagsByAsset.get(aid) ?? []
+      arr.push({ id: Number(tr.id), name: String(tr.name), color: String(tr.color) })
+      tagsByAsset.set(aid, arr)
+    }
+  }
+  const items = page.map((r) => ({
+    id: Number(r.id),
+    name: String(r.name),
+    kind: String(r.kind),
+    status: String(r.status),
+    location: String(r.location ?? ''),
+    vendor: String(r.vendor ?? ''),
+    price: r.price == null ? null : Number(r.price),
+    currency: String(r.currency ?? 'CNY'),
+    expiresAt: r.expires_at ? String(r.expires_at) : null,
+    tags: tagsByAsset.get(Number(r.id)) ?? [],
+    updatedAt: iso(r.updated_at),
+  }))
+  return {
+    items,
+    total,
+    totalExact: true,
+    hasMore,
+    nextCursor: hasMore ? `o:${offset + page.length}` : null,
+    resolvedWindow: window,
+    issues: refInfo.issues,
+    stale: false,
+    resolvedRefs: refInfo.resolvedRefs,
+  }
+}
+
+async function queryMonitors(
+  run: QueryFn,
+  pg: boolean,
+  f: MonitorViewFilter,
+  sort: string,
+  limit: number,
+  offset: number,
+  refInfo: { issues: ViewFilterIssue[]; stale: boolean; resolvedRefs: ResolvedRefSummary },
+): Promise<QueryPortResult> {
+  const where: string[] = ['1=1']
+  const args: Value[] = []
+  const add = (sql: string, ...vals: Value[]) => { where.push(sql); args.push(...vals) }
+
+  if (f.groups?.length) add(`m.group_name IN (${placeholders(f.groups.length)})`, ...f.groups)
+  if (f.type) add('m.type=?', f.type)
+  if (f.q) {
+    const p = pattern(f.q)
+    add(`(${likeMatch('m.name', pg)} OR ${likeMatch('m.group_name', pg)})`, p, p)
+  }
+
+  const latestStatusExpr = '(SELECT hb.status FROM heartbeats hb WHERE hb.monitor_id = m.id ORDER BY hb.time DESC, hb.id DESC LIMIT 1)'
+  const latestPingExpr = '(SELECT hb.ping FROM heartbeats hb WHERE hb.monitor_id = m.id ORDER BY hb.time DESC, hb.id DESC LIMIT 1)'
+  const latestTimeExpr = '(SELECT hb.time FROM heartbeats hb WHERE hb.monitor_id = m.id ORDER BY hb.time DESC, hb.id DESC LIMIT 1)'
+  const activeFalse = pg ? 'NOT m.active' : 'm.active = 0'
+  const displayStateExpr = `CASE
+    WHEN ${activeFalse} THEN 'paused'
+    WHEN pw.missing_since IS NOT NULL THEN 'missing'
+    WHEN pw.monitor_id IS NOT NULL AND pw.last_received_at IS NULL THEN 'waiting_first'
+    WHEN ${latestStatusExpr} = 1 THEN 'up'
+    WHEN ${latestStatusExpr} = 0 THEN 'down'
+    WHEN ${latestStatusExpr} = 2 THEN 'pending'
+    ELSE 'unknown'
+  END`
+
+  const outerWhere: string[] = ['1=1']
+  const outerArgs: Value[] = [...args]
+  if (f.states?.length) {
+    outerWhere.push(`display_state IN (${placeholders(f.states.length)})`)
+    outerArgs.push(...f.states)
+  }
+
+  const cteSql = `WITH evaluated AS (
+    SELECT m.id, m.name, m.type, m.group_name, m.active, m.interval,
+      pw.monitor_id AS pw_id, pw.last_received_at AS pw_last, pw.missing_since AS pw_missing,
+      ${latestStatusExpr} AS last_status,
+      ${latestPingExpr} AS last_ping,
+      ${latestTimeExpr} AS last_time,
+      ${displayStateExpr} AS display_state
+    FROM monitors m
+    LEFT JOIN push_watch pw ON pw.monitor_id = m.id
+    WHERE ${where.join(' AND ')}
+  )`
+
+  const [countRow] = await run(
+    `${cteSql} SELECT COUNT(*) AS total FROM evaluated WHERE ${outerWhere.join(' AND ')}`,
+    outerArgs,
+  )
+  const total = Number(countRow?.total ?? 0)
+
+  const orderSql =
+    sort === 'name_asc' ? 'name ASC, id ASC'
+    : sort === 'id_asc' ? 'id ASC'
+    : sort === 'id_desc' ? 'id DESC'
+    : `CASE display_state
+        WHEN 'down' THEN 0
+        WHEN 'missing' THEN 1
+        WHEN 'pending' THEN 2
+        WHEN 'waiting_first' THEN 3
+        WHEN 'unknown' THEN 4
+        WHEN 'up' THEN 5
+        ELSE 6
+       END ASC, id ASC`
+
+  const rows = await run(
+    `${cteSql} SELECT * FROM evaluated WHERE ${outerWhere.join(' AND ')} ORDER BY ${orderSql} LIMIT ? OFFSET ?`,
+    [...outerArgs, limit + 1, offset],
+  )
+  const page = rows.slice(0, limit)
+  const hasMore = rows.length > limit
+  const items = page.map((r) => {
+    const active = bool(r.active)
+    const status = r.last_status == null ? null : Number(r.last_status)
+    const displayState = String(r.display_state)
+    const pushWatchState = r.pw_id == null
+      ? undefined
+      : !active ? 'paused'
+      : r.pw_missing != null ? 'missing'
+      : r.pw_last == null ? 'waiting_first'
+      : 'ok'
+    return {
+      id: Number(r.id),
+      name: String(r.name),
+      type: String(r.type),
+      group: String(r.group_name ?? ''),
+      active,
+      status,
+      displayState,
+      bucket: monitorBucket({ active, status, ...(pushWatchState ? { pushWatch: { state: pushWatchState } } : {}) }),
+      ping: r.last_ping == null ? null : Number(r.last_ping),
+      lastTime: r.last_time ? iso(r.last_time) : null,
+      interval: Number(r.interval),
+      ...(pushWatchState ? { pushWatchState, missingSince: r.pw_missing ? iso(r.pw_missing) : null } : {}),
+    }
+  })
+  return {
+    items,
+    total,
+    totalExact: true,
+    hasMore,
+    nextCursor: hasMore ? `o:${offset + page.length}` : null,
+    resolvedWindow: null,
+    issues: refInfo.issues,
+    stale: false,
+    resolvedRefs: refInfo.resolvedRefs,
+  }
+}
+
+function makeQueryPort(run: QueryFn, pg: boolean): ViewQueryPort {
+  return {
+    inspectRefs: (kind, filter) => inspectRefsImpl(run, kind, filter),
+    async executeQuery({ resourceKind, filter, sort, limit, offset, now, timeZone }) {
+      const refInfo = await inspectRefsImpl(run, resourceKind, filter)
+      switch (resourceKind) {
+        case 'task':
+          return queryTasks(run, pg, filter as TaskViewFilter, sort, limit, offset, now, timeZone, refInfo)
+        case 'note':
+          return queryNotes(run, pg, filter as NoteViewFilter, sort, limit, offset, refInfo)
+        case 'inbox':
+          return queryInbox(run, pg, filter as InboxViewFilter, sort, limit, offset, now, timeZone, refInfo)
+        case 'asset':
+          return queryAssets(run, pg, filter as AssetViewFilter, sort, limit, offset, now, timeZone, refInfo)
+        case 'monitor':
+          return queryMonitors(run, pg, filter as MonitorViewFilter, sort, limit, offset, refInfo)
+      }
+    },
+  }
+}
+
+export function sqliteViewQueryPort(exec: (sql: string, args: Value[]) => readonly Row[]): ViewQueryPort {
+  return makeQueryPort(async (sql, args) => exec(sql, args), false)
+}
+
+export function pgViewQueryPort(db: QueryExecutor): ViewQueryPort {
+  return makeQueryPort(async (sql, args) => {
+    let i = 0
+    const pgSql = sql.replace(/\?/g, () => '$' + ++i)
+    return (await db.query(pgSql, args)).rows
+  }, true)
+}

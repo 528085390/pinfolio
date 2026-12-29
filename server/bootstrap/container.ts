@@ -1,6 +1,11 @@
 import { Search } from '../contexts/search/application/search.js'
 import { SqlSearchIndex } from '../contexts/search/infrastructure/sql-index.js'
 import { createSearchRoute } from '../contexts/search/interfaces/http/search-route.js'
+import { SavedViewsService } from '../contexts/saved-views/application/saved-views.js'
+import { sqliteSavedViews } from '../contexts/saved-views/infrastructure/saved-views-store.js'
+import { sqliteViewQueryPort } from '../contexts/saved-views/infrastructure/view-query-port.js'
+import { createDashboardLayoutRoute, createSavedViewsRoute } from '../contexts/saved-views/interfaces/http/saved-views-route.js'
+import { isTestMode } from '../test-mode.js'
 import { Notifications } from '../contexts/monitoring/application/notifications.js'
 import { SqlNotifications } from '../contexts/monitoring/infrastructure/notification-store.js'
 import { NotificationTransport } from '../contexts/monitoring/infrastructure/notification-transport.js'
@@ -230,6 +235,21 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
     [workflow, deployments], { ledger: () => servicesRepo.loadSync(), hosts: () => hostsConfigRepo.getConfig().hosts })
   const relations = new Relations(relationStore, receiptHash, () => loadKey(dataDir).toString('hex'))
   const relationRoute = createRelationRoute(relations, ownerHandler(identityUseCases, demoInfo))
+  const savedViewsNow = () => {
+    if (isTestMode() && process.env.PINFOLIO_TEST_CLOCK) {
+      const ms = Date.parse(process.env.PINFOLIO_TEST_CLOCK)
+      if (Number.isFinite(ms)) return new Date(ms)
+    }
+    return new Date()
+  }
+  const savedViewsService = new SavedViewsService(
+    sqliteSavedViews((sql, args) => db.prepare(sql).all(...args.map(v => typeof v === 'boolean' ? Number(v) : v)), withTransaction),
+    sqliteViewQueryPort((sql, args) => db.prepare(sql).all(...args.map(v => typeof v === 'boolean' ? Number(v) : v))),
+    { now: savedViewsNow, timeZone: process.env.PINFOLIO_TIMEZONE },
+  )
+  const owner = ownerHandler(identityUseCases, demoInfo)
+  const viewsRoute = createSavedViewsRoute(savedViewsService, owner)
+  const dashboardRoute = createDashboardLayoutRoute(savedViewsService, owner)
   const agents = createAgentRoute(new AgentAccess(agentStore, inbox, tasks, projects, collab, events, relations), identityUseCases, demoInfo, attachmentsRoute)
   const notesUseCases = new NotesUseCases(notesRepo)
   const notesRoute = createNotesRoute(notesUseCases)
@@ -434,6 +454,8 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
     searchRoute: createSearchRoute(new Search(new SqlSearchIndex('sqlite',
       async (sql, args) => db.prepare(sql).all(...args), () => servicesRepo.loadSync().services))),
     identity: { useCases: identityUseCases, authMiddleware, agents, inboxRoute, inboxEnrichment, taskRoute, relationRoute, projectRoute, collabRoute, eventRoute, events, automationRoute, automation, route: authRoute },
+    viewsRoute,
+    dashboardRoute,
     services: { useCases: servicesUseCases, route: servicesRoute },
     notes: { useCases: notesUseCases, route: notesRoute },
     assets: {

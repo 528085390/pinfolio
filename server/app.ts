@@ -85,6 +85,8 @@ export const monitorEngine = container.monitoring.engine
 
 type RouteBundle = {
   identity: { authMiddleware: any; agents: Hono; inboxRoute: Hono; taskRoute: Hono; relationRoute: Hono; projectRoute: Hono; collabRoute: Hono; eventRoute: Hono; automationRoute: Hono; route: Hono }
+  viewsRoute: Hono
+  dashboardRoute: Hono
   metaRoute: Hono
   searchRoute: Hono
   notes: { route: Hono }
@@ -138,6 +140,8 @@ function buildHonoApp(bundle: RouteBundle, opts: { scheduleSnapshots?: boolean }
   api.route('/collab', bundle.identity.collabRoute)
   api.route('/automation-rules', bundle.identity.automationRoute)
   api.route('/events', bundle.identity.eventRoute)
+  api.route('/views', bundle.viewsRoute)
+  api.route('/dashboard', bundle.dashboardRoute)
   api.use('*', bundle.identity.authMiddleware)
   api.route('/auth', bundle.identity.route)
   api.route('/', bundle.metaRoute)
@@ -191,6 +195,8 @@ export function createApp(): Hono {
   return buildHonoApp(
     {
       identity: container.identity,
+      viewsRoute: container.viewsRoute,
+      dashboardRoute: container.dashboardRoute,
       metaRoute,
       searchRoute: container.searchRoute,
       notes: container.notes,

@@ -2,6 +2,10 @@ import { withProbeResponse } from '../contexts/monitoring/infrastructure/outboun
 import { Search } from '../contexts/search/application/search.js'
 import { SqlSearchIndex } from '../contexts/search/infrastructure/sql-index.js'
 import { createSearchRoute } from '../contexts/search/interfaces/http/search-route.js'
+import { SavedViewsService } from '../contexts/saved-views/application/saved-views.js'
+import { pgSavedViews } from '../contexts/saved-views/infrastructure/saved-views-store.js'
+import { pgViewQueryPort } from '../contexts/saved-views/infrastructure/view-query-port.js'
+import { createDashboardLayoutRoute, createSavedViewsRoute } from '../contexts/saved-views/interfaces/http/saved-views-route.js'
 import { Notifications } from '../contexts/monitoring/application/notifications.js'
 import { SqlNotifications } from '../contexts/monitoring/infrastructure/notification-store.js'
 import { NotificationTransport } from '../contexts/monitoring/infrastructure/notification-transport.js'
@@ -386,6 +390,21 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
   })
   const relations = new Relations(relationStore, receiptHash, () => (opts.secretKey ?? loadKey(dataDir)).toString('hex'))
   const relationRoute = createRelationRoute(relations, ownerHandler(identityUseCases, demoInfo))
+  const savedViewsNow = () => {
+    if (testMode && process.env.PINFOLIO_TEST_CLOCK) {
+      const ms = Date.parse(process.env.PINFOLIO_TEST_CLOCK)
+      if (Number.isFinite(ms)) return new Date(ms)
+    }
+    return new Date()
+  }
+  const savedViewsService = new SavedViewsService(
+    pgSavedViews(uow),
+    pgViewQueryPort(uow),
+    { now: savedViewsNow, timeZone: process.env.PINFOLIO_TIMEZONE },
+  )
+  const owner = ownerHandler(identityUseCases, demoInfo)
+  const viewsRoute = createSavedViewsRoute(savedViewsService, owner)
+  const dashboardRoute = createDashboardLayoutRoute(savedViewsService, owner)
   const agents = createAgentRoute(new AgentAccess(agentStore, inbox, tasks, projects, collab, events, relations), identityUseCases, demoInfo, attachmentsRoute)
 
   // 4. Assets, Tags, Fields, Renewals
@@ -1128,6 +1147,8 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     searchRoute: createSearchRoute(new Search(new SqlSearchIndex('pg',
       async (sql, args) => (await uow.query(sql, args)).rows))),
     identity: { useCases: identityUseCases, authMiddleware, agents, inboxRoute, taskRoute, relationRoute, projectRoute, collabRoute, eventRoute, events, automationRoute, automation, route: authRoute },
+    viewsRoute,
+    dashboardRoute,
     services: { useCases: servicesUseCases, route: servicesRoute },
     notes: { useCases: notesUseCases, attachmentsStore, route: notesRoute },
     assets: {

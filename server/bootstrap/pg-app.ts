@@ -69,6 +69,8 @@ export function createPgHonoApp(pgContainer: PgAppContainer): Hono {
   api.route('/collab', pgContainer.identity.collabRoute)
   api.route('/automation-rules', pgContainer.identity.automationRoute)
   api.route('/events', pgContainer.identity.eventRoute)
+  api.route('/views', pgContainer.viewsRoute)
+  api.route('/dashboard', pgContainer.dashboardRoute)
   api.use('*', pgContainer.identity.authMiddleware)
 
   api.route('/auth', pgContainer.identity.route)
