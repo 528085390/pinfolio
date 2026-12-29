@@ -1,5 +1,6 @@
 import { OpenResource } from './components/Relations'
 import type { Resource } from '../shared/relations'
+import type { RenewalFilter } from '../shared/renewals'
 import type { MailTarget, SearchItem } from '../shared/search'
 import type { SavedViewDto } from '../shared/views'
 import { ImpactDrawer, OpenImpact } from './components/ImpactDrawer'
@@ -9,6 +10,7 @@ import type { Attempt } from './pages/InboxPage'
 import { InboxUploadStore } from './pages/inbox/useInboxUpload'
 import { NotesPage } from './pages/NotesPage'
 import { AssetsPage } from './pages/AssetsPage'
+import type { RenewalTarget } from './pages/assets/RenewalDesk'
 import { MonitorsPage } from './pages/MonitorsPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { CommandPalette } from './components/CommandPalette'
@@ -21,6 +23,8 @@ import { Topbar } from './app/Topbar'
 import { useShell } from './app/useShell'
 import { Spinner } from './components/ui'
 import { t, useLocale } from './lib/i18n'
+import { BASE } from './lib/base'
+import { pathForPage } from './lib/paths'
 
 const TodayPage = lazy(() => import('./pages/TodayPage'))
 const TasksPage = lazy(() => import('./pages/TasksPage'))
@@ -87,6 +91,19 @@ export function App() {
   const [ledgerHost, setLedgerHost] = useState<string>()
   const [relationMonitor, setRelationMonitor] = useState<number>()
   const [savedViewTarget, setSavedViewTarget] = useState<SavedViewDto | null>(null)
+  const [renewalTarget, setRenewalTarget] = useState<RenewalTarget | null>(null)
+  useEffect(() => {
+    if (s.page !== 'assets') setRenewalTarget(null)
+  }, [s.page])
+  function openRenewals(bucket: RenewalFilter = 'next30') {
+    setSavedViewTarget(null)
+    setRenewalTarget(prev => ({ key: (prev?.key ?? 0) + 1, bucket }))
+    s.setPage('assets')
+    const url = pathForPage('assets', BASE) + '?renewals=' + encodeURIComponent(bucket)
+    if (window.location.pathname + window.location.search !== url) {
+      window.history.replaceState(null, '', url)
+    }
+  }
   function openSavedView(view: SavedViewDto) {
     setSavedViewTarget(view)
     if (view.resourceKind === 'task') s.setPage('tasks')
@@ -179,6 +196,7 @@ export function App() {
             <Suspense fallback={<div className="empty"><Spinner /></div>}>
               {s.page === 'today' ? (
             <TodayPage attempts={inboxAttempts} uploads={inboxUploads} refreshMeta={s.refreshMeta} openAsset={s.openAsset}
+              openRenewals={openRenewals}
               openTask={(id, view) => { setTaskTarget(id); setTaskView(view); s.setPage('tasks') }}
               openEvent={id => { setEventTarget({ id }); s.setPage('events') }}
               openNote={id => { setNoteTarget(id); s.setPage('notes') }}
@@ -220,6 +238,7 @@ export function App() {
               setOpenAssetId={s.setOpenAssetId}
               initialView={savedViewTarget?.resourceKind === 'asset' ? savedViewTarget : null}
               onClearInitialView={() => setSavedViewTarget(null)}
+              renewalTarget={renewalTarget}
             />
           ) : s.page === 'monitors' ? (
             <MonitorsPage relationMonitor={relationMonitor} clearRelation={() => setRelationMonitor(undefined)} incidentTarget={incidentTarget} onTargetDone={clearIncidentTarget}

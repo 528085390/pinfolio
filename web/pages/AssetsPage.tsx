@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { RenewalDesk } from './assets/RenewalDesk'
+import { RenewalDesk, type RenewalTarget } from './assets/RenewalDesk'
 import { SavedViewsBar } from '../components/SavedViewsBar'
 import { useSavedView, ViewResultsPanel } from '../components/ViewResultsPanel'
 import type { AssetViewFilter, SavedViewDto } from '../../shared/views'
+import { parseRenewalFilterParam } from '../../shared/renewals'
 import { Plus, Package } from 'lucide-react'
 import type { FieldDef, Stats, Tag } from '../lib/api'
 import { Button, Empty, Spinner } from '../components/ui'
@@ -15,7 +16,7 @@ import { AssetCard } from './assets/AssetCard'
 import { AssetTable } from './assets/AssetTable'
 import { t } from '../lib/i18n'
 
-export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setOpenAssetId, initialView, onClearInitialView }: {
+export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setOpenAssetId, initialView, onClearInitialView, renewalTarget }: {
   tags: Tag[]
   fields: FieldDef[]
   stats: Stats | null
@@ -24,6 +25,7 @@ export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setO
   setOpenAssetId: (v: number | 'new' | null) => void
   initialView?: SavedViewDto | null
   onClearInitialView?: () => void
+  renewalTarget?: RenewalTarget | null
 }) {
   const A = useAssets({ tags, refreshMeta })
   const [editView, setEditView] = useState<SavedViewDto | null>(null)
@@ -34,6 +36,11 @@ export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setO
       onClearInitialView?.()
     }
   }, [initialView, onClearInitialView])
+  useEffect(() => {
+    if (renewalTarget || parseRenewalFilterParam(window.location.search)) {
+      setSavedView(null)
+    }
+  }, [renewalTarget?.key])
 
   return (
     <div className="page page-wide">
@@ -80,7 +87,7 @@ export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setO
         onSelectExpiry={A.setExpiryFilter}
       />
 
-      <RenewalDesk onSaved={A.onSaved} onEdit={setOpenAssetId} />
+      <RenewalDesk onSaved={A.onSaved} onEdit={setOpenAssetId} target={renewalTarget} />
 
       <AssetFilters
         kind={A.kind}

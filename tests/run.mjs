@@ -62,6 +62,7 @@ const SUITES = {
     ['e2e-workflow', 'e2e-workflow.mjs'], ['e2e-task-queues', 'e2e-task-queues.mjs'],
     ['e2e-task-search', 'e2e-task-search.mjs'], ['e2e-relations', 'e2e-relations.mjs'],
     ['e2e-automation', 'e2e-automation.mjs'], ['e2e-saved-views', 'e2e-saved-views.mjs'],
+    ['e2e-today-renewals', 'e2e-today-renewals.mjs'],
     ['e2e-queue', 'e2e-queue.mjs'], ['queue-bridge', 'queue-bridge.test.mjs']],
   monitor: [
     ['e2e-monitor-note', 'e2e-monitor-note.mjs'],

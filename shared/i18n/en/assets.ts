@@ -7,10 +7,13 @@ const plural = (n: unknown, one: string, many: string) => (Number(n) === 1 ? one
 export const assets: Dict = {
   '续费工作台': 'Renewal desk',
   '全部到期项': 'All due items',
+  '未来 30 天': 'Next 30 days',
   '已逾期': 'Overdue',
+  '已逾期资产 {n} 项': (v) => `${v.n} overdue ${Number(v.n) === 1 ? 'asset' : 'assets'}`,
   '本周 0–7 天': 'Today to day 7',
   '8–30 天': 'Days 8–30',
   '待修日期': 'Invalid dates',
+  '待修日期 {n} 项': (v) => `${v.n} ${Number(v.n) === 1 ? 'date' : 'dates'} to fix`,
   '原价参考（不换汇）': 'Original prices by currency',
   '缺价 {n} 笔': '{n} missing prices',
   '本组暂无资产': 'No assets in this group',

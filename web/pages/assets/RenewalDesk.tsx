@@ -3,17 +3,29 @@ import { CalendarClock, ChevronDown } from 'lucide-react'
 import { Button, Field, Spinner } from '../../components/ui'
 import { request } from '../../lib/api'
 import { t } from '../../lib/i18n'
-import type { Bucket, Renewal, workbench } from '../../../server/contexts/assets/domain/renewals'
+import { parseRenewalFilterParam, renewalFilterCount, type RenewalFilter } from '../../../shared/renewals'
+import type { Renewal, workbench } from '../../../server/contexts/assets/domain/renewals'
 import './renewals.css'
 
 type Page = ReturnType<typeof workbench>
 type Item = Page['items'][number]
-type Props = { onSaved: () => void, onEdit: (id: number) => void }
+export type RenewalTarget = { key: number; bucket: RenewalFilter }
+type Props = { onSaved: () => void, onEdit: (id: number) => void, target?: RenewalTarget | null }
 const size = 50
 const path = (id: number) => '/assets/' + id + '/renewals'
 const reminder = (item: Item, body: object) => request<{ shown?: boolean }>('/assets/' + item.id + '/reminder', {
   method: 'PUT', body: JSON.stringify({ expectedDue: item.due, ...body }),
 })
+
+function syncRenewalUrl(bucket: RenewalFilter | null) {
+  const url = new URL(window.location.href)
+  if (bucket) url.searchParams.set('renewals', bucket)
+  else url.searchParams.delete('renewals')
+  const next = url.pathname + url.search + url.hash
+  if (next !== window.location.pathname + window.location.search + window.location.hash) {
+    window.history.replaceState(null, '', next)
+  }
+}
 
 function Badge({ item }: { item: Item }) {
   const ref = useRef<HTMLSpanElement>(null)
@@ -116,15 +128,35 @@ function Registration({ item, onSaved, onEdit }: Props & { item: Item }) {
   </section>
 }
 
-export function RenewalDesk({ onSaved, onEdit }: Props) {
-  const [open, setOpen] = useState(false)
-  const [bucket, setBucket] = useState<Bucket | 'all'>('all')
+export function RenewalDesk({ onSaved, onEdit, target }: Props) {
+  const sectionRef = useRef<HTMLElement>(null)
+  const initialBucket = target?.bucket ?? parseRenewalFilterParam(window.location.search)
+  const [open, setOpen] = useState(initialBucket !== null)
+  const [bucket, setBucket] = useState<RenewalFilter>(initialBucket ?? 'all')
   const [offset, setOffset] = useState(0)
   const [page, setPage] = useState<Page>()
   const [item, select] = useState<Item>()
   const [revision, refresh] = useState(0)
   const [error, setError] = useState('')
-  const labels = { all: t('全部到期项'), overdue: t('已逾期'), week: t('本周 0–7 天'), month: t('8–30 天'), invalid: t('待修日期') }
+  const labels: Record<RenewalFilter, string> = {
+    all: t('全部到期项'),
+    next30: t('未来 30 天'),
+    overdue: t('已逾期'),
+    week: t('本周 0–7 天'),
+    month: t('8–30 天'),
+    invalid: t('待修日期'),
+  }
+  useEffect(() => {
+    if (!target) return
+    setOpen(true)
+    select(undefined)
+    setPage(undefined)
+    setBucket(target.bucket)
+    setOffset(0)
+    refresh(n => n + 1)
+    syncRenewalUrl(target.bucket)
+    requestAnimationFrame(() => sectionRef.current?.scrollIntoView({ block: 'nearest' }))
+  }, [target?.key])
   useEffect(() => {
     if (!open) return
     let active = true
@@ -137,23 +169,33 @@ export function RenewalDesk({ onSaved, onEdit }: Props) {
     return () => { active = false }
   }, [open, bucket, offset, revision])
 
-  function navigate(next: typeof bucket, start = 0) {
+  function navigate(next: RenewalFilter, start = 0) {
     select(undefined)
     setPage(undefined)
     setBucket(next)
     setOffset(start)
     refresh(n => n + 1)
+    syncRenewalUrl(next)
   }
-  return <section className="renew">
-    <button className="renew-toggle" aria-expanded={open} onClick={() => { setOpen(!open); navigate('all') }}>
+  function toggle() {
+    if (open) {
+      setOpen(false)
+      syncRenewalUrl(null)
+    } else {
+      setOpen(true)
+      navigate('all')
+    }
+  }
+  return <section ref={sectionRef} className="renew">
+    <button className="renew-toggle" aria-expanded={open} onClick={toggle}>
       <CalendarClock size={18} /> {t('续费工作台')}
       <ChevronDown size={16} />
     </button>
     {open && <div className="renew-body">
       <div className="renew-tabs">
-        {(Object.keys(labels) as (keyof typeof labels)[]).map(k =>
-          <Button key={k} size="sm" variant={bucket === k ? 'primary' : 'ghost'} onClick={() => navigate(k)}>
-            {labels[k]} {page && (k === 'all' ? page.next30 + page.counts.overdue + page.counts.invalid : page.counts[k])}
+        {(Object.keys(labels) as RenewalFilter[]).map(k =>
+          <Button key={k} size="sm" variant={bucket === k ? 'primary' : 'ghost'} aria-pressed={bucket === k} onClick={() => navigate(k)}>
+            {labels[k]} {page && renewalFilterCount(page.counts, k)}
           </Button>)}
       </div>
       {error && <p role="alert">{error}</p>}

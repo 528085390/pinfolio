@@ -1,5 +1,18 @@
 .today-page .ib-actions label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .today-page .ib-actions select { width: auto; }
+.today-urgent { display: none; }
+.today-urgent-pill {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 10px;
+  border-radius: 10px; border: 1px solid var(--line-strong); background: var(--surface);
+  color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  overflow-wrap: anywhere; text-align: left;
+}
+.today-urgent-pill svg { flex: none; color: var(--accent-strong); }
+.today-urgent-pill.is-danger {
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+  background: var(--danger-soft); color: var(--danger);
+}
+.today-urgent-pill.is-danger svg { color: var(--danger); }
 .today-guide { border-left: 3px solid var(--accent); }
 .today-guide p { line-height: 1.7; margin: 6px 0 0; color: var(--ink-2); }
 .today-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
@@ -21,9 +34,34 @@
 .today-priority[data-priority="high"] { color: var(--danger); }
 .today-priority[data-priority="low"] { color: var(--ink-2); }
 .today-queue .today-more { width: 100%; min-height: 40px; color: var(--accent-strong); }
+.today-renewal-scopes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.today-scope-chip {
+  display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2);
+  font: inherit; font-size: 12px; cursor: pointer;
+}
+.today-scope-chip strong { color: var(--ink); font-weight: 600; }
+.today-scope-chip:hover { border-color: var(--accent); color: var(--accent-strong); }
+.today-overdue-link, .today-invalid-link {
+  display: flex; align-items: center; gap: 6px; width: 100%; margin-top: 8px; padding: 8px 10px;
+  border-radius: 8px; border: 1px solid transparent; font: inherit; font-size: 13px; font-weight: 600;
+  cursor: pointer; text-align: left; overflow-wrap: anywhere;
+}
+.today-overdue-link {
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+  background: var(--danger-soft); color: var(--danger);
+}
+.today-overdue-link svg { flex: none; color: var(--danger); }
+.today-overdue-link svg:last-child, .today-invalid-link svg:last-child { margin-left: auto; flex: none; }
+.today-invalid-link {
+  border-color: var(--line); background: var(--surface-2); color: var(--ink-2); font-weight: 500;
+}
+.today-invalid-link svg { flex: none; color: var(--ink-2); }
 .today-entry:hover, .today-queue h3 button:hover { color: var(--accent-strong); }
 @media (max-width: 1120px) { .today-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 700px) {
   .today-grid { grid-template-columns: minmax(0, 1fr); }
   .today-queue h3 button { min-height: 40px; }
+  .today-urgent { display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: 8px; }
+  .today-urgent-pill { min-height: 40px; width: 100%; }
 }

@@ -4,6 +4,15 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bucketFor, checkReplay, workbench } from '../../server/contexts/assets/domain/renewals.js'
+import {
+  allDueTotal,
+  combineUpcomingRenewals,
+  isRenewalFilter,
+  matchesRenewalFilter,
+  next30Total,
+  parseRenewalFilterParam,
+  renewalFilterCount,
+} from '../../shared/renewals.js'
 import { shanghaiDay, validDay } from '../../shared/expiry.js'
 import { shouldScheduleSnapshot } from '../../server/snapshot/target.js'
 
@@ -22,6 +31,70 @@ test('上海跨日、严格日期、互斥边界、分币种参考价与重试�
   assert.throws(() => checkReplay('a', 'b'))
   assert.ok(shouldScheduleSnapshot('POST', '/api/assets/1/renewals', 200))
   assert.ok(!shouldScheduleSnapshot('POST', '/api/assets/1/renewals', 409))
+})
+
+test('共享续费筛选、next30 边界、合并预览与 URL 解析（Issue #38）', () => {
+  assert.equal(isRenewalFilter('next30'), true)
+  assert.equal(isRenewalFilter('bogus'), false)
+  assert.equal(matchesRenewalFilter('week', 'next30'), true)
+  assert.equal(matchesRenewalFilter('month', 'next30'), true)
+  assert.equal(matchesRenewalFilter('overdue', 'next30'), false)
+  assert.equal(matchesRenewalFilter('invalid', 'next30'), false)
+  assert.equal(parseRenewalFilterParam('?renewals=next30'), 'next30')
+  assert.equal(parseRenewalFilterParam('?renewals=overdue'), 'overdue')
+  assert.equal(parseRenewalFilterParam('?renewals=invalid_value'), null)
+  assert.equal(parseRenewalFilterParam(''), null)
+
+  const today = '2026-05-01'
+  const day = (offset: number) => new Date(Date.parse(today) + offset * 86400000).toISOString().slice(0, 10)
+  const rows = [
+    { id: 1, name: 'over', currency: 'CNY', price: 10, shownAt: null, snoozeUntil: null, due: day(-2) },
+    ...[1, 2, 3, 4, 5, 6, 7, 8].map(d => ({
+      id: 1 + d, name: 'd' + d, currency: 'CNY', price: 10, shownAt: null, snoozeUntil: null, due: day(d),
+    })),
+    { id: 20, name: 'far', currency: 'CNY', price: 10, shownAt: null, snoozeUntil: null, due: day(31) },
+  ]
+  const week = workbench(rows, today, 'week', 5, 0)
+  const month = workbench(rows, today, 'month', 5, 0)
+  const next30 = workbench(rows, today, 'next30', 50, 0)
+  const overdue = workbench(rows, today, 'overdue', 50, 0)
+
+  assert.deepEqual(week.counts, { overdue: 1, week: 7, month: 1, invalid: 0 })
+  assert.equal(next30Total(week.counts), 8)
+  assert.equal(allDueTotal(week.counts), 9)
+  assert.equal(renewalFilterCount(week.counts, 'next30'), 8)
+  assert.equal(renewalFilterCount(week.counts, 'all'), 9)
+  assert.equal(next30.total, 8)
+  assert.equal(next30.items.length, 8)
+  assert.ok(next30.items.every(i => i.bucket === 'week' || i.bucket === 'month'))
+  assert.equal(overdue.total, 1)
+
+  const combined = combineUpcomingRenewals(week, month, 5)
+  assert.equal(combined.total, 8)
+  assert.equal(combined.items.length, 5)
+  assert.equal(combined.remaining, 3)
+  assert.deepEqual(combined.items.map(i => i.name), ['d1', 'd2', 'd3', 'd4', 'd5'])
+  assert.equal(combined.counts.overdue, 1)
+
+  // 无数据边界
+  const emptyWeek = workbench([], today, 'week', 5, 0)
+  const emptyMonth = workbench([], today, 'month', 5, 0)
+  assert.deepEqual(combineUpcomingRenewals(emptyWeek, emptyMonth, 5), {
+    items: [], total: 0, remaining: 0, counts: { overdue: 0, week: 0, month: 0, invalid: 0 },
+  })
+
+  // 仅跨 7 天（week=2, month=4 → 5 条预览 + 1 条更多）
+  const splitRows = [day(1), day(5), day(8), day(9), day(15), day(30)].map((due, i) => ({
+    id: i + 1, name: 's' + (i + 1), currency: 'CNY', price: null, shownAt: null, snoozeUntil: null, due,
+  }))
+  const split = combineUpcomingRenewals(
+    workbench(splitRows, today, 'week', 5, 0),
+    workbench(splitRows, today, 'month', 5, 0),
+    5,
+  )
+  assert.equal(split.total, 6)
+  assert.equal(split.remaining, 1)
+  assert.deepEqual(split.items.map(i => i.name), ['s1', 's2', 's3', 's4', 's5'])
 })
 
 test('隔离库续费分页、原子提醒、幂等、便签失败回滚', async t => {

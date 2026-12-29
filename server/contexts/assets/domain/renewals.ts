@@ -1,20 +1,25 @@
 import { ConflictError, ValidationError } from '../../../shared/domain/errors.js'
 import { t } from '../../../i18n.js'
 import { daysFrom, validDay } from './expiry.js'
+import {
+  bucketFor,
+  isRenewalFilter,
+  matchesRenewalFilter,
+  next30Total,
+  type RenewalBucket as Bucket,
+} from '../../../../shared/renewals.js'
+
+export type { Bucket }
+export { bucketFor }
 
 export type Candidate = {
   id: number, name: string, due: string, price: number | null, currency: string,
   shownAt: string | null, snoozeUntil: string | null
 }
-export type Bucket = 'overdue' | 'week' | 'month' | 'invalid'
-export function bucketFor(days: number | null): Bucket | null {
-  if (days === null) return 'invalid'
-  return days < 0 ? 'overdue' : days <= 7 ? 'week' : days <= 30 ? 'month' : null
-}
 
 export function workbench(rows: Candidate[], today: string, filter: string, limit: number, offset: number) {
   const counts = { overdue: 0, week: 0, month: 0, invalid: 0 }
-  if ((filter !== 'all' && !Object.hasOwn(counts, filter)) ||
+  if (!isRenewalFilter(filter) ||
       !Number.isSafeInteger(limit) || limit < 1 || !Number.isSafeInteger(offset) || offset < 0)
     throw new ValidationError(t('续费筛选参数无效'))
   const items = []
@@ -27,7 +32,7 @@ export function workbench(rows: Candidate[], today: string, filter: string, limi
     const bucket = bucketFor(days)
     if (!bucket) continue
     counts[bucket]++
-    if (filter !== 'all' && bucket !== filter) continue
+    if (!matchesRenewalFilter(bucket, filter)) continue
     const currency = row.currency.trim().toUpperCase()
     if (row.price == null || !currency) missingPrice++
     else subtotals[currency] = (subtotals[currency] ?? 0) + row.price
@@ -36,7 +41,7 @@ export function workbench(rows: Candidate[], today: string, filter: string, limi
     if (total >= offset && items.length < limit) items.push({ ...row, days, bucket, remind })
     total++
   }
-  return { today, counts, next30: counts.week + counts.month, subtotals, missingPrice, pending,
+  return { today, counts, next30: next30Total(counts), subtotals, missingPrice, pending,
     total, items }
 }
 
