@@ -54,6 +54,8 @@ Actions are restricted to creating/linking tasks (reusing the manual owner dedup
 
 ## Saved views and Home widgets
 
+You can create tasks, notes, inbox entries, assets and monitors while a view is selected. The list refreshes without changing the filters. If a new record falls outside the view, a message links to it.
+
 **Save Current View** starts with the selected view’s filters and sort, including relative dates and project or tag references. In the default list it uses temporary filters. Give the new view a name, or use **Edit** and **Overwrite existing view** to change the original.
 
 Move left or right within the same pin and favorite group. Boundary buttons are disabled. If another edit conflicts, check the refreshed list before retrying.

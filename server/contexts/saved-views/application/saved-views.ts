@@ -146,7 +146,7 @@ export class SavedViewsService {
 
   async queryResults(rawId: unknown, rawQuery: Record<string, string | undefined>): Promise<ViewResultResponse> {
     const id = parsePositiveInt(rawId, 'id')
-    const { limit, offset } = parseResultsQuery(rawQuery)
+    const { limit, offset, checkId } = parseResultsQuery(rawQuery)
     const row = await this.store.getView(id)
     if (!row) throw new NotFoundError('View not found')
     const now = this.now()
@@ -156,6 +156,7 @@ export class SavedViewsService {
       sort: row.sort,
       limit,
       offset,
+      checkId,
       now,
       timeZone: this.timeZone,
     })
@@ -167,6 +168,7 @@ export class SavedViewsService {
     }
     return {
       view,
+      ...(checkId !== undefined ? { matches: res.matches ?? false } : {}),
       items: res.items,
       total: res.total,
       totalExact: res.totalExact,

@@ -5,19 +5,35 @@ import { t } from '../lib/i18n'
 import { formatWindowSummary, issueLabel, restoreScrollPos, saveScrollPos, viewItemLabel, viewsApi } from '../lib/views'
 import { Spinner } from './ui'
 
+// 切换视图清除上一次新增回执，普通更新只刷新结果。
+export function useSavedView() {
+  const [{ savedView, revision, createdId }, setState] = useState<{
+    savedView: SavedViewDto | null; revision: number; createdId?: number
+  }>({ savedView: null, revision: 0 })
+  const setSavedView = useCallback((view: SavedViewDto | null) => {
+    setState(prev => ({ savedView: view, revision: prev.revision }))
+  }, [])
+  const refreshView = useCallback((id?: number) => {
+    setState(prev => ({ savedView: prev.savedView, revision: prev.revision + 1, createdId: prev.savedView ? id : undefined }))
+  }, [])
+  return { savedView, setSavedView, revision, createdId, refreshView }
+}
+
 export function ViewResultsPanel({
   view,
   revision,
+  createdId,
   onEdit,
   onOpenItem,
 }: {
   view: SavedViewDto
   revision: number
+  createdId?: number
   onEdit: () => void
   onOpenItem: (item: Record<string, unknown>) => void
 }) {
   const [items, setItems] = useState<Record<string, unknown>[]>([])
-  const [meta, setMeta] = useState<Omit<ViewResultResponse, 'items'> | null>(null)
+  const [meta, setMeta] = useState<(Omit<ViewResultResponse, 'items'> & { checkId?: number }) | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
@@ -25,7 +41,7 @@ export function ViewResultsPanel({
   const abortRef = useRef<AbortController | null>(null)
   const scrollKey = `${view.resourceKind}:${view.id}`
 
-  const load = useCallback(async (cursor?: string | null) => {
+  const load = useCallback(async (cursor?: string | null, checkId?: number) => {
     abortRef.current?.abort()
     const ctrl = new AbortController()
     abortRef.current = ctrl
@@ -33,10 +49,10 @@ export function ViewResultsPanel({
     if (cursor) setLoadingMore(true)
     else { setLoading(true); setError('') }
     try {
-      const res = await viewsApi.results(view.id, { limit: 20, cursor, signal: ctrl.signal })
+      const res = await viewsApi.results(view.id, { limit: 20, cursor, checkId, signal: ctrl.signal })
       if (seq !== seqRef.current) return
       const { items: pageItems, ...rest } = res
-      setMeta(rest)
+      setMeta({ ...rest, checkId })
       setItems((prev) => (cursor ? [...prev, ...pageItems] : pageItems))
       setError('')
       if (!cursor) restoreScrollPos(scrollKey)
@@ -52,12 +68,12 @@ export function ViewResultsPanel({
   }, [view.id, scrollKey])
 
   useEffect(() => {
-    void load(null)
+    void load(null, createdId)
     return () => {
       saveScrollPos(scrollKey)
       abortRef.current?.abort()
     }
-  }, [load, revision, view.version, scrollKey])
+  }, [load, revision, view.version, scrollKey, createdId])
 
   return (
     <section className="sv-results" aria-label={view.name}>
@@ -87,6 +103,15 @@ export function ViewResultsPanel({
         </div>
       </div>
 
+      {!loading && !error && createdId && meta?.checkId === createdId && meta.matches !== undefined && (
+        <div className="sv-banner" role="status">
+          {meta.matches ? t('已创建，符合当前视图筛选条件') : t('已创建但不在当前视图')}
+          <button type="button" className="btn btn-sm" onClick={() => onOpenItem({ id: createdId })}>
+            {t('查看记录')} #{createdId}
+          </button>
+        </div>
+      )}
+
       {meta?.issues?.map((issue) => (
         <div key={`${issue.code}-${issue.refId}`} className={`sv-banner ${issue.severity === 'error' ? 'is-error' : 'is-warn'}`}>
           <AlertTriangle size={15} />
@@ -103,7 +128,7 @@ export function ViewResultsPanel({
         <div className="sv-banner is-error" role="alert">
           <AlertTriangle size={15} />
           <span style={{ flex: 1 }}>{t('查询失败：{msg}', { msg: error })}</span>
-          <button type="button" className="btn btn-sm" onClick={() => load(null)}>{t('重试')}</button>
+          <button type="button" className="btn btn-sm" onClick={() => load(null, createdId)}>{t('重试')}</button>
         </div>
       ) : meta?.stale ? (
         <div style={{ padding: '16px 0', color: 'var(--danger)', fontSize: 13 }}>

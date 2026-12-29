@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { RenewalDesk } from './assets/RenewalDesk'
 import { SavedViewsBar } from '../components/SavedViewsBar'
-import { ViewResultsPanel } from '../components/ViewResultsPanel'
+import { useSavedView, ViewResultsPanel } from '../components/ViewResultsPanel'
 import type { AssetViewFilter, SavedViewDto } from '../../shared/views'
 import { Plus, Package } from 'lucide-react'
 import type { FieldDef, Stats, Tag } from '../lib/api'
@@ -26,9 +26,8 @@ export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setO
   onClearInitialView?: () => void
 }) {
   const A = useAssets({ tags, refreshMeta })
-  const [savedView, setSavedView] = useState<SavedViewDto | null>(null)
   const [editView, setEditView] = useState<SavedViewDto | null>(null)
-  const [svRev, setSvRev] = useState(0)
+  const { savedView, setSavedView, revision, createdId, refreshView } = useSavedView()
   useEffect(() => {
     if (initialView) {
       setSavedView(initialView)
@@ -41,10 +40,10 @@ export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setO
       <SavedViewsBar
         resourceKind="asset"
         activeViewId={savedView?.id ?? null}
-        onSelectView={(v) => setSavedView(v)}
+        onSelectView={setSavedView}
         externalEditView={editView}
         onClearExternalEdit={() => setEditView(null)}
-        onChanged={() => setSvRev((n) => n + 1)}
+        onChanged={refreshView}
         tags={tags}
         getCurrentSort={() => A.expiryFilter ? 'expires_asc' : 'status_updated_desc'}
         getCurrentFilter={(): AssetViewFilter => {
@@ -61,10 +60,14 @@ export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setO
           return f
         }}
       />
+      {savedView && <div className="sv-create">
+        <Button variant="primary" size="sm" onClick={() => setOpenAssetId('new')}><Plus size={14} /> {t('登记资产')}</Button>
+      </div>}
       {savedView ? (
         <ViewResultsPanel
           view={savedView}
-          revision={svRev}
+          revision={revision}
+          createdId={createdId}
           onEdit={() => setEditView(savedView)}
           onOpenItem={(item) => setOpenAssetId(Number(item.id))}
         />
@@ -132,7 +135,7 @@ export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setO
         fields={fields}
         tags={tags}
         onClose={() => setOpenAssetId(null)}
-        onSaved={() => { A.onSaved(); setSvRev((n) => n + 1) }}
+        onSaved={id => { A.onSaved(); refreshView(id) }}
       />
     </div>
   )

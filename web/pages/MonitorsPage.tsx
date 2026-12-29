@@ -1,9 +1,9 @@
 import { IncidentDesk } from './monitors/IncidentDesk'
 import { SavedViewsBar } from '../components/SavedViewsBar'
-import { ViewResultsPanel } from '../components/ViewResultsPanel'
+import { useSavedView, ViewResultsPanel } from '../components/ViewResultsPanel'
 import type { MonitorViewFilter, SavedViewDto } from '../../shared/views'
 import { useEffect, useState } from 'react'
-import { Activity, AlertTriangle } from 'lucide-react'
+import { Activity, AlertTriangle, Plus } from 'lucide-react'
 import type { MonitorSummary } from '../lib/api'
 import { Button, Empty, Spinner } from '../components/ui'
 import { MonitorDrawer } from '../components/MonitorDrawer'
@@ -39,9 +39,8 @@ export function MonitorsPage({
   onClearInitialView?: () => void
 }) {
   const M = useMonitors({ onSummary, focusId, onFocusDone })
-  const [savedView, setSavedView] = useState<SavedViewDto | null>(null)
   const [editView, setEditView] = useState<SavedViewDto | null>(null)
-  const [svRev, setSvRev] = useState(0)
+  const { savedView, setSavedView, revision, createdId, refreshView } = useSavedView()
   useEffect(() => {
     if (initialView) {
       setSavedView(initialView)
@@ -91,10 +90,10 @@ export function MonitorsPage({
       <SavedViewsBar
         resourceKind="monitor"
         activeViewId={savedView?.id ?? null}
-        onSelectView={(v) => setSavedView(v)}
+        onSelectView={setSavedView}
         externalEditView={editView}
         onClearExternalEdit={() => setEditView(null)}
-        onChanged={() => setSvRev((n) => n + 1)}
+        onChanged={refreshView}
         getCurrentFilter={(): MonitorViewFilter => {
           const f: MonitorViewFilter = {}
           if (M.status === 'down') f.states = ['down', 'missing']
@@ -108,10 +107,14 @@ export function MonitorsPage({
           return f
         }}
       />
+      {savedView && <div className="sv-create">
+        <Button variant="primary" size="sm" onClick={() => setCreating(true)}><Plus size={14} />{t('新建观测项')}</Button>
+      </div>}
       {savedView ? (
         <ViewResultsPanel
           view={savedView}
-          revision={svRev}
+          revision={revision}
+          createdId={createdId}
           onEdit={() => setEditView(savedView)}
           onOpenItem={(item) => M.setOpenId(Number(item.id))}
         />
@@ -183,7 +186,7 @@ export function MonitorsPage({
         id={M.openId}
         flavor={M.meta?.flavor ?? 'fork'}
         onClose={() => { setCreating(false); M.setOpenId(null) }}
-        onChanged={() => { if (creating) M.clearFilters(); void M.load(true); setSvRev((n) => n + 1) }}
+        onChanged={id => { if (creating && !savedView) M.clearFilters(); void M.load(true); refreshView(id) }}
         onIncidents={id => { M.setOpenId(null); setScope(id) }}
         onOpenAsset={onOpenAsset}
       />

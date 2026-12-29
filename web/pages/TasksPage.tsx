@@ -1,6 +1,6 @@
 import { Relations } from '../components/Relations'
 import { SavedViewsBar } from '../components/SavedViewsBar'
-import { ViewResultsPanel } from '../components/ViewResultsPanel'
+import { useSavedView, ViewResultsPanel } from '../components/ViewResultsPanel'
 import type { SavedViewDto, TaskViewFilter } from '../../shared/views'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, CircleCheck, ListChecks, Plus, X } from 'lucide-react'
@@ -325,8 +325,8 @@ function Details({ row, save, openNote, open, refresh }: Props & { refresh: () =
   </>
 }
 
-function Panel({ target, open, close, changed, openNote }: Props & {
-  open: (id: number) => void; close: () => void; changed: () => void
+function Panel({ target, open, close, changed, openNote, onCreated }: Props & {
+  open: (id: number) => void; close: () => void; changed: () => void; onCreated?: (id: number) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [row, setRow] = useState<Task>()
@@ -356,6 +356,11 @@ function Panel({ target, open, close, changed, openNote }: Props & {
       const savedId = result?.id ?? result?.taskId
       if (!savedId || !result.version) throw new Error()
       retry.current = null
+      if (!target && onCreated) {
+        onCreated(savedId)
+        close()
+        return
+      }
       changed()
       if (target) { setRow(undefined); reload(n => n+1) }
       else open(savedId)
@@ -390,9 +395,8 @@ const fixedStatus = (view: string) => ['todo','in_review','done'].includes(view)
 export default function TasksPage({ target, openNote, initialView, initialSavedView, onClearInitialSavedView, clearTarget }: Props) {
   const [selected, select] = useState(target)
   const [view, setView] = useState(initialView ?? 'all')
-  const [savedView, setSavedView] = useState<SavedViewDto | null>(null)
   const [editView, setEditView] = useState<SavedViewDto | null>(null)
-  const [svRev, setSvRev] = useState(0)
+  const { savedView, setSavedView, revision, createdId, refreshView } = useSavedView()
   useEffect(() => {
     if (initialSavedView) {
       setSavedView(initialSavedView)
@@ -436,10 +440,10 @@ export default function TasksPage({ target, openNote, initialView, initialSavedV
     <SavedViewsBar
       resourceKind="task"
       activeViewId={savedView?.id ?? null}
-      onSelectView={(v) => setSavedView(v)}
+      onSelectView={setSavedView}
       externalEditView={editView}
       onClearExternalEdit={() => setEditView(null)}
-      onChanged={() => setSvRev((n) => n + 1)}
+      onChanged={refreshView}
       getCurrentSort={() => view === 'today' || view === 'overdue' || view === 'todo' || filters.status === 'todo'
         ? 'queue' : 'newest'}
       getCurrentFilter={(): TaskViewFilter => {
@@ -454,18 +458,19 @@ export default function TasksPage({ target, openNote, initialView, initialSavedV
         return f
       }}
     />
+    <div className="task-toolbar"><div className="ib-actions">
+      {!savedView && Object.entries(views()).map(([key,label]) => <button key={key} className="btn btn-sm" aria-pressed={key === view}
+        onClick={() => chooseView(key)}>{label}</button>)}
+    </div><button className="btn btn-primary" onClick={() => select(0)}><Plus size={16}/>{t('新建任务')}</button></div>
     {savedView ? (
       <ViewResultsPanel
         view={savedView}
-        revision={epoch + svRev}
+        revision={revision}
+        createdId={createdId}
         onEdit={() => setEditView(savedView)}
         onOpenItem={(item) => select(Number(item.id))}
       />
     ) : <>
-    <div className="task-toolbar"><div className="ib-actions">
-      {Object.entries(views()).map(([key,label]) => <button key={key} className="btn btn-sm" aria-pressed={key === view}
-        onClick={() => chooseView(key)}>{label}</button>)}
-    </div><button className="btn btn-primary" onClick={() => select(0)}><Plus size={16}/>{t('新建任务')}</button></div>
     <div className="task-filters">
       <input className="input" type="search" maxLength={200} aria-label={t('搜索标题或说明')} placeholder={t('搜索标题或说明')}
         value={filters.q} onChange={e => setFilters({ ...filters, q: e.target.value })} />
@@ -503,6 +508,8 @@ export default function TasksPage({ target, openNote, initialView, initialSavedV
     {page?.nextCursor && <button className="btn" onClick={() => load(page.nextCursor!)}>{t('加载更多')}</button>}
     </>}
     {selected !== undefined && <Panel key={selected} target={selected} open={select} openNote={openNote}
-      changed={() => refresh(n => n+1)} close={() => { select(undefined); clearTarget?.() }} />}
+      onCreated={savedView ? id => { refresh(n => n + 1); refreshView(id) } : undefined}
+      changed={() => { refresh(n => n + 1); refreshView() }}
+      close={() => { select(undefined); clearTarget?.() }} />}
   </div>
 }

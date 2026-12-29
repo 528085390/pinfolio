@@ -22,7 +22,7 @@ type DrawerProps = {
   /** 连的是哪个 Kuma：上游原版没有「立即观测」背后的那些扩展，就不渲染那一段 */
   flavor?: 'fork' | 'upstream'
   onClose: () => void
-  onChanged?: () => void
+  onChanged?: (createdId?: number) => void
   assets?: Array<{ id: number; name: string; custom?: any }>
   onIncidents?: (id: number) => void
   onOpenAsset?: (id: number) => void

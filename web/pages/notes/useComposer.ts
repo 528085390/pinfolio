@@ -7,7 +7,7 @@ type Options = {
   visible: boolean
   /** 保存成功后重新拉列表 */
   reload: () => Promise<void> | void
-  refreshMeta: () => void
+  refreshMeta: (createdId?: number) => void
   onError: (msg: string) => void
 }
 
@@ -56,12 +56,12 @@ export function useComposer({ visible, reload, refreshMeta, onError }: Options) 
     if (!canSave || !att.allowSave()) return
     setSaving(true)
     try {
-      await api.notes.create({ content, pinned: draftPinned })
+      const created = await api.notes.create({ content, pinned: draftPinned })
       att.clear()
       setDraft('')
       setDraftPinned(false)
       await reload()
-      refreshMeta()
+      refreshMeta(created.id)
     } catch (e: any) {
       onError(e.message)
     } finally {

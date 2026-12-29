@@ -418,9 +418,9 @@ export function parsePreviewView(raw: unknown): PreviewViewInput {
   }
 }
 
-export function parseResultsQuery(raw: Record<string, string | undefined>): { limit: number; offset: number } {
+export function parseResultsQuery(raw: Record<string, string | undefined>): { limit: number; offset: number; checkId?: number } {
   for (const key of Object.keys(raw)) {
-    if (key !== 'limit' && key !== 'cursor') invalid(`Unknown query parameter: ${key}`)
+    if (key !== 'limit' && key !== 'cursor' && key !== 'checkId') invalid(`Unknown query parameter: ${key}`)
   }
   const limit = raw.limit === undefined || raw.limit === ''
     ? DEFAULT_VIEW_RESULTS_LIMIT
@@ -433,7 +433,7 @@ export function parseResultsQuery(raw: Record<string, string | undefined>): { li
     offset = Number(m[1])
     if (!Number.isSafeInteger(offset) || offset < 0) invalid('Invalid cursor')
   }
-  return { limit, offset }
+  return { limit, offset, ...(raw.checkId !== undefined ? { checkId: parsePositiveInt(raw.checkId, 'checkId') } : {}) }
 }
 
 export type PutDashboardWidgetInput = {

@@ -7,7 +7,7 @@ import { Button, Drawer, Field, Spinner } from '../ui'
 import { PushCredentials, WatchSettings } from './PushSettings'
 import { pinOf } from './form'
 
-export function CreateMonitorDrawer({ onClose, onChanged }: { onClose: () => void; onChanged?: () => void }) {
+export function CreateMonitorDrawer({ onClose, onChanged }: { onClose: () => void; onChanged?: (createdId?: number) => void }) {
   const [type, setType] = useState<MonitorInput['type']>('http')
   const [form, setForm] = useState({
     name: '', group: '', url: '', hostname: '', port: '443', interval: '60', retryInterval: '5', outboundMode: 'follow',
@@ -66,7 +66,7 @@ export function CreateMonitorDrawer({ onClose, onChanged }: { onClose: () => voi
     setSaving(true)
     try {
       const created = await api.monitors.create(input)
-      onChanged?.()
+      onChanged?.(created.monitor.id)
       if (created.pushToken) setToken(created.pushToken)
       else onClose()
     } catch (e: any) {

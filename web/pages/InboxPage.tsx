@@ -1,6 +1,6 @@
 import { Relations } from '../components/Relations'
 import { SavedViewsBar } from '../components/SavedViewsBar'
-import { ViewResultsPanel } from '../components/ViewResultsPanel'
+import { useSavedView, ViewResultsPanel } from '../components/ViewResultsPanel'
 import type { InboxViewFilter, SavedViewDto } from '../../shared/views'
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ClipboardEvent, DragEvent } from 'react'
@@ -80,7 +80,7 @@ function Meta({ item, enrichStatus, enrichMode }: { item: Item; enrichStatus?: s
   </span>
 }
 
-function Capture({ select, refresh }: { select: (id: number) => void; refresh: () => void }) {
+function Capture({ select, refresh }: { select: (id: number) => void; refresh: (createdId?: number) => void }) {
   const [content, setContent] = useState('')
   const [title, setTitle] = useState('')
   const [labels, setLabels] = useState('')
@@ -113,13 +113,13 @@ function Capture({ select, refresh }: { select: (id: number) => void; refresh: (
       const up = await uploader.uploadAll(receipt.id)
       if (!up.ok) {
         // Keep failed files & draft state visible so owner can retry without silently dropping attachments!
-        refresh()
+        refresh(receipt.id)
         return
       }
       uploader.clear()
     }
     setContent(''); setTitle(''); setLabels(''); setPriority('normal')
-    refresh()
+    refresh(receipt.deduplicated ? undefined : receipt.id)
   })
 
   function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
@@ -433,9 +433,8 @@ export default function InboxPage({ openTask, openNote, refreshMeta, attempts, t
   const [source, setSource] = useState('')
   const [tag, setTag] = useState('')
   const [selected, select] = useState<number>()
-  const [savedView, setSavedView] = useState<SavedViewDto | null>(null)
   const [editView, setEditView] = useState<SavedViewDto | null>(null)
-  const [svRev, setSvRev] = useState(0)
+  const { savedView, setSavedView, revision, createdId, refreshView } = useSavedView()
   useEffect(() => {
     if (initialView) {
       setSavedView(initialView)
@@ -529,15 +528,15 @@ export default function InboxPage({ openTask, openNote, refreshMeta, attempts, t
     } finally { setBatchBusy(false) }
   }
 
-  const refresh = () => setEpoch(n => n + 1)
+  const refresh = (id?: number) => { setEpoch(n => n + 1); refreshView(id) }
   return <Attempts.Provider value={attempts}><div className="page ib-page">
     <SavedViewsBar
       resourceKind="inbox"
       activeViewId={savedView?.id ?? null}
-      onSelectView={(v) => setSavedView(v)}
+      onSelectView={setSavedView}
       externalEditView={editView}
       onClearExternalEdit={() => setEditView(null)}
-      onChanged={() => setSvRev((n) => n + 1)}
+      onChanged={refreshView}
       getCurrentFilter={(): InboxViewFilter => {
         const f: InboxViewFilter = { status: status as InboxViewFilter['status'] }
         if (source) f.sourceType = source as InboxViewFilter['sourceType']
@@ -545,15 +544,16 @@ export default function InboxPage({ openTask, openNote, refreshMeta, attempts, t
         return f
       }}
     />
+    <Capture select={select} refresh={refresh} />
     {savedView ? (
       <ViewResultsPanel
         view={savedView}
-        revision={epoch + svRev}
+        revision={revision}
+        createdId={createdId}
         onEdit={() => setEditView(savedView)}
         onOpenItem={(item) => select(Number(item.id))}
       />
     ) : <>
-    <Capture select={select} refresh={refresh} />
     <div className="ib-filters">
       <select className="input" aria-label={t('整理状态')} value={status} onChange={e => setStatus(e.target.value)}>{options(states())}</select>
       <select className="input" aria-label={t('来源类型')} value={source} onChange={e => setSource(e.target.value)}>

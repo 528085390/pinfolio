@@ -41,6 +41,7 @@ export type ResolvedRefSummary = NonNullable<SavedViewDto['resolvedRefs']>
 export type QueryPortResult = {
   items: Record<string, unknown>[]
   total: number
+  matches?: boolean
   totalExact: boolean
   hasMore: boolean
   nextCursor: string | null
@@ -73,6 +74,7 @@ export interface ViewQueryPort {
     sort: string
     limit: number
     offset: number
+    checkId?: number
     now: Date
     timeZone: string
   }): Promise<QueryPortResult>

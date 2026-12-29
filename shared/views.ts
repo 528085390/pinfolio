@@ -196,6 +196,7 @@ export type DashboardLayoutDto = {
 export type ViewResultResponse<T = Record<string, unknown>> = {
   view: SavedViewDto
   items: T[]
+  matches?: boolean
   total: number
   totalExact: boolean
   hasMore: boolean

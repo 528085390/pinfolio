@@ -182,6 +182,16 @@ async function inspectRefsImpl(
   return { issues, stale: issues.some((i) => i.severity === 'error'), resolvedRefs }
 }
 
+// 用相同筛选条件一次统计总数和指定记录是否命中，不受当前分页影响。
+async function countMatches(run: QueryFn, ids: string, args: Value[], checkId?: number) {
+  const probe = checkId === undefined ? '' : ', COUNT(CASE WHEN id=? THEN 1 END) AS hits'
+  const [row] = await run(
+    `SELECT COUNT(*) AS total${probe} FROM (${ids}) AS matching`,
+    checkId === undefined ? args : [checkId, ...args],
+  )
+  return { total: Number(row.total), matches: checkId === undefined ? undefined : Number(row.hits) > 0 }
+}
+
 async function queryTasks(
   run: QueryFn,
   pg: boolean,
@@ -192,6 +202,7 @@ async function queryTasks(
   now: Date,
   timeZone: string,
   refInfo: { issues: ViewFilterIssue[]; stale: boolean; resolvedRefs: ResolvedRefSummary },
+  checkId?: number,
 ): Promise<QueryPortResult> {
   const window = buildWindow(f.dueMode, f.duePreset, f.dueFrom, f.dueTo, now, timeZone)
   if (refInfo.stale) return emptyResult(window, refInfo.issues, true, refInfo.resolvedRefs)
@@ -251,8 +262,7 @@ async function queryTasks(
   }
 
   const whereSql = where.join(' AND ')
-  const [countRow] = await run(`SELECT COUNT(*) AS total FROM tasks WHERE ${whereSql}`, args)
-  const total = Number(countRow?.total ?? 0)
+  const { total, matches } = await countMatches(run, `SELECT id FROM tasks WHERE ${whereSql}`, args, checkId)
 
   const deadline = pg
     ? `CAST(EXTRACT(EPOCH FROM COALESCE(tasks.due_at, (tasks.due_date || 'T15:59:59.999Z')::timestamptz)) * 1000 AS BIGINT)`
@@ -301,6 +311,7 @@ async function queryTasks(
   return {
     items,
     total,
+    matches,
     totalExact: true,
     hasMore,
     nextCursor: hasMore ? `o:${offset + page.length}` : null,
@@ -319,6 +330,7 @@ async function queryNotes(
   limit: number,
   offset: number,
   refInfo: { issues: ViewFilterIssue[]; stale: boolean; resolvedRefs: ResolvedRefSummary },
+  checkId?: number,
 ): Promise<QueryPortResult> {
   if (refInfo.stale) return emptyResult(null, refInfo.issues, true, refInfo.resolvedRefs)
 
@@ -339,8 +351,7 @@ async function queryNotes(
   }
 
   const whereSql = where.join(' AND ')
-  const [countRow] = await run(`SELECT COUNT(*) AS total FROM notes n WHERE ${whereSql}`, args)
-  const total = Number(countRow?.total ?? 0)
+  const { total, matches } = await countMatches(run, `SELECT id FROM notes n WHERE ${whereSql}`, args, checkId)
 
   const orderSql =
     sort === 'newest' ? 'n.id DESC'
@@ -387,6 +398,7 @@ async function queryNotes(
   return {
     items,
     total,
+    matches,
     totalExact: true,
     hasMore,
     nextCursor: hasMore ? `o:${offset + page.length}` : null,
@@ -407,6 +419,7 @@ async function queryInbox(
   now: Date,
   timeZone: string,
   refInfo: { issues: ViewFilterIssue[]; stale: boolean; resolvedRefs: ResolvedRefSummary },
+  checkId?: number,
 ): Promise<QueryPortResult> {
   const window = buildWindow(f.dateMode, f.datePreset, f.dateFrom, f.dateTo, now, timeZone)
   if (refInfo.stale) return emptyResult(window, refInfo.issues, true, refInfo.resolvedRefs)
@@ -435,8 +448,7 @@ async function queryInbox(
   }
 
   const whereSql = where.join(' AND ')
-  const [countRow] = await run(`SELECT COUNT(*) AS total FROM inbox_items WHERE ${whereSql}`, args)
-  const total = Number(countRow?.total ?? 0)
+  const { total, matches } = await countMatches(run, `SELECT id FROM inbox_items WHERE ${whereSql}`, args, checkId)
 
   const orderSql =
     sort === 'captured_asc' ? 'captured_at ASC, id ASC'
@@ -467,6 +479,7 @@ async function queryInbox(
   return {
     items,
     total,
+    matches,
     totalExact: true,
     hasMore,
     nextCursor: hasMore ? `o:${offset + page.length}` : null,
@@ -487,6 +500,7 @@ async function queryAssets(
   now: Date,
   timeZone: string,
   refInfo: { issues: ViewFilterIssue[]; stale: boolean; resolvedRefs: ResolvedRefSummary },
+  checkId?: number,
 ): Promise<QueryPortResult> {
   const window = buildWindow(f.expiryMode, f.expiryPreset, f.expiryFrom, f.expiryTo, now, timeZone)
   if (refInfo.stale) return emptyResult(window, refInfo.issues, true, refInfo.resolvedRefs)
@@ -551,8 +565,7 @@ async function queryAssets(
   }
 
   const whereSql = where.join(' AND ')
-  const [countRow] = await run(`SELECT COUNT(*) AS total FROM assets a WHERE ${whereSql}`, args)
-  const total = Number(countRow?.total ?? 0)
+  const { total, matches } = await countMatches(run, `SELECT id FROM assets a WHERE ${whereSql}`, args, checkId)
 
   const orderSql =
     sort === 'expires_asc' ? "CASE WHEN a.expires_at IS NULL OR a.expires_at='' THEN 1 ELSE 0 END ASC, a.expires_at ASC, a.id DESC"
@@ -601,6 +614,7 @@ async function queryAssets(
   return {
     items,
     total,
+    matches,
     totalExact: true,
     hasMore,
     nextCursor: hasMore ? `o:${offset + page.length}` : null,
@@ -619,6 +633,7 @@ async function queryMonitors(
   limit: number,
   offset: number,
   refInfo: { issues: ViewFilterIssue[]; stale: boolean; resolvedRefs: ResolvedRefSummary },
+  checkId?: number,
 ): Promise<QueryPortResult> {
   const where: string[] = ['1=1']
   const args: Value[] = []
@@ -664,11 +679,9 @@ async function queryMonitors(
     WHERE ${where.join(' AND ')}
   )`
 
-  const [countRow] = await run(
-    `${cteSql} SELECT COUNT(*) AS total FROM evaluated WHERE ${outerWhere.join(' AND ')}`,
-    outerArgs,
+  const { total, matches } = await countMatches(
+    run, `${cteSql} SELECT id FROM evaluated WHERE ${outerWhere.join(' AND ')}`, outerArgs, checkId,
   )
-  const total = Number(countRow?.total ?? 0)
 
   const orderSql =
     sort === 'name_asc' ? 'name ASC, id ASC'
@@ -718,6 +731,7 @@ async function queryMonitors(
   return {
     items,
     total,
+    matches,
     totalExact: true,
     hasMore,
     nextCursor: hasMore ? `o:${offset + page.length}` : null,
@@ -731,19 +745,19 @@ async function queryMonitors(
 function makeQueryPort(run: QueryFn, pg: boolean): ViewQueryPort {
   return {
     inspectRefs: (kind, filter, now = new Date()) => inspectRefsImpl(run, kind, filter, now),
-    async executeQuery({ resourceKind, filter, sort, limit, offset, now, timeZone }) {
+    async executeQuery({ resourceKind, filter, sort, limit, offset, now, timeZone, checkId }) {
       const refInfo = await inspectRefsImpl(run, resourceKind, filter, now)
       switch (resourceKind) {
         case 'task':
-          return queryTasks(run, pg, filter as TaskViewFilter, sort, limit, offset, now, timeZone, refInfo)
+          return queryTasks(run, pg, filter as TaskViewFilter, sort, limit, offset, now, timeZone, refInfo, checkId)
         case 'note':
-          return queryNotes(run, pg, filter as NoteViewFilter, sort, limit, offset, refInfo)
+          return queryNotes(run, pg, filter as NoteViewFilter, sort, limit, offset, refInfo, checkId)
         case 'inbox':
-          return queryInbox(run, pg, filter as InboxViewFilter, sort, limit, offset, now, timeZone, refInfo)
+          return queryInbox(run, pg, filter as InboxViewFilter, sort, limit, offset, now, timeZone, refInfo, checkId)
         case 'asset':
-          return queryAssets(run, pg, filter as AssetViewFilter, sort, limit, offset, now, timeZone, refInfo)
+          return queryAssets(run, pg, filter as AssetViewFilter, sort, limit, offset, now, timeZone, refInfo, checkId)
         case 'monitor':
-          return queryMonitors(run, pg, filter as MonitorViewFilter, sort, limit, offset, refInfo)
+          return queryMonitors(run, pg, filter as MonitorViewFilter, sort, limit, offset, refInfo, checkId)
       }
     },
   }

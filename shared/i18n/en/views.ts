@@ -1,6 +1,9 @@
 import type { Dict } from '../core'
 
 export const views: Dict = {
+  '已创建，符合当前视图筛选条件': 'Created. This record matches the current view.',
+  '已创建但不在当前视图': 'Created, but outside the current view.',
+  '查看记录': 'View record',
   '我的视图': 'My Views',
   '默认列表': 'Default List',
   '保存当前视图': 'Save Current View',

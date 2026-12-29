@@ -179,8 +179,9 @@ export const viewsApi = {
       body: JSON.stringify(input),
       signal,
     }),
-  results: (id: number, opts: { limit?: number; cursor?: string | null; signal?: AbortSignal } = {}) => {
+  results: (id: number, opts: { checkId?: number; limit?: number; cursor?: string | null; signal?: AbortSignal } = {}) => {
     const params = new URLSearchParams()
+    if (opts.checkId) params.set('checkId', String(opts.checkId))
     if (opts.limit) params.set('limit', String(opts.limit))
     if (opts.cursor) params.set('cursor', opts.cursor)
     const qs = params.toString()

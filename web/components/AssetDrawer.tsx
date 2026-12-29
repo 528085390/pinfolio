@@ -20,7 +20,7 @@ export function AssetDrawer({ open, assetId, fields, tags, onClose, onSaved }: {
   fields: FieldDef[]
   tags: Tag[]
   onClose: () => void
-  onSaved: () => void
+  onSaved: (createdId?: number) => void
 }) {
   const [currentId, setCurrentId] = useState<number | null>(null)
   const [form, setForm] = useState<AssetFormState>(blank())
@@ -89,7 +89,7 @@ export function AssetDrawer({ open, assetId, fields, tags, onClose, onSaved }: {
     try {
       if (currentId === null) {
         const created = await api.assets.create(buildPayload(form, tagsText))
-        onSaved()
+        onSaved(created.id)
         await load(created.id)
       } else {
         await api.assets.update(currentId, buildPayload(form, tagsText))

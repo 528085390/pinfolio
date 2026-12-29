@@ -24,6 +24,10 @@
 3. 显式传入 `E2E_BASE` 时仅允许回环地址，且目标实例必须在 `/api/health` 声明 `isolated:true` 或 `testMode:true`，同时必须自带 `PINBOARD_TOKEN`；runner 绝不回退到本地库发令牌。避免遗留 `ALERT_E2E_BASE`、`E2E_ONLY` 等覆盖。
 4. 检查最终通过数和失败项，另看浏览器日志。结束后确认只清理了本次临时数据。
 
+## 保存视图
+
+构建后设置 `E2E_ONLY=e2e-saved-views` 并运行 `node tests/run.mjs --only=ci`。[浏览器用例](e2e-saved-views.mjs) 创建 505 条便签和 65 条任务，在 1280px 与 390px 下回读五类视图的筛选和排序，检查新增记录提示、组内移动、并发冲突、重新登录、首页布局和源记录保留。设置 `PG_BIN_DIR` 后运行 `node --import tsx --test tests/unit/saved-views.test.mts tests/unit/pg-saved-views.test.mts`，双库共用[契约](unit/saved-views-contract.mts)，另测并发移动和跨页命中。
+
 ## 便签草稿与上传
 
 先执行 `pnpm build`，设置 `E2E_ONLY=e2e-note-drafts,e2e-files,e2e-image` 后运行 `node tests/run.mjs --only=ci`。[草稿用例](e2e-note-drafts.mjs) 在 1280px 和 390px 下拦截上传，核验两种编辑器、切页和刷新保护、文件字节、失败处理与连续版本冲突。保存、下载和冲突均使用隔离实例的真实接口。

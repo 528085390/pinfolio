@@ -175,6 +175,12 @@ export async function runSavedViewsContractSuite(env: SavedViewsContractEnv) {
   const seenNoteIds = [...notePage1.items, ...notePage2.items].map((r) => Number(r.id))
   assert.equal(new Set(seenNoteIds).size, 3)
   assert.ok(seenNoteIds.includes(oldNoteId))
+  const probe = await svc.queryResults(noteView.id, { checkId: String(oldNoteId), limit: '1' })
+  assert.equal(probe.total, 3)
+  assert.notEqual(probe.items[0].id, oldNoteId)
+  assert.equal(probe.matches, true)
+  assert.equal(notePage1.matches, undefined)
+  await assert.rejects(svc.queryResults(noteView.id, { checkId: '0' }), ValidationError)
 
   // 5. 收件箱视图：来源 + 标签 + 文本
   await env.seed.createInbox({ title: 'API capture', content: 'body alpha', sourceType: 'agent', tags: ['docs'], capturedAt: '2026-12-27T10:00:00.000Z' })
@@ -233,6 +239,12 @@ export async function runSavedViewsContractSuite(env: SavedViewsContractEnv) {
   assert.equal(monRes.total, 2)
   assert.deepEqual(monRes.items.map((r) => r.name).sort(), ['Down API', 'Missing Cron'])
 
+  for (const [view, page] of [[next7View, next7Res], [inboxView, inboxRes], [assetView, assetRes], [monView, monRes]] as const) {
+    const id = String(page.items[0].id)
+    assert.equal((await svc.queryResults(view.id, { checkId: id })).matches, true)
+    assert.equal((await svc.queryResults(view.id, { checkId: '9999999' })).matches, false)
+  }
+
   // 8. 首页布局：增改排序、乐观锁 409、删除视图自动解除组件且不删源数据
   const layout0 = await svc.getDashboardLayout()
   assert.equal(layout0.version, 1)
@@ -267,6 +279,7 @@ export async function runSavedViewsContractSuite(env: SavedViewsContractEnv) {
   const staleNoteRes = await svc.queryResults(noteView.id, {})
   assert.equal(staleNoteRes.stale, true)
   assert.equal(staleNoteRes.total, 0)
+  assert.equal((await svc.queryResults(noteView.id, { checkId: String(oldNoteId) })).matches, false)
   assert.equal(staleNoteRes.items.length, 0)
   assert.ok(staleNoteRes.issues.some((i) => i.code === 'missing_tag' && i.refId === env.seed.tagId))
 

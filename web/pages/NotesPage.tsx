@@ -1,6 +1,6 @@
 import { Relations } from '../components/Relations'
 import { SavedViewsBar } from '../components/SavedViewsBar'
-import { ViewResultsPanel } from '../components/ViewResultsPanel'
+import { useSavedView, ViewResultsPanel } from '../components/ViewResultsPanel'
 import type { NoteViewFilter, SavedViewDto } from '../../shared/views'
 import { useCallback, useEffect, useState, useRef, type MouseEvent } from 'react'
 import { Archive, Inbox, Pin } from 'lucide-react'
@@ -43,14 +43,14 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
   onOpenAsset: (id: number) => void
   archivedCount: number
 }) {
-  const [svRev, setSvRev] = useState(0)
-  const refreshAll = useCallback(() => {
+  const { savedView, setSavedView, revision, createdId, refreshView } = useSavedView()
+  const refreshAll = useCallback((id?: number) => {
     refreshMeta()
-    setSvRev((n) => n + 1)
-  }, [refreshMeta])
+    refreshView(id)
+  }, [refreshMeta, refreshView])
   const N = useNotes(refreshAll, active)
-  const C = useComposer({ visible: active && !N.archivedMode, reload: N.reload, refreshMeta: refreshAll, onError: N.setError })
-  const [savedView, setSavedView] = useState<SavedViewDto | null>(null)
+  const showComposer = !!savedView || !N.archivedMode
+  const C = useComposer({ visible: active && showComposer, reload: N.reload, refreshMeta: refreshAll, onError: N.setError })
   const [editView, setEditView] = useState<SavedViewDto | null>(null)
   const [previewNoteId, setPreviewNoteId] = useState<number>()
   useEffect(() => {
@@ -120,10 +120,10 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
       <SavedViewsBar
         resourceKind="note"
         activeViewId={savedView?.id ?? null}
-        onSelectView={(v) => setSavedView(v)}
+        onSelectView={setSavedView}
         externalEditView={editView}
         onClearExternalEdit={() => setEditView(null)}
-        onChanged={() => setSvRev((n) => n + 1)}
+        onChanged={refreshView}
         tags={tags}
         getCurrentFilter={(): NoteViewFilter => {
           const f: NoteViewFilter = { archived: N.archivedMode ? '1' : '0' }
@@ -137,16 +137,17 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
           return f
         }}
       />
+      {showComposer && <Composer c={C} tags={tags} />}
+      {N.error ? <div className="alert" style={{ marginTop: 14 }}>{N.error}</div> : null}
       {savedView ? (
         <ViewResultsPanel
           view={savedView}
-          revision={svRev}
+          revision={revision}
+          createdId={createdId}
           onEdit={() => setEditView(savedView)}
           onOpenItem={(item) => setPreviewNoteId(Number(item.id))}
         />
       ) : <>
-      {N.archivedMode ? null : <Composer c={C} tags={tags} />}
-
       <FilterBar
         archivedMode={N.archivedMode}
         archivedCount={archivedCount}
@@ -164,7 +165,6 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
         onSearchInput={N.setSearchInput}
       />
 
-      {N.error ? <div className="alert" style={{ marginTop: 14 }}>{N.error}</div> : null}
 
       {/* 筛选、翻页或别处的更新可能让正在编辑的卡片离开列表。 */}
       {!N.archivedMode && N.edit.base && !N.notes.some(n => n.id === N.edit.base?.id) && (
