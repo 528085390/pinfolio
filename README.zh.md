@@ -10,7 +10,7 @@
 pinfolio 是自托管的单用户应用。便签、信息收件箱、事务中心、项目空间、Agent 协作面板、事件中心、资产、观测、只读邮件、主机、服务、备份和设置共用一个 Web 服务。`0.6.0` 起支持 **PostgreSQL 17** 生产运行时（结构化 JSON 日志、`/api/ready`、`/api/system/status`、`/api/system/jobs`、容器内置 `dist/migrate-sqlite-to-pg.js` 离线迁库与对账 CLI），同时保留过渡期 SQLite 兼容模式供本地开发与测试使用；台账、附件与部分设置还涉及独立文件或对象存储。
 
 - **开始使用**。先选 [部署方式](docs/deploy.zh.md)，再看 [功能说明](docs/features.zh.md) 和 [录入示例](docs/adding-assets.md)。Windows [桌面客户端](docs/desktop.zh.md) 和 [Rust 预览版](docs/desktop.zh.md#rust-桌面预览)连接已有服务。
-- **升级到 0.10.1**。先备份并验证恢复。从 0.10.0 升级需应用 PG17 `0016_inbox_upload_intents`（0001–0016 共 16 项）或 SQLite `v26`（新增 `inbox_upload_intents`），核对 64 张业务表、40 条 `IDENTITY` 序列与 28 张高水位表。从 0.9.0 升级需应用 PG17 `0011–0016` 或 SQLite `v21–v26`。本补丁版本包含收件箱上传意图与误转换补传恢复（#32）、保存视图组内原子排序/筛选继承/新增匹配提示（#33），以及收件箱已转换便签关联跟进任务的持久回显与幂等创建（#34）。安全默认配置不变。回滚须将 `pinfolio:0.10.0-ssh` 与升级前数据一并恢复。详情及更早版本路径见[升级手册](docs/upgrade.zh.md)。
+- **升级到 0.10.2**。先备份并验证恢复。从 0.10.1 升级**无新增数据库迁移**（PG17 仍为 `0016_inbox_upload_intents`、0001–0016 共 16 项，SQLite 仍为 `v26`；核对 64 张业务表、40 条 `IDENTITY` 序列与 28 张高水位表）。从 0.10.0 升级需应用 PG17 `0016_inbox_upload_intents` 或 SQLite `v26`；从 0.9.0 升级需应用 PG17 `0011–0016` 或 SQLite `v21–v26`。本补丁版本修复可选 Agent 队列桥接示例 `tools/queue-bridge-example.mjs` 在守护模式等待期间提前退出的问题（#35），补齐进程级回环测试与文档。安全默认配置不变。回滚须将 `pinfolio:0.10.1-ssh` 与升级前备份一并恢复。详情及更早版本路径见[升级手册](docs/upgrade.zh.md)。
 - **管理数据**。迁移前核对 [备份范围](docs/backup-restore.zh.md) 和 [升级步骤](docs/upgrade.zh.md)。遇到故障查 [常见问题](docs/faq.zh.md)。
 - **参与开发**。从 [开发与测试](tests/README.md)、[API](docs/api.zh.md)、[贡献约定](CONTRIBUTING.md) 和 [安全报告渠道](SECURITY.md) 开始。
 - [在线演示](https://pinfolio.raylx.xyz) 仅用于体验，请勿输入个人数据。

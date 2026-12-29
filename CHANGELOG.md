@@ -84,6 +84,17 @@
 
 - 在线演示站换到 `https://pinfolio.raylx.xyz`（原 `https://raylxpj.us.ci` 随 az 退役失效）：README 两版、`docs/release.md`、CI 的 `edge` job 注释同步。
 
+## [0.10.2] - 待发布 / Pending
+
+- **可选 Agent 队列桥接示例守护保活修复（#35，P1）**。修复 `tools/queue-bridge-example.mjs` 在守护模式下遇到空队列或临时失败等待期间因定时器被 `unref` 而提前退出（exit 13）的问题：`sleep()` 在 `stopping` 已置位时立即返回，等待期间保留 `setTimeout` 与 `setInterval` 引用并经统一 `finish()` 成对清理；保留指数退避（默认 1 秒起连续失败加倍、上限 30 秒、成功后重置）、`--once`（单轮执行、失败非零退出且不重试）、`--dry-run`（仅展示候选任务不领取）及 `SIGINT`/`SIGTERM` 等待期退出码 0 语义。
+- **Optional Agent queue bridge daemon keep-alive fix (#35, P1)**. Fixed `tools/queue-bridge-example.mjs` exiting prematurely (exit 13) during idle or retry waits in daemon mode after calling `unref()` on wait timers: `sleep()` returns immediately when already stopping, keeps both `setTimeout` and `setInterval` referenced while waiting, and clears both together via `finish()`. Preserves bounded exponential backoff (1s initial, doubling up to 30s, reset on success), `--once` (single cycle, nonzero exit without retrying), `--dry-run` (prints candidates without claiming), and exit code 0 on `SIGINT`/`SIGTERM` during waits.
+
+- **测试与文档同步**。新增进程级回环测试 `tests/queue-bridge.test.mjs`（含 Windows IPC 辅助 `tests/helpers/queue-bridge-preload.mjs`），覆盖短/长连接空队列轮询、503 退避与恢复、`SIGINT`/`SIGTERM` 中断、`--once` 与 `--dry-run`；纳入 `tests/run.mjs`（`ci` 分组）与 `tests/README.md`，并同步双语 `docs/agent.md` / `docs/agent.zh.md`。
+- **Tests and docs**. Added loopback process-level test `tests/queue-bridge.test.mjs` (with Windows IPC helper `tests/helpers/queue-bridge-preload.mjs`) covering idle polling over `close`/`keep-alive`, 503 backoff and recovery, `SIGINT`/`SIGTERM` interruption, `--once` and `--dry-run`; wired it into `tests/run.mjs` (`ci` suite) and `tests/README.md`, and synced `docs/agent.md` and `docs/agent.zh.md`.
+
+- **升级与回滚注意**。从 `0.10.1` 升级**无新增数据库迁移**，PG17 仍为 `0016_inbox_upload_intents`（0001–0016 共 16 项），SQLite 仍为 `v26`；核对 **64 张业务表 / 40 条 `IDENTITY` 序列 / 28 张高水位表**（历史 `0.10.0` 基线仍为 63/39/27，`0.9.0` 仍为 52/31/17）。安全默认配置不变；从 `0.10.0` 或更早版本升级时按对应路径应用待执行迁移。升级前先备份并验证可恢复；回滚须停写并暂停投递，将 `pinfolio:0.10.1-ssh` 与对应升级前备份一并恢复。
+- **Upgrade and rollback notes**. Upgrading from `0.10.1` adds **no database migrations**. PG17 remains `0016_inbox_upload_intents` (0001–0016, 16 migrations total) and SQLite remains `v26`; verify **64 application tables / 40 `IDENTITY` sequences / 28 high-water tables** (historical `0.10.0` stays 63/39/27 and `0.9.0` stays 52/31/17). Default security settings are unchanged; upgrades from `0.10.0` or earlier apply the pending migrations along those paths. Back up and verify recovery before upgrading; to roll back, pause writes and deliveries and restore `pinfolio:0.10.1-ssh` together with the matching pre-upgrade backup.
+
 ## [0.10.1] - 待发布 / Pending
 
 - **智能收件箱上传意图与转换保护（#32）**。新增 `inbox_upload_intents` 表（SQLite `v26` / PG17 `0016_inbox_upload_intents`），支持所有者在 `POST /api/inbox` 同事务传入可选 `uploadIntents`，并通过 `GET /api/inbox/:id/attachments` 返回 `uploadIntents`、`POST /api/inbox/:id/upload-intents`、`/:key/cancel`、`/cancel-all` 与跨视图共享上传队列管理状态（前端错误对象补齐 `includeCode`）。任一 `pending` 上传意图会跨客户端阻塞转换（`note`/`task`）与忽略，返回 `409 uploads_pending`；超过 30 分钟无活跃更新且本进程无活动上传流的遗留 `pending` 意图在启动恢复（`recoverOnStart`）与读取附件列表时安全标为 `failed`（`upload_intent_expired`）。对已转换箱项的迟到上传返回 `409 item_converted`，并提供需显式确认与目标便签核验的恢复接口 `POST /api/inbox/:id/attachments/recover-upload`（`confirm=1`、`targetNoteId`，支持 `intentKey` 幂等重放）。
