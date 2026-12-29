@@ -24,6 +24,12 @@
 3. 显式传入 `E2E_BASE` 时仅允许回环地址，且目标实例必须在 `/api/health` 声明 `isolated:true` 或 `testMode:true`，同时必须自带 `PINBOARD_TOKEN`；runner 绝不回退到本地库发令牌。避免遗留 `ALERT_E2E_BASE`、`E2E_ONLY` 等覆盖。
 4. 检查最终通过数和失败项，另看浏览器日志。结束后确认只清理了本次临时数据。
 
+## Agent 队列桥接示例
+
+`node --test tests/queue-bridge.test.mjs` 可单独运行[进程测试](queue-bridge.test.mjs)。它只用 Node 内置模块、回环 HTTP 替身和合成令牌，验证短连接与长连接上的空队列轮询、503 退避与恢复、等待时停止、`--once` 和 `--dry-run`。POSIX 发送 SIGINT 和 SIGTERM，Windows 通过不保持子进程存活的 IPC 触发同一组信号处理器。
+
+该脚本也随 `ci` 分组运行。构建后设置 `E2E_ONLY=e2e-queue,queue-bridge`，再执行 `node tests/run.mjs --only=ci`，可同时验证[队列页面与租约](e2e-queue.mjs)。
+
 ## 保存视图
 
 构建后设置 `E2E_ONLY=e2e-saved-views` 并运行 `node tests/run.mjs --only=ci`。[浏览器用例](e2e-saved-views.mjs) 创建 505 条便签和 65 条任务，在 1280px 与 390px 下回读五类视图的筛选和排序，检查新增记录提示、组内移动、并发冲突、重新登录、首页布局和源记录保留。设置 `PG_BIN_DIR` 后运行 `node --import tsx --test tests/unit/saved-views.test.mts tests/unit/pg-saved-views.test.mts`，双库共用[契约](unit/saved-views-contract.mts)，另测并发移动和跨页命中。

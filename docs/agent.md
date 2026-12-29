@@ -183,4 +183,6 @@ PINFOLIO_LEASE_PROOF="pfl_..." node dist/pinfolio.mjs queue submit 1 --epoch 1 -
 | `queue_fail` | `queue:report` | Report failure with explicit `retryClass` |
 | `queue_submit` | `queue:report` | Submit deliverable into `in_review` under lease fence and task version |
 
-An optional pull-based reference bridge with bounded exponential backoff (1s–30s, no arbitrary shell execution, no vendor lock-in) is provided at [queue-bridge-example.mjs](../tools/queue-bridge-example.mjs).
+The optional [pull bridge example](../tools/queue-bridge-example.mjs) polls continuously by default. It waits one second between empty polls. After an error, the delay starts at one second and doubles on consecutive failures up to 30 seconds. A successful cycle resets the delay. During an idle or backoff wait, `SIGINT` or `SIGTERM` clears the timers and exits with code 0.
+
+Use `--once` to run one cycle and exit with a nonzero code on failure without retrying. Use `--dry-run` to show candidates without claiming them. The example runs no arbitrary shell commands and requires no specific client or cloud service.

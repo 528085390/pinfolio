@@ -183,4 +183,6 @@ PINFOLIO_LEASE_PROOF="pfl_..." node dist/pinfolio.mjs queue submit 1 --epoch 1 -
 | `queue_fail` | `queue:report` | 报告失败与显式 `retryClass` |
 | `queue_submit` | `queue:report` | 凭租约与任务版本原子交付至 `in_review` |
 
-仓库另附可选拉取桥接示例 [queue-bridge-example.mjs](../tools/queue-bridge-example.mjs)（有界指数退避 1s→30s，零任意 shell 执行，不依赖特定第三方客户端或云端）。
+可选的[拉取桥接示例](../tools/queue-bridge-example.mjs)默认持续轮询。队列为空时默认等 1 秒再查，连续出错时从 1 秒开始逐次加倍，最长等 30 秒，成功后重置退避。空闲或退避等待期间收到 `SIGINT` 或 `SIGTERM` 会清理定时器并以退出码 0 结束。
+
+`--once` 只运行一轮，失败时返回非零退出码并跳过重试。`--dry-run` 只显示候选任务，不领取。示例不执行任意 shell 命令，也不依赖特定客户端或云服务。

@@ -33,16 +33,17 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
 }
 
 const sleep = (ms) => new Promise(resolve => {
-  const timer = setTimeout(resolve, ms)
+  if (stopping) return resolve()
+  // 空闲 HTTP 连接不会保持进程存活，等待期间保留定时器引用。
+  function finish() {
+    clearTimeout(timer)
+    clearInterval(check)
+    resolve()
+  }
+  const timer = setTimeout(finish, ms)
   const check = setInterval(() => {
-    if (stopping) {
-      clearTimeout(timer)
-      clearInterval(check)
-      resolve()
-    }
+    if (stopping) finish()
   }, 100)
-  timer.unref?.()
-  check.unref?.()
 })
 
 async function runOnce() {
