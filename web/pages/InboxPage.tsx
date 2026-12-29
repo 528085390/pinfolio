@@ -284,7 +284,7 @@ function Capture({ select, refresh }: { select: (id: number) => void; refresh: (
         <button className="ib-result" onClick={() => select(activeCapture.itemId)}>
           {t('查看记录')} #{activeCapture.itemId}
         </button>
-        <button type="button" className="btn btn-sm" onClick={() => void uploads.cancelAllForItem(activeCapture.itemId).then(refresh)}>
+        <button type="button" className="btn btn-sm" onClick={() => void uploads.cancelAllForItem(activeCapture.itemId).then(() => refresh(activeCapture.itemId))}>
           {t('取消上传')}
         </button>
       </div>

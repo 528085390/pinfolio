@@ -122,7 +122,6 @@ export const inbox: Dict = {
   '全部收录': 'All captured',
   '部分文件失败（已上传 {done}/{total}，失败 {failed}）': 'Some files failed ({done}/{total} uploaded, {failed} failed)',
   '仅保留文字，已取消上传': 'Text saved only; uploads cancelled',
-  '查看记录': 'View item',
   '仅保留文字，取消上传': 'Keep text only & cancel uploads',
   '确认取消上传': 'Confirm cancel',
   '继续等待': 'Keep waiting',
