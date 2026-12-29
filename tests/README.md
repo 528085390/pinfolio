@@ -89,6 +89,12 @@ node --import tsx tests/with-pg17.mjs node --import tsx --test --test-concurrenc
 
 `E2E_ONLY=e2e-files node tests/run.mjs --only=ci` 在隔离页面上传 ZIP，受限令牌按便签 ID 查找并逐字节回读。双库 HTTP 契约另验 PDF、Markdown 暂存、独立认证回读、摘要、归档与越权拒绝。CLI 模拟提交后响应截断和回执字段缺失，再查回执并重试。MCP 验证真实 stdio 子进程，具体客户端适配须另验。
 
+构建后设置 `TEST_BUNDLED_CLIENTS=1` 和 `PG_BIN_DIR`，运行下列双库契约。未设置打包开关时使用源码。复用隔离回环服务和[同一 stdio 会话](unit/agent-session.mts)，检查关系两端授权与续页、100 条匹配任务的两种游标、订阅创建与真实发布、确认与显式重建、跨身份隔离及实时撤权。
+
+```sh
+node --import tsx --test --test-concurrency=2 tests/unit/projects-collab-slice-c.test.mts tests/unit/pg-projects-collab-slice-c.test.mts tests/unit/tasks-slice-b.test.mts tests/unit/pg-tasks-slice-b.test.mts tests/unit/events-slice-d.test.mts tests/unit/pg-events-slice-d.test.mts
+```
+
 ## 事务中心验收
 
 先执行 `pnpm build`。SQLite 在 `node tests/run.mjs --only=ci` 中运行 [e2e-tasks](e2e-tasks.mjs) 和 [e2e-task-queues](e2e-task-queues.mjs)，覆盖验收确认、队列顺序、计数、筛选跳转、协作面板清空筛选与迟到响应及手机布局。设置 PG_BIN_DIR 指向 PG17 后执行 `node --import tsx tests/pg-tasks-browser.mjs`，会新建临时集群和随机 schema，由同一 runner 检查隔离标记和测试身份后复用浏览器脚本。

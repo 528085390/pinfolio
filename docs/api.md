@@ -103,7 +103,7 @@ Paths are relative to `/api`. Owners require a same-origin session cookie. Agent
 | POST | `/events/:id/convert-to-task` | Idempotently create a linked task (`dedup_key = event:{id}:create_task:owner`) |
 | GET/POST | `/agent/events`, `/agent/events/:id`, `/agent/events/:id/tasks` | Filtered Agent views and idempotent event-to-task conversion (`events:read` + `tasks:write`) |
 | GET/POST/PATCH/DELETE | `/agent/subscriptions`, `/agent/subscriptions/:id` | Independent Agent subscription cursors (filter updates bump `filter_version`) |
-| POST | `/agent/subscriptions/:id/reset` | Explicitly rebuild cursor to `now`, `earliest`, or validated `from_seq` |
+| POST | `/agent/subscriptions/:id/reset` | Require `startMode` (`now`, `earliest`, or `from_seq`). Omission returns 400. Only `from_seq` requires and accepts a nonnegative integer `fromSeq`. Reset may skip or duplicate events |
 | GET | `/agent/subscriptions/:id/events` | Incremental pull ordered by `publish_seq ASC`; returns `409 CURSOR_REBUILD_REQUIRED` with `earliestSeq`, `latestSeq`, `reason` on filter/authz/retention drift |
 | POST | `/agent/subscriptions/:id/ack` | Idempotent `acked_seq` advance (`seq <= delivered_seq`, never mutates owner handling or incidents) |
 | GET/POST/PATCH/DELETE | `/events/host-alert-rules`, `/events/host-alert-rules/:id` | Owner-only host metric alert rules (`cpu_pct`/`mem_pct`/`disk_pct`, `recoverThreshold <= threshold`, consecutive samples); Agents receive `403` |

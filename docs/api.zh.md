@@ -351,7 +351,7 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | POST | `/agent/events/:id/tasks` | 幂等转待办，需 `events:read` 和 `tasks:write` |
 | GET/POST | `/agent/subscriptions` | 列出或创建当前 Agent 的独立订阅 |
 | PATCH/DELETE | `/agent/subscriptions/:id` | 修改或删除订阅，跨身份返回 404。修改筛选递增 `filter_version` |
-| POST | `/agent/subscriptions/:id/reset` | 显式重建游标并同步 `filter_version` 与 `authz_version` |
+| POST | `/agent/subscriptions/:id/reset` | 必填 `startMode`（`now`、`earliest`、`from_seq`），仅 `from_seq` 需且允许传非负整数 `fromSeq`。缺模式返回 400。重建会跳过或重复投递事件，并同步 `filter_version` 与 `authz_version` |
 | GET | `/agent/subscriptions/:id/events` | 严格按 `publish_seq ASC` 拉流；筛选变更、权限变更或过期返回 `409 CURSOR_REBUILD_REQUIRED`（含 `earliestSeq`/`latestSeq`/`reason`） |
 | POST | `/agent/subscriptions/:id/ack` | 幂等推进 `acked_seq`（禁止超 `delivered_seq`，不影响其他订阅、所有者处置或原故障） |
 | GET/POST | `/events/host-alert-rules` | 仅所有者可列出或创建主机告警规则（`cpu_pct`/`mem_pct`/`disk_pct`，`recoverThreshold <= threshold`）。无启用规则不告警 |

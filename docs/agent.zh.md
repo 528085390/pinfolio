@@ -102,7 +102,7 @@ stdio 工具 inbox_capture 输入 `{"content":"example","key":"capture-2","tags"
 tasks:write 需配套 tasks:read。旧令牌默认没有任务权限。taskIds 取正整数数组或显式 "*"，默认空数组，另可见自己创建及当前指派给自己的任务。改派不会保留历史经手权限。任务、依赖和回执不授权便签或附件。Agent 仅可为自己建任务、开始和提交。上传后须先保存并核对成果便签，交付可传 resultNoteId 或非空 summary。in_review 表示等待所有者验收。丢响应后用原键查 operation_status，unconfirmed 时原样重试，409 时先重读版本。运行 pnpm build:clients 后可使用以下命令。表中详情仅展示部分字段。
 
 ```sh
-node dist/pinfolio.mjs tasks list --view all --json
+node dist/pinfolio.mjs tasks list --q "provider benchmarks" --priority high --limit 20 --json
 node dist/pinfolio.mjs tasks get 42 --json
 node dist/pinfolio.mjs tasks create "Check report" --due-date 2027-01-10 --key create-42 --json
 node dist/pinfolio.mjs tasks update 42 --version 1 --status doing --key start-42 --json
@@ -112,21 +112,17 @@ node dist/pinfolio.mjs operations status --key handoff-42 --json
 
 | MCP | Capability | Input | Output |
 |---|---|---|---|
-| task_list | tasks:read | `{"view":"today"}` | `{"items":[],"nextCursor":null}` |
+| task_list | tasks:read | `{"q":"provider benchmarks","priority":"high","limit":20}` | `{"items":[],"total":0,"nextCursor":null}` |
 | task_get | tasks:read | `{"id":42}` | `{"id":42,"title":"Check report","version":1,"status":"todo","blocked":false}` |
 | task_create | tasks:write | `{"title":"Check report","key":"create-42"}` | `{"id":42,"version":1,"status":"todo","updatedAt":"2026-12-28T12:00:00Z"}` |
 | task_update | tasks:write | `{"id":42,"version":1,"status":"doing","key":"start-42"}` | `{"id":42,"version":2,"status":"doing","updatedAt":"2026-12-28T12:01:00Z"}` |
 | task_submit | tasks:write | `{"id":42,"version":2,"summary":"Checked","key":"handoff-42"}` | `{"id":42,"version":3,"status":"in_review","updatedAt":"2026-12-28T12:02:00Z"}` |
 
+`q` 最多 200 个 UTF-16 码元，去掉首尾空白后按字面匹配标题或说明。`priority` 可取 `low`、`normal`、`high`，可与 `view`、`status`、`assignee` 组合。服务端先取授权范围与全部条件的交集，再统计 `total` 并分页。每页默认 20 条，最多 50 条。保持条件不变，把 `nextCursor` 原样作为 `cursor` 或 `--cursor` 传回，直到返回 null。修改条件后从第一页重查。
+
 ## 项目空间权限（只读零泄露）
 
 `projects:read` 默认关闭。`projectIds` 为正整数数组或显式 `"*"`，默认空数组。加入项目不会扩大或替代任何源资源权限；所有计数、链接列表、搜索与任务进度均先按实时权限过滤，悬挂链接对 Agent 直接隐藏。
-
-## 事件可见性与 `event.v1` Webhook 验签契约
-
-受限 Agent 读取事件须与源资源实时权限取交集：`monitor` 需 `events:read` + `monitors:read`，`asset` 需 `events:read` + `assets:read`，`task` 需 `events:read` + `tasks:read` + `taskRange`；`backup` 与 `host` 事件仅所有者可见。所有 Webhook 与主机告警规则管理接口对 Agent 一律返回 `403`。
-
-可选 `event.v1` Webhook 采用**至少一次**语义与最小安全载荷（`schemaVersion`、`eventId`、`deliveryId`、`type`、`source`、`severity`、`occurredAt`、`recordedAt`、脱敏 `summary`，以及显式开启才附带的 `resourceRef: { kind, id }`）。严禁出现便签正文、附件、邮件、目标 URL 或 token。签名算法为 `HMAC_SHA256(secret, "${timestamp}.${rawBody}")`，请求头为 `X-Pinfolio-Signature: t=${ts},v1=${sig1}[,v1=${sigPrev}]`（默认 5 分钟 / 300s 防重放窗口，使用 `timingSafeEqual` 恒定时间比对，密钥轮换兼容期内双签）。接收端须按 `eventId` / `X-Pinfolio-Event-Id` 幂等去重。
 
 ```sh
 node dist/pinfolio.mjs projects list --json
@@ -138,6 +134,12 @@ node dist/pinfolio.mjs projects get 1 --json
 | project_list | projects:read | `{"limit":20}` | `{"items":[],"nextCursor":null}` |
 | project_get | projects:read | `{"id":1}` | `{"id":1,"counts":{},"links":[],"grouped":{}}` |
 
+## 事件可见性与 `event.v1` Webhook 验签契约
+
+受限 Agent 读取事件须与源资源实时权限取交集：`monitor` 需 `events:read` + `monitors:read`，`asset` 需 `events:read` + `assets:read`，`task` 需 `events:read` + `tasks:read` + `taskRange`；`backup` 与 `host` 事件仅所有者可见。所有 Webhook 与主机告警规则管理接口对 Agent 一律返回 `403`。
+
+可选 `event.v1` Webhook 采用**至少一次**语义与最小安全载荷（`schemaVersion`、`eventId`、`deliveryId`、`type`、`source`、`severity`、`occurredAt`、`recordedAt`、脱敏 `summary`，以及显式开启才附带的 `resourceRef: { kind, id }`）。严禁出现便签正文、附件、邮件、目标 URL 或 token。签名算法为 `HMAC_SHA256(secret, "${timestamp}.${rawBody}")`，请求头为 `X-Pinfolio-Signature: t=${ts},v1=${sig1}[,v1=${sigPrev}]`（默认 5 分钟 / 300s 防重放窗口，使用 `timingSafeEqual` 恒定时间比对，密钥轮换兼容期内双签）。接收端须按 `eventId` / `X-Pinfolio-Event-Id` 幂等去重。
+
 ## 事件订阅与独立游标
 
 `events:read` 与 `events:ack` 默认关闭，`events:ack` 需配套 `events:read`。事件可见性与底层资源实时权限取交集（监控故障需 `monitors:read`，任务事件需 `tasks:read` + `taskRange`）。修改筛选条件、管理员调整权限（`authz_version` 递增）或游标早于 `retention_floor_seq` 时拉流/ACK 返回 `409 CURSOR_REBUILD_REQUIRED`，必须显式 `reset` 重建游标。
@@ -145,7 +147,8 @@ node dist/pinfolio.mjs projects get 1 --json
 ```sh
 node dist/pinfolio.mjs events list --json
 node dist/pinfolio.mjs events get 1 --json
-node dist/pinfolio.mjs events subscriptions create --name worker --start-mode now --json
+node dist/pinfolio.mjs events subscriptions create --name worker --sources monitor --start-mode earliest --json
+node dist/pinfolio.mjs events subscriptions list --json
 node dist/pinfolio.mjs events pull --subscription 1 --limit 20 --json
 node dist/pinfolio.mjs events ack --subscription 1 --seq 1 --json
 node dist/pinfolio.mjs events subscriptions reset --subscription 1 --start-mode earliest --json
@@ -155,10 +158,30 @@ node dist/pinfolio.mjs events subscriptions reset --subscription 1 --start-mode 
 |---|---|---|
 | event_list | events:read | 是 |
 | event_get | events:read | 是 |
+| event_sub_list | events:read | 是 |
+| event_sub_create | events:read | 否 |
+| event_sub_reset | events:read | 否 |
 | event_pull | events:read | 是 |
 | event_ack | events:read + events:ack | 否 |
 
+**仅用 MCP 订阅观测故障**。签发时选 `events:read`、`events:ack`、`monitors:read`，按上文初始化 stdio。以下是各次 `tools/call` 的工具名和 `arguments`。请将示例订阅 ID 和序号换成实际返回值。
+
+1. 用 `event_sub_create` 传 `{"name":"worker","sources":["monitor"],"startMode":"earliest"}`。记录返回的 `id`。另可用 `types` 和 `severities` 限定事件，筛选不会增加权限。
+2. 用 `event_sub_list` 传 `{}` 核对自己的订阅及 `ackedSeq`。创建响应丢失时先列出核对，避免重复创建。
+3. 用 `event_pull` 传 `{"id":1,"limit":20}`。按 `publishSeq` 升序处理，按事件 ID 去重。空页无需确认。处理成功后用 `event_ack` 传 `{"id":1,"seq":1}`，其中 `seq` 取连续处理成功的最后一条事件的 `publishSeq`。再次拉取从已确认位置之后开始。
+4. **仅在确认风险后重建**。用 `event_sub_reset` 传 `{"id":1,"startMode":"earliest"}` 再拉取。重置会同时移动确认和投递位置，`earliest` 可能重复消费保留期内的事件，`now` 会跳过未处理积压。只有创建可省略 `startMode`，默认 `now`。选择 `from_seq` 时必须同时提供非负整数 `fromSeq`（CLI 用 `--from-seq`），从该序号之后读取。其他模式禁止传该字段。
+
+CLI 与 MCP 将 HTTP 冲突报告为 `http_409`。先检查权限、筛选和投递位置，禁止自动重置。更改或删除订阅仍走受限 REST 接口。
+
 ## 只读双向关联
+
+查询项目 7 的关联，需 `relations:read`、`projects:read`、项目 7 的授权及目标读取权限。
+
+```sh
+node dist/pinfolio.mjs relations list --kind project --id 7 --direction both --limit 20
+```
+
+MCP 调用 `relation_list`，传 `{"kind":"project","id":7,"direction":"both","limit":20}`。反查便签所属项目可传 `{"kind":"note","id":42,"direction":"in"}`。必填 `kind` 和 `id`，服务 ID 用字符串，其余可读类型用正整数。方向默认 `both`，可选 `in` 或 `out`。每页默认 20 条，最多 50 条。响应仅含 `items` 和 `nextCursor`，后者非空时原样传回 `cursor` 或 `--cursor`。
 
 所有者须显式勾选「读取两端均获准的关联」才会签发 `relations:read`。用 Agent Bearer 调用 `GET /api/agent/relations?kind=note&id=1&direction=both`。缺 scope 返回 403，起点不存在和不可读均返回 404。先核验两端再分页，隐藏项完全省略。每次请求重读授权，撤销立即生效。便签和项目须未归档且在可读范围内，任务使用既有任务范围，收件限自己的空间，事件须同时满足来源权限。资产、服务、观测各需对应读权限，主机无可用 scope。无候选和写接口。引用、标签和项目不扩大权限。
 
