@@ -157,7 +157,7 @@ Task `status` remains `todo`/`doing`/`in_review`/`done`/`cancelled` with derived
 | GET | `/agent/queue/available` | `queue:claim` (requires `tasks:read`+`tasks:write`). Paginated unblocked tasks enabled for auto-claim assigned to caller |
 | POST | `/agent/queue/claim` | `queue:claim` + `Idempotency-Key`. Atomically increments `fencingEpoch`, records attempt and receipt, returns one-time `leaseProof` (stored as SHA-256 only). Concurrent claims allow only one winner (409 otherwise) |
 | GET | `/agent/queue/attempts/:id` | `queue:claim` or `queue:report`. Own visible attempt only; never exposes `lease_id_hash` or plaintext proof |
-| POST | `/agent/queue/attempts/:id/heartbeat` | `queue:report` + `Idempotency-Key`. Renews lease and stores redacted `progress`/`checkpointRef`/`externalRunId` without bumping `tasks.version` |
+| POST | `/agent/queue/attempts/:id/heartbeat` | `queue:report` + `Idempotency-Key`. Renews lease without bumping `tasks.version`, redacts `progress`, and rejects plaintext credentials in `checkpointRef`/`externalRunId` |
 | POST | `/agent/queue/attempts/:id/fail` | `queue:report` + `Idempotency-Key`. Auto-requeues only when explicit safe policy, `queueAutoRetry`, matching `retryClass`, and attempt budget all allow |
 | POST | `/agent/queue/attempts/:id/submit` | `queue:report` + `Idempotency-Key`. Validates unarchived readable `resultNoteId` or `summary`, atomically enters `in_review` and closes attempt |
 | GET | `/tasks/:id/attempts` | Owner Cookie only. Returns queue settings, active attempt, append-only history, and `externalExecutionStopGuaranteed: false` |

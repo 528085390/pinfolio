@@ -32,7 +32,7 @@ export const ALL_SQLITE_V11_TABLES = [
 
 export type SqliteV11Table = (typeof ALL_SQLITE_V11_TABLES)[number]
 
-/** 38 张带 BIGINT IDENTITY 主键的 PG 表（迁入后必须执行 setval 校准序列） */
+/** 39 张带 BIGINT IDENTITY 主键的 PG 表（迁入后必须执行 setval 校准序列） */
 export const PG_IDENTITY_TABLES = [
   'tags',
   'field_defs',
@@ -74,7 +74,7 @@ export const PG_IDENTITY_TABLES = [
   'dashboard_widgets',
 ] as const
 
-/** 删除尾行后仍须保留序列高水位的 26 张 IDENTITY 表（恢复与演练共用，防止复用历史授权/回执/事件/投递/自动化/视图 ID） */
+/** 删除尾行后仍须保留序列高水位的 27 张 IDENTITY 表（恢复与演练共用，防止复用历史授权/回执/事件/投递/自动化/视图/队列尝试 ID） */
 export const PG_HIGH_WATER_IDENTITY_TABLES = new Set<string>([
   'notes',
   'attachments',

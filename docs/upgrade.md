@@ -22,7 +22,7 @@ After startup, check `schemaVersion` at `/api/system/status` against the table b
 
 ## Schema requirements
 
-Versions 0.6.2 and 0.6.3 require PG17 0003 or SQLite v13. Versions 0.6.4 and 0.6.5 require PG17 0004 or SQLite v14. Version 0.6.6 requires PG17 `0005_agent_access` or SQLite v15. Versions 0.7.0, 0.7.1, 0.8.0 and 0.9.0 require PG17 `0010_event_webhooks_sources` or SQLite v20. Current development (`0011_relations` + `0012_inbox_enrichment` + `0013_automation_rules` + `0014_saved_views` / SQLite v21–v24) has 61 application tables, 38 identity sequences and 26 high-water identity tables.
+Versions 0.6.2 and 0.6.3 require PG17 0003 or SQLite v13. Versions 0.6.4 and 0.6.5 require PG17 0004 or SQLite v14. Version 0.6.6 requires PG17 `0005_agent_access` or SQLite v15. Versions 0.7.0, 0.7.1, 0.8.0 and 0.9.0 require PG17 `0010_event_webhooks_sources` or SQLite v20 (52 application tables, 31 sequences, 17 high-water tables). Historical baselines keep `0011_relations` (v21) at 54/32/20, `0012_inbox_enrichment` (v22) at 56/34/22, and `0013–0014` (`v23–v24`) at 61/38/26. Current development (`0015_queue_attempts` / SQLite v25) has 63 application tables (adding `queue_attempts` and `queue_receipts`), 39 identity sequences and 27 high-water identity tables (adding `queue_attempts`).
 
 | SQLite | PostgreSQL 17 | Changes |
 | --- | --- | --- |
@@ -35,6 +35,7 @@ Versions 0.6.2 and 0.6.3 require PG17 0003 or SQLite v13. Versions 0.6.4 and 0.6
 | [v22](../server/schema/inbox-enrichment.ts) | [`0012_inbox_enrichment`](../server/db/pg/migrations/0012_inbox_enrichment.sql) | Smart Inbox staging/committed attachments and suggestion jobs |
 | [v23](../server/schema/automation-rules.ts) | [`0013_automation_rules`](../server/db/pg/migrations/0013_automation_rules.sql) | Constrained internal event automation rules, runs and actions |
 | [v24](../server/schema/saved-views.ts) | [`0014_saved_views`](../server/db/pg/migrations/0014_saved_views.sql) | Saved personal views and Home “My Views” dashboard widgets |
+| [v25](../server/schema/queue-attempts.ts) | [`0015_queue_attempts`](../server/db/pg/migrations/0015_queue_attempts.sql) | Durable Agent work queue (`queue_attempts`, `queue_receipts`, task queue settings) |
 
 ## Earlier upgrades through 0.6.6
 

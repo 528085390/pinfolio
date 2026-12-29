@@ -97,11 +97,23 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[], label: s
   return value as T
 }
 
+export type QueueCursor = {
+  rank: number
+  deadline: number
+  id: number
+}
+
+function parseQueueCursor(value: unknown): QueueCursor {
+  const parts = /^([012])_(-?\d{1,16})_(\d+)$/.exec(cleanText(value, 48, true))
+  if (!parts || !Number.isSafeInteger(Number(parts[2]))) invalid('Invalid cursor')
+  return { rank: Number(parts![1]), deadline: Number(parts![2]), id: positive(parts![3], 'Invalid cursor') }
+}
+
 export function parseAvailableFilters(input: Row) {
   allowKeys(input, ['limit', 'cursor'])
   const limit = positive(input.limit ?? 20, 'Invalid limit')
   if (limit > 50) invalid('Limit exceeds maximum 50')
-  const cursor = input.cursor === undefined ? undefined : positive(input.cursor, 'Invalid cursor')
+  const cursor = input.cursor === undefined ? undefined : parseQueueCursor(input.cursor)
   return { limit, cursor }
 }
 
@@ -182,7 +194,7 @@ export function parseSubmitCommand(input: Row) {
   const taskVersion = positive(input.taskVersion, 'Invalid taskVersion')
   const leaseProof = cleanText(input.leaseProof, 128, true)
   if (!/^pfl_[\w-]{43}$/.test(leaseProof)) invalid('Invalid leaseProof')
-  const summary = input.summary === undefined ? '' : cleanText(input.summary, 4000)
+  const summary = input.summary === undefined ? '' : redactQueueText(cleanText(input.summary, 4000), 4000)
   const resultNoteId = input.resultNoteId == null ? null : positive(input.resultNoteId, 'Invalid resultNoteId')
   if (!summary && !resultNoteId) invalid('Provide summary or resultNoteId')
   return { fencingEpoch, leaseProof, version, taskVersion, summary, resultNoteId }
@@ -245,7 +257,7 @@ export function isSafeIdempotencyKey(key: string | undefined): key is string {
 }
 
 export interface QueueStore {
-  available(agentId: number, filter: { limit: number; cursor?: number }): Promise<{ items: Row[]; nextCursor: string | null }>
+  available(agentId: number, filter: { limit: number; cursor?: QueueCursor }): Promise<{ items: Row[]; nextCursor: string | null }>
   getAttempt(attemptId: number, agentId: number): Promise<Row>
   listTaskAttempts(taskId: number): Promise<Row>
   claim(cmd: ClaimCommand): Promise<{ result: Row; replayed: boolean; event?: QueueEvent }>

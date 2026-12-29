@@ -12,6 +12,7 @@ import {
   type FailCommand,
   type HeartbeatCommand,
   type OwnerActionCommand,
+  type QueueCursor,
   type QueueEvent,
   type QueueStore,
   type Row,
@@ -171,7 +172,7 @@ function* saveReceipt(
   )
 }
 
-function* availableGen(agentId: number, filter: { limit: number; cursor?: number }, pg: boolean): Steps<{ items: Row[]; nextCursor: string | null }> {
+function* availableGen(agentId: number, filter: { limit: number; cursor?: QueueCursor }, pg: boolean): Steps<{ items: Row[]; nextCursor: string | null }> {
   yield* loadAgent(agentId, 'queue:claim')
   const deadline = pg
     ? `CAST(EXTRACT(EPOCH FROM COALESCE(due_at, (due_date || 'T15:59:59.999Z')::timestamptz)) * 1000 AS BIGINT)`
@@ -186,20 +187,29 @@ function* availableGen(agentId: number, filter: { limit: number; cursor?: number
     "NOT EXISTS (SELECT 1 FROM queue_attempts qa WHERE qa.task_id = tasks.id AND qa.state IN ('leased','running'))",
   ]
   const args: Value[] = [String(agentId)]
+  const after = filter.cursor
+    ? 'WHERE (urgency > ? OR (urgency = ? AND deadline_ms > ?) OR (urgency = ? AND deadline_ms = ? AND id < ?))'
+    : ''
   if (filter.cursor) {
-    where.push('id < ?')
-    args.push(filter.cursor)
+    const { rank, deadline: dl, id: cid } = filter.cursor
+    args.push(rank, rank, dl, rank, dl, cid)
   }
   const rows = yield q(
-    `SELECT id, title, priority, status, version, due_date, due_at,
-       queue_policy, queue_max_attempts, queue_lease_ttl_s, queue_auto_retry, queue_fencing_epoch, queue_state,
-       updated_at, COALESCE(${deadline}, 8640000000000000) AS deadline_ms
-     FROM tasks WHERE ${where.join(' AND ')}
-     ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, deadline_ms ASC, id DESC
+    `WITH eligible AS (
+       SELECT id, title, priority, status, version, due_date, due_at,
+         queue_policy, queue_max_attempts, queue_lease_ttl_s, queue_auto_retry, queue_fencing_epoch, queue_state,
+         updated_at,
+         CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END AS urgency,
+         COALESCE(${deadline}, 8640000000000000) AS deadline_ms
+       FROM tasks WHERE ${where.join(' AND ')}
+     )
+     SELECT * FROM eligible ${after}
+     ORDER BY urgency ASC, deadline_ms ASC, id DESC
      LIMIT ?`,
     ...args, filter.limit + 1,
   )
   const slice = rows.slice(0, filter.limit)
+  const last = slice[slice.length - 1]
   return {
     items: slice.map(r => ({
       id: positive(r.id),
@@ -217,7 +227,9 @@ function* availableGen(agentId: number, filter: { limit: number; cursor?: number
       queueState: String(r.queue_state),
       updatedAt: iso(r.updated_at),
     })),
-    nextCursor: rows.length > filter.limit ? String(positive(slice[slice.length - 1].id)) : null,
+    nextCursor: rows.length > filter.limit && last
+      ? `${num(last.urgency)}_${num(last.deadline_ms)}_${positive(last.id)}`
+      : null,
   }
 }
 

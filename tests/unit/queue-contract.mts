@@ -218,14 +218,21 @@ export async function runQueueContract(opts: {
     taskVersion: second.taskVersion, resultNoteId: 999999,
   }, 'bad-note-sub')
 
-  // Create saved note and submit cleanly via queue
+  // Create saved note and submit cleanly via queue (verify summary redacts plaintext credentials)
   const resultNote = await send(201, 'agent/notes', agentA.token, { content: 'verified queue deliverable' }, 'res-note-1')
   const submitted = await send(200, `agent/queue/attempts/${second.attemptId}/submit`, agentA.token, {
     fencingEpoch: second.fencingEpoch, leaseProof: second.leaseProof, version: second.version,
-    taskVersion: second.taskVersion, summary: 'all checks passed', resultNoteId: resultNote.id,
+    taskVersion: second.taskVersion,
+    summary: `all checks passed ${second.leaseProof} ${agentA.token} token=topsecret`,
+    resultNoteId: resultNote.id,
   }, 'sub-2')
   assert.equal(submitted.status, 'in_review')
   assert.equal(submitted.state, 'submitted')
+  const task1AfterSub = await send(200, `tasks/${task1.id}`)
+  assert.ok(!String(task1AfterSub.deliverySummary).includes(second.leaseProof), 'deliverySummary must redact leaseProof')
+  assert.ok(!String(task1AfterSub.deliverySummary).includes(agentA.token), 'deliverySummary must redact agent token')
+  assert.ok(!String(task1AfterSub.deliverySummary).includes('topsecret'), 'deliverySummary must redact token= value')
+  assert.ok(String(task1AfterSub.deliverySummary).includes('[redacted]'), 'deliverySummary should show redacted marker')
 
   // Agent cannot self-approve
   await send(403, `agent/tasks/${task1.id}/approve`, agentA.token, { version: submitted.taskVersion })
@@ -286,5 +293,31 @@ export async function runQueueContract(opts: {
   assert.ok(types.has('task.queue.claimed'), 'expected task.queue.claimed event')
   assert.ok(types.has('task.queue.expired'), 'expected task.queue.expired event')
   assert.ok(types.has('task.queue.submitted'), 'expected task.queue.submitted event')
+
+  // Verify composite keyset pagination on GET /api/agent/queue/available (mixed priority & id order)
+  const pLowOlder = await send(201, 'tasks', '', {
+    title: 'Page Low Older', priority: 'low', assigneeKind: 'agent', assigneeId: agentA.id, queueEnabled: true,
+  })
+  const pHighOldest = await send(201, 'tasks', '', {
+    title: 'Page High', priority: 'high', assigneeKind: 'agent', assigneeId: agentA.id, queueEnabled: true,
+  })
+  const pLowNewest = await send(201, 'tasks', '', {
+    title: 'Page Low Newest', priority: 'low', assigneeKind: 'agent', assigneeId: agentA.id, queueEnabled: true,
+  })
+  const pHighDueSoon = await send(201, 'tasks', '', {
+    title: 'Page High Due Soon', priority: 'high', dueDate: '2027-01-10', assigneeKind: 'agent', assigneeId: agentA.id, queueEnabled: true,
+  })
+  const page1 = await send(200, 'agent/queue/available?limit=2', agentA.token)
+  assert.deepEqual(page1.items.map((x: any) => x.id), [pHighDueSoon.id, pHighOldest.id])
+  assert.match(page1.nextCursor, /^0_-?\d+_\d+$/)
+  // Reject bare numeric cursor
+  await send(400, 'agent/queue/available?limit=2&cursor=1', agentA.token)
+  const page2 = await send(200, `agent/queue/available?limit=2&cursor=${encodeURIComponent(page1.nextCursor)}`, agentA.token)
+  assert.deepEqual(page2.items.map((x: any) => x.id), [pLowNewest.id, pLowOlder.id])
+  assert.equal(page2.nextCursor, null)
+  // Confirm zero duplicates and zero missing across pages
+  const combined = [...page1.items, ...page2.items].map((x: any) => x.id)
+  assert.equal(new Set(combined).size, combined.length)
+  assert.ok(combined.includes(pLowOlder.id) && combined.includes(pHighOldest.id) && combined.includes(pLowNewest.id) && combined.includes(pHighDueSoon.id))
   void pg
 }

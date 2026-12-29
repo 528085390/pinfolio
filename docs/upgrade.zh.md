@@ -54,7 +54,7 @@
 
 ## 数据库演进
 
-0.6.2 和 0.6.3 的基线均为 PG17 `0003` 或 SQLite v13。0.6.4 和 0.6.5 均要求 PG17 `0004` 或 SQLite v14。0.6.6 要求 PG17 `0005_agent_access` 或 SQLite v15。0.7.0、0.7.1、0.8.0 和 0.9.0 均要求 PG17 `0010_event_webhooks_sources` 或 SQLite v20。当前开发分支合并 `0011_relations`（v21）、`0012_inbox_enrichment`（v22）、`0013_automation_rules`（v23）与 `0014_saved_views`（v24）后，合计 61 张业务表、38 条序列及 26 张高水位 `IDENTITY` 表。
+0.6.2 和 0.6.3 的基线均为 PG17 `0003` 或 SQLite v13。0.6.4 和 0.6.5 均要求 PG17 `0004` 或 SQLite v14。0.6.6 要求 PG17 `0005_agent_access` 或 SQLite v15。0.7.0、0.7.1、0.8.0 和 0.9.0 均要求 PG17 `0010_event_webhooks_sources` 或 SQLite v20（52 表 / 31 序列 / 17 高水位）；历史基线 `0011_relations`（v21）为 54 / 32 / 20，`0012_inbox_enrichment`（v22）为 56 / 34 / 22，`0013_automation_rules` + `0014_saved_views`（v23–v24）为 61 / 38 / 26。当前开发分支追加 `0015_queue_attempts`（v25）后，合计 **63 张业务表**（新增 `queue_attempts`、`queue_receipts`）、**39 条序列**及 **27 张高水位 `IDENTITY` 表**（新增 `queue_attempts`）。
 
 [db.ts](../server/db.ts) 打开 SQLite 后设置 WAL、外键、busy_timeout=5000，并调用 [migrate](../server/migrations.ts)。版本保存在 `PRAGMA user_version`。迁移按版本递增，单步失败回滚当前事务。只追加迁移，同时检查新库建表和旧库升级。
 
@@ -84,6 +84,7 @@
 | v22 | [智能收件箱暂存/归档附件与整理建议](../server/schema/inbox-enrichment.ts)，PG17 追加 [`0012_inbox_enrichment`](../server/db/pg/migrations/0012_inbox_enrichment.sql) |
 | v23 | [轻量事件规则引擎（规则、运行与动作）](../server/schema/automation-rules.ts)，PG17 追加 [`0013_automation_rules`](../server/db/pg/migrations/0013_automation_rules.sql) |
 | v24 | [个人保存视图与首页自定义组件](../server/schema/saved-views.ts)，PG17 追加 [`0014_saved_views`](../server/db/pg/migrations/0014_saved_views.sql) |
+| v25 | [Agent 持久工作队列与租约尝试](../server/schema/queue-attempts.ts)（新增 `queue_attempts`、`queue_receipts` 与 `tasks` 队列列），PG17 追加 [`0015_queue_attempts`](../server/db/pg/migrations/0015_queue_attempts.sql) |
 
 有待执行步骤且传入数据目录时，[迁移前快照](../server/backup/premigrate.ts) 对旧版本号大于零的库执行 VACUUM INTO。文件在数据目录 backups 下，匹配 `pre-migrate-v<版本>-<时间戳>.db`，默认留 5 份。版本号为零会跳过。快照抛错时中止升级。
 
