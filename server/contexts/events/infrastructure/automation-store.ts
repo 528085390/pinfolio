@@ -386,7 +386,8 @@ function* planForRule(pg: boolean, ruleId: number, nowMs: number): Steps<{ plann
 }
 
 function* claimActionGen(pg: boolean, nowMs: number): Steps<{ claimed: ClaimedAction | null; budgetExhausted: boolean }> {
-  if (pg) yield q("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('automation-claim'))")
+  // 与 save(enable/disable) 共用同一把咨询锁，保证禁用提交后不会再领取任何待执行动作
+  if (pg) yield q("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('automation-config'))")
   const nowStr = new Date(nowMs).toISOString()
   const windowStartIso = new Date(nowMs - WINDOW_MS).toISOString()
   const leaseStr = new Date(nowMs + LEASE_MS).toISOString()
@@ -453,14 +454,15 @@ function* claimActionGen(pg: boolean, nowMs: number): Steps<{ claimed: ClaimedAc
 function* recomputeRunRow(pg: boolean, runId: number, nowStr: string): Steps<void> {
   // PG 并发完成同一 run 的不同动作时先锁父行，防止双读快照把终态写回 running
   if (pg) yield q('SELECT id FROM automation_runs WHERE id=? FOR UPDATE', runId)
-  const actionRows = yield q('SELECT status, error FROM automation_actions WHERE run_id=?', runId)
+  const actionRows = yield q('SELECT status, error, attempt FROM automation_actions WHERE run_id=?', runId)
+  const maxAttempt = actionRows.reduce((max, a) => Math.max(max, Number(a.attempt ?? 0)), 0)
   const summary = recomputeRunStatus(actionRows.map(a => ({
     status: String(a.status) as ActionStatus,
     error: a.error == null ? null : String(a.error),
   })))
   yield q(
-    'UPDATE automation_runs SET status=?, finished_at=?, error=? WHERE id=?',
-    summary.status, summary.terminal ? nowStr : null, summary.error, runId,
+    'UPDATE automation_runs SET status=?, attempt=?, finished_at=?, error=? WHERE id=?',
+    summary.status, maxAttempt, summary.terminal ? nowStr : null, summary.error, runId,
   )
 }
 
@@ -582,6 +584,9 @@ function* executeSuggestGen(claimed: ClaimedAction, action: Extract<ActionSpec, 
 }
 
 function* executeActionGen(pg: boolean, claimed: ClaimedAction): Steps<ActionOutcome> {
+  // 执行事务内复核启用状态（PG 取共享锁），阻止禁用提交后仍落业务动作
+  const [ruleRow] = yield q('SELECT enabled FROM automation_rules WHERE id=?' + (pg ? ' FOR SHARE' : ''), claimed.ruleId)
+  if (!ruleRow || !ruleRow.enabled) return { ok: false, error: 'rule_disabled' }
   const action = claimed.snapshot.preview.actions.find(a => a.id === claimed.actionId)
   if (!action) return { ok: false, error: 'action_missing_in_snapshot', permanent: true }
   if (action.id === 'task') {

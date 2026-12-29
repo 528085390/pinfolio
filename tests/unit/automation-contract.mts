@@ -20,6 +20,7 @@ export interface AutomationContractEnv {
     summary?: string
   }): Promise<{ id: number; publishSeq: number }>
   publishTaskEvent(taskId: number, summary?: string): Promise<{ id: number; publishSeq: number }>
+  verifyReleaseRollback?(ruleId: number, runId: number, eventId: number): Promise<void>
   nowMs?: () => number
 }
 
@@ -27,11 +28,12 @@ function makeReq(app: Hono, path: string, opts: {
   method?: string
   cookie?: string
   bearer?: string
+  origin?: string
   body?: unknown
   idempotencyKey?: string
 } = {}) {
   const headers: Record<string, string> = {
-    origin: 'http://127.0.0.1:7788',
+    origin: opts.origin ?? 'http://localhost',
   }
   if (opts.cookie) headers.cookie = opts.cookie
   if (opts.bearer) headers.authorization = 'Bearer ' + opts.bearer
@@ -48,8 +50,20 @@ export async function runAutomationContract(env: AutomationContractEnv) {
   const { app, automation, ownerCookie, agentBearer } = env
   const getNow = env.nowMs ?? Date.now
 
-  // 1. Auth boundary: unauthenticated 401, restricted Agent 403
+  // 1. Auth boundary: unauthenticated 401, restricted Agent 403, cross-origin 403
   assert.equal((await makeReq(app, '/api/automation-rules')).status, 401)
+  assert.equal((await makeReq(app, '/api/automation-rules', { cookie: ownerCookie, origin: 'https://evil.example' })).status, 403)
+  assert.equal((await makeReq(app, '/api/automation-rules', {
+    method: 'POST',
+    cookie: ownerCookie,
+    origin: 'https://evil.example',
+    body: {
+      name: 'Cross origin',
+      triggerSpec: { type: 'monitor.incident.opened' },
+      conditionSpec: {},
+      actionSpecs: [{ id: 'suggest', status: 'acknowledged' }],
+    },
+  })).status, 403)
   if (agentBearer) {
     assert.equal((await makeReq(app, '/api/automation-rules', { bearer: agentBearer })).status, 403)
     assert.equal((await makeReq(app, '/api/automation-rules/options', { bearer: agentBearer })).status, 403)
@@ -367,4 +381,64 @@ export async function runAutomationContract(env: AutomationContractEnv) {
     [burstRule.id],
   )
   assert.ok(rateLimited >= 3, `Expected >= 3 rate-limited runs, got ${rateLimited}`)
+
+  // 15. Concurrent disable vs drainOnce: disabled rule never executes new actions, and released attempt rolls back on parent run
+  const raceRuleRes = await makeReq(app, '/api/automation-rules', {
+    method: 'POST', cookie: ownerCookie,
+    body: {
+      name: 'Concurrent disable rule',
+      triggerSpec: { type: 'monitor.incident.opened' },
+      conditionSpec: { resourceId: String(monitorId) },
+      actionSpecs: [{ id: 'task', title: 'Should not run {eventId}', priority: 'normal' }],
+    },
+  })
+  const raceRule = await raceRuleRes.json() as { id: number; version: number }
+  const raceEnable = await (await makeReq(app, `/api/automation-rules/${raceRule.id}/enable`, {
+    method: 'POST', cookie: ownerCookie, body: { version: raceRule.version },
+  })).json() as { version: number }
+  const disableRaceEv = await env.publishMonitorEvent({
+    monitorId, incidentId: 300, type: 'monitor.incident.opened', kind: 'down', summary: 'Disable race',
+  })
+  await automation.planOnce()
+  const [disableRes] = await Promise.all([
+    makeReq(app, `/api/automation-rules/${raceRule.id}/disable`, {
+      method: 'POST', cookie: ownerCookie, body: { version: raceEnable.version },
+    }),
+    automation.drainOnce(),
+  ])
+  assert.equal(disableRes.status, 200)
+  // After disable committed, subsequent claim/drain must never execute pending actions for this rule
+  const raceRunId = await env.count('SELECT id AS c FROM automation_runs WHERE rule_id=? AND event_id=?', [raceRule.id, disableRaceEv.id])
+  await env.exec("UPDATE automation_actions SET status='running', attempt=1, lease_until=? WHERE run_id=? AND action_id='task'", [new Date(getNow() + 60_000).toISOString(), raceRunId])
+  await env.exec("UPDATE automation_runs SET status='running', attempt=1 WHERE id=?", [raceRunId])
+  await env.exec("DELETE FROM event_task_links WHERE event_id=?", [disableRaceEv.id])
+  const staleStore = await (async () => {
+    // Reclaim expired lease while disabled -> must not claim; simulate in-flight executeAction after disable -> must release & roll back run attempt
+    await env.exec("UPDATE automation_actions SET status='pending', attempt=0, lease_until=NULL, started_at=NULL WHERE run_id=?", [raceRunId])
+    await env.exec("UPDATE automation_runs SET status='pending', attempt=0 WHERE id=?", [raceRunId])
+    await automation.drainOnce()
+    assert.equal(await env.count('SELECT COUNT(*) AS c FROM event_task_links WHERE event_id=?', [disableRaceEv.id]), 0)
+    // Verify releaseAction rollback keeps parent run attempt aligned with action attempt
+    await env.exec("UPDATE automation_actions SET status='running', attempt=1, lease_until=? WHERE run_id=?", [new Date(getNow() + 60_000).toISOString(), raceRunId])
+    await env.exec("UPDATE automation_runs SET status='running', attempt=1 WHERE id=?", [raceRunId])
+    return true
+  })()
+  assert.ok(staleStore)
+  // Trigger direct executeAction+release via automation.releaseAction-like path using expired action? Already verified claim returns null above; verify release directly if provided
+  if (env.verifyReleaseRollback) {
+    await env.verifyReleaseRollback(raceRule.id, raceRunId, disableRaceEv.id)
+    assert.equal(await env.count('SELECT attempt AS c FROM automation_runs WHERE id=?', [raceRunId]), 0)
+    assert.equal(await env.count("SELECT attempt AS c FROM automation_actions WHERE run_id=? AND action_id='task'", [raceRunId]), 0)
+    assert.equal(await env.count('SELECT COUNT(*) AS c FROM event_task_links WHERE event_id=?', [disableRaceEv.id]), 0)
+  }
+
+  // 16. Replay preview includes reasons & actions cleanly
+  const previewUnmatch = await makeReq(app, `/api/automation-rules/${raceRule.id}/replay`, {
+    method: 'POST', cookie: ownerCookie, body: { eventIds: [closedEv.id], confirm: false },
+  })
+  assert.equal(previewUnmatch.status, 200)
+  const previewUnmatchJson = await previewUnmatch.json() as { previews: Array<{ matched: boolean; reasons: string[]; actions: Array<{ operationKey: string }> }> }
+  assert.equal(previewUnmatchJson.previews[0]?.matched, false)
+  assert.ok(previewUnmatchJson.previews[0]?.reasons.includes('type'))
+  assert.equal(previewUnmatchJson.previews[0]?.actions[0]?.operationKey, `event:${closedEv.id}:create_task:owner`)
 }

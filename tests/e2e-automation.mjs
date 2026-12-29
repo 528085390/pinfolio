@@ -1,155 +1,94 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { CHROME } from '../tools/chrome-path.mjs'
+import { BASE } from './env.mjs'
+import { login } from './login.mjs'
 
-const dataDir = mkdtempSync(join(tmpdir(), 'e2e-automation-'))
-process.env.PINBOARD_DATA = dataDir
-process.env.PINFOLIO_TEST_MODE = '1'
-delete process.env.DATABASE_URL
-delete process.env.TEST_DATABASE_URL
-
-const { db } = await import('../server/db.js')
-const { startServer, container } = await import('../server/app.js')
-const handle = await startServer({ port: 0, hostname: '127.0.0.1' })
+// 统一经 tests/run.mjs 调度，仅运行在声明 isolated/testMode 的隔离实例。
+const health = await (await fetch(BASE + '/api/health')).json()
+assert.ok(health.isolated === true || health.testMode === true, 'e2e-automation requires an isolated/testMode instance')
 
 const browser = await chromium.launch({ executablePath: CHROME })
 try {
-  // Seed 500 synthetic notes + 60 synthetic tasks + 1 monitor + 1 disabled-safe channel + 1 event
-  const nowIso = new Date().toISOString()
-  db.exec('BEGIN')
-  const insNote = db.prepare('INSERT INTO notes(content,pinned,done,archived,created_at,updated_at) VALUES(?,0,0,0,?,?)')
-  for (let i = 1; i <= 500; i++) {
-    insNote.run(`Synthetic note #${i} for #29 automation baseline`, nowIso, nowIso)
-  }
-  const insTask = db.prepare(
-    `INSERT INTO tasks(title,description,status,priority,assignee_kind,assignee_id,assignee_name,
-      created_by_kind,created_by_id,created_by_name,source_kind,version,created_at,updated_at)
-     VALUES(?,?,'todo','normal','owner','owner','owner','owner','owner','owner','manual',1,?,?)`,
-  )
-  for (let i = 1; i <= 60; i++) {
-    insTask.run(`Synthetic task #${i}`, `Baseline task description ${i}`, nowIso, nowIso)
-  }
-  const monRes = db.prepare(
-    `INSERT INTO monitors(name,type,url,interval,retry_interval,active,group_name,created_at,updated_at)
-     VALUES('edge-prod','http','https://example.test',60,5,1,'prod',?,?)`,
-  ).run(nowIso, nowIso)
-  const monitorId = Number(monRes.lastInsertRowid)
-  db.prepare(
-    `INSERT INTO notification_channels(kind,enabled,events,target,gap,retries,timeout)
-     VALUES('webhook',1,',down,recovered,','enc:v1:never-expose',30,3,10)`,
-  ).run()
-  db.exec('COMMIT')
-
-  const ev1 = await container.identity.events.publish({
-    type: 'monitor.incident.opened',
-    source: 'monitor',
-    sourceKey: 'monitor:incident:9001:opened',
-    resourceKind: 'monitor',
-    resourceId: String(monitorId),
-    occurredAt: nowIso,
-    severity: 'critical',
-    summary: 'Edge probe down in prod',
-    payload: { incidentId: 9001, monitorId, kind: 'down' },
-  })
-
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: 'zh-CN', reducedMotion: 'reduce' })
   page.setDefaultTimeout(15000)
   const consoleErrors = []
   const failedRequests = []
   page.on('pageerror', err => consoleErrors.push(err.message))
   page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()) })
-  page.on('response', res => { if (res.status() >= 400 && !res.url().includes('/api/auth/state')) failedRequests.push(`${res.status()} ${res.url()}`) })
+  page.on('response', res => {
+    if (res.status() >= 400 && !res.url().includes('/api/auth/state')) {
+      failedRequests.push(`${res.status()} ${res.url()}`)
+    }
+  })
 
-  // Setup owner password via browser (two password fields: new + confirm)
-  await page.goto(handle.url, { waitUntil: 'networkidle' })
-  await page.waitForSelector('input[type="password"]', { timeout: 15000 })
-  const pwInputs = page.locator('input[type="password"]')
-  const pwCount = await pwInputs.count()
-  for (let i = 0; i < pwCount; i++) {
-    await pwInputs.nth(i).fill('automation-e2e-pass')
-  }
-  await page.locator('button[type="submit"]').click()
-  await page.waitForSelector('.nav-item', { timeout: 15000 })
+  await login(page, BASE, { pin: true })
 
-  // Measure API pagination & baseline latency/memory on 500 notes / 60 tasks
-  const cookies = await page.context().cookies()
-  const cookieHeader = cookies.map(c => `${c.name}=${c.value}`).join('; ')
-  const bench = async path => {
-    const t0 = performance.now()
-    const res = await fetch(handle.url + path, { headers: { cookie: cookieHeader } })
-    const body = await res.json()
-    return { status: res.status, ms: Number((performance.now() - t0).toFixed(1)), count: Array.isArray(body) ? body.length : body.items?.length ?? 0, total: res.headers.get('x-total-count') ?? body.total ?? null }
-  }
-  const notesBench = await bench('/api/notes?limit=50&offset=0')
-  const tasksBench = await bench('/api/tasks?limit=20')
-  const autoBench = await bench('/api/automation-rules')
-  const optBench = await bench('/api/automation-rules/options')
-  const rssMb = Number((process.memoryUsage().rss / 1024 / 1024).toFixed(1))
+  // 确认跨站 Origin 被 sameOrigin 拒绝（403）
+  const crossRes = await page.request.post(BASE + '/api/automation-rules', {
+    headers: { origin: 'https://evil.example', 'content-type': 'application/json' },
+    data: { name: 'x', triggerSpec: { type: 'monitor.incident.opened' }, conditionSpec: {}, actionSpecs: [{ id: 'suggest', status: 'acknowledged' }] },
+  })
+  assert.equal(crossRes.status(), 403, 'Cross-origin POST to automation-rules must be rejected with 403')
 
-  assert.equal(notesBench.status, 200)
-  assert.equal(notesBench.count, 50)
-  assert.equal(Number(notesBench.total), 500)
-  assert.equal(tasksBench.status, 200)
-  assert.equal(tasksBench.count, 20)
-  assert.equal(Number(tasksBench.total), 60)
-  assert.equal(autoBench.status, 200)
-  assert.equal(optBench.status, 200)
-
-  // Navigate to Settings -> Automation rules (desktop 1280x800)
-  await page.locator('.nav-item', { hasText: '设置' }).click()
+  // 进入设置 -> 自动化规则（桌面 1280x800）
+  await page.locator('.nav-item[data-page="settings"]').click()
   await page.locator('#sec-automation').scrollIntoViewIfNeeded()
   const card = page.locator('.auto-card')
   await card.getByText('自动化规则', { exact: true }).waitFor()
-  await card.getByText('尚未创建自动化规则').waitFor()
 
-  // Create draft rule using the "当……发生 / 且……满足 / 就……" editor
+  const beforeTasks = (await (await page.request.get(BASE + '/api/tasks?limit=1')).json()).total
+  const ruleName = 'E2E Auto ' + Date.now()
+
+  // 用「当……发生 / 且……满足 / 就……」编辑器创建默认禁用草稿
   await card.getByRole('button', { name: '新建规则', exact: true }).click()
-  await card.getByLabel('规则名称').fill('Prod monitor triage')
-  await card.locator('.auto-editor input[type="checkbox"]').nth(1).check() // suggest
+  await card.getByLabel('规则名称').fill(ruleName)
+  await card.locator('.auto-editor input[type="checkbox"]').nth(1).check()
   await card.getByRole('button', { name: '保存', exact: true }).click()
   await card.getByText('规则草稿已创建（默认禁用）').waitFor()
-  await card.getByText('#1 · Prod monitor triage').waitFor()
-  await card.getByText('已暂停').waitFor()
+  const item = card.locator('.auto-item', { hasText: ruleName })
+  await item.getByText('已暂停').waitFor()
 
-  // Dry run preview (synthetic fixture + real event)
-  await card.getByRole('button', { name: '试运行', exact: true }).click()
+  // 只读试运行（合成样本）：不写入任何任务
+  await item.getByRole('button', { name: '试运行', exact: true }).click()
   await card.getByRole('button', { name: '用安全合成样本试运行', exact: true }).click()
   await card.locator('.auto-preview-out').getByText('event:0:create_task:owner').waitFor()
+  await card.getByRole('button', { name: '关闭', exact: true }).click()
+  const afterPreviewTasks = (await (await page.request.get(BASE + '/api/tasks?limit=1')).json()).total
+  assert.equal(afterPreviewTasks, beforeTasks, 'Read-only preview must not create any task')
 
-  await card.getByLabel('选择真实事件或输入事件 ID').fill(String(ev1.id))
-  await card.getByRole('button', { name: '试运行真实事件', exact: true }).click()
-  await card.locator('.auto-preview-out').getByText(`event:${ev1.id}:create_task:owner`).waitFor()
+  // 自备一条 Push 故障事件，确保回放预览 UI 在隔离空库中也实际验证原因/动作/去重键
+  let opts = await (await page.request.get(BASE + '/api/automation-rules/options')).json()
+  if (!opts.events.length) {
+    const monRes = await page.request.post(BASE + '/api/monitors', {
+      headers: { 'content-type': 'application/json' },
+      data: { type: 'push', name: 'auto-e2e-' + Date.now(), interval: 60 },
+    })
+    assert.equal(monRes.status(), 201)
+    const { pushToken } = await monRes.json()
+    const pushRes = await page.request.post(`${BASE}/api/push/${pushToken}`, {
+      headers: { 'content-type': 'application/json' },
+      data: { status: 0, msg: 'e2e synthetic down' },
+    })
+    assert.equal(pushRes.status(), 200)
+    opts = await (await page.request.get(BASE + '/api/automation-rules/options')).json()
+  }
+  assert.ok(opts.events.length > 0, 'Expected at least one event for replay preview check')
+  const evId = opts.events[0].id
+  await item.getByRole('button', { name: '历史回放', exact: true }).click()
+  await card.locator('.auto-panel input.input').fill(String(evId))
+  await card.getByRole('button', { name: '预览回放', exact: true }).click()
+  await card.locator('.auto-panel .auto-run-item').first().waitFor()
+  await card.locator('.auto-panel .auto-run-item').first().getByText(`event:${evId}:create_task:owner`).waitFor()
   await card.getByRole('button', { name: '关闭', exact: true }).click()
 
-  // Verify read-only preview did NOT create any task (still 60 tasks)
-  assert.equal(db.prepare('SELECT COUNT(*) AS c FROM tasks').get().c, 60)
-
-  // Enable rule, publish a new event, run automation tick, inspect runs
-  await card.getByRole('button', { name: '启用', exact: true }).click()
+  // 启用 -> 暂停切换
+  await item.getByRole('button', { name: '启用', exact: true }).click()
   await card.getByText('规则已启用（仅处理之后的新事件）').waitFor()
-  await container.identity.events.publish({
-    type: 'monitor.incident.opened',
-    source: 'monitor',
-    sourceKey: 'monitor:incident:9002:opened',
-    resourceKind: 'monitor',
-    resourceId: String(monitorId),
-    occurredAt: new Date().toISOString(),
-    severity: 'critical',
-    summary: 'Post-enable down',
-    payload: { incidentId: 9002, monitorId, kind: 'down' },
-  })
-  const tick = await container.identity.automation.tick()
-  assert.equal(tick.planned, 1)
-  assert.equal(tick.succeeded, 2)
+  await item.getByRole('button', { name: '暂停', exact: true }).click()
+  await card.getByText('规则已暂停（不再创建新运行）').waitFor()
 
-  await card.getByRole('button', { name: '运行记录', exact: true }).click()
-  await card.locator('.auto-run-item').getByText('执行成功').first().waitFor()
-  await card.locator('.auto-run-item').getByText(/task:\d+/).waitFor()
-
-  // Narrow viewport (~390px) overflow check across light/dark themes
+  // 窄屏 390x844 无横向溢出（浅色与深色）
   await page.setViewportSize({ width: 390, height: 844 })
   for (const theme of ['light', 'dark']) {
     await page.evaluate(v => { document.documentElement.dataset.theme = v }, theme)
@@ -157,28 +96,14 @@ try {
     assert.ok(overflow <= 1, `Narrow 390px overflow in ${theme}: ${overflow}px`)
   }
 
-  // English locale smoke check
+  // 英文界面 smoke（直接点击页面语言切换，避免 login() 的 initScript 在 reload 时重钉中文）
   await page.setViewportSize({ width: 1280, height: 800 })
-  await page.evaluate(() => { localStorage.setItem('pinboard-locale', 'en') })
-  await page.reload({ waitUntil: 'networkidle' })
-  await page.locator('.nav-item', { hasText: 'Settings' }).click()
-  await page.locator('#sec-automation').scrollIntoViewIfNeeded()
-  await page.locator('.auto-card').getByText('Automation rules').waitFor()
-  await page.locator('.auto-card').getByText('Prod monitor triage').waitFor()
+  await page.locator('button.chip', { hasText: 'English' }).first().click()
+  await page.locator('.auto-card').getByText('Automation rules', { exact: true }).waitFor()
+  await page.locator('.auto-item', { hasText: ruleName }).waitFor()
 
   assert.deepEqual(consoleErrors, [], 'Unexpected console/page errors: ' + consoleErrors.join(' | '))
   assert.deepEqual(failedRequests, [], 'Unexpected 4xx/5xx responses: ' + failedRequests.join(' | '))
-
-  console.log(JSON.stringify({
-    ok: true,
-    benchmarks: { notesBench, tasksBench, autoBench, optBench, rssMb },
-    tick,
-    viewportsChecked: ['1280x800', '390x844'],
-    localesChecked: ['zh-CN', 'en'],
-  }, null, 2))
 } finally {
   await browser.close()
-  await handle.close()
-  try { db.close() } catch { /* ignore */ }
-  try { rmSync(dataDir, { recursive: true, force: true }) } catch { /* ignore */ }
 }

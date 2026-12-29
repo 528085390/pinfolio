@@ -36,7 +36,7 @@ test('PG 0013 automation contract, crash recovery, loop/rate limits and backup/r
 
       const setup = await app.request('/api/auth/setup', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:7788' },
+        headers: { 'content-type': 'application/json', origin: 'http://localhost' },
         body: JSON.stringify({ password: 'test-password-1234' }),
       })
       assert.equal(setup.status, 200)
@@ -45,7 +45,7 @@ test('PG 0013 automation contract, crash recovery, loop/rate limits and backup/r
 
       const agentRes = await app.request('/api/auth/agents', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:7788', cookie: ownerCookie },
+        headers: { 'content-type': 'application/json', origin: 'http://localhost', cookie: ownerCookie },
         body: JSON.stringify({
           name: 'restricted-pg',
           description: 'no automation',
@@ -56,12 +56,22 @@ test('PG 0013 automation contract, crash recovery, loop/rate limits and backup/r
       })
       assert.equal(agentRes.status, 201)
       const { token: agentBearer } = await agentRes.json() as { token: string }
+      const { automationStore } = await import('../../server/contexts/events/infrastructure/automation-store.js')
+      const { pgRunner } = await import('../../server/contexts/events/infrastructure/event-store.js')
+      const directStore = automationStore(pgRunner(container.uow), true)
 
       await runAutomationContract({
         app,
         automation: container.identity.automation,
         ownerCookie,
         agentBearer,
+        verifyReleaseRollback: async (ruleId, runId, eventId) => {
+          const snapRow = (await pool.query('SELECT snapshot FROM automation_runs WHERE id=$1', [runId])).rows[0] as { snapshot: string }
+          const claimed = { runId, ruleId, eventId, actionId: 'task' as const, operationKey: `event:${eventId}:create_task:owner`, attempt: 1, snapshot: JSON.parse(snapRow.snapshot), startedAt: new Date().toISOString() }
+          const out = await directStore.executeAction(claimed)
+          assert.deepEqual(out, { ok: false, error: 'rule_disabled' })
+          await directStore.releaseAction(claimed)
+        },
         count: async (sql, args = []) => Number(((await pool.query(pgSql(sql), args)).rows[0] as { c: string | number }).c),
         exec: async (sql, args = []) => { await pool.query(pgSql(sql), args) },
         seedMonitor: async (name, group) => {

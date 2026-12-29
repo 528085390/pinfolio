@@ -695,9 +695,23 @@ export function AutomationCard() {
           {replayPreview && (
             <div className="set-stack">
               {replayPreview.previews.map(p => (
-                <div key={p.event.id} className="auto-action-row">
-                  <span>#{p.event.id} · {p.event.type}</span>
-                  <span>{replayPreview.alreadyPlanned.includes(p.event.id) ? t('已存在记录') : p.matched ? t('匹配成功') : t('未匹配')}</span>
+                <div key={p.event.id} className="auto-run-item">
+                  <div className="auto-action-row">
+                    <span>#{p.event.id} · {p.event.type} · {p.event.resourceId}</span>
+                    <span>{replayPreview.alreadyPlanned.includes(p.event.id) ? t('已存在记录') : p.matched ? t('匹配成功') : t('未匹配')}</span>
+                  </div>
+                  {p.reasons.length > 0 && (
+                    <div className="sec-hint">{t('未匹配原因')}: {p.reasons.map(reasonText).join('、')}</div>
+                  )}
+                  {p.actions.map(a => (
+                    <div key={a.id} className="auto-action-row">
+                      <span>{actionLabel(a.id)}</span>
+                      <span className="sec-hint">{t('去重键')}: <code>{a.operationKey}</code></span>
+                      {a.id === 'task' && <span>{a.title} ({priorityText(a.priority)})</span>}
+                      {a.id === 'suggest' && <span>{a.status === 'acknowledged' ? t('建议确认') : t('建议解决')}</span>}
+                      {a.id === 'notify' && <span>{t('渠道')} #{a.channelId}</span>}
+                    </div>
+                  ))}
                 </div>
               ))}
             </div>

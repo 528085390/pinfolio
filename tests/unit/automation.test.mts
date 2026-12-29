@@ -40,6 +40,15 @@ test('rules use literal AND, half-open local overnight windows, fixed placeholde
   for (const action of [{ id: 'task', title: '{secret}' }, { id: 'task', title: 'x', assigneeId: 1 },
     { id: 'task', title: 'a'.repeat(201) }, { id: 'notify', channelId: 1, url: 'x' }, { id: 'http' }, { id: 'delete' }])
     assert.throws(() => parseSpec({ ...spec, actionSpecs: [action] }))
+
+  // evaluate() validates notification_event before mapping actions (pure, no side effects in map)
+  const notifyRule = {
+    ...parseSpec({ ...spec, actionSpecs: [{ id: 'notify', channelId: 1 }] }),
+    id: 2, version: 1, enabled: false, createdBy: 'owner', startSeq: 0, updatedAt: '',
+  }
+  const badNotifyPreview = evaluate(notifyRule, { ...fact, incidentId: undefined, incident: undefined })
+  assert.equal(badNotifyPreview.matched, false)
+  assert.ok(badNotifyPreview.reasons.includes('notification_event'))
 })
 
 test('SQLite v23 automation end-to-end contract, crash recovery, loop & rate limits', async t => {
@@ -68,7 +77,7 @@ test('SQLite v23 automation end-to-end contract, crash recovery, loop & rate lim
 
   const setup = await app.request('/api/auth/setup', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:7788' },
+    headers: { 'content-type': 'application/json', origin: 'http://localhost' },
     body: JSON.stringify({ password: 'test-password-1234' }),
   })
   assert.equal(setup.status, 200)
@@ -77,7 +86,7 @@ test('SQLite v23 automation end-to-end contract, crash recovery, loop & rate lim
 
   const agentRes = await app.request('/api/auth/agents', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:7788', cookie: ownerCookie },
+    headers: { 'content-type': 'application/json', origin: 'http://localhost', cookie: ownerCookie },
     body: JSON.stringify({
       name: 'restricted',
       description: 'no automation',
@@ -88,12 +97,23 @@ test('SQLite v23 automation end-to-end contract, crash recovery, loop & rate lim
   })
   assert.equal(agentRes.status, 201)
   const { token: agentBearer } = await agentRes.json() as { token: string }
+  const { automationStore } = await import('../../server/contexts/events/infrastructure/automation-store.js')
+  const { sqliteRunner } = await import('../../server/contexts/events/infrastructure/event-store.js')
+  const { withTransaction } = await import('../../server/db.js')
+  const directStore = automationStore(sqliteRunner((sql, args) => db.prepare(sql).all(...args.map(v => typeof v === 'boolean' ? Number(v) : v)), withTransaction), false)
 
   await runAutomationContract({
     app,
     automation: container.identity.automation,
     ownerCookie,
     agentBearer,
+    verifyReleaseRollback: async (ruleId, runId, eventId) => {
+      const snap = JSON.parse(String((db.prepare('SELECT snapshot FROM automation_runs WHERE id=?').get(runId) as { snapshot: string }).snapshot))
+      const claimed = { runId, ruleId, eventId, actionId: 'task' as const, operationKey: `event:${eventId}:create_task:owner`, attempt: 1, snapshot: snap, startedAt: new Date().toISOString() }
+      const out = await directStore.executeAction(claimed)
+      assert.deepEqual(out, { ok: false, error: 'rule_disabled' })
+      await directStore.releaseAction(claimed)
+    },
     count: async (sql, args = []) => Number((db.prepare(sql).get(...args) as { c: number }).c),
     exec: async (sql, args = []) => { db.prepare(sql).run(...args) },
     seedMonitor: async (name, group) => {

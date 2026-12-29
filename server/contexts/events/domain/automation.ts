@@ -86,6 +86,9 @@ export function evaluate(rule: Rule, event: Fact): Preview {
     const inside = c.from < c.to ? at >= c.from && at < c.to : at >= c.from || at < c.to
     if (!inside) reasons.push('window')
   }
+  if (rule.actionSpecs.some(a => a.id === 'notify') && (!event.incidentId || !incidents.some(i => i === event.incident))) {
+    reasons.push('notification_event')
+  }
   const vars: Record<string, string> = { type: event.type, resourceId: event.resourceId, summary: event.summary, eventId: String(event.id) }
   const actions = rule.actionSpecs.map(a => {
     if (a.id === 'task') {
@@ -93,7 +96,6 @@ export function evaluate(rule: Rule, event: Fact): Preview {
       return { ...a, title: title || event.type, operationKey: deriveDedupKey(event.id) }
     }
     if (a.id === 'notify') {
-      if (!event.incidentId || !incidents.some(i => i === event.incident)) reasons.push('notification_event')
       return { ...a, operationKey: 'channel:' + a.channelId + ':' + event.incidentId + ':' + event.incident }
     }
     return { ...a, operationKey: 'suggest:' + rule.id + ':' + event.id }

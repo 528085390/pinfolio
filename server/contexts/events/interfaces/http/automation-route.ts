@@ -1,11 +1,12 @@
 import { Hono, type Context } from 'hono'
 import type { Automation } from '../../application/automation.js'
-import { body } from '../../../identity/interfaces/http/agent-route.js'
+import { body, sameOrigin } from '../../../identity/interfaces/http/agent-route.js'
 
 type Owner = (fn: (c: Context, requestId: string) => Promise<unknown>, status?: 200 | 201) => (c: Context) => Promise<Response>
 
 export function createAutomationRoute(rules: Automation, owner: Owner) {
   const route = new Hono()
+  route.use('*', sameOrigin)
   const id = (c: Context) => c.req.param('id')!
   const runId = (c: Context) => c.req.param('runId')!
   const save = (change: 'create' | 'edit' | 'enable' | 'disable') => owner(async (c, requestId) =>

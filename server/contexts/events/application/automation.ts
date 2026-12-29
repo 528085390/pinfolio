@@ -149,6 +149,10 @@ export class Automation {
           break
         }
         const outcome = await this.store.executeAction(claimed, signal)
+        if (!outcome.ok && outcome.error === 'rule_disabled') {
+          await this.store.releaseAction(claimed)
+          continue
+        }
         if (signal?.aborted && !outcome.ok && outcome.error === 'aborted') {
           await this.store.releaseAction(claimed)
           stop = true
