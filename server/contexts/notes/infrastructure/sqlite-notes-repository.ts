@@ -1,7 +1,8 @@
-import { ConflictError } from '../../../shared/domain/errors.js'
+import { ConflictError, ValidationError } from '../../../shared/domain/errors.js'
 import { db, all, get, nowIso, run, syncNoteTags, withTransaction } from '../../../db.js'
 import { hydrateNotes, type NoteRow } from '../../../hydrate.js'
 import type { PageParams } from '../../../shared/domain/pagination.js'
+import { t } from '../../../i18n.js'
 import type { CreateNoteCommand, NoteFilter, NoteView, UpdateNoteCommand } from '../domain/note.js'
 import type { NotesRepository } from '../domain/repositories.js'
 import { deleteNoteAndAttachments, syncNoteAttachmentsInTx } from './attachment-store-bridge.js'
@@ -15,6 +16,12 @@ export class SqliteNotesRepository implements NotesRepository {
     if (archived !== 'all') {
       where.push('n.archived = ?')
       params.push(archived === '1' ? 1 : 0)
+    }
+    // scope 仅在未归档列表默认收起 project_only；显式传 scope 或查看归档/全部时按显式口径返回。
+    const effectiveScope = filter.scope ?? (archived === '0' ? 'normal' : 'all')
+    if (effectiveScope !== 'all') {
+      where.push('n.scope = ?')
+      params.push(effectiveScope)
     }
     if (filter.pinned === '1') where.push('n.pinned = 1')
     if (filter.done === '1') where.push('n.done = 1')
@@ -53,8 +60,8 @@ export class SqliteNotesRepository implements NotesRepository {
     const now = nowIso()
     const insert = () => {
       const { id } = run(
-        'INSERT INTO notes (content, pinned, archived, done, asset_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        cmd.content, cmd.pinned, cmd.archived, cmd.done, cmd.assetId, now, now,
+        'INSERT INTO notes (content, pinned, archived, done, scope, asset_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        cmd.content, cmd.pinned, cmd.archived, cmd.done, cmd.scope ?? 'normal', cmd.assetId, now, now,
       )
       syncNoteTags(id, cmd.content)
       // 正文里的图片/文件引用现在有主了（先传后存便签时，note_id 与关联表在此补齐）
@@ -77,10 +84,43 @@ export class SqliteNotesRepository implements NotesRepository {
     if (patch.pinned !== undefined) { sets.push('pinned = ?'); params.push(patch.pinned) }
     if (patch.archived !== undefined) { sets.push('archived = ?'); params.push(patch.archived) }
     if (patch.done !== undefined) { sets.push('done = ?'); params.push(patch.done) }
+    if (patch.scope !== undefined) { sets.push('scope = ?'); params.push(patch.scope) }
     if (patch.assetId !== undefined) { sets.push('asset_id = ?'); params.push(patch.assetId) }
     sets.push('updated_at = ?')
     params.push(nowIso(), id)
     const update = () => {
+      if (patch.scope === 'project_only') {
+        const cur = get<{ archived: number; version: number }>('SELECT archived, version FROM notes WHERE id = ?', id)
+        if (!cur) throw new ConflictError('Note changed. Reload before saving.')
+        if (patch.version !== undefined && cur.version !== patch.version) {
+          throw new ConflictError('Note changed. Reload before saving.', {
+            code: 'conflict',
+            details: { currentVersion: cur.version },
+            includeCode: true,
+          })
+        }
+        if (cur.archived || patch.archived === 1) {
+          throw new ValidationError(t('已归档便签不能设为项目资料'), {
+            code: 'note_archived',
+            includeCode: true,
+          })
+        }
+        const activeCount = Number(
+          get<{ n: number }>(
+            `SELECT COUNT(*) AS n
+             FROM project_links pl
+             JOIN projects p ON p.id = pl.project_id
+             WHERE pl.kind = 'note' AND pl.resource_id = ? AND p.archived = 0`,
+            String(id),
+          )?.n ?? 0,
+        )
+        if (activeCount < 1) {
+          throw new ValidationError(t('请先将此便签关联到至少一个活跃项目，再收纳为项目资料'), {
+            code: 'no_active_project',
+            includeCode: true,
+          })
+        }
+      }
       if (patch.version !== undefined) params.push(patch.version)
       const condition = patch.version === undefined ? '' : ' AND version = ?'
       const result = run('UPDATE notes SET ' + sets.join(', ') + ' WHERE id = ?' + condition, ...params)

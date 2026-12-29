@@ -780,7 +780,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     const q = (c.req.query('q') || '').trim()
     if (!q) return c.json({ notes: [], assets: [] })
     const [notesRes, assetsRes] = await Promise.all([
-      notesUseCases.listNotes({ q }),
+      notesUseCases.listNotes({ q, scope: 'all' }),
       assetsUseCases.listAssets({ q }),
     ])
     const notes = Array.isArray(notesRes) ? notesRes : notesRes.items
@@ -807,6 +807,9 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     const countsRes = await pool.query<{
       notes: string
       archived: string
+      notes_normal: string
+      notes_project_only: string
+      notes_project_only_orphan: string
       notes_done: string
       notes_pending: string
       assets: string
@@ -816,6 +819,14 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
       SELECT
         (SELECT COUNT(*) FROM notes WHERE archived = FALSE) AS notes,
         (SELECT COUNT(*) FROM notes WHERE archived = TRUE) AS archived,
+        (SELECT COUNT(*) FROM notes WHERE archived = FALSE AND scope = 'normal') AS notes_normal,
+        (SELECT COUNT(*) FROM notes WHERE archived = FALSE AND scope = 'project_only') AS notes_project_only,
+        (SELECT COUNT(*) FROM notes n WHERE n.archived = FALSE AND n.scope = 'project_only'
+          AND NOT EXISTS (
+            SELECT 1 FROM project_links pl
+            JOIN projects p ON p.id = pl.project_id
+            WHERE pl.kind = 'note' AND pl.resource_id = CAST(n.id AS TEXT) AND NOT p.archived
+          )) AS notes_project_only_orphan,
         (SELECT COUNT(*) FROM notes WHERE archived = FALSE AND done = TRUE) AS notes_done,
         (SELECT COUNT(*) FROM notes WHERE archived = FALSE AND done = FALSE) AS notes_pending,
         (SELECT COUNT(*) FROM assets) AS assets,
@@ -827,6 +838,9 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     return c.json({
       notes: Number(row.notes),
       archived: Number(row.archived),
+      notesNormal: Number(row.notes_normal),
+      notesProjectOnly: Number(row.notes_project_only),
+      notesProjectOnlyOrphan: Number(row.notes_project_only_orphan),
       notesDone: Number(row.notes_done),
       notesPending: Number(row.notes_pending),
       assets: Number(row.assets),
@@ -840,7 +854,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
 
   metaRoute.get('/export', async (c) => {
     const [notesRes, assetsRes, tags, fields] = await Promise.all([
-      notesUseCases.listNotes({}),
+      notesUseCases.listNotes({ archived: 'all', scope: 'all' }),
       assetsUseCases.listAssets({}),
       tagsUseCases.listTags(),
       fieldsUseCases.listFields(),

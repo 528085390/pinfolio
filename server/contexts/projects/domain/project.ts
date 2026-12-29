@@ -161,9 +161,9 @@ export interface ProjectStore {
   get(projectId: number, opts?: { agentId?: number; q?: string }): Promise<ProjectDetail>
   create(input: { name: string; description: string }): Promise<ProjectSummary>
   update(projectId: number, version: number, patch: { name?: string; description?: string }): Promise<ProjectSummary>
-  setArchived(projectId: number, version: number, archived: boolean): Promise<ProjectSummary>
+  setArchived(projectId: number, version: number, archived: boolean): Promise<ProjectSummary & { orphanedProjectOnlyNotes?: Array<{ id: number; title: string }> }>
   addLink(projectId: number, kind: LinkKind, resourceId: string): Promise<{ link: ProjectLinkItem; created: boolean }>
-  removeLink(projectId: number, linkIdOrSpec: { linkId?: number; kind?: LinkKind; resourceId?: string }): Promise<{ ok: true }>
+  removeLink(projectId: number, linkIdOrSpec: { linkId?: number; kind?: LinkKind; resourceId?: string }): Promise<{ ok: true; noteScopeWarning?: { noteId: number; scope: 'project_only'; activeProjectCount: number } }>
   candidates(projectId: number, filter: ReturnType<typeof parseCandidates>): Promise<CandidatePage>
   suggest(projectId: number, tag?: string): Promise<SuggestionItem[]>
 }

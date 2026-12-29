@@ -387,6 +387,8 @@ async function queryNotes(
 
   const archived = f.archived ?? '0'
   if (archived !== 'all') add('n.archived=?', pg ? archived === '1' : archived === '1' ? 1 : 0)
+  // 向后兼容：既存视图未指定 scope 时不做隐藏过滤。
+  if (f.scope && f.scope !== 'all') add('n.scope=?', f.scope)
   if (f.done && f.done !== 'all') add('n.done=?', pg ? f.done === '1' : f.done === '1' ? 1 : 0)
   if (f.pinned !== undefined) add('n.pinned=?', pg ? f.pinned : Number(f.pinned))
   if (f.assetId !== undefined) add('n.asset_id=?', f.assetId)
@@ -400,7 +402,7 @@ async function queryNotes(
   const whereSql = where.join(' AND ')
   const { page, ...paging } = await readPage(run, pg, spec, null, {
     from: 'notes n', where: whereSql, args,
-    fields: 'n.id, n.content, n.pinned, n.archived, n.done, n.asset_id, n.version, n.created_at, n.updated_at',
+    fields: 'n.id, n.content, n.pinned, n.archived, n.done, n.scope, n.asset_id, n.version, n.created_at, n.updated_at',
     order: sort === 'newest' ? []
       : sort === 'updated_desc' ? [['updated_at', 'DESC']]
       : [['pinned', 'DESC'], ['done', 'ASC'], ['created_at', 'DESC']],
@@ -429,6 +431,7 @@ async function queryNotes(
     pinned: bool(r.pinned),
     archived: bool(r.archived),
     done: bool(r.done),
+    scope: r.scope === 'project_only' ? 'project_only' : 'normal',
     assetId: r.asset_id == null ? null : Number(r.asset_id),
     version: Number(r.version ?? 1),
     tags: tagsByNote.get(Number(r.id)) ?? [],

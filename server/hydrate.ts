@@ -2,7 +2,7 @@ import { all } from './db.js'
 
 export type NoteRow = {
   version: number
-  id: number; content: string; pinned: number; archived: number; done: number
+  id: number; content: string; pinned: number; archived: number; done: number; scope?: string
   asset_id: number | null; created_at: string; updated_at: string
 }
 
@@ -36,6 +36,22 @@ export function hydrateNotes(rows: NoteRow[]) {
     arr.push({ id: a.id, kind: a.kind, mime: a.mime, name: a.name, bytes: a.bytes })
     attByNote.set(a.note_id, arr)
   }
+  const projByNote = new Map<number, Array<{ id: number; name: string; archived: boolean }>>()
+  const strIds = ids.map(String)
+  const projRows = all<{ resource_id: string; id: number; name: string; archived: number }>(
+    `SELECT pl.resource_id, p.id, p.name, p.archived
+     FROM project_links pl
+     JOIN projects p ON p.id = pl.project_id
+     WHERE pl.kind = 'note' AND pl.resource_id IN (` + strIds.map(() => '?').join(',') + `)
+     ORDER BY p.id ASC`,
+    ...strIds,
+  )
+  for (const p of projRows) {
+    const nid = Number(p.resource_id)
+    const arr = projByNote.get(nid) || []
+    arr.push({ id: Number(p.id), name: String(p.name), archived: !!p.archived })
+    projByNote.set(nid, arr)
+  }
   return rows.map((r) => ({
     id: r.id,
     content: r.content,
@@ -43,6 +59,8 @@ export function hydrateNotes(rows: NoteRow[]) {
     pinned: !!r.pinned,
     archived: !!r.archived,
     done: !!r.done,
+    scope: (r.scope === 'project_only' ? 'project_only' : 'normal') as 'normal' | 'project_only',
+    projects: projByNote.get(r.id) || [],
     assetId: r.asset_id,
     createdAt: r.created_at,
     updatedAt: r.updated_at,

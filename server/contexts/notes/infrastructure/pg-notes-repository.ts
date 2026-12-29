@@ -1,11 +1,14 @@
-import { ConflictError } from '../../../shared/domain/errors.js'
+import { ConflictError, ValidationError } from '../../../shared/domain/errors.js'
 import type { PageParams } from '../../../shared/domain/pagination.js'
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
+import { t } from '../../../i18n.js'
 import type {
   CreateNoteCommand,
   NoteAssetRef,
   NoteAttachmentRef,
   NoteFilter,
+  NoteProjectRef,
+  NoteScope,
   NoteTagView,
   NoteView,
   UpdateNoteCommand,
@@ -24,6 +27,7 @@ type RawNoteRow = {
   pinned: boolean
   archived: boolean
   done: boolean
+  scope?: string
   asset_id: string | number | null
   created_at: Date | string
   updated_at: Date | string
@@ -99,6 +103,21 @@ export class PgNotesRepository implements NotesRepository {
       [noteIds],
     )
 
+    const strIds = noteIds.map(String)
+    const projRes = await this.db.query<{
+      resource_id: string
+      id: string | number
+      name: string
+      archived: boolean
+    }>(
+      `SELECT pl.resource_id, p.id, p.name, p.archived
+       FROM project_links pl
+       JOIN projects p ON p.id = pl.project_id
+       WHERE pl.kind = 'note' AND pl.resource_id = ANY($1::text[])
+       ORDER BY p.id ASC`,
+      [strIds],
+    )
+
     const tagsByNote = new Map<number, NoteTagView[]>()
     for (const t of tagRes.rows) {
       const nid = Number(t.note_id)
@@ -127,9 +146,22 @@ export class PgNotesRepository implements NotesRepository {
       attByNote.set(nid, arr)
     }
 
+    const projByNote = new Map<number, NoteProjectRef[]>()
+    for (const p of projRes.rows) {
+      const nid = Number(p.resource_id)
+      const arr = projByNote.get(nid) ?? []
+      arr.push({
+        id: Number(p.id),
+        name: String(p.name),
+        archived: Boolean(p.archived),
+      })
+      projByNote.set(nid, arr)
+    }
+
     return rows.map((r) => {
       const id = Number(r.id)
       const assetId = r.asset_id === null || r.asset_id === undefined ? null : Number(r.asset_id)
+      const scope: NoteScope = r.scope === 'project_only' ? 'project_only' : 'normal'
       return {
         id,
         content: String(r.content),
@@ -137,6 +169,8 @@ export class PgNotesRepository implements NotesRepository {
         pinned: Boolean(r.pinned),
         archived: Boolean(r.archived),
         done: Boolean(r.done),
+        scope,
+        projects: projByNote.get(id) ?? [],
         assetId,
         createdAt: toIso(r.created_at),
         updatedAt: toIso(r.updated_at),
@@ -187,6 +221,10 @@ export class PgNotesRepository implements NotesRepository {
     if (archived !== 'all') {
       where.push(`n.archived = ${push(archived === '1')}`)
     }
+    const effectiveScope = filter.scope ?? (archived === '0' ? 'normal' : 'all')
+    if (effectiveScope !== 'all') {
+      where.push(`n.scope = ${push(effectiveScope)}`)
+    }
     if (filter.pinned === '1') where.push('n.pinned = TRUE')
     if (filter.done === '1') where.push('n.done = TRUE')
     if (filter.done === '0') where.push('n.done = FALSE')
@@ -212,7 +250,7 @@ export class PgNotesRepository implements NotesRepository {
     const limitPh = push(page.limit)
     const offsetPh = push(page.offset)
     const rowsRes = await this.db.query<RawNoteRow>(
-      `SELECT id, content, pinned, archived, done, asset_id, created_at, updated_at, version
+      `SELECT id, content, pinned, archived, done, scope, asset_id, created_at, updated_at, version
        FROM notes n${whereSql}
        ORDER BY n.pinned DESC, n.done ASC, n.created_at DESC, n.id DESC
        LIMIT ${limitPh} OFFSET ${offsetPh}`,
@@ -223,7 +261,7 @@ export class PgNotesRepository implements NotesRepository {
 
   async findById(id: number): Promise<NoteView | null> {
     const res = await this.db.query<RawNoteRow>(
-      `SELECT id, content, pinned, archived, done, asset_id, created_at, updated_at, version
+      `SELECT id, content, pinned, archived, done, scope, asset_id, created_at, updated_at, version
        FROM notes
        WHERE id = $1`,
       [id],
@@ -236,14 +274,15 @@ export class PgNotesRepository implements NotesRepository {
     return this.uow.withTransaction(async () => {
       const now = new Date().toISOString()
       const res = await this.db.query<RawNoteRow>(
-        `INSERT INTO notes (content, pinned, archived, done, asset_id, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $6)
-         RETURNING id, content, pinned, archived, done, asset_id, created_at, updated_at, version`,
+        `INSERT INTO notes (content, pinned, archived, done, scope, asset_id, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+         RETURNING id, content, pinned, archived, done, scope, asset_id, created_at, updated_at, version`,
         [
           cmd.content,
           toBool(cmd.pinned),
           toBool(cmd.archived),
           toBool(cmd.done),
+          cmd.scope ?? 'normal',
           cmd.assetId,
           now,
         ],
@@ -258,6 +297,40 @@ export class PgNotesRepository implements NotesRepository {
 
   async update(id: number, patch: UpdateNoteCommand): Promise<NoteView> {
     return this.uow.withTransaction(async () => {
+      if (patch.scope === 'project_only') {
+        const curRes = await this.db.query<{ archived: boolean; version: number }>(
+          'SELECT archived, version FROM notes WHERE id = $1 FOR UPDATE',
+          [id],
+        )
+        const cur = curRes.rows[0]
+        if (!cur) throw new ConflictError('Note changed. Reload before saving.')
+        if (patch.version !== undefined && Number(cur.version) !== patch.version) {
+          throw new ConflictError('Note changed. Reload before saving.', {
+            code: 'conflict',
+            details: { currentVersion: Number(cur.version) },
+            includeCode: true,
+          })
+        }
+        if (cur.archived || patch.archived === 1) {
+          throw new ValidationError(t('已归档便签不能设为项目资料'), {
+            code: 'note_archived',
+            includeCode: true,
+          })
+        }
+        const cntRes = await this.db.query<{ n: string | number }>(
+          `SELECT COUNT(*) AS n
+           FROM project_links pl
+           JOIN projects p ON p.id = pl.project_id
+           WHERE pl.kind = 'note' AND pl.resource_id = $1 AND NOT p.archived`,
+          [String(id)],
+        )
+        if (Number(cntRes.rows[0]?.n ?? 0) < 1) {
+          throw new ValidationError(t('请先将此便签关联到至少一个活跃项目，再收纳为项目资料'), {
+            code: 'no_active_project',
+            includeCode: true,
+          })
+        }
+      }
       const sets: string[] = []
       const params: unknown[] = []
       const push = (val: unknown): string => {
@@ -268,6 +341,7 @@ export class PgNotesRepository implements NotesRepository {
       if (patch.pinned !== undefined) sets.push(`pinned = ${push(toBool(patch.pinned))}`)
       if (patch.archived !== undefined) sets.push(`archived = ${push(toBool(patch.archived))}`)
       if (patch.done !== undefined) sets.push(`done = ${push(toBool(patch.done))}`)
+      if (patch.scope !== undefined) sets.push(`scope = ${push(patch.scope)}`)
       if (patch.assetId !== undefined) sets.push(`asset_id = ${push(patch.assetId)}`)
       const now = new Date().toISOString()
       sets.push(`updated_at = ${push(now)}`)
@@ -277,7 +351,7 @@ export class PgNotesRepository implements NotesRepository {
         `UPDATE notes
          SET ${sets.join(', ')}
          WHERE id = ${idPh}${patch.version === undefined ? '' : ` AND version = ${push(patch.version)}`}
-         RETURNING id, content, pinned, archived, done, asset_id, created_at, updated_at, version`,
+         RETURNING id, content, pinned, archived, done, scope, asset_id, created_at, updated_at, version`,
         params,
       )
       const row = res.rows[0]

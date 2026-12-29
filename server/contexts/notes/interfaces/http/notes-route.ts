@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono'
 import { isDomainError } from '../../../../shared/domain/errors.js'
 import { paginationHeaders, parsePageParams } from '../../../../shared/domain/pagination.js'
 import { mapDomainError } from '../../../../shared/interfaces/http-error.js'
+import { normalizeNoteScopeFilter } from '../../domain/note.js'
 import type { NotesUseCases } from '../../application/notes-use-cases.js'
 
 async function handle(c: Context, fn: () => Promise<Response>): Promise<Response> {
@@ -16,10 +17,11 @@ async function handle(c: Context, fn: () => Promise<Response>): Promise<Response
 export function createNotesRoute(useCases: NotesUseCases): Hono {
   const notesRoute = new Hono()
 
-  notesRoute.get('/', async (c) => {
+  notesRoute.get('/', (c) => handle(c, async () => {
     const assetIdRaw = c.req.query('assetId')
     const limitRaw = c.req.query('limit')
     const offsetRaw = c.req.query('offset')
+    const scope = normalizeNoteScopeFilter(c.req.query('scope'))
     // 阶段 11 nit 收口：非空非法 assetId（如 ?assetId=abc）保持与基线一致的严谨行为，直接返回空页而非静默放宽返回全部便签
     let assetId: number | undefined
     if (assetIdRaw !== undefined && assetIdRaw !== '') {
@@ -40,6 +42,7 @@ export function createNotesRoute(useCases: NotesUseCases): Hono {
         pinned: c.req.query('pinned'),
         archived: c.req.query('archived') || '0',
         done: c.req.query('done'),
+        scope,
         assetId,
       },
       limitRaw,
@@ -48,6 +51,11 @@ export function createNotesRoute(useCases: NotesUseCases): Hono {
     const headers = paginationHeaders(page.total, page.offset, page.items.length)
     for (const [k, v] of Object.entries(headers)) c.header(k, v)
     return c.json(page.items)
+  }))
+
+  notesRoute.post('/scope-batch', async (c) => {
+    const b: Record<string, unknown> = await c.req.json().catch(() => ({}))
+    return handle(c, async () => c.json(await useCases.batchUpdateScope(b)))
   })
 
   notesRoute.get('/:id', (c) => {

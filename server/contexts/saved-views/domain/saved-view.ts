@@ -15,6 +15,7 @@ import {
   MAX_WIDGET_LIMIT,
   MONITOR_VIEW_STATES,
   MONITOR_VIEW_TYPES,
+  NOTE_VIEW_SCOPES,
   TASK_DUE_PRESETS,
   TASK_VIEW_PRIORITIES,
   TASK_VIEW_STATUSES,
@@ -217,11 +218,12 @@ export function parseFilter(resourceKind: ViewResourceKind, raw: unknown): ViewF
       return out
     }
     case 'note': {
-      checkAllowedKeys(rec, ['tagIds', 'archived', 'done', 'pinned', 'assetId', 'q'])
+      checkAllowedKeys(rec, ['tagIds', 'archived', 'done', 'scope', 'pinned', 'assetId', 'q'])
       const out: NoteViewFilter = {}
       if (rec.tagIds !== undefined && rec.tagIds !== null) out.tagIds = parseIdArray(rec.tagIds, 20, 'tagIds')
       if (rec.archived !== undefined && rec.archived !== null) out.archived = parseEnum(rec.archived, ['0', '1', 'all'] as const, 'archived')
       if (rec.done !== undefined && rec.done !== null) out.done = parseEnum(rec.done, ['0', '1', 'all'] as const, 'done')
+      if (rec.scope !== undefined && rec.scope !== null) out.scope = parseEnum(rec.scope, NOTE_VIEW_SCOPES, 'scope')
       if (rec.pinned !== undefined && rec.pinned !== null) out.pinned = parseBool(rec.pinned, 'pinned')
       if (rec.assetId !== undefined && rec.assetId !== null) out.assetId = parsePositiveInt(rec.assetId, 'assetId')
       if (rec.q !== undefined && rec.q !== null) {

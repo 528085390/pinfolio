@@ -72,21 +72,73 @@ function* resolveLink(
     : { id: linkId, kind, resourceId, title: null, status: 'unavailable', createdAt }
 
   if (kind === 'note') {
-    if (agent && !agent.scopes.includes('notes:read')) return null
-    const range = agent ? visible(agent) : { sql: 'TRUE', args: [] as Value[] }
+    if (agent) {
+      if (!agent.scopes.includes('notes:read')) return null
+      const range = visible(agent)
+      const [row] = yield query(
+        `SELECT id,content,version,archived FROM notes WHERE id=? AND NOT archived AND ${range.sql}`,
+        positiveId(resourceId),
+        ...range.args,
+      )
+      if (!row) return missing()
+      return {
+        id: linkId,
+        kind,
+        resourceId,
+        title: noteTitle(row.content),
+        status: 'available',
+        meta: { version: Number(row.version) },
+        createdAt,
+      }
+    }
+    const noteId = positiveId(resourceId)
     const [row] = yield query(
-      `SELECT id,content,version,archived FROM notes WHERE id=? AND NOT archived AND ${range.sql}`,
-      positiveId(resourceId),
-      ...range.args,
+      'SELECT id,content,version,archived,scope FROM notes WHERE id=?',
+      noteId,
     )
-    if (!row) return missing()
+    if (!row) {
+      return {
+        id: linkId,
+        kind,
+        resourceId,
+        title: null,
+        status: 'unavailable',
+        meta: { reason: 'deleted' },
+        createdAt,
+      }
+    }
+    const scope = String(row.scope) === 'project_only' ? 'project_only' : 'normal'
+    if (row.archived) {
+      // 归档与删除分别展示：保持 status='unavailable'（兼容交付审核语义），同时附带只读标题与 reason='archived'。
+      return {
+        id: linkId,
+        kind,
+        resourceId,
+        title: noteTitle(row.content),
+        status: 'unavailable',
+        meta: { reason: 'archived', archived: true, scope, version: Number(row.version) },
+        createdAt,
+      }
+    }
+    const [cnt] = yield query(
+      `SELECT COUNT(*) AS n
+       FROM project_links pl
+       JOIN projects p ON p.id=pl.project_id
+       WHERE pl.kind='note' AND pl.resource_id=? AND NOT p.archived`,
+      String(noteId),
+    )
     return {
       id: linkId,
       kind,
       resourceId,
       title: noteTitle(row.content),
       status: 'available',
-      meta: { version: Number(row.version) },
+      meta: {
+        version: Number(row.version),
+        scope,
+        archived: false,
+        activeProjectCount: Number(cnt?.n ?? 0),
+      },
       createdAt,
     }
   }
@@ -364,7 +416,7 @@ function* updateProject(
   return formatSummary(row, emptyCounts())
 }
 
-function* setArchived(projectId: number, version: number, archived: boolean): Steps<ProjectSummary> {
+function* setArchived(projectId: number, version: number, archived: boolean): Steps<ProjectSummary & { orphanedProjectOnlyNotes?: Array<{ id: number; title: string }> }> {
   const [existing] = yield query('SELECT id,version FROM projects WHERE id=?', projectId)
   if (!existing) throw unavailable()
   if (Number(existing.version) !== version) conflict()
@@ -378,7 +430,26 @@ function* setArchived(projectId: number, version: number, archived: boolean): St
     version,
   )
   if (!row) conflict()
-  return formatSummary(row, emptyCounts())
+  const summary = formatSummary(row, emptyCounts())
+  if (!archived) return summary
+  const linkedNotes = yield query(
+    `SELECT n.id, n.content
+     FROM project_links pl
+     JOIN notes n ON pl.resource_id = CAST(n.id AS TEXT)
+     WHERE pl.project_id=? AND pl.kind='note' AND NOT n.archived AND n.scope='project_only'
+       AND NOT EXISTS (
+         SELECT 1 FROM project_links other
+         JOIN projects op ON op.id=other.project_id
+         WHERE other.kind='note' AND other.resource_id=pl.resource_id AND NOT op.archived
+       )
+     ORDER BY n.id ASC`,
+    projectId,
+  )
+  if (!linkedNotes.length) return summary
+  return {
+    ...summary,
+    orphanedProjectOnlyNotes: linkedNotes.map(n => ({ id: positiveId(n.id), title: noteTitle(n.content) })),
+  }
 }
 
 function* ensureTaskDependenciesCompatible(taskId: number, targetProjectId: number | null): Steps<void> {
@@ -527,7 +598,7 @@ function* removeLink(
   projectId: number,
   spec: { linkId?: number; kind?: LinkKind; resourceId?: string },
   pg: boolean,
-): Steps<{ ok: true }> {
+): Steps<{ ok: true; noteScopeWarning?: { noteId: number; scope: 'project_only'; activeProjectCount: number } }> {
   if (pg) {
     yield query("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('task_dependencies'))")
   }
@@ -545,6 +616,26 @@ function* removeLink(
     }
   }
   yield query('DELETE FROM project_links WHERE project_id=? AND id=?', projectId, positiveId(link.id))
+  if (String(link.kind) === 'note') {
+    const noteId = positiveId(link.resource_id)
+    const [note] = yield query('SELECT scope, archived FROM notes WHERE id=?', noteId)
+    if (note && !note.archived && String(note.scope) === 'project_only') {
+      const [cnt] = yield query(
+        `SELECT COUNT(*) AS n
+         FROM project_links pl
+         JOIN projects p ON p.id=pl.project_id
+         WHERE pl.kind='note' AND pl.resource_id=? AND NOT p.archived`,
+        String(noteId),
+      )
+      const activeProjectCount = Number(cnt?.n ?? 0)
+      if (activeProjectCount === 0) {
+        return {
+          ok: true,
+          noteScopeWarning: { noteId, scope: 'project_only', activeProjectCount: 0 },
+        }
+      }
+    }
+  }
   return { ok: true }
 }
 

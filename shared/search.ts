@@ -5,7 +5,8 @@ export type SearchRequest = { q: string; scopes?: readonly SearchScope[]; cursor
 
 export type MailTarget = { accountId: number; folder: string; uid: number }
 export type SearchItem = { label: string } & (
-  | { kind: 'note' | 'asset' | 'monitor'; id: number }
+  | { kind: 'note'; id: number; noteScope?: 'normal' | 'project_only'; projects?: Array<{ id: number; name: string; archived: boolean }> }
+  | { kind: 'asset' | 'monitor'; id: number }
   | { kind: 'task'; id: number; status: string; project?: { id: number; name: string } }
   | { kind: 'inbox'; id: number; status: string }
   | { kind: 'project'; id: number; archived: boolean }

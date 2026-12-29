@@ -52,8 +52,39 @@ export class SqlSearchIndex implements SearchIndex {
     const ids = after && after.kind !== 'mail' ? [after.id] : []
     switch (scope) {
       case 'notes': {
-        const rows = await page('id, substr(content,1,256) AS title', 'notes', ['content'], ['id'], ids, 'NOT archived')
-        return rows.map(r => ({ kind: 'note', id: number(r.id), label: label(r.title) }))
+        // 全局统一搜索必须检索全部未归档便签（含 project_only），并附带所属项目信息。
+        const rows = await page('id, substr(content,1,256) AS title, scope', 'notes', ['content'], ['id'], ids, 'NOT archived')
+        const noteIds = rows.map(r => number(r.id))
+        const projMap = new Map<number, Array<{ id: number; name: string; archived: boolean }>>()
+        if (noteIds.length) {
+          const ph = noteIds.map((_, i) => (pg ? '$' + (i + 1) : '?')).join(',')
+          const pRows = await this.execute(
+            `SELECT pl.resource_id, p.id, p.name, p.archived
+             FROM project_links pl
+             JOIN projects p ON p.id = pl.project_id
+             WHERE pl.kind = 'note' AND pl.resource_id IN (${ph})
+             ORDER BY p.id ASC`,
+            noteIds.map(String),
+          )
+          for (const pr of pRows) {
+            const nid = number(pr.resource_id)
+            const arr = projMap.get(nid) ?? []
+            arr.push({ id: number(pr.id), name: label(pr.name), archived: !!pr.archived })
+            projMap.set(nid, arr)
+          }
+        }
+        return rows.map(r => {
+          const id = number(r.id)
+          const projects = projMap.get(id)
+          const noteScope = r.scope === 'project_only' ? 'project_only' as const : 'normal' as const
+          return {
+            kind: 'note' as const,
+            id,
+            label: label(r.title),
+            noteScope,
+            ...(projects?.length ? { projects } : {}),
+          }
+        })
       }
       case 'assets': {
         const rows = await page('id, name', 'assets', ['name', 'vendor', 'location', 'serial'], ['id'], ids)

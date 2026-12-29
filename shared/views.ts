@@ -37,6 +37,7 @@ export const TASK_DUE_PRESETS = ['today', 'this_week', 'next7d', 'next30d', 'ove
 export const TASK_VIEW_SORTS = ['queue', 'newest', 'due_asc', 'due_desc', 'submitted_desc', 'updated_desc'] as const
 
 export const NOTE_VIEW_SORTS = ['default', 'newest', 'updated_desc'] as const
+export const NOTE_VIEW_SCOPES = ['normal', 'project_only', 'all'] as const
 
 export const INBOX_VIEW_STATUSES = ['pending', 'converted', 'dismissed', 'all'] as const
 export const INBOX_VIEW_SOURCES = ['web', 'link', 'text', 'agent', 'api'] as const
@@ -88,6 +89,7 @@ export type NoteViewFilter = {
   tagIds?: number[]
   archived?: '0' | '1' | 'all'
   done?: '0' | '1' | 'all'
+  scope?: (typeof NOTE_VIEW_SCOPES)[number]
   pinned?: boolean
   assetId?: number
   q?: string
