@@ -1,26 +1,32 @@
-import { Pin, Plus, Search, Archive, CheckCircle2, X } from 'lucide-react'
-import { cx, type Tag } from '../../lib/api'
+import { Pin, Plus, Search, Archive, CheckCircle2, X, FolderKanban, ListChecks } from 'lucide-react'
+import { cx, type NoteScopeFilter, type Tag } from '../../lib/api'
 import type { DoneFilter } from './useNotes'
 import { t } from '../../lib/i18n'
 
 export type FilterBarProps = {
   archivedMode: boolean
   archivedCount: number
+  scopeFilter: NoteScopeFilter
+  projectOnlyCount: number
+  projectOnlyOrphanCount: number
   pinnedOnly: boolean
   tag: string | null
   doneFilter: DoneFilter
   usedTags: Tag[]
   searchInput: string
+  batchMode: boolean
   onShowAll: () => void
+  onSetScopeFilter: (v: NoteScopeFilter) => void
   onToggleDoneFilter: (v: Exclude<DoneFilter, ''>) => void
   onTogglePinned: () => void
   onToggleArchived: () => void
   onToggleTag: (name: string) => void
+  onToggleBatchMode: () => void
   onNewTag: () => void
   onSearchInput: (v: string) => void
 }
 
-/** 筛选行：主视图筛选 + 搜索框置顶一行，标签栏静默归位第二行（仍保持在 .filters 内兼容既有选择器）。 */
+/** 筛选行：作用域 + 主视图筛选 + 搜索框置顶一行，标签栏静默归位第二行（仍保持在 .filters 内兼容既有选择器）。 */
 export function FilterBar(p: FilterBarProps) {
   return (
     <div className="filters notes-filters">
@@ -28,6 +34,39 @@ export function FilterBar(p: FilterBarProps) {
         <div className="notes-view-pills">
           {p.archivedMode ? null : (
             <>
+              <button
+                type="button"
+                className={cx('chip', p.scopeFilter === 'normal' && 'active')}
+                aria-pressed={p.scopeFilter === 'normal'}
+                onClick={() => p.onSetScopeFilter('normal')}
+                title={t('仅显示默认便签首页的普通便签')}
+              >
+                {t('普通')}
+              </button>
+              <button
+                type="button"
+                className={cx('chip', p.scopeFilter === 'project_only' && 'active')}
+                aria-pressed={p.scopeFilter === 'project_only'}
+                onClick={() => p.onSetScopeFilter('project_only')}
+                title={t('已收纳为项目资料、从默认首页收起的活跃便签')}
+              >
+                <FolderKanban size={12} /> {t('项目资料')}
+                {p.projectOnlyCount > 0 ? (
+                  <span className={cx('chip-count', p.projectOnlyOrphanCount > 0 && 'is-warn')}>
+                    {p.projectOnlyCount}
+                  </span>
+                ) : null}
+              </button>
+              <button
+                type="button"
+                className={cx('chip', p.scopeFilter === 'all' && 'active')}
+                aria-pressed={p.scopeFilter === 'all'}
+                onClick={() => p.onSetScopeFilter('all')}
+                title={t('显示全部未归档便签（含项目资料）')}
+              >
+                {t('全部范围')}
+              </button>
+              <span className="notes-pill-sep" aria-hidden="true" />
               <button type="button" className={cx('chip', !p.pinnedOnly && !p.tag && !p.doneFilter && 'active')} aria-pressed={!p.pinnedOnly && !p.tag && !p.doneFilter} onClick={p.onShowAll}>{t('全部')}</button>
               <button type="button" className={cx('chip', p.doneFilter === '0' && 'active')} aria-pressed={p.doneFilter === '0'} onClick={() => p.onToggleDoneFilter('0')}>{t('未完成')}</button>
               <button type="button" className={cx('chip', p.doneFilter === '1' && 'active')} aria-pressed={p.doneFilter === '1'} onClick={() => p.onToggleDoneFilter('1')}>
@@ -35,6 +74,15 @@ export function FilterBar(p: FilterBarProps) {
               </button>
               <button type="button" className={cx('chip', p.pinnedOnly && 'active')} aria-pressed={p.pinnedOnly} onClick={p.onTogglePinned}>
                 <Pin size={12} /> {t('置顶')}
+              </button>
+              <button
+                type="button"
+                className={cx('chip', p.batchMode && 'active')}
+                aria-pressed={p.batchMode}
+                onClick={p.onToggleBatchMode}
+                title={t('批量选择便签并调整显示范围')}
+              >
+                <ListChecks size={12} /> {t('批量整理')}
               </button>
             </>
           )}

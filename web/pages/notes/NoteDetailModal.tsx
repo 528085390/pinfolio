@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type MouseEvent } from 'react'
-import { Archive, LocateFixed, Pencil } from 'lucide-react'
-import { api, cx, type Note } from '../../lib/api'
+import { Archive, FolderKanban, LocateFixed, Pencil } from 'lucide-react'
+import { api, cx, type Note, type NoteScope } from '../../lib/api'
 import { Button, Modal, Spinner } from '../../components/ui'
 import { NoteCard } from './NoteCard'
 import type { useNoteEdit } from './useNoteEdit'
@@ -13,6 +13,7 @@ export type NoteDetailModalProps = {
   editError: string
   clearEditError: () => void
   activeTag: string | null
+  onChangeScope?: (note: Note, nextScope: NoteScope) => void
   onToggleDone: (n: Note) => Promise<Note | undefined>
   onTogglePin: (n: Note) => Promise<Note | undefined>
   onArchive: (n: Note) => Promise<Note | undefined>
@@ -164,12 +165,17 @@ export function NoteDetailModal(p: NoteDetailModalProps) {
               <div className="note-modal-status" role="status">
                 <Archive size={13} /> {t('已归档 · 只读')}
               </div>
+            ) : note.scope === 'project_only' ? (
+              <div className="note-modal-status is-scope" role="status">
+                <FolderKanban size={13} /> {t('项目资料 · 已从默认便签首页收起')}
+              </div>
             ) : null}
             <NoteCard
               note={note}
               archivedMode={note.archived}
               edit={edit}
               activeTag={p.activeTag}
+              onChangeScope={p.onChangeScope}
               onToggleDone={() => { void runFlag(p.onToggleDone) }}
               onTogglePin={() => { void runFlag(p.onTogglePin) }}
               onArchive={() => { void runFlag(p.onArchive) }}

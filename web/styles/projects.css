@@ -22,8 +22,8 @@
 .proj-link-row {
   padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px;
 }
-.proj-link-main { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 200px; }
-.proj-link-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj-link-main { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; flex: 1 1 180px; }
+.proj-link-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .proj-link-missing { color: var(--muted); font-style: italic; }
 .proj-form-inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .proj-form-inline .input { flex: 1 1 140px; min-width: 0; }
@@ -61,3 +61,10 @@
 .collab-item .btn { max-width: 100%; min-height: 30px; height: auto; white-space: normal; text-align: left; }
 .collab-delivery { max-height: 6em; overflow: auto; white-space: pre-wrap; }
 .collab-meta summary, .task-panel summary { cursor: pointer; }
+.proj-group-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.proj-note-batch { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.proj-link-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.proj-badge-archived { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); border-style: dashed; white-space: nowrap; }
+@media (max-width: 540px) {
+  .proj-link-actions .btn, .proj-note-batch .btn { min-height: 36px; }
+}

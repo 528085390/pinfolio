@@ -149,4 +149,13 @@ export const projects: Dict = {
   '重置事件游标': 'Reset event cursor',
   '拉取事件': 'Pull events',
   '确认消费进度': 'Acknowledge cursor',
+  '全局显示': 'Global',
+  '源记录已删除': 'Source deleted',
+  '全选资料': 'Select all docs',
+  '取消全选': 'Deselect all',
+  '收纳已选（{n}）': 'Hide selected ({n})',
+  '恢复已选（{n}）': 'Restore selected ({n})',
+  '此资料已从默认便签隐藏，且当前项目是它唯一的活跃项目。解除后仍可在「便签 → 项目资料」和全局搜索中找到并恢复。确认解除？': 'This doc is hidden from default Notes and this is its only active project. After unlinking, it remains discoverable under Notes → Project docs and global search. Unlink anyway?',
+  '已解除关联。便签 #{id} 仍为「项目资料」且当前无活跃项目，仍可在「便签 → 项目资料」与全局搜索中找到或恢复。': 'Unlinked. Note #{id} is still in Project docs scope with no active project; you can still find or restore it under Notes → Project docs and global search.',
+  '项目已归档。以下 {n} 条项目资料已无其他活跃项目，仍可在「便签 → 项目资料」与全局搜索中找到或恢复：{names}': 'Project archived. These {n} project doc(s) now have no active project, and remain discoverable under Notes → Project docs and global search: {names}',
 }

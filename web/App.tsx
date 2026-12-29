@@ -187,7 +187,10 @@ export function App() {
             <NotesPage active={s.page === 'notes'} focusId={noteTarget} onFocusDone={() => setNoteTarget(undefined)}
               initialView={savedViewTarget?.resourceKind === 'note' ? savedViewTarget : null}
               onClearInitialView={() => setSavedViewTarget(null)}
-              tags={s.tags} refreshMeta={s.refreshMeta} onOpenAsset={s.openAsset} archivedCount={s.stats?.archived ?? 0} />
+              tags={s.tags} refreshMeta={s.refreshMeta} onOpenAsset={s.openAsset}
+              archivedCount={s.stats?.archived ?? 0}
+              projectOnlyCount={s.stats?.notesProjectOnly ?? 0}
+              projectOnlyOrphanCount={s.stats?.notesProjectOnlyOrphan ?? 0} />
           </ErrorBoundary>}
           {!s.ready ? (
             <div className="empty"><Spinner /></div>

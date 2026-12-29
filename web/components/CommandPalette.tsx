@@ -10,6 +10,18 @@ import { t } from '../lib/i18n'
 type Item = { key: string; label: string; sub?: string; group?: string; more?: boolean; busy?: boolean; icon: React.ReactNode; run: () => void }
 
 function detail(hit: SearchItem) {
+  if (hit.kind === 'note') {
+    const parts: string[] = ['#' + hit.id]
+    if (hit.noteScope === 'project_only') parts.push(t('项目资料'))
+    if (hit.projects?.length) {
+      parts.push(
+        t('项目：{names}', {
+          names: hit.projects.map((p) => `#${p.id} ${p.name}${p.archived ? ` (${t('已归档')})` : ''}`).join(t('、')),
+        }),
+      )
+    }
+    return parts.join(' · ')
+  }
   if (hit.kind === 'task') return '#' + hit.id + ' · ' + taskState(hit.status) +
     (hit.project ? ' · #' + hit.project.id + ' ' + hit.project.name : '')
   if (hit.kind === 'project') return '#' + hit.id + ' · ' + (hit.archived ? t('已归档') : t('活跃'))

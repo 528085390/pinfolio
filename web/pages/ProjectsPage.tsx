@@ -1,10 +1,11 @@
 import { Relations } from '../components/Relations'
 import { useEffect, useRef, useState } from 'react'
-import { FolderKanban, Plus, Sparkles, Unlink } from 'lucide-react'
-import { request } from '../lib/api'
+import { Archive, FolderInput, FolderKanban, Globe, Plus, Sparkles, Unlink } from 'lucide-react'
+import { api, request, type NoteScope } from '../lib/api'
 import { Spinner } from '../components/ui'
 import { t } from '../lib/i18n'
 import { KINDS, kindLabel, ResourcePicker, type LinkKind } from './ProjectPicker'
+import { NoteScopeModal, type ScopeCandidate } from './notes/NoteScopeModal'
 import '../styles/inbox.css'
 import '../styles/projects.css'
 
@@ -60,6 +61,9 @@ export default function ProjectsPage({ onJump, target }: ProjectsPageProps) {
 
   const [tagQuery, setTagQuery] = useState('')
   const [suggestions, setSuggestions] = useState<Suggestion[] | null>(null)
+  const [selectedNoteIds, setSelectedNoteIds] = useState<number[]>([])
+  const [scopeDialog, setScopeDialog] = useState<{ targetScope: NoteScope; items: ScopeCandidate[] } | null>(null)
+  const [scopeNotice, setScopeNotice] = useState<{ text: string; restoreIds: number[] } | null>(null)
 
   const listSerial = useRef(0)
   const detailSerial = useRef(0)
@@ -128,6 +132,7 @@ export default function ProjectsPage({ onJump, target }: ProjectsPageProps) {
   useEffect(() => {
     setSuggestions(null)
     setEditMode(false)
+    setSelectedNoteIds([])
     if (selectedId) void loadDetail(selectedId)
     else setDetail(undefined)
     return () => { detailSerial.current += 1 }
@@ -190,6 +195,36 @@ export default function ProjectsPage({ onJump, target }: ProjectsPageProps) {
 
         <div className="proj-card">
           {error && <div className="proj-warn" role="alert">{error} {selectedId && <button className="btn btn-sm" onClick={() => void loadDetail(selectedId)}>{t('刷新记录')}</button>}</div>}
+          {scopeNotice && (
+            <div className="scope-entry-bar is-warn" role="status">
+              <span>{scopeNotice.text}</span>
+              <div className="grow" />
+              {scopeNotice.restoreIds.length > 0 && (
+                <button
+                  className="btn btn-sm"
+                  disabled={busy}
+                  onClick={() => void run(async () => {
+                    const fresh = await Promise.all(scopeNotice.restoreIds.map(id => api.notes.get(id)))
+                    setScopeDialog({
+                      targetScope: 'normal',
+                      items: fresh.map(n => ({
+                        id: n.id,
+                        title: n.content,
+                        version: n.version,
+                        scope: n.scope,
+                        archived: n.archived,
+                        projects: n.projects,
+                        activeProjectCount: n.projects.filter(p => !p.archived).length,
+                      })),
+                    })
+                  })}
+                >
+                  <Globe size={13} /> {t('恢复全局显示')}
+                </button>
+              )}
+              <button className="btn btn-ghost btn-sm" onClick={() => setScopeNotice(null)}>{t('关闭')}</button>
+            </div>
+          )}
           {!selectedId ? <div className="empty">{t('请选择一个项目查看关联资源')}</div> :
             detail?.id !== selectedId ? <Spinner /> : <>
               <div className="proj-head">
@@ -202,10 +237,22 @@ export default function ProjectsPage({ onJump, target }: ProjectsPageProps) {
                   <button className="btn btn-sm" disabled={busy} onClick={() => {
                     if (!detail.archived && !window.confirm(t('确定归档此项目？旧任务与便签仍可独立访问。'))) return
                     void run(async () => {
-                      await request('/projects/' + detail.id + (detail.archived ? '/restore' : '/archive'), {
-                        method: 'POST',
-                        body: JSON.stringify({ version: detail.version }),
-                      })
+                      const res = await request<ProjectSummary & { orphanedProjectOnlyNotes?: Array<{ id: number; title: string }> }>(
+                        '/projects/' + detail.id + (detail.archived ? '/restore' : '/archive'),
+                        {
+                          method: 'POST',
+                          body: JSON.stringify({ version: detail.version }),
+                        },
+                      )
+                      if (res.orphanedProjectOnlyNotes?.length) {
+                        setScopeNotice({
+                          text: t('项目已归档。以下 {n} 条项目资料已无其他活跃项目，仍可在「便签 → 项目资料」与全局搜索中找到或恢复：{names}', {
+                            n: res.orphanedProjectOnlyNotes.length,
+                            names: res.orphanedProjectOnlyNotes.map(x => `#${x.id} ${x.title}`).join(t('、')),
+                          }),
+                          restoreIds: res.orphanedProjectOnlyNotes.map(x => x.id),
+                        })
+                      }
                       setSelectedId(undefined)
                       await loadList()
                     })
@@ -241,23 +288,132 @@ export default function ProjectsPage({ onJump, target }: ProjectsPageProps) {
               {KINDS.map(k => {
                 const items = detail.grouped[k]
                 if (!items.length) return null
+                const activeNotes = k === 'note' ? items.filter(it => it.status === 'available') : []
+                const toCandidate = (item: ProjectLink): ScopeCandidate => ({
+                  id: Number(item.resourceId),
+                  title: item.title ?? '#' + item.resourceId,
+                  version: Number(item.meta?.version ?? 1),
+                  scope: item.meta?.scope === 'project_only' ? 'project_only' : 'normal',
+                  archived: item.meta?.reason === 'archived',
+                  activeProjectCount: Number(item.meta?.activeProjectCount ?? (detail.archived ? 0 : 1)),
+                })
                 return <div className="proj-group" key={k}>
-                  <h4>{kindLabel(k)} ({items.length})</h4>
-                  {items.map(item => <div className="proj-link-row" key={item.id}>
-                    <div className="proj-link-main">
-                      <span className="proj-badge">#{item.resourceId}</span>
-                      {item.status === 'available' ? (
-                        <button className="btn btn-ghost btn-sm proj-link-title" onClick={() => onJump(item.kind, item.resourceId)}>
-                          {item.title}
+                  <div className="proj-group-head">
+                    <h4>{kindLabel(k)} ({items.length})</h4>
+                    {k === 'note' && !detail.archived && activeNotes.length > 0 && (
+                      <div className="proj-note-batch">
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => {
+                            const ids = activeNotes.map(it => Number(it.resourceId))
+                            setSelectedNoteIds(prev => prev.length === ids.length ? [] : ids)
+                          }}
+                        >
+                          {selectedNoteIds.length === activeNotes.length ? t('取消全选') : t('全选资料')}
                         </button>
-                      ) : <span className="proj-link-missing">{t('源记录已删除或归档')}</span>}
+                        {selectedNoteIds.length > 0 && (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={busy}
+                              onClick={() => setScopeDialog({
+                                targetScope: 'project_only',
+                                items: activeNotes.filter(it => selectedNoteIds.includes(Number(it.resourceId))).map(toCandidate),
+                              })}
+                            >
+                              <FolderInput size={13} /> {t('收纳已选（{n}）', { n: selectedNoteIds.length })}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={busy}
+                              onClick={() => setScopeDialog({
+                                targetScope: 'normal',
+                                items: activeNotes.filter(it => selectedNoteIds.includes(Number(it.resourceId))).map(toCandidate),
+                              })}
+                            >
+                              <Globe size={13} /> {t('恢复已选（{n}）', { n: selectedNoteIds.length })}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {items.map(item => {
+                    const isNote = k === 'note'
+                    const isArchivedNote = isNote && item.status === 'unavailable' && item.meta?.reason === 'archived'
+                    const noteScope: NoteScope = item.meta?.scope === 'project_only' ? 'project_only' : 'normal'
+                    const noteId = isNote ? Number(item.resourceId) : 0
+                    const isLastActive = isNote && noteScope === 'project_only' && Number(item.meta?.activeProjectCount ?? 0) <= 1 && !detail.archived
+                    return <div className="proj-link-row" key={item.id}>
+                      <div className="proj-link-main">
+                        {isNote && item.status === 'available' && !detail.archived && (
+                          <input
+                            type="checkbox"
+                            className="note-select-box"
+                            checked={selectedNoteIds.includes(noteId)}
+                            aria-label={t('选择便签 #{id}', { id: noteId })}
+                            onChange={() => setSelectedNoteIds(prev => prev.includes(noteId) ? prev.filter(x => x !== noteId) : [...prev, noteId])}
+                          />
+                        )}
+                        <span className="proj-badge">#{item.resourceId}</span>
+                        {item.status === 'available' ? (
+                          <>
+                            <button className="btn btn-ghost btn-sm proj-link-title" onClick={() => onJump(item.kind, item.resourceId)}>
+                              {item.title}
+                            </button>
+                            {isNote && (
+                              <span className={noteScope === 'project_only' ? 'scope-pill' : 'proj-badge'}>
+                                {noteScope === 'project_only' ? t('项目资料') : t('全局显示')}
+                              </span>
+                            )}
+                          </>
+                        ) : isArchivedNote ? (
+                          <>
+                            <span className="proj-badge proj-badge-archived"><Archive size={11} /> {t('已归档 · 只读')}</span>
+                            <button className="btn btn-ghost btn-sm proj-link-title" onClick={() => onJump('note', item.resourceId)}>
+                              {item.title}
+                            </button>
+                          </>
+                        ) : <span className="proj-link-missing">{isNote ? t('源记录已删除') : t('源记录已删除或归档')}</span>}
+                      </div>
+                      <div className="proj-link-actions">
+                        {isNote && item.status === 'available' && (
+                          <button
+                            className="btn btn-sm"
+                            disabled={busy}
+                            onClick={() => setScopeDialog({
+                              targetScope: noteScope === 'project_only' ? 'normal' : 'project_only',
+                              items: [toCandidate(item)],
+                            })}
+                          >
+                            {noteScope === 'project_only' ? <Globe size={13} /> : <FolderInput size={13} />}
+                            {noteScope === 'project_only' ? t('恢复全局显示') : t('收纳到项目')}
+                          </button>
+                        )}
+                        <button className="btn btn-sm" disabled={busy} onClick={() => {
+                          if (isLastActive && !window.confirm(t('此资料已从默认便签隐藏，且当前项目是它唯一的活跃项目。解除后仍可在「便签 → 项目资料」和全局搜索中找到并恢复。确认解除？'))) return
+                          void run(async () => {
+                            const res = await request<{ ok: true; noteScopeWarning?: { noteId: number; scope: 'project_only'; activeProjectCount: number } }>(
+                              '/projects/' + detail.id + '/links/' + item.id,
+                              { method: 'DELETE' },
+                            )
+                            if (res.noteScopeWarning) {
+                              setScopeNotice({
+                                text: t('已解除关联。便签 #{id} 仍为「项目资料」且当前无活跃项目，仍可在「便签 → 项目资料」与全局搜索中找到或恢复。', { id: res.noteScopeWarning.noteId }),
+                                restoreIds: [res.noteScopeWarning.noteId],
+                              })
+                            }
+                            setSelectedNoteIds(prev => prev.filter(x => x !== noteId))
+                            await loadDetail(detail.id)
+                            await loadList()
+                          })
+                        }}><Unlink size={13} />{t('解除关联')}</button>
+                      </div>
                     </div>
-                    <button className="btn btn-sm" disabled={busy} onClick={() => void run(async () => {
-                      await request('/projects/' + detail.id + '/links/' + item.id, { method: 'DELETE' })
-                      await loadDetail(detail.id)
-                      await loadList()
-                    })}><Unlink size={13} />{t('解除关联')}</button>
-                  </div>)}
+                  })}
                 </div>
               })}
 
@@ -293,5 +449,18 @@ export default function ProjectsPage({ onJump, target }: ProjectsPageProps) {
             </>}
         </div>
       </div>}
+    {scopeDialog && (
+      <NoteScopeModal
+        targetScope={scopeDialog.targetScope}
+        items={scopeDialog.items}
+        onClose={() => setScopeDialog(null)}
+        onDone={() => {
+          setSelectedNoteIds([])
+          setScopeNotice(null)
+          if (selectedId) void loadDetail(selectedId)
+          void loadList()
+        }}
+      />
+    )}
   </div>
 }

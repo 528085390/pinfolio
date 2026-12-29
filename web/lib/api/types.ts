@@ -6,6 +6,7 @@ export type FieldDef = { id: number; key: string; label: string; type: string; o
 
 export type Stats = {
   notes: number; archived: number; notesDone: number; notesPending: number; assets: number; active: number; totalValue: number
+  notesNormal?: number; notesProjectOnly?: number; notesProjectOnlyOrphan?: number
   expiringSoon: number; expired: number
   expiring: { id: number; name: string; kind: string; expiresAt: string; days: number }[]
 }

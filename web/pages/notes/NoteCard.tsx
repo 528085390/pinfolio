@@ -1,7 +1,7 @@
 import { Relations } from '../../components/Relations'
 import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
-import { Pin, PinOff, Pencil, Trash2, Check, X, Link2, Circle, CheckCircle2, Archive, RotateCcw, Paperclip, Copy } from 'lucide-react'
+import { Pin, PinOff, Pencil, Trash2, Check, X, Link2, Circle, CheckCircle2, Archive, RotateCcw, Paperclip, Copy, FolderInput, Globe, FolderKanban, AlertTriangle } from 'lucide-react'
 import { cx, type Note } from '../../lib/api'
 import { copyText } from '../../lib/clipboard'
 import { relativeTime, fullTime } from '../../lib/format'
@@ -20,6 +20,10 @@ export type NoteCardProps = {
   archivedMode: boolean
   edit: ReturnType<typeof useNoteEdit>
   activeTag: string | null
+  selectable?: boolean
+  selected?: boolean
+  onToggleSelect?: () => void
+  onChangeScope?: (note: Note, nextScope: 'normal' | 'project_only') => void
   onToggleDone: () => void
   onTogglePin: () => void
   onArchive: () => void
@@ -38,6 +42,9 @@ export function NoteCard(p: NoteCardProps) {
   const { edit } = p
   const { att, locked, conflict } = edit
   const editing = !p.hideEditor && edit.base?.id === n.id && !p.archivedMode
+  const isProjectOnly = n.scope === 'project_only'
+  const activeProjectCount = (n.projects ?? []).filter((pr) => !pr.archived).length
+  const isOrphanProjectOnly = !n.archived && isProjectOnly && activeProjectCount === 0
   const [copied, setCopied] = useState(false)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const copySeq = useRef(0)
@@ -70,11 +77,20 @@ export function NoteCard(p: NoteCardProps) {
   return (
     <article
       id={p.id}
-      className={cx('note', n.pinned && 'pinned', n.done && 'done', p.focused && 'is-focused')}
+      className={cx('note', n.pinned && 'pinned', n.done && 'done', isProjectOnly && !n.archived && 'is-project-only', p.selected && 'is-selected', p.focused && 'is-focused')}
       onDoubleClick={p.archivedMode ? undefined : p.onCardDoubleClick}
       title={p.archivedMode ? t('已归档（只读）') : n.done ? t('双击取消完成') : t('双击标记完成')}
     >
       <div className="note-head">
+        {p.selectable && !p.archivedMode ? (
+          <input
+            type="checkbox"
+            className="note-select-box"
+            checked={!!p.selected}
+            aria-label={t('选择便签 #{id}', { id: n.id })}
+            onChange={() => p.onToggleSelect?.()}
+          />
+        ) : null}
         {p.archivedMode ? null : (
           <button
             className={cx('note-check', n.done && 'on')}
@@ -91,6 +107,12 @@ export function NoteCard(p: NoteCardProps) {
         <span title={fullTime(n.createdAt)}>{relativeTime(n.createdAt)}</span>
         {n.updatedAt !== n.createdAt ? <span className="muted">{t('· 已编辑')}</span> : null}
         {n.done ? <span className="done-pill">{t('已完成')}</span> : null}
+        {!n.archived && isProjectOnly ? (
+          <span className={cx('scope-pill', isOrphanProjectOnly && 'is-warn')} title={isOrphanProjectOnly ? t('未关联任何活跃项目，建议恢复全局显示或关联项目') : t('已从默认便签首页收起，仍在项目中活跃')}>
+            {isOrphanProjectOnly ? <AlertTriangle size={10} /> : <FolderKanban size={10} />}
+            {isOrphanProjectOnly ? t('项目资料 · 无活跃项目') : t('项目资料')}
+          </span>
+        ) : null}
         <div className="note-actions">
           <Button
             variant="ghost"
@@ -113,6 +135,19 @@ export function NoteCard(p: NoteCardProps) {
             </>
           ) : (
             <>
+              {p.onChangeScope ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon
+                  title={isProjectOnly ? t('恢复全局显示') : t('收纳到项目（从默认便签隐藏）')}
+                  aria-label={isProjectOnly ? t('恢复全局显示') : t('收纳到项目（从默认便签隐藏）')}
+                  disabled={editing || locked}
+                  onClick={() => p.onChangeScope?.(n, isProjectOnly ? 'normal' : 'project_only')}
+                >
+                  {isProjectOnly ? <Globe size={14} /> : <FolderInput size={14} />}
+                </Button>
+              ) : null}
               <Button variant="ghost" size="sm" icon title={n.pinned ? t('取消置顶') : t('置顶')} aria-label={n.pinned ? t('取消置顶') : t('置顶')} onClick={p.onTogglePin}>
                 {n.pinned ? <PinOff size={14} /> : <Pin size={14} />}
               </Button>
@@ -199,7 +234,7 @@ export function NoteCard(p: NoteCardProps) {
       )}
 
       {!editing && <Relations kind="note" id={n.id} />}
-      {(n.asset || n.tags.length > 0) && (
+      {(n.asset || n.tags.length > 0 || (n.projects && n.projects.length > 0)) && (
         <div className="note-foot">
           {n.asset ? (
             <button className="note-asset" onClick={() => p.onOpenAsset(n.asset!.id)} title={t('打开关联资产')}>
@@ -208,6 +243,16 @@ export function NoteCard(p: NoteCardProps) {
               <Link2 size={11} />
             </button>
           ) : null}
+          {(n.projects ?? []).map((pr) => (
+            <span
+              key={'p-' + pr.id}
+              className={cx('note-proj-chip', pr.archived && 'is-archived')}
+              title={pr.archived ? t('关联项目（已归档）') : t('已关联项目')}
+            >
+              <FolderKanban size={11} />
+              #{pr.id} {pr.name}{pr.archived ? ` (${t('已归档')})` : ''}
+            </span>
+          ))}
           {n.tags.map((tg) => (
             <TagChip key={tg.id} name={'#' + tg.name} color={tg.color} onClick={() => p.onTagClick(tg.name)} active={p.activeTag === tg.name} />
           ))}

@@ -46,8 +46,7 @@ export type {
   ServerInput, ServiceInput, DeployInput,
 } from './api/services'
 export type { BackupStatus, BackupState, LocalFile, RemoteRow, RemoteConfigView, RemoteInput, Manifest } from './api/backup'
-export type { Note } from './api/notes'
-export type { NoteAttachment } from './api/notes'
+export type { Note, NoteAttachment, NoteScope, NoteScopeFilter, NoteProjectRef, BatchScopeItemResult, BatchScopeResult } from './api/notes'
 export type { UploadedAttachment } from './api/attachments'
 export type { Asset } from './api/assets'
 export type {

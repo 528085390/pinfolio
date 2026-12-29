@@ -419,6 +419,18 @@ export function ViewEditorModal({
                 </select>
               </label>
               <label>
+                {t('显示范围')}
+                <select className="input" value={nf.scope ?? 'all'}
+                  onChange={(e) => {
+                    const v = e.target.value as 'normal' | 'project_only' | 'all'
+                    setFilter({ ...nf, scope: v === 'all' ? undefined : v })
+                  }}>
+                  <option value="all">{t('不限（含项目资料）')}</option>
+                  <option value="normal">{t('普通')}</option>
+                  <option value="project_only">{t('项目资料')}</option>
+                </select>
+              </label>
+              <label>
                 {t('完成状态')}
                 <select className="input" value={nf.done ?? 'all'}
                   onChange={(e) => setFilter({ ...nf, done: e.target.value === 'all' ? undefined : e.target.value as '0' | '1' })}>

@@ -2,19 +2,20 @@ import { SavedViewsBar } from '../components/SavedViewsBar'
 import { useSavedView, ViewResultsPanel } from '../components/ViewResultsPanel'
 import type { NoteViewFilter, SavedViewDto } from '../../shared/views'
 import { useCallback, useEffect, useState, useRef, type MouseEvent } from 'react'
-import { Archive, Inbox, LocateFixed, Pin } from 'lucide-react'
-import { type Note, type Tag } from '../lib/api'
+import { Archive, FolderInput, FolderKanban, Globe, Inbox, LocateFixed, Pin } from 'lucide-react'
+import { cx, type Note, type NoteScope, type Tag } from '../lib/api'
 import { Button, Empty, Spinner, Modal } from '../components/ui'
 import { useNotes } from './notes/useNotes'
 import { useComposer } from './notes/useComposer'
 import { NoteCard } from './notes/NoteCard'
 import { NoteDetailModal } from './notes/NoteDetailModal'
+import { NoteScopeModal, type ScopeCandidate } from './notes/NoteScopeModal'
 import { Composer } from './notes/Composer'
 import { FilterBar } from './notes/FilterBar'
 import { useMasonry } from './notes/useMasonry'
 import { t } from '../lib/i18n'
 
-export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCount, focusId, onFocusDone, initialView, onClearInitialView }: {
+export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCount, projectOnlyCount = 0, projectOnlyOrphanCount = 0, focusId, onFocusDone, initialView, onClearInitialView }: {
   active: boolean
   focusId?: number
   onFocusDone?: () => void
@@ -24,6 +25,8 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
   refreshMeta: () => void
   onOpenAsset: (id: number) => void
   archivedCount: number
+  projectOnlyCount?: number
+  projectOnlyOrphanCount?: number
 }) {
   const { savedView, setSavedView, syncView, revision, createdId, checkReason, refreshView } = useSavedView()
   const savedViewRef = useRef<SavedViewDto | null>(savedView)
@@ -47,6 +50,9 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
   const C = useComposer({ visible: active && showComposer, reload: N.reload, refreshMeta: refreshAll, onError: N.setError })
   const [editView, setEditView] = useState<SavedViewDto | null>(null)
   const [previewNoteId, setPreviewNoteId] = useState<number>()
+  const [batchMode, setBatchMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<number[]>([])
+  const [scopeDialog, setScopeDialog] = useState<{ targetScope: NoteScope; items: ScopeCandidate[] } | null>(null)
   const activeModalId = (focusId && onFocusDone) ? focusId : previewNoteId
   useEffect(() => {
     if (initialView) {
@@ -103,10 +109,47 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
   const locateNote = useCallback((note: Note) => {
     closeModal()
     if (savedView) setSavedView(null)
-    const inList = N.notes.some((x) => x.id === note.id) && N.archivedMode === note.archived
+    const scopeMatches = N.archivedMode || N.scopeFilter === 'all' || N.scopeFilter === note.scope
+    const inList = N.notes.some((x) => x.id === note.id) && N.archivedMode === note.archived && scopeMatches
     setFocusedNote(inList ? null : note)
     setScrollToId(note.id)
-  }, [closeModal, savedView, setSavedView, N.notes, N.archivedMode])
+  }, [closeModal, savedView, setSavedView, N.notes, N.archivedMode, N.scopeFilter])
+
+  const openSingleScope = useCallback((note: Note, targetScope: NoteScope) => {
+    setScopeDialog({
+      targetScope,
+      items: [{
+        id: note.id,
+        title: note.content,
+        version: note.version,
+        scope: note.scope,
+        archived: note.archived,
+        projects: note.projects,
+        activeProjectCount: (note.projects ?? []).filter((pr) => !pr.archived).length,
+      }],
+    })
+  }, [])
+
+  const toggleSelect = useCallback((id: number) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  }, [])
+
+  const openBatchScope = useCallback((targetScope: NoteScope) => {
+    const selectedNotes = N.notes.filter((n) => selectedIds.includes(n.id))
+    if (!selectedNotes.length) return
+    setScopeDialog({
+      targetScope,
+      items: selectedNotes.map((note) => ({
+        id: note.id,
+        title: note.content,
+        version: note.version,
+        scope: note.scope,
+        archived: note.archived,
+        projects: note.projects,
+        activeProjectCount: (note.projects ?? []).filter((pr) => !pr.archived).length,
+      })),
+    })
+  }, [N.notes, selectedIds])
 
   const handleRemove = useCallback(async (n: Note) => {
     const deleted = await N.remove(n)
@@ -150,6 +193,10 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
         archivedMode={isArchived}
         edit={N.edit}
         activeTag={N.tag}
+        selectable={batchMode && !isArchived}
+        selected={selectedIds.includes(n.id)}
+        onToggleSelect={() => toggleSelect(n.id)}
+        onChangeScope={openSingleScope}
         onToggleDone={() => { void N.toggleDone(n) }}
         onTogglePin={() => { void N.togglePin(n) }}
         onArchive={() => { void N.archive(n) }}
@@ -180,6 +227,7 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
           editError={N.error}
           clearEditError={clearEditError}
           activeTag={N.tag}
+          onChangeScope={openSingleScope}
           onToggleDone={N.toggleDone}
           onTogglePin={N.togglePin}
           onArchive={N.archive}
@@ -201,7 +249,10 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
         onChanged={refreshView}
         tags={tags}
         getCurrentFilter={(): NoteViewFilter => {
-          const f: NoteViewFilter = { archived: N.archivedMode ? '1' : '0' }
+          const f: NoteViewFilter = {
+            archived: N.archivedMode ? '1' : '0',
+            ...(N.archivedMode ? {} : { scope: N.scopeFilter }),
+          }
           if (N.tag) {
             const match = tags.find((tg) => tg.name === N.tag)
             if (match) f.tagIds = [match.id]
@@ -238,25 +289,76 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
       <FilterBar
         archivedMode={N.archivedMode}
         archivedCount={archivedCount}
+        scopeFilter={N.scopeFilter}
+        projectOnlyCount={projectOnlyCount}
+        projectOnlyOrphanCount={projectOnlyOrphanCount}
         pinnedOnly={N.pinnedOnly}
         tag={N.tag}
         doneFilter={N.doneFilter}
         usedTags={usedTags}
         searchInput={N.searchInput}
+        batchMode={batchMode}
         onShowAll={() => { N.setPinnedOnly(false); N.setTag(null); N.setDoneFilter('') }}
+        onSetScopeFilter={(next) => { N.setScopeFilter(next); setSelectedIds([]) }}
         onToggleDoneFilter={(v) => N.setDoneFilter(N.doneFilter === v ? '' : v)}
         onTogglePinned={() => N.setPinnedOnly((v) => !v)}
-        onToggleArchived={N.toggleArchivedMode}
+        onToggleArchived={() => { N.toggleArchivedMode(); setBatchMode(false); setSelectedIds([]) }}
         onToggleTag={(name) => N.setTag(N.tag === name ? null : name)}
+        onToggleBatchMode={() => { setBatchMode((v) => !v); setSelectedIds([]) }}
         onNewTag={() => C.setNewTagOpen(true)}
         onSearchInput={N.setSearchInput}
       />
+
+      {!N.archivedMode && N.scopeFilter === 'normal' && projectOnlyCount > 0 && (
+        <div className={cx('scope-entry-bar', projectOnlyOrphanCount > 0 && 'is-warn')} role="status">
+          <FolderKanban size={14} />
+          <span>
+            {t('已收起 {n} 条项目资料', { n: projectOnlyCount })}
+            {projectOnlyOrphanCount > 0 ? ` · ${t('{n} 条未关联活跃项目，请核对或恢复', { n: projectOnlyOrphanCount })}` : ''}
+          </span>
+          <div className="grow" />
+          <Button variant="ghost" size="sm" onClick={() => N.setScopeFilter('project_only')}>
+            {t('查看项目资料')}
+          </Button>
+          {N.q ? (
+            <Button variant="ghost" size="sm" onClick={() => N.setScopeFilter('all')}>
+              {t('搜全部范围')}
+            </Button>
+          ) : null}
+        </div>
+      )}
+
+      {!N.archivedMode && N.scopeFilter === 'project_only' && (
+        <div className={cx('scope-entry-bar', projectOnlyOrphanCount > 0 && 'is-warn')} role="status">
+          <FolderKanban size={14} />
+          <span>
+            {t('项目资料视图：这些便签仍处于活跃状态，仅从默认首页收起。')}
+            {projectOnlyOrphanCount > 0 ? ` ${t('{n} 条未关联活跃项目，可在此恢复全局显示。', { n: projectOnlyOrphanCount })}` : ''}
+          </span>
+        </div>
+      )}
+
+      {!N.archivedMode && batchMode && (
+        <div className="scope-batch-bar" role="region" aria-label={t('批量整理')}>
+          <span>{t('已选择 {n} 条', { n: selectedIds.length })}</span>
+          <div className="grow" />
+          <Button size="sm" variant="ghost" disabled={selectedIds.length === 0} onClick={() => openBatchScope('project_only')}>
+            <FolderInput size={13} /> {t('批量收纳到项目')}
+          </Button>
+          <Button size="sm" variant="ghost" disabled={selectedIds.length === 0} onClick={() => openBatchScope('normal')}>
+            <Globe size={13} /> {t('批量恢复全局显示')}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => { setBatchMode(false); setSelectedIds([]) }}>
+            {t('退出批量')}
+          </Button>
+        </div>
+      )}
 
       {focusedNote && !N.notes.some((n) => n.id === focusedNote.id) && (
         <div className="note-focused-wrap">
           <div className="section-title">
             <LocateFixed size={12} /> {t('定位的便签')}
-            {focusedNote.archived ? ` · ${t('已归档 · 只读')}` : ''}
+            {focusedNote.archived ? ` · ${t('已归档 · 只读')}` : focusedNote.scope === 'project_only' ? ` · ${t('项目资料')}` : ''}
             <Button variant="ghost" size="sm" style={{ marginLeft: 'auto' }} onClick={() => setFocusedNote(null)}>
               {t('取消定位')}
             </Button>
@@ -325,6 +427,25 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
         </div>
       ) : null}
       </>}
+
+      {scopeDialog ? (
+        <NoteScopeModal
+          targetScope={scopeDialog.targetScope}
+          items={scopeDialog.items}
+          onClose={() => setScopeDialog(null)}
+          onDone={(res) => {
+            setDataEpoch((v) => v + 1)
+            setSelectedIds((prev) => prev.filter((id) => !res.results.some((r) => r.id === id && r.ok)))
+            setFocusedNote((prev) => {
+              if (!prev) return prev
+              const hit = res.results.find((r) => r.id === prev.id && r.ok)
+              return hit && hit.ok ? { ...prev, scope: hit.scope, version: hit.version, projects: hit.projects } : prev
+            })
+            void N.reload()
+            refreshAll()
+          }}
+        />
+      ) : null}
 
       <Modal
         open={C.newTagOpen}

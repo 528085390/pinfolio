@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, type Note } from '../../lib/api'
+import { api, type Note, type NoteScopeFilter } from '../../lib/api'
 import { fetchUpToDepth, mergeUniqueById, PAGE_SIZE } from '../../lib/pagination'
 import { useNoteEdit } from './useNoteEdit'
 import { t } from '../../lib/i18n'
@@ -23,6 +23,7 @@ export function useNotes(
   const [tag, setTag] = useState<string | null>(null)
   const [pinnedOnly, setPinnedOnly] = useState(false)
   const [doneFilter, setDoneFilter] = useState<DoneFilter>('')
+  const [scopeFilter, setScopeFilter] = useState<NoteScopeFilter>('normal')
   const [archivedMode, setArchivedMode] = useState(false)
   const reqSeqRef = useRef(0)
   const mountedRef = useRef(true)
@@ -53,6 +54,7 @@ export function useNotes(
         pinned: pinnedOnly ? '1' : undefined,
         done: doneFilter || undefined,
         archived: archivedMode ? '1' : undefined,
+        scope: archivedMode ? 'all' : scopeFilter,
         limit: PAGE_SIZE,
         offset: 0,
       })
@@ -67,7 +69,7 @@ export function useNotes(
     } finally {
       if (seq === reqSeqRef.current && mountedRef.current) setLoading(false)
     }
-  }, [q, tag, pinnedOnly, doneFilter, archivedMode])
+  }, [q, tag, pinnedOnly, doneFilter, scopeFilter, archivedMode])
 
   const reload = useCallback(async () => {
     const seq = ++reqSeqRef.current
@@ -81,6 +83,7 @@ export function useNotes(
           pinned: pinnedOnly ? '1' : undefined,
           done: doneFilter || undefined,
           archived: archivedMode ? '1' : undefined,
+          scope: archivedMode ? 'all' : scopeFilter,
           limit,
           offset,
         }),
@@ -97,7 +100,7 @@ export function useNotes(
     } finally {
       if (seq === reqSeqRef.current && mountedRef.current) setLoading(false)
     }
-  }, [q, tag, pinnedOnly, doneFilter, archivedMode])
+  }, [q, tag, pinnedOnly, doneFilter, scopeFilter, archivedMode])
 
   const loadMore = useCallback(async () => {
     if (loading || loadingMore || !hasMore) return
@@ -110,6 +113,7 @@ export function useNotes(
         pinned: pinnedOnly ? '1' : undefined,
         done: doneFilter || undefined,
         archived: archivedMode ? '1' : undefined,
+        scope: archivedMode ? 'all' : scopeFilter,
         limit: PAGE_SIZE,
         offset: notes.length,
       })
@@ -124,7 +128,7 @@ export function useNotes(
     } finally {
       if (seq === reqSeqRef.current && mountedRef.current) setLoadingMore(false)
     }
-  }, [loading, loadingMore, hasMore, q, tag, pinnedOnly, doneFilter, archivedMode, notes.length])
+  }, [loading, loadingMore, hasMore, q, tag, pinnedOnly, doneFilter, scopeFilter, archivedMode, notes.length])
 
   useEffect(() => { if (active) void load() }, [load, active])
 
@@ -207,6 +211,7 @@ export function useNotes(
     notes, total, hasMore, loading, loadingMore, error, setError,
     searchInput, setSearchInput, q,
     tag, setTag, pinnedOnly, setPinnedOnly, doneFilter, setDoneFilter,
+    scopeFilter, setScopeFilter,
     archivedMode, toggleArchivedMode,
     edit,
     reload, loadMore,
