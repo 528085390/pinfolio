@@ -14,11 +14,11 @@ test('v22 upgrades once, PG backup includes automation and protects both ID sequ
   const db = new DatabaseSync(':memory:')
   try {
     assert.equal(migrate(db, MIGRATIONS.slice(0, 22)), 22)
-    assert.equal(migrate(db), 24)
-    assert.equal(migrate(db), 24)
-    assert.equal(PG_BACKUP_TABLES.length, 61)
-    assert.equal(PG_IDENTITY_TABLES.length, 38)
-    assert.equal(PG_HIGH_WATER_IDENTITY_TABLES.size, 26)
+    assert.equal(migrate(db), 25)
+    assert.equal(migrate(db), 25)
+    assert.equal(PG_BACKUP_TABLES.length, 63)
+    assert.equal(PG_IDENTITY_TABLES.length, 39)
+    assert.equal(PG_HIGH_WATER_IDENTITY_TABLES.size, 27)
     for (const table of ['automation_rules', 'automation_runs', 'automation_actions']) {
       db.prepare('SELECT * FROM ' + table).all()
       assert.ok(PG_BACKUP_TABLES.some(t => t === table))

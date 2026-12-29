@@ -41,7 +41,7 @@ test('SQLite v22 -> v24 迁移保留原有表数据并满足 saved-views 全量�
 
   // 再升级到 v24
   const upgraded = migrate(db, MIGRATIONS)
-  assert.equal(upgraded, 24)
+  assert.equal(upgraded, 25)
   assert.equal(Number((db.prepare("SELECT COUNT(*) AS n FROM notes WHERE content = 'legacy v22 note'").get() as any).n), 1)
 
   const proj1 = Number(db.prepare("INSERT INTO projects(name, description, created_at, updated_at) VALUES ('Holiday', '', '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z')").run().lastInsertRowid)

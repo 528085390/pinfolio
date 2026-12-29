@@ -86,6 +86,7 @@ container_map = {
     "bundle.identity.inboxRoute": ("server/contexts/inbox/interfaces/http/inbox-route.ts", "app"),
     "bundle.identity.agents": ("server/contexts/identity/interfaces/http/agent-route.ts", "agents"),
     "bundle.identity.taskRoute": ("server/contexts/tasks/interfaces/http/task-route.ts", "app"),
+    "bundle.identity.queueRoute": ("server/contexts/queue/interfaces/http/queue-route.ts", "app"),
     "bundle.identity.relationRoute": ("server/contexts/relations/interfaces/http/relation-route.ts", "app"),
     "bundle.identity.projectRoute": ("server/contexts/projects/interfaces/http/project-route.ts", "app"),
     "bundle.identity.collabRoute": ("server/contexts/collab/interfaces/http/collab-route.ts", "app"),
