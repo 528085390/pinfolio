@@ -148,7 +148,7 @@ export function ViewResultsPanel({
       </div>
 
       {!loading && !error && createdId && meta?.checkId === createdId && meta.matches !== undefined && (
-        <div className="sv-banner" role="status">
+        <div className={meta.matches ? 'sv-banner' : 'sv-banner is-warn'} role="status">
           {checkReason === 'saved'
             ? (meta.matches ? t('已保存，符合当前视图筛选条件') : t('已保存但不在当前视图'))
             : (meta.matches ? t('已创建，符合当前视图筛选条件') : t('已创建但不在当前视图'))}

@@ -53,14 +53,19 @@ export function NoteDetailModal(p: NoteDetailModalProps) {
     return () => { alive = false }
   }, [id, dataEpoch, reloadTick])
 
-  const handleClose = useCallback(() => {
+  const canLeave = useCallback(() => {
     if (edit.base?.id === id) {
-      if (edit.locked) return
-      if (!edit.cancel()) return
+      if (edit.locked) return false
+      if (!edit.cancel()) return false
     }
+    return true
+  }, [edit, id])
+
+  const handleClose = useCallback(() => {
+    if (!canLeave()) return
     p.clearEditError()
     close()
-  }, [edit, id, close, p.clearEditError])
+  }, [canLeave, close, p.clearEditError])
 
   async function runFlag(action: (n: Note) => Promise<Note | undefined>) {
     if (!note) return
@@ -109,6 +114,7 @@ export function NoteDetailModal(p: NoteDetailModalProps) {
               size="sm"
               disabled={edit.locked}
               onClick={() => {
+                if (!canLeave()) return
                 p.clearEditError()
                 p.onLocate(note)
               }}

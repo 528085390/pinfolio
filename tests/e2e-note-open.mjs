@@ -155,8 +155,8 @@ try {
   await modal.locator('.note-modal-foot').getByRole('button', { name: '编辑', exact: true }).click()
   await modal.locator('textarea').fill('REMOVED-FROM-SCROLL-VIEW 变更不再匹配')
   await modal.getByRole('button', { name: '保存', exact: true }).click()
-  await modal.locator('[role="status"]', { hasText: '已保存但不在当前视图' }).waitFor()
-  await page.locator('.sv-results [role="status"]', { hasText: '已保存但不在当前视图' }).waitFor()
+  await modal.locator('.sv-banner.is-warn[role="status"]', { hasText: '已保存但不在当前视图' }).waitFor()
+  await page.locator('.sv-results .sv-banner.is-warn[role="status"]', { hasText: '已保存但不在当前视图' }).waitFor()
   await modal.getByRole('button', { name: '关闭', exact: true }).last().click()
   await modal.waitFor({ state: 'detached' })
   assert.equal(await page.locator('.sv-result-row', { hasText: `${scrollKey}29` }).count(), 0)
@@ -299,7 +299,17 @@ try {
   await modal.waitFor({ state: 'detached' })
   assert.equal(await anchorCard.locator('textarea').inputValue(), 'QA-draft-anchor-note 未保存草稿不能丢')
   await confirmAction(() => anchorCard.getByRole('button', { name: '取消', exact: true }).click(), true, /放弃草稿/)
-  console.log('PASS existing draft protected from silent overwrite')
+  // 弹窗内有未保存草稿时点「定位原卡片」须触发确认，取消则保留弹窗与草稿，确认则关闭并定位
+  await openPalette(uniqueKey)
+  await page.locator('.palette-item', { hasText: uniqueKey }).click()
+  await modal.locator('.note-modal-foot').getByRole('button', { name: '编辑', exact: true }).click()
+  await modal.locator('textarea').fill(`${uniqueKey} 定位确认草稿`)
+  await confirmAction(() => modal.getByRole('button', { name: '定位原卡片', exact: true }).click(), false, /放弃草稿/)
+  assert.equal(await modal.locator('textarea').inputValue(), `${uniqueKey} 定位确认草稿`)
+  await confirmAction(() => modal.getByRole('button', { name: '定位原卡片', exact: true }).click(), true, /放弃草稿/)
+  await modal.waitFor({ state: 'detached' })
+  await page.locator('#note-' + oldest.id).waitFor()
+  console.log('PASS existing draft protected from silent overwrite and locate confirm')
 
   // 10. 404 不存在错误处理
   await page.route((u) => u.pathname === '/api/notes/' + oldest.id, (route) =>

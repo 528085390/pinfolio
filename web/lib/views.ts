@@ -196,7 +196,7 @@ export const viewsApi = {
 }
 
 function scrollContainer(): HTMLElement | null {
-  return typeof document === 'undefined' ? null : document.querySelector('.content')
+  return typeof document === 'undefined' ? null : document.querySelector<HTMLElement>('.content')
 }
 
 export function saveScrollPos(key: string) {
