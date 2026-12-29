@@ -1,5 +1,5 @@
 import { ValidationError } from '../../../shared/domain/errors.js'
-import { command, filters, id, type Action, type Actor, type Row, type TaskStore } from '../domain/task.js'
+import { candidateFilters, command, filters, id, type Action, type Actor, type Row, type TaskStore } from '../domain/task.js'
 
 export class Tasks {
   constructor(private store: TaskStore,
@@ -8,6 +8,10 @@ export class Tasks {
 
   async list(input: Row, agentId?: number) {
     return this.store.list(filters(input, agentId))
+  }
+
+  candidates(input: Row) {
+    return this.store.candidates(candidateFilters(input))
   }
 
   get(target: string, agentId?: number) {

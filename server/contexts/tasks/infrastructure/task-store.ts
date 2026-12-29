@@ -44,13 +44,42 @@ function* noteAvailable(noteId: number, agent?: Agent, lock = ''): Steps<boolean
   return !!(yield query('SELECT id FROM notes WHERE id=? AND NOT archived AND ' + range.sql + lock, noteId, ...range.args)).length
 }
 
+function pattern(q: string) {
+  return '%' + q.replace(/[!%_]/g, '!$&') + '%'
+}
+
+function match(field: string, pg: boolean) {
+  return field + (pg ? ' COLLATE "C" ILIKE' : ' LIKE') + " ? ESCAPE '!'"
+}
+
+// 仅所有者路由。创建时还未加入项目，只能选择同样未分组的前置任务。
+function* candidates(f: Parameters<TaskStore['candidates']>[0], pg: boolean): Steps<Awaited<ReturnType<TaskStore['candidates']>>> {
+  const task = f.kind === 'task'
+  const title = task ? 'title' : 'content'
+  const status = task ? 'status' : "CASE WHEN done THEN 'done' ELSE 'active' END"
+  const where = [match(title, pg)]
+  const args: Value[] = [pattern(f.q)]
+  if (!task) where.push('NOT archived')
+  else if (f.taskId) {
+    where.push('id<>?', 'EXISTS (SELECT 1 FROM tasks src WHERE src.id=? AND src.project_id IS NOT DISTINCT FROM tasks.project_id)',
+      'NOT EXISTS (SELECT 1 FROM task_dependencies d WHERE d.task_id=? AND d.depends_on_task_id=tasks.id)')
+    args.push(f.taskId, f.taskId, f.taskId)
+  } else where.push('project_id IS NULL')
+  if (f.status) { where.push(status + '=?'); args.push(f.status) }
+  if (f.cursor) { where.push('id<?'); args.push(f.cursor) }
+  const rows = yield query('SELECT id,substr(' + title + ',1,200) AS title,' + status + ' AS status FROM ' +
+    (task ? 'tasks' : 'notes') + ' WHERE ' + where.join(' AND ') + ' ORDER BY id DESC LIMIT 21', ...args)
+  return { items: rows.slice(0,20).map(r => ({ ...r, id: id(r.id) })), nextCursor: rows.length > 20 ? String(rows[19].id) : null }
+}
+
 function* list(filter: Parameters<TaskStore['list']>[0], pg: boolean): Steps<Awaited<ReturnType<TaskStore['list']>>> {
   const range = taskRange(yield* reader(filter.agentId))
   const where = [range.sql]
   const args: Value[] = [...range.args]
   const add = (sql: string, ...values: Value[]) => { where.push(sql); args.push(...values) }
   const now = calendar(new Date())
-  if (typeof filter.cursor === 'number') add('id<?', filter.cursor)
+  if (filter.q) add('(' + match('title', pg) + ' OR ' + match('description', pg) + ')', pattern(filter.q), pattern(filter.q))
+  if (filter.priority) add('priority=?', filter.priority)
   if (filter.status) add('status=?', filter.status)
   if (filter.assignee) add('assignee_id=?', filter.assignee)
   if (filter.view === 'today' || filter.view === 'overdue') {
@@ -59,34 +88,34 @@ function* list(filter: Parameters<TaskStore['list']>[0], pg: boolean): Steps<Awa
     else add('(due_date<? OR due_at<?)', now.today, now.now)
   } else if (filter.view !== 'all') add('status=?', filter.view)
   const { limit, cursor } = filter
-  if (!filter.queue) {
-    const rows = yield query(select + ' WHERE ' + where.join(' AND ') + ' ORDER BY id DESC LIMIT ?', ...args, limit + 1)
-    return { items: rows.slice(0, limit).map(r => present(r, now)), nextCursor: rows.length > limit ? String(rows[limit-1].id) : null }
-  }
 
   // 上海自然日按当日最后一毫秒排序。两个驱动统一为 UTC 毫秒，无截止排在同级最后。
   const deadline = pg
     ? `CAST(EXTRACT(EPOCH FROM COALESCE(due_at, (due_date || 'T15:59:59.999Z')::timestamptz)) * 1000 AS BIGINT)`
     : `CAST(ROUND(unixepoch(COALESCE(due_at, due_date || 'T15:59:59.999Z'), 'subsec') * 1000) AS INTEGER)`
-  const after = typeof cursor === 'object' ? 'WHERE (urgency, deadline, -id) > (?, ?, ?)' : ''
+  const sortColumns = filter.queue ? `, CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END AS urgency,
+      COALESCE(${deadline}, 8640000000000000) AS deadline` : ''
+  const order = filter.queue ? 'page.urgency, page.deadline, page.id DESC' : 'page.id DESC'
+  const after = typeof cursor === 'object' ? 'WHERE (urgency, deadline, -id) > (?, ?, ?)' : cursor ? 'WHERE id<?' : ''
   if (typeof cursor === 'object') args.push(cursor.rank, cursor.deadline, -cursor.id)
-  // 同一语句内先限定可见集合，再计数和按完整排序键翻页。即使游标对应任务已完成也能续读。
+  else if (cursor) args.push(cursor)
+  // 先限定可见集合，再计数和按完整排序键翻页。项目名只在所有者列表读取。
   const rows = yield query(`WITH eligible AS (
-    SELECT id, CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END AS urgency,
-      COALESCE(${deadline}, 8640000000000000) AS deadline
-    FROM tasks WHERE ${where.join(' AND ')}
+    SELECT id${sortColumns} FROM tasks WHERE ${where.join(' AND ')}
   ), page AS (
-    SELECT * FROM eligible ${after} ORDER BY urgency, deadline, id DESC LIMIT ?
+    SELECT * FROM eligible page ${after} ORDER BY ${order} LIMIT ?
   )
-  SELECT ${columns}, page.urgency, page.deadline, totals.total
+  SELECT ${columns}, totals.total${filter.queue ? ', page.urgency, page.deadline' : ''}
+    ${filter.agentId ? '' : ', (SELECT name FROM projects WHERE id=tasks.project_id) AS project_name'}
   FROM (SELECT COUNT(*) AS total FROM eligible) totals
   LEFT JOIN page ON TRUE LEFT JOIN tasks ON tasks.id=page.id
-  ORDER BY page.urgency, page.deadline, page.id DESC`, ...args, limit + 1)
+  ORDER BY ${order}`, ...args, limit + 1)
   const last = rows[limit-1]
   return {
     total: Number(rows[0].total),
-    items: rows[0].id == null ? [] : rows.slice(0, limit).map(r => present(r, now)),
-    nextCursor: rows.length > limit ? [last.urgency, last.deadline, last.id].join('_') : null,
+    items: rows[0].id == null ? [] : rows.slice(0, limit).map(r => ({ ...present(r, now),
+      ...(r.project_name ? { projectId: id(r.project_id), projectName: r.project_name } : {}) })),
+    nextCursor: rows.length <= limit ? null : filter.queue ? [last.urgency, last.deadline, last.id].join('_') : String(last.id),
   }
 }
 
@@ -255,8 +284,10 @@ function* mutate(cmd: Command, pg: boolean): Steps<{ result: Receipt; replayed: 
   const note = patch.result_note_id ?? patch.source_id
   if (note && !(yield* noteAvailable(id(note), agent, pg ? ' FOR SHARE' : ''))) throw new NotFoundError('Note unavailable')
   let row: Row
-  if (!target) row = yield* insert(patch, actor, requestId, now)
-  else {
+  if (!target) {
+    row = yield* insert(patch, actor, requestId, now)
+    if (cmd.dependency) yield* edge({ ...cmd, target: id(row.id) }, row, now)
+  } else {
     if (cmd.dependency) yield* edge(cmd, current, now)
     patch.updated_at = now
     const dueDateChanged = 'due_date' in patch && (patch.due_date ?? null) !== (current.due_date ?? null)
@@ -391,6 +422,7 @@ function* mutateNote(cmd: Command, pg: boolean): Steps<{ result: Receipt; replay
 function store(run: <T>(steps: Steps<T>, write: boolean) => Promise<T>, pg: boolean): TaskStore {
   return {
     get: (target, agent) => run(get(target, agent), false),
+    candidates: f => run(candidates(f, pg), false),
     list: f => run(list(f, pg), false),
     write: cmd => run(mutate(cmd, pg), true),
     addNote: cmd => run(mutateNote(cmd, pg), true),

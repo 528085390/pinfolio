@@ -47,17 +47,28 @@ function queueCursor(value: unknown) {
   return { rank: Number(parts[1]), deadline: Number(parts[2]), id: id(parts[3]) }
 }
 export function filters(input: Row, agentId?: number) {
-  fields(input, ['view','status','assignee','limit','cursor'])
+  fields(input, ['view','status','assignee','priority','q','limit','cursor'])
   const limit = id(input.limit ?? 20)
   if (limit > 50) invalid()
   const view = one(input.view ?? 'all', ['today','overdue','in_review','done','all'])
   const status = input.status === undefined ? undefined : one(input.status, statuses)
   const queue = view === 'today' || view === 'overdue' || (view === 'all' && status === 'todo')
   return { agentId, limit, view, status, queue,
+    q: text(input.q ?? '', 200),
+    priority: input.priority === undefined ? undefined : one(input.priority, ['low','normal','high']),
     cursor: input.cursor === undefined ? undefined : queue ? queueCursor(input.cursor) : id(input.cursor),
     assignee: input.assignee === undefined || input.assignee === 'owner' ? input.assignee
       : String(id(text(input.assignee, 40).replace(/^agent:/,''))) }
 }
+export function candidateFilters(input: Row) {
+  fields(input, ['kind','q','status','taskId','cursor'])
+  const kind = one(input.kind, ['task','note'])
+  return { kind, q: text(input.q ?? '', 200),
+    status: input.status === undefined ? undefined : one(input.status, kind === 'task' ? statuses : ['active','done']),
+    taskId: input.taskId === undefined ? undefined : id(input.taskId),
+    cursor: input.cursor === undefined ? undefined : id(input.cursor) }
+}
+
 export function command(action: Action, input: Row, actor: Actor, target?: string) {
   const agent = actor.agentId
   const create = action === 'create'
@@ -69,7 +80,7 @@ export function command(action: Action, input: Row, actor: Actor, target?: strin
       (!create && (Object.keys(input).some(k => !['version','status'].includes(k)) ||
       ('status' in input && input.status !== 'doing'))))) throw new ForbiddenError()
     fields(input, ['title','description','priority','dueDate','dueAt','assigneeKind','assigneeId',
-      ...(create ? ['sourceKind','sourceId'] : ['version','status'])])
+      ...(create ? ['sourceKind','sourceId', ...(!agent ? ['dependsOnTaskId'] : [])] : ['version','status'])])
     if (create || 'title' in input) patch.title = text(input.title, 200, true)
     if ('description' in input) patch.description = text(input.description, 20000)
     if ('priority' in input) patch.priority = one(input.priority, ['low','normal','high'])
@@ -113,7 +124,7 @@ export function command(action: Action, input: Row, actor: Actor, target?: strin
   }
   return { ...actor, action, patch, target: create ? undefined : id(target),
     version: create || (edge && input.version === undefined) ? undefined : id(input.version),
-    dependency: edge ? id(input.dependsOnTaskId) : undefined }
+    dependency: edge || (create && 'dependsOnTaskId' in input) ? id(input.dependsOnTaskId) : undefined }
 }
 export type Command = ReturnType<typeof command> & { key?: Key }
 
@@ -162,7 +173,8 @@ export function transition(cmd: Command, row: Row, now: string) {
 }
 
 export interface TaskStore {
-  list(filter: ReturnType<typeof filters>): Promise<{ items: Row[]; nextCursor: string | null; total?: number }>
+  list(filter: ReturnType<typeof filters>): Promise<{ items: Row[]; nextCursor: string | null; total: number }>
+  candidates(filter: ReturnType<typeof candidateFilters>): Promise<{ items: Row[]; nextCursor: string | null }>
   get(id: number, agentId?: number): Promise<Row>
   write(cmd: Command): Promise<{ result: Receipt; replayed: boolean }>
   addNote?(cmd: Command): Promise<{ result: Receipt; replayed: boolean }>
