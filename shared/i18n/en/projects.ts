@@ -16,6 +16,8 @@ export const projects: Dict = {
   '已完成 / 非取消任务': 'Done / non-cancelled tasks',
   '其中受阻': 'Blocked (included above)',
   '前置任务未完成': 'Waiting for prerequisite',
+  '原记录已创建，关联已失效。请核对原记录后手动关联。': 'The original was created but its link is unavailable. Check it before linking manually.',
+  '查看任务': 'View tasks',
   '优先任务': 'Top priority',
   '全部截止时间': 'All due dates',
   '取消多选': 'Cancel selection',

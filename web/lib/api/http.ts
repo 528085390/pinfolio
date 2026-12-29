@@ -22,12 +22,14 @@ async function fetchApiResponse(path: string, init?: RequestInit): Promise<Respo
     if (res.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
     let msg = res.status + ' ' + res.statusText
     let code: string | undefined
+    let resourceId: number | undefined
     try {
       const j: any = await res.json()
       if (j && j.error) msg = j.error
+      if (res.status === 409 && Number.isSafeInteger(j?.resourceId) && j.resourceId > 0) resourceId = j.resourceId
       if (j && typeof j.code === 'string') code = j.code
     } catch {}
-    throw Object.assign(new Error(msg), { status: res.status, ...(code ? { code } : {}) })
+    throw Object.assign(new Error(msg), { status: res.status, ...(resourceId ? { resourceId } : {}), ...(code ? { code } : {}) })
   }
   return res
 }

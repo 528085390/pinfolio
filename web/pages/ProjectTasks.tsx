@@ -3,7 +3,7 @@ import { Unlink } from 'lucide-react'
 import { request } from '../lib/api'
 import { t } from '../lib/i18n'
 import { taskPriorities, taskState } from '../lib/workflow'
-import { assignee, deadline, Panel, taskStatuses, useAssignees, type Task } from './TasksPage'
+import { assignee, deadline, taskStatuses, useAssignees, type Task } from './TasksPage'
 
 export type Progress = Record<'todo' | 'doing' | 'in_review' | 'done' | 'cancelled' | 'blocked', number>
 type Page = { items: Task[]; total: number; nextCursor: string | null }
@@ -34,14 +34,38 @@ function TaskRow({ task, open }: { task: Task; open: (id: number) => void }) {
 }
 
 const defaults = { status: '', priority: '', view: '', assignee: '', q: '' }
-export function ProjectTasks({ projectId, revision, busy, unlink, refresh, openNote }: {
-  projectId: number; revision: number; busy: boolean; unlink: (id: number) => void
-  refresh: () => Promise<void>; openNote: (id: number) => void
+type QueueProps = { projectId: number; revision: number; open: (id: number) => void }
+
+export function ProjectPriority({ projectId, revision, open }: QueueProps) {
+  const [next, setNext] = useState<Task>()
+  const [failed, fail] = useState(false)
+  const [epoch, retry] = useState(0)
+  const url = '/tasks?projectId=' + projectId
+  useLayoutEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    fail(false)
+    setNext(undefined)
+    request<Page>(url + '&view=next&limit=1', { signal }).then(p => {
+      if (!signal.aborted) setNext(p.items[0])
+    }).catch(() => { if (!signal.aborted) fail(true) })
+    return () => controller.abort()
+  }, [url, revision, epoch])
+  if (failed) return <button className="btn" onClick={() => retry(n => n + 1)}>{t('加载失败，重试')}</button>
+  return next ? <div className="proj-next">
+    <div className="proj-form-inline">
+      <h4>{t('优先任务')}</h4>
+      <button className="btn btn-sm" onClick={() => document.querySelector('.proj-tasks')?.scrollIntoView()}>{t('查看任务')}</button>
+    </div>
+    <TaskRow task={next} open={open} />
+  </div> : null
+}
+
+export function ProjectTasks({ projectId, revision, busy, unlink, open }: QueueProps & {
+  busy: boolean; unlink: (id: number) => void
 }) {
-  const [selected, select] = useState<number>()
   const [filters, set] = useState(defaults)
   const [page, setPage] = useState<Page>()
-  const [next, setNext] = useState<Task>()
   const [cursor, more] = useState('')
   const [failed, fail] = useState(false)
   const [epoch, retry] = useState(0)
@@ -53,15 +77,6 @@ export function ProjectTasks({ projectId, revision, busy, unlink, refresh, openN
     else if (value.trim()) params.set(key, value.trim())
   }
   const query = url + '&' + params
-  useLayoutEffect(() => {
-    const controller = new AbortController()
-    const { signal } = controller
-    setNext(undefined)
-    request<Page>(url + '&view=next&limit=1', { signal }).then(p => {
-      if (!signal.aborted) setNext(p.items[0])
-    }).catch(() => { if (!signal.aborted) fail(true) })
-    return () => controller.abort()
-  }, [url, revision, epoch])
   useLayoutEffect(() => { more(''); setPage(undefined) }, [query, revision, epoch])
   useLayoutEffect(() => {
     const controller = new AbortController()
@@ -83,7 +98,6 @@ export function ProjectTasks({ projectId, revision, busy, unlink, refresh, openN
   ] as const
 
   return <section className="proj-group proj-tasks">
-    {next && <div className="proj-next"><h4>{t('优先任务')}</h4><TaskRow task={next} open={select} /></div>}
     <h4>{t('任务')} ({page?.total ?? '…'})</h4>
     <div className="proj-form-inline">
       <input className="input" type="search" aria-label={t('搜索标题或说明')} placeholder={t('搜索标题或说明')}
@@ -98,11 +112,9 @@ export function ProjectTasks({ projectId, revision, busy, unlink, refresh, openN
     {agentsFailed && <div role="alert">{t('负责人列表加载失败')}</div>}
     {failed && <button className="btn" onClick={() => retry(n => n+1)}>{t('加载失败，重试')}</button>}
     {page?.items.map(task => <div className="proj-link-row" key={task.id}>
-      <TaskRow task={task} open={select} />
+      <TaskRow task={task} open={open} />
       <button className="btn btn-sm" disabled={busy} onClick={() => unlink(task.id)}><Unlink size={13} />{t('解除关联')}</button>
     </div>)}
     {page?.nextCursor && <button className="btn btn-sm" onClick={() => more(page.nextCursor!)}>{t('加载更多')}</button>}
-    {selected && <Panel key={selected} target={selected} open={select} openNote={openNote}
-      changed={() => void refresh()} close={() => select(undefined)} />}
   </section>
 }

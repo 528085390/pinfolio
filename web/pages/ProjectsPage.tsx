@@ -1,6 +1,7 @@
 import { navigateProject } from '../lib/router'
 import { ProjectCreate, type ProjectAttempt } from './ProjectCreate'
-import { ProjectProgress, ProjectTasks, type Progress } from './ProjectTasks'
+import { Panel } from './TasksPage'
+import { ProjectPriority, ProjectProgress, ProjectTasks, type Progress } from './ProjectTasks'
 import type { Tag } from '../lib/api'
 import { Relations } from '../components/Relations'
 import { useEffect, useRef, useState } from 'react'
@@ -59,6 +60,7 @@ function readProject() {
 
 export default function ProjectsPage({ onJump, tags, refreshMeta, attempts }: ProjectsPageProps) {
   const [archived, setArchived] = useState(false)
+  const [taskId, openTask] = useState<number>()
   const [revision, revise] = useState(0)
   const [copied, copy] = useState(false)
   const [list, setList] = useState<Page<ProjectSummary>>()
@@ -174,6 +176,7 @@ export default function ProjectsPage({ onJump, tags, refreshMeta, attempts }: Pr
 
   useEffect(() => {
     setDetail(undefined)
+    openTask(undefined)
     copy(false)
     setError('')
     setSuggestions(null)
@@ -224,11 +227,11 @@ export default function ProjectsPage({ onJump, tags, refreshMeta, attempts }: Pr
       </div>
     </form>}
 
-    {failed ? <button className="btn" onClick={() => void loadList()}>{t('加载失败，重试')}</button> :
-      !list && loadingList && !selectedId ? <Spinner /> :
+    {!list && loadingList && !selectedId ? <Spinner /> :
       <div className="proj-layout">
         <div className="proj-card">
-          {!list?.items.length ? <div className="empty"><FolderKanban size={22} />{t('暂无项目')}</div> :
+          {failed ? <button className="btn" onClick={() => void loadList()}>{t('加载失败，重试')}</button> :
+            !list?.items.length ? <div className="empty"><FolderKanban size={22} />{t('暂无项目')}</div> :
             list.items.map(p => <button key={p.id} className="proj-list-item" disabled={busy} aria-current={p.id === selectedId}
               onClick={() => navigateProject(p.id)}>
               <strong>#{p.id} · {p.name}</strong>
@@ -337,6 +340,9 @@ export default function ProjectsPage({ onJump, tags, refreshMeta, attempts }: Pr
               <ProjectProgress counts={detail.taskProgress} />
               {!detail.archived && <ProjectCreate key={detail.id} project={detail} tags={tags} attempts={attempts}
                 busy={busy} setBusy={setBusy} refresh={refresh} open={onJump} />}
+              <ProjectPriority projectId={detail.id} revision={revision} open={openTask} />
+              {taskId && <Panel key={taskId} target={taskId} open={openTask} openNote={id => onJump('note', String(id))}
+                changed={() => void refresh()} close={() => openTask(undefined)} />}
               <Relations key={detail.id + ':' + revision} kind="project" id={detail.id} />
               <h3 className="proj-section">{t('关联资料')}</h3>
               {!detail.archived && <ResourcePicker key={'picker-' + detail.id} projectId={detail.id}
@@ -477,7 +483,7 @@ export default function ProjectsPage({ onJump, tags, refreshMeta, attempts }: Pr
               {detail.nextCursor && <button className="btn" disabled={busy}
                 onClick={() => void run(() => loadDetail(detail.id, detail.nextCursor!))}>{t('加载更多资料')}</button>}
               <ProjectTasks key={'tasks-' + detail.id} projectId={detail.id} revision={revision} busy={busy}
-                openNote={id => onJump('note', String(id))} refresh={refresh}
+                open={openTask}
                 unlink={id => void run(async () => {
                   await request('/projects/' + detail.id + '/links?kind=task&resourceId=' + id, { method: 'DELETE' })
                   await refresh()

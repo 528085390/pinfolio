@@ -629,6 +629,17 @@ export async function sliceCContract(
   assert.ok((await ownerReq('POST','/tasks/' + baseTask.id + '/approve',{ version:1 })).ok)
   assert.equal((await results()).body.total,0)
   assert.equal((await boardDetail()).taskProgress.blocked,0)
+  // 模拟已提交的请求丢失响应，另一端随后解除关联。原键不能重新创建或擅自关联。
+  for (const [url,input,kind] of [[noteUrl,noteInput,'note'],['/tasks',taskInput,'task']] as const) {
+    const key = randomUUID()
+    const original = await create(url,input,key)
+    const remove = path + '/links?kind=' + kind + '&resourceId=' + original.body.id
+    assert.equal((await ownerReq('DELETE',remove)).status,200)
+    const replay = await create(url,input,key)
+    assert.equal(replay.status,409)
+    assert.equal(replay.body.resourceId,original.body.id)
+    assert.equal((await ownerReq('DELETE',remove)).status,404)
+  }
   assert.ok((await ownerReq('POST',path + '/archive',{ version:2 })).ok)
   assert.equal((await create(noteUrl,noteInput)).status,404)
   assert.equal((await create('/tasks',taskInput)).status,404)
