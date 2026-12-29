@@ -17,6 +17,7 @@ const CONTEXTS_DIR = join(SERVER_DIR, 'contexts')
 const ALL_CONTEXTS = [
   'inbox',
   'tasks',
+  'queue',
   'relations',
   'projects',
   'collab',

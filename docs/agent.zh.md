@@ -161,3 +161,26 @@ node dist/pinfolio.mjs events subscriptions reset --subscription 1 --start-mode 
 ## 只读双向关联
 
 所有者须显式勾选「读取两端均获准的关联」才会签发 `relations:read`。用 Agent Bearer 调用 `GET /api/agent/relations?kind=note&id=1&direction=both`。缺 scope 返回 403，起点不存在和不可读均返回 404。先核验两端再分页，隐藏项完全省略。每次请求重读授权，撤销立即生效。便签和项目须未归档且在可读范围内，任务使用既有任务范围，收件限自己的空间，事件须同时满足来源权限。资产、服务、观测各需对应读权限，主机无可用 scope。无候选和写接口。引用、标签和项目不扩大权限。
+
+## 持久工作队列（CLI / MCP / 可选桥接示例）
+
+`queue:claim` 与 `queue:report` 默认关闭，均需同时授权 `tasks:read` 与 `tasks:write`。租约凭证 `leaseProof`（`pfl_...`）仅在首次 `claim` 时返回一次，库内仅存 SHA-256 哈希；重放与 `operation_status` 不返回明文 proof、不续签过期租约、不复活旧权限。建议通过环境变量 `PINFOLIO_LEASE_PROOF` 传入 CLI 以避免进入 shell 历史。
+
+```sh
+node dist/pinfolio.mjs queue list --json
+node dist/pinfolio.mjs queue claim --task-id 42 --worker-id worker-1 --operation-id op-42 --key claim-42 --json
+PINFOLIO_LEASE_PROOF="pfl_..." node dist/pinfolio.mjs queue heartbeat 1 --epoch 1 --version 1 --progress "step 1" --checkpoint ckpt:1 --key hb-42-1 --json
+PINFOLIO_LEASE_PROOF="pfl_..." node dist/pinfolio.mjs queue fail 1 --epoch 1 --version 2 --failure-code transient_err --retry-class none --key fail-42-1 --json
+PINFOLIO_LEASE_PROOF="pfl_..." node dist/pinfolio.mjs queue submit 1 --epoch 1 --version 2 --task-version 2 --summary "done" --result-note-id 27 --key sub-42-1 --json
+```
+
+| MCP | 所需权限 | 说明 |
+|---|---|---|
+| `queue_list` | `queue:claim` | 列出当前可自动领取的未阻塞任务 |
+| `queue_claim` | `queue:claim` | 原子领取任务租约，一次性返回 `leaseProof` |
+| `queue_get` | `queue:claim` 或 `queue:report` | 查询本人尝试详情（无哈希/明文凭证） |
+| `queue_heartbeat` | `queue:report` | 心跳续期并上报脱敏进展/检查点/外部运行 ID |
+| `queue_fail` | `queue:report` | 报告失败与显式 `retryClass` |
+| `queue_submit` | `queue:report` | 凭租约与任务版本原子交付至 `in_review` |
+
+仓库另附可选拉取桥接示例 [queue-bridge-example.mjs](../tools/queue-bridge-example.mjs)（有界指数退避 1s→30s，零任意 shell 执行，不依赖特定第三方客户端或云端）。

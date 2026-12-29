@@ -148,4 +148,23 @@ Owner-only same-origin `pb_session` cookie endpoints (rejects unauthenticated re
 | GET | `/views/:id/results` | Execute full server-side query across the whole source table using `limit` (1–50, default 20) and opaque `cursor`. Recomputes relative windows in instance time zone (`Asia/Shanghai` by default). Deleted tag/project refs set `stale: true` and return empty items instead of degrading to all records |
 | GET/PUT | `/dashboard/layout` | Read or replace Home “My Views” widgets (`version` optimistic lock, max 12 widgets, unique `viewId`, `presentation`: `list`/`compact`, `limit`: 1–20). Fully compatible with the default Today dashboard |
 
-Current merged endpoint: PG `0014_saved_views.sql` and SQLite `v24` (following `0013_automation_rules` / `v23`).
+## Durable Agent Work Queue (Issue #31, SQLite v25 / PG 0015)
+
+Task `status` remains `todo`/`doing`/`in_review`/`done`/`cancelled` with derived `blocked`. Migration adds `queue_attempts` (at most one active lease per task, append-only history), `queue_receipts` (redacted idempotent receipts), and opt-in task fields: `queueEnabled` (default `false`), `queuePolicy` (`manual_only` default / `safe_readonly` / `idempotent`), `queueMaxAttempts` (1–20, default 1), `queueLeaseTtlS` (30–86400s, default 300), and `queueAutoRetry` (default `false`).
+
+| Method | Path | Access & Contract |
+| --- | --- | --- |
+| GET | `/agent/queue/available` | `queue:claim` (requires `tasks:read`+`tasks:write`). Paginated unblocked tasks enabled for auto-claim assigned to caller |
+| POST | `/agent/queue/claim` | `queue:claim` + `Idempotency-Key`. Atomically increments `fencingEpoch`, records attempt and receipt, returns one-time `leaseProof` (stored as SHA-256 only). Concurrent claims allow only one winner (409 otherwise) |
+| GET | `/agent/queue/attempts/:id` | `queue:claim` or `queue:report`. Own visible attempt only; never exposes `lease_id_hash` or plaintext proof |
+| POST | `/agent/queue/attempts/:id/heartbeat` | `queue:report` + `Idempotency-Key`. Renews lease and stores redacted `progress`/`checkpointRef`/`externalRunId` without bumping `tasks.version` |
+| POST | `/agent/queue/attempts/:id/fail` | `queue:report` + `Idempotency-Key`. Auto-requeues only when explicit safe policy, `queueAutoRetry`, matching `retryClass`, and attempt budget all allow |
+| POST | `/agent/queue/attempts/:id/submit` | `queue:report` + `Idempotency-Key`. Validates unarchived readable `resultNoteId` or `summary`, atomically enters `in_review` and closes attempt |
+| GET | `/tasks/:id/attempts` | Owner Cookie only. Returns queue settings, active attempt, append-only history, and `externalExecutionStopGuaranteed: false` |
+| POST | `/tasks/:id/attempts/release` | Owner only. Releases active/unknown lease and increments `fencingEpoch` |
+| POST | `/tasks/:id/attempts/retry` | Owner only. Cancels active lease and requeues (preserving `operationId` and history) |
+| POST | `/tasks/:id/attempts/cancel` | Owner only. Cancels attempt and increments `fencingEpoch` (optional `cancelTask: true`) |
+
+Tasks with an active lease or `queueState="unknown"` reject legacy `/api/agent/tasks/:id` mutations with `409 lease_required`; ordinary manual tasks are unchanged. Replays and `GET /api/agent/operation` return redacted receipts (`state="committed"` with `attemptState`, never plaintext `leaseProof`) without renewing expired leases or resurrecting revoked scopes. The scheduler sweeps expired leases every 15 seconds (defaulting to `unknown` awaiting owner recovery) and publishes `task.queue.claimed`, `task.queue.expired`, `task.queue.submitted`, and `task.queue.failed` domain events.
+
+Current merged endpoint: PG `0015_queue_attempts.sql` (15 migrations, 63 tables, 39 sequences, 27 high-water tables) and SQLite `v25` (following `0013_automation_rules` / `v23` and `0014_saved_views` / `v24`).

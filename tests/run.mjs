@@ -61,7 +61,8 @@ const SUITES = {
   ci: [...CORE, ['e2e-impact', 'e2e-impact.mjs'], ['e2e-monitor-empty', 'e2e-monitor-empty.mjs'],
     ['e2e-workflow', 'e2e-workflow.mjs'], ['e2e-task-queues', 'e2e-task-queues.mjs'],
     ['e2e-task-search', 'e2e-task-search.mjs'], ['e2e-relations', 'e2e-relations.mjs'],
-    ['e2e-automation', 'e2e-automation.mjs'], ['e2e-saved-views', 'e2e-saved-views.mjs']],
+    ['e2e-automation', 'e2e-automation.mjs'], ['e2e-saved-views', 'e2e-saved-views.mjs'],
+    ['e2e-queue', 'e2e-queue.mjs']],
   monitor: [
     ['e2e-monitor-note', 'e2e-monitor-note.mjs'],
     ['e2e-monitor-beat-tip', 'e2e-monitor-beat-tip.mjs'],

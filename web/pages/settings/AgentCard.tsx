@@ -19,6 +19,7 @@ export function AgentCard() {
   const [failed, setFailed] = useState(false)
   const choices = {
     'tasks:read': t('读取获准任务'), 'tasks:write': t('创建、开始和交付任务'),
+    'queue:claim': t('自动领取队列任务'), 'queue:report': t('上报心跳、失败与队列交付'),
     'relations:read': t('读取两端均获准的关联'),
     'projects:read': t('读取获准项目'),
     'events:read': t('读取获准事件'), 'events:ack': t('确认事件消费游标'),
@@ -39,12 +40,19 @@ export function AgentCard() {
   }
   useEffect(() => { void act(() => load()) }, [])
   function toggle(scope: string, checked: boolean) {
+    if (scope === 'queue:claim' || scope === 'queue:report') {
+      setScopes(old => checked
+        ? [...new Set([...old, 'tasks:read', 'tasks:write', scope])]
+        : old.filter(s => s !== scope))
+      return
+    }
     const read = scope.replace(/:(write|ack)$/, ':read')
     const dep = scope.endsWith(':read') ? scope.replace(':read', ':write') : ''
     const ack = scope === 'events:read' ? 'events:ack' : ''
+    const queueDeps = (scope === 'tasks:read' || scope === 'tasks:write') ? ['queue:claim', 'queue:report'] : []
     setScopes(old => checked
       ? [...new Set([...old, read, scope])]
-      : old.filter(s => s !== scope && s !== dep && s !== ack))
+      : old.filter(s => s !== scope && s !== dep && s !== ack && !queueDeps.includes(s)))
   }
   return <div className="card sec-card set-card set-card-sensitive ib-agents">
     <div className="section-title"><KeyRound size={15} />{t('受限 Agent 令牌')}</div>

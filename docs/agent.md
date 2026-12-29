@@ -161,3 +161,26 @@ node dist/pinfolio.mjs events subscriptions reset --subscription 1 --start-mode 
 ## Read-only links
 
 The owner must explicitly enable `relations:read`. Use an Agent Bearer with `GET /api/agent/relations?kind=note&id=1&direction=both`. Missing scope returns 403. Missing and unreadable roots both return 404. Grants are read on each request and both endpoints are checked before pagination. Hidden items are omitted entirely. Notes and projects must be active and in range. Existing task ranges, private inbox spaces, event source checks and asset, monitor and service scopes apply. Hosts have no Agent read scope. There is no candidate or mutation access. Links, tags and projects grant no additional access.
+
+## Durable Work Queue (CLI / MCP / Bridge Example)
+
+`queue:claim` and `queue:report` default to off and require both `tasks:read` and `tasks:write`. The short-lived `leaseProof` (`pfl_...`) is returned once on initial `claim` and stored only as a SHA-256 hash. Replays and `operation_status` never return plaintext proofs, never extend expired leases, and never resurrect revoked scopes. Pass `PINFOLIO_LEASE_PROOF` via environment variable to keep proofs out of shell history.
+
+```sh
+node dist/pinfolio.mjs queue list --json
+node dist/pinfolio.mjs queue claim --task-id 42 --worker-id worker-1 --operation-id op-42 --key claim-42 --json
+PINFOLIO_LEASE_PROOF="pfl_..." node dist/pinfolio.mjs queue heartbeat 1 --epoch 1 --version 1 --progress "step 1" --checkpoint ckpt:1 --key hb-42-1 --json
+PINFOLIO_LEASE_PROOF="pfl_..." node dist/pinfolio.mjs queue fail 1 --epoch 1 --version 2 --failure-code transient_err --retry-class none --key fail-42-1 --json
+PINFOLIO_LEASE_PROOF="pfl_..." node dist/pinfolio.mjs queue submit 1 --epoch 1 --version 2 --task-version 2 --summary "done" --result-note-id 27 --key sub-42-1 --json
+```
+
+| MCP | Capability | Description |
+|---|---|---|
+| `queue_list` | `queue:claim` | List unblocked tasks enabled for auto-claim |
+| `queue_claim` | `queue:claim` | Atomically claim a lease and receive one-time `leaseProof` |
+| `queue_get` | `queue:claim` or `queue:report` | Read own attempt metadata (no hash or proof) |
+| `queue_heartbeat` | `queue:report` | Renew lease with redacted progress/checkpoint/external run ID |
+| `queue_fail` | `queue:report` | Report failure with explicit `retryClass` |
+| `queue_submit` | `queue:report` | Submit deliverable into `in_review` under lease fence and task version |
+
+An optional pull-based reference bridge with bounded exponential backoff (1s–30s, no arbitrary shell execution, no vendor lock-in) is provided at [queue-bridge-example.mjs](../tools/queue-bridge-example.mjs).

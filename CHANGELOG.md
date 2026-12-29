@@ -7,6 +7,13 @@
 
 ## [未发布]
 
+### Agent 持久工作队列（#31）
+
+- 新增独立 `queue` 限界上下文（SQLite v25 / PG `0015_queue_attempts.sql`，接续 #29 `0013`/v23 与 #30 `0014`/v24）：`tasks` 追加默认关闭的队列配置列，新增只追加历史表 `queue_attempts`（单任务至多一个活跃租约）与脱敏幂等回执表 `queue_receipts`。
+- 新增受限 scope `queue:claim` 与 `queue:report`（默认关，需配套 `tasks:read`+`tasks:write`），REST `/api/agent/queue/*` 与所有者接口 `/api/tasks/:id/attempts*`，CLI `pinfolio queue ...`、MCP `queue_*` 工具及可选拉取桥接示例 `tools/queue-bridge-example.mjs`。
+- 活跃租约或 `unknown` 待恢复任务拒绝旧普通 `/api/agent/tasks/:id` 写入（`409 lease_required`）；`leaseProof` 仅首次返回一次、库内仅存 SHA-256、日志自动脱敏；调度器每 15 秒扫描到期租约并发布 `task.queue.*` 领域事件。
+- 事务中心详情与列表新增队列状态、租约详情、只追加尝试历史与所有者收回/重试/取消入口，并显式提示无法保证停止已在外部开始的操作。
+
 ### 个人保存视图与自定义首页（#30）
 
 - 新增 `saved-views` 限界上下文（SQLite `v24` / PG `0014_saved_views.sql`），支持任务、便签、收件箱、资产、监控 5 类模块的结构化筛选保存、实时预览、动态相对时间重算（实例时区 `Asia/Shanghai`）、固定日期互斥、失效引用检测、置顶/收藏/排序/复制/编辑/删除及 409 版本冲突保护。

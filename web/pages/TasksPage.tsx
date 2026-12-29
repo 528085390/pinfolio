@@ -7,16 +7,31 @@ import { ChevronRight, CircleCheck, ListChecks, Plus, X } from 'lucide-react'
 import { request } from '../lib/api'
 import { t } from '../lib/i18n'
 import { Spinner } from '../components/ui'
-import { confirmTaskApproval, eventSummary, taskPriorities as priority, taskQuery, taskState as state, taskActivity as activity } from '../lib/workflow'
+import { attemptState, confirmTaskApproval, eventSummary, queuePolicy, queueState, taskPriorities as priority, taskQuery, taskState as state, taskActivity as activity } from '../lib/workflow'
 import { Picker, ProjectPicker, type Option } from './ProjectPicker'
 import '../styles/inbox.css'
 import '../styles/tasks.css'
 
 type Link = { id: number; title: string; status: string }
+type QueueAttempt = {
+  id: number; taskId: number; agentId: number; agentName?: string; workerIdOpaque: string
+  attemptNo: number; fencingEpoch: number; leaseUntil: string; lastHeartbeat: string
+  checkpointRef: string | null; externalRunId: string | null; progressSummary: string
+  operationId: string | null; state: string; version: number; failureCode: string | null
+  retryClass: string | null; releaseReason: string | null; createdAt: string; finishedAt: string | null
+}
+type QueueSummary = {
+  taskId: number; taskVersion: number; queueEnabled: boolean; queuePolicy: string
+  queueMaxAttempts: number; queueLeaseTtlS: number; queueFencingEpoch: number
+  queueState: string; queueAutoRetry: boolean; externalExecutionStopGuaranteed: boolean
+  activeAttempt: QueueAttempt | null; attempts: QueueAttempt[]
+}
 type Task = Link & {
   projectId?: number; projectName?: string
   version: number; description: string; blocked: boolean; overdue: boolean; priority: string
   assigneeKind: string; assigneeId: string; assigneeName: string; dueDate?: string; dueAt?: string
+  queueEnabled?: boolean; queuePolicy?: string; queueMaxAttempts?: number; queueLeaseTtlS?: number
+  queueFencingEpoch?: number; queueState?: string; queueAutoRetry?: boolean
   createdByName: string; sourceKind: string; sourceId?: number; resultNote?: { status: string; id?: number }
   dependencies: Link[]; dependents: Link[]; deliverySummary?: string; reviewNote?: string
   activities: { id: number; action: string; actorKind: string; actorName: string; createdAt: string; taskVersion: number }[]
@@ -88,22 +103,38 @@ function Editor({ row, save }: { row?: Task; save: Save }) {
   const { agents, failed } = useAssignees(true)
   const [dependency, setDependency] = useState<Option>()
   const [mode, setMode] = useState(row?.dueDate ? 'date' : row?.dueAt ? 'time' : '')
+  const [assigneeVal, setAssigneeVal] = useState(row?.assigneeId ?? 'owner')
+  const [queueEnabled, setQueueEnabled] = useState(Boolean(row?.queueEnabled))
+  const [policy, setPolicy] = useState(row?.queuePolicy ?? 'manual_only')
+  const [autoRetry, setAutoRetry] = useState(Boolean(row?.queueAutoRetry))
+  const isAgent = assigneeVal !== 'owner'
+  const canAutoRetry = policy === 'safe_readonly' || policy === 'idempotent'
   return <form className="task-edit" onSubmit={e => {
     e.preventDefault()
     const data = new FormData(e.currentTarget)
     const who = String(data.get('assignee'))
     const due = String(data.get('due'))
+    const enableQueue = who !== 'owner' && queueEnabled
+    const ttl = Number(data.get('queueLeaseTtlS') || row?.queueLeaseTtlS || 300)
+    const maxAttempts = Number(data.get('queueMaxAttempts') || row?.queueMaxAttempts || 1)
     save(row ? '/tasks/' + row.id : '/tasks', {
       title: data.get('title'), description: data.get('description'), priority: data.get('priority'),
       ...(row ? { version: row.version } : dependency ? { dependsOnTaskId: Number(dependency.id) } : {}), ...(who === row?.assigneeId ? {} :
         { assigneeKind: who === 'owner' ? 'owner' : 'agent', assigneeId: who }),
       dueDate: mode === 'date' ? due : null, dueAt: mode === 'time' ? new Date(due).toISOString() : null,
+      ...(who !== 'owner' || row?.queueEnabled ? {
+        queueEnabled: enableQueue,
+        queuePolicy: policy,
+        queueLeaseTtlS: Number.isFinite(ttl) ? Math.min(86400, Math.max(30, Math.round(ttl))) : 300,
+        queueMaxAttempts: Number.isFinite(maxAttempts) ? Math.min(20, Math.max(1, Math.round(maxAttempts))) : 1,
+        queueAutoRetry: canAutoRetry && autoRetry,
+      } : {}),
     }, row ? 'PATCH' : 'POST')
   }}>
     <label>{t('任务标题')}<input className="input" name="title" maxLength={200} required defaultValue={row?.title} /></label>
     <label>{t('任务说明')}<textarea className="input" name="description" maxLength={20000} rows={3} defaultValue={row?.description} /></label>
     <div className="task-pair">
-      <label>{t('负责人')}<select name="assignee" className="input" defaultValue={row?.assigneeId ?? 'owner'}>
+      <label>{t('负责人')}<select name="assignee" className="input" value={assigneeVal} onChange={e => setAssigneeVal(e.target.value)}>
         <option value="owner">{t('自己')}</option>
         {row?.assigneeKind === 'agent' && <option value={row.assigneeId}>{assignee(row)}</option>}
         {agents.filter(a => String(a.id) !== row?.assigneeId).map(a => <option value={a.id} key={a.id}>{a.name} #{a.id}</option>)}
@@ -119,10 +150,94 @@ function Editor({ row, save }: { row?: Task; save: Save }) {
         type={mode === 'date' ? 'date' : 'datetime-local'} step={mode === 'date' ? 1 : 'any'}
         defaultValue={mode === 'date' ? row?.dueDate ?? '' : row?.dueAt ? local(row.dueAt) : ''} /></label>}
     </div>
+    {isAgent && <div className="task-queue-config">
+      <label className="task-queue-check"><input type="checkbox" checked={queueEnabled} onChange={e => setQueueEnabled(e.target.checked)} />
+        <span>{t('允许该 Agent 自动领取')}</span></label>
+      {queueEnabled && <div className="task-pair">
+        <label>{t('重试策略')}<select className="input" value={policy} onChange={e => {
+          const next = e.target.value
+          setPolicy(next)
+          if (next === 'manual_only') setAutoRetry(false)
+        }}>
+          <option value="manual_only">{queuePolicy('manual_only')}</option>
+          <option value="safe_readonly">{queuePolicy('safe_readonly')}</option>
+          <option value="idempotent">{queuePolicy('idempotent')}</option>
+        </select></label>
+        <label>{t('租约时长（秒）')}<input className="input" name="queueLeaseTtlS" type="number" min={30} max={86400} defaultValue={row?.queueLeaseTtlS ?? 300} /></label>
+        <label>{t('自动重试上限')}<input className="input" name="queueMaxAttempts" type="number" min={1} max={20} defaultValue={row?.queueMaxAttempts ?? 1} /></label>
+        <label className="task-queue-check"><input type="checkbox" disabled={!canAutoRetry} checked={canAutoRetry && autoRetry}
+          onChange={e => setAutoRetry(e.target.checked)} />
+          <span>{t('租约过期后允许有限自动重领')}</span></label>
+      </div>}
+    </div>}
     {!row && <TaskPicker selected={dependency} choose={setDependency} />}
     {failed && <div role="alert">{t('负责人列表加载失败')}</div>}
     <button className="btn btn-primary">{row ? t('保存修改') : t('创建任务')}</button>
   </form>
+}
+
+function QueueSection({ row, save }: { row: Task; save: Save }) {
+  const [data, setData] = useState<QueueSummary>()
+  const [failed, setFailed] = useState(false)
+  const [reason, setReason] = useState('')
+  const shouldLoad = Boolean(row.queueEnabled || (row.queueFencingEpoch ?? 0) > 0 || (row.queueState && row.queueState !== 'idle'))
+  useEffect(() => {
+    if (!shouldLoad) return
+    let active = true
+    setFailed(false)
+    request<QueueSummary>('/tasks/' + row.id + '/attempts')
+      .then(res => { if (active) setData(res) })
+      .catch(() => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [row.id, row.version, shouldLoad])
+  if (!shouldLoad) return null
+  const latest = data?.activeAttempt ?? data?.attempts?.[0]
+  const qState = data?.queueState ?? row.queueState ?? 'idle'
+  const closed = ['done', 'cancelled'].includes(row.status)
+  return <section className="task-queue-section">
+    <h4>{t('执行队列与租约')}</h4>
+    <div className="ib-meta">
+      <span className={qState === 'unknown' || qState === 'failed' ? 'ib-high' : 'ib-source'}>{queueState(qState)}</span>
+      <span>{queuePolicy(data?.queuePolicy ?? row.queuePolicy ?? 'manual_only')}</span>
+      <span>{t('租约时长（秒）')} {data?.queueLeaseTtlS ?? row.queueLeaseTtlS ?? 300}s</span>
+      <span>{t('隔离纪元')} #{data?.queueFencingEpoch ?? row.queueFencingEpoch ?? 0}</span>
+      <span>{t('尝试上限')} {data?.queueMaxAttempts ?? row.queueMaxAttempts ?? 1}</span>
+    </div>
+    {qState === 'unknown' && <div className="task-warning" role="alert">
+      {t('执行状态未知 / 待恢复：租约已过期，原执行端已失去写入权。请核对结果后再收回、重试或取消。')}
+    </div>}
+    <p className="task-queue-notice">{t('取消、重派或撤销令牌会立即拒绝旧尝试的写入，但无法保证停止已在外部开始的操作。')}</p>
+    {failed && <div role="alert">{t('队列信息加载失败')}</div>}
+    {latest && <div className="task-queue-attempt">
+      <div className="ib-meta">
+        <strong>#{latest.attemptNo} · {attemptState(latest.state)}</strong>
+        <span>{latest.agentName || ('#' + latest.agentId)} / {latest.workerIdOpaque}</span>
+        <span>{t('隔离纪元')} #{latest.fencingEpoch}</span>
+      </div>
+      {latest.progressSummary && <p>{latest.progressSummary}</p>}
+      <div className="ib-meta">
+        <span>{t('最近心跳')}: {new Date(latest.lastHeartbeat).toLocaleString()}</span>
+        <span>{t('租约截止')}: {new Date(latest.leaseUntil).toLocaleString()}</span>
+        {latest.checkpointRef && <span>{t('检查点')}: <code>{latest.checkpointRef}</code></span>}
+        {latest.externalRunId && <span>{t('外部运行 ID')}: <code>{latest.externalRunId}</code></span>}
+        {latest.operationId && <span>{t('业务操作 ID')}: <code>{latest.operationId}</code></span>}
+        {latest.failureCode && <span className="ib-high">{t('失败代码')}: <code>{latest.failureCode}</code></span>}
+      </div>
+    </div>}
+    {!closed && <div className="task-queue-controls">
+      <input className="input" maxLength={500} placeholder={t('操作理由（可选）')} value={reason} onChange={e => setReason(e.target.value)} />
+      <div className="ib-actions">
+        <button type="button" className="btn btn-sm" onClick={() => save('/tasks/' + row.id + '/attempts/release', { version: row.version, reason })}>{t('收回租约')}</button>
+        {row.assigneeKind === 'agent' && <button type="button" className="btn btn-sm" disabled={row.blocked}
+          onClick={() => save('/tasks/' + row.id + '/attempts/retry', { version: row.version, reason })}>{t('重新入队重试')}</button>}
+        <button type="button" className="btn btn-sm" onClick={() => save('/tasks/' + row.id + '/attempts/cancel', { version: row.version, reason })}>{t('取消队列尝试')}</button>
+      </div>
+    </div>}
+    {!!data?.attempts?.length && <ol className="task-queue-history">{data.attempts.map(a => <li key={a.id}>
+      <span>#{a.attemptNo} · {attemptState(a.state)} · {a.workerIdOpaque} · e{a.fencingEpoch}{a.failureCode ? ' · ' + a.failureCode : ''}</span>
+      <time>{new Date(a.lastHeartbeat).toLocaleString()}</time>
+    </li>)}</ol>}
+  </section>
 }
 
 function Details({ row, save, openNote, open, refresh }: Props & { refresh: () => void; row: Task; save: Save; open: (id: number) => void }) {
@@ -181,6 +296,7 @@ function Details({ row, save, openNote, open, refresh }: Props & { refresh: () =
             : pn.taskVersion === row.version ? <button className="btn btn-sm" onClick={() => post('/notes/' + pn.id + '/undo')}>{t('撤销此备注')}</button> : null}
       </li>)}</ol>}
     </section>
+    <QueueSection row={row} save={save} />
     <section><h4>{t('交付')}</h4>
       {row.deliverySummary && <pre>{row.deliverySummary}</pre>}
       {unavailable ? <div role="alert" className="task-warning">{t('成果便签不可用，请在验收前核实交付内容。')}</div> :
@@ -236,12 +352,13 @@ function Panel({ target, open, close, changed, openNote }: Props & {
     setBusy(true)
     setError('')
     try {
-      const result = await request<{id:number; version:number}>(path, init)
-      if (!result?.id || !result.version) throw new Error()
+      const result = await request<{id?:number; taskId?:number; version:number}>(path, init)
+      const savedId = result?.id ?? result?.taskId
+      if (!savedId || !result.version) throw new Error()
       retry.current = null
       changed()
       if (target) { setRow(undefined); reload(n => n+1) }
-      else open(result.id)
+      else open(savedId)
     } catch (e) {
       const status = (e as {status?:number}).status
       if (!status || status >= 500 || status === 408) {
@@ -377,6 +494,8 @@ export default function TasksPage({ target, openNote, initialView, initialSavedV
           <span className={item.priority === 'high' ? 'ib-high' : ''}>{priority()[item.priority]}</span>
           {item.projectName && <span>#{item.projectId} · {item.projectName}</span>}
           {item.blocked && <span className="ib-high">{t('受阻')}</span>}
+          {(item.queueEnabled || (item.queueState && item.queueState !== 'idle')) &&
+            <span className={item.queueState === 'unknown' || item.queueState === 'failed' ? 'ib-high' : 'task-queue-badge'}>{queueState(item.queueState ?? 'idle')}</span>}
           <span className={item.overdue ? 'ib-high' : ''}>{item.overdue && t('逾期')} {deadline(item)}</span>
         </span></span><ChevronRight size={16}/></button>)}</div>}
     {page?.nextCursor && <button className="btn" onClick={() => load(page.nextCursor!)}>{t('加载更多')}</button>}

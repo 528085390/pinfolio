@@ -9,10 +9,35 @@ export function confirmTaskApproval(resultNote?: { status: string }) {
 
 export const taskState = (key: string) => (({ todo: t('待办'), doing: t('进行中'), in_review: t('待我验收'), done: t('已完成'),
   cancelled: t('已取消') } as Record<string,string>)[key] ?? key)
+export const queueState = (key: string) => (({
+  idle: t('未入队'),
+  queued: t('待领取'),
+  leased: t('已领取'),
+  running: t('执行中'),
+  unknown: t('执行状态未知 / 待恢复'),
+  failed: t('队列执行失败'),
+  submitted: t('队列已提交'),
+} as Record<string, string>)[key] ?? key)
+export const queuePolicy = (key: string) => (({
+  manual_only: t('仅手动恢复（默认）'),
+  safe_readonly: t('只读安全（可限次自动重领）'),
+  idempotent: t('幂等安全（可限次自动重领）'),
+} as Record<string, string>)[key] ?? key)
+export const attemptState = (key: string) => (({
+  leased: t('已领取'),
+  running: t('运行中'),
+  expired: t('租约已过期'),
+  failed: t('已失败'),
+  submitted: t('已提交验收'),
+  cancelled: t('已取消/收回'),
+} as Record<string, string>)[key] ?? key)
 export const taskActivity = (key: string) => (({ create: t('创建任务'), update: t('更新任务'), submit: t('提交验收'),
   approve: t('验收通过'), reject: t('退回修改'), cancel: t('取消任务'), reopen: t('重新开启'),
   add_dependency: t('添加前置'), remove_dependency: t('移除前置'),
-  note_add: t('追加进度备注'), note_undo: t('补偿撤销记录') } as Record<string,string>)[key] ?? key)
+  note_add: t('追加进度备注'), note_undo: t('补偿撤销记录'),
+  queue_claim: t('队列领取'), queue_fail: t('队列报告失败'), queue_auto_requeue: t('安全策略自动重入队'),
+  queue_submit: t('队列交付'), queue_release: t('收回租约'), queue_retry: t('重新入队重试'),
+  queue_cancel: t('取消队列尝试'), queue_expired: t('租约过期待恢复') } as Record<string,string>)[key] ?? key)
 
 export function actionLabel(action: string) {
   const labels: Record<string, string> = {
@@ -24,6 +49,8 @@ export function actionLabel(action: string) {
     attachment_download: t('下载附件'), operation: t('查询回执'), denied: t('拒绝访问'),
     inbox_capture: t('收录'), inbox_get: t('读取收件项'), inbox_list: t('列出收件项'),
     task_list: t('列出任务'), task_get: t('读取任务'), project_list: t('列出项目'),
+    queue_available: t('列出可领任务'), queue_claim: t('领取任务租约'), queue_attempt_get: t('读取队列尝试'),
+    queue_heartbeat: t('租约心跳'), queue_fail: t('报告队列失败'), queue_submit: t('队列提交交付'),
     relation_list: t('关联与被引用'), project_get: t('读取项目'), proposal_create: t('提交建议'), event_list: t('列出事件'),
     event_get: t('读取事件'), event_convert_task: t('转为待办'), event_sub_create: t('创建事件订阅'),
     event_sub_list: t('列出事件订阅'), event_sub_update: t('更新事件订阅'), event_sub_delete: t('删除事件订阅'),
@@ -39,6 +66,8 @@ export function eventTypes(): Record<string, string> {
   return {
     'monitor.incident.opened': t('观测故障发生'), 'monitor.incident.closed': t('观测故障结束'),
     'task.overdue': t('任务逾期'), 'backup.failed': t('备份失败'),
+    'task.queue.claimed': t('任务已领取'), 'task.queue.expired': t('任务租约过期'),
+    'task.queue.submitted': t('任务队列已交付'), 'task.queue.failed': t('任务队列执行失败'),
     'asset.expiring': t('资产即将到期'), 'asset.expired': t('资产已到期'),
     'host.metric.alert.opened': t('主机告警触发'), 'host.metric.alert.closed': t('主机告警解除'),
   }

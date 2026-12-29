@@ -414,4 +414,23 @@ ResourceRef 示例为 `{"kind":"service","id":"api-1"}`。service、host 用字�
 
 相对日期与固定日期严格互斥：任务 `dueMode`（`relative` 含 `today`/`this_week`/`next7d`/`next30d`/`overdue`/`undated`，`fixed` 含 `dueFrom`/`dueTo`）；资产 `expiryMode`（`relative` 含 `overdue`/`today`/`this_week`/`next7d`/`next30d`/`undated`/`invalid`，`fixed` 含 `expiryFrom`/`expiryTo`）；收件箱 `dateMode`（`relative` 含 `today`/`this_week`/`last7d`/`last30d`，`fixed` 含 `dateFrom`/`dateTo`）。已完成/取消任务永不误列逾期，已退役资产不参与到期筛选。监控支持 `states`（含精确区分 `down` 与 `missing`）、`groups`、`type` 与 `q`。
 
-> 迁移状态：当前分支已合并 #29（`0013_automation_rules` / `v23`）与 #30（`0014_saved_views` / `v24`），双库终点为 PG `0014_saved_views`（14 项迁移、61 张业务表、38 条 `IDENTITY` 序列、26 张高水位表）与 SQLite `v24`（56 张业务表）。
+## Agent 持久工作队列（Issue #31，SQLite v25 / PG 0015）
+
+任务保持原有 `status`（`todo`/`doing`/`in_review`/`done`/`cancelled` + 派生 `blocked`）。新增 `queue_attempts` 租约尝试历史表（单任务至多一个活跃租约、历史只追加）与 `queue_receipts` 安全幂等回执表。所有者可按任务配置 `queueEnabled`（默认 `false`）、`queuePolicy`（`manual_only` 默认 / `safe_readonly` / `idempotent`）、`queueMaxAttempts`（1–20，默认 1）、`queueLeaseTtlS`（30–86400 秒，默认 300）、`queueAutoRetry`（默认 `false`，仅 `safe_readonly`/`idempotent` 生效）。
+
+| 方法 | 路径 | 权限与契约 |
+| --- | --- | --- |
+| GET | `/agent/queue/available` | `queue:claim`（需配套 `tasks:read`+`tasks:write`）。分页列出指派给自己、启用自动领取、未阻塞且无活跃租约的任务 |
+| POST | `/agent/queue/claim` | `queue:claim` + `Idempotency-Key`。传 `{workerId,taskId?,version?,operationId?}`，原子递增 `fencingEpoch`、写 attempt 与回执，一次性返回 `leaseProof`（库内仅存 SHA-256）。并发领取仅一方成功，其余返回 409 |
+| GET | `/agent/queue/attempts/:id` | `queue:claim` 或 `queue:report`。仅限本人且仍可见的尝试，不返回 `lease_id_hash` 或明文 proof |
+| POST | `/agent/queue/attempts/:id/heartbeat` | `queue:report` + `Idempotency-Key`。传 `{fencingEpoch,leaseProof,version,taskVersion?,progress?,checkpointRef?,externalRunId?}`。校验活跃租约与纪元，续期而不递增 `tasks.version`；拒绝含明文 token/proof 的元数据 |
+| POST | `/agent/queue/attempts/:id/fail` | `queue:report` + `Idempotency-Key`。传 `{fencingEpoch,leaseProof,version,failureCode?,reason?,retryClass?}`。仅安全策略匹配且未达上限时自动重入队，否则转 `failed` 待人工处理 |
+| POST | `/agent/queue/attempts/:id/submit` | `queue:report` + `Idempotency-Key`。传 `{fencingEpoch,leaseProof,version,taskVersion,summary?,resultNoteId?}`。复用成果便签可见性与未归档校验，原子进入 `in_review` 并结束尝试 |
+| GET | `/tasks/:id/attempts` | 仅所有者同源 Cookie。返回任务队列配置、活跃尝试、只追加尝试历史与 `externalExecutionStopGuaranteed: false` |
+| POST | `/tasks/:id/attempts/release` | 仅所有者。传 `{version,reason?}`，收回活跃/未知租约并递增 `fencingEpoch` |
+| POST | `/tasks/:id/attempts/retry` | 仅所有者。传 `{version,reason?,operationId?}`，撤销旧租约并重入队（保留业务操作 ID 与历史） |
+| POST | `/tasks/:id/attempts/cancel` | 仅所有者。传 `{version,reason?,cancelTask?}`，取消队列尝试并递增 `fencingEpoch`（可选同步取消任务） |
+
+有活跃租约或处于 `unknown` 待恢复状态的任务，旧普通 `/api/agent/tasks/:id` 修改/交付/备注接口返回 `409 lease_required`，普通手动任务不受影响。`claim` 幂等重放与 `GET /api/agent/operation` 返回脱敏回执（`state="committed"` 与 `attemptState`，无明文 `leaseProof`），不续签过期租约、不复活旧权限。调度器每 15 秒扫描到期租约，默认标为 `unknown` 等待人工恢复；事件中心同步发布 `task.queue.claimed`、`task.queue.expired`、`task.queue.submitted`、`task.queue.failed`。
+
+> 迁移状态：当前分支已合并 #29（`0013_automation_rules` / `v23`）、#30（`0014_saved_views` / `v24`）与 #31（`0015_queue_attempts` / `v25`），双库终点为 PG `0015_queue_attempts`（15 项迁移、63 张业务表、39 条 `IDENTITY` 序列、27 张高水位表）与 SQLite `v25`。
