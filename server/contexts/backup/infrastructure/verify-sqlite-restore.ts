@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { decryptText, deriveKey } from '../../../secrets/crypto.js'
+import { verifyRelationSnapshot } from '../../../schema/relations.js'
 import { parseServices } from '../../../services/parse.js'
 import type { Manifest } from '../domain/core.js'
 
@@ -46,6 +47,7 @@ export function verifySqliteRestore(dir: string, files: Map<string, Member>, war
   try {
     db.exec('PRAGMA trusted_schema=OFF')
     if (db.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok') throw new Error('pinboard.db 完整性检查失败')
+    verifyRelationSnapshot(db)
     const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r => r.name))
     if (!tables.has('notes') || !tables.has('settings')) throw new Error('缺少 Pinfolio 便签或设置表')
     const columns = (table: string) => new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all(table).map(r => r.name))

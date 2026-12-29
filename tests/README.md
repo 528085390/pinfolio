@@ -81,3 +81,16 @@ node --import tsx tests/with-pg17.mjs node --import tsx --test --test-concurrenc
 [任务搜索](e2e-task-search.mjs) 排在队列测试之后，避免 65 条历史任务影响首页夹具。SQLite 单跑可设置 `E2E_ONLY=e2e-task-search` 再执行 `node tests/run.mjs --only=ci`，PG17 使用上面的浏览器入口。覆盖组合筛选、暂扣真实响应、Ctrl+K 多组续页与定位、快捷命令、显式选择、依赖环 409、成果验收与 390px 布局。双库 [搜索契约](unit/f5-search.test.mts) 同时验证所有者鉴权、字面匹配与游标隔离。
 
 打包后将 TEST_BUNDLED_CLIENTS 设为 1，运行 `node --import tsx --test tests/unit/tasks-slice-b.test.mts tests/unit/pg-tasks-slice-b.test.mts`。这两个套件共用 [任务契约](unit/tasks-contract.mts)，子进程使用 dist 内 CLI 与 stdio MCP。未设置该变量时使用源码入口。
+
+## 双向关联验收
+
+先按隔离要求运行 `pnpm build`。SQLite 设 `E2E_ONLY=e2e-relations` 后执行 `node tests/run.mjs --only=ci`。PG17 设 PG_BIN_DIR 后执行 `node --import tsx tests/pg-tasks-browser.mjs`。两者共用[浏览器用例](e2e-relations.mjs)，在事务队列测试之后注入数据。另用 [项目契约](unit/projects-collab-contract.mts)、[任务契约](unit/tasks-contract.mts)、[事件契约](unit/events-slice-d-contract.mts) 核验权限、去重与非破坏性移除。
+
+2026-12-29 隔离抽样，Windows、Node 24.16、Chromium，桌面 1280×860 与窄屏 390×844。每次新增 501 条历史便签、1 条说明便签和 60 条任务，按唯一前缀分页，第 26 页命中最旧便签。通过页面新建项目、服务器、两个同名服务和 Push 观测项，隔离 API 登记部署和项目成员。桌面选择正确服务，改名后反查便签并打开项目。窄屏续页选对象，确认反向引用并解除另一条人工边，原项目、部署和观测关系均保留。
+
+| 引擎 | 收起 / 展开 / 完成创建的累计关系请求 | 首次查询耗时 | 解码字节 | 展开前 / 创建刷新后 JS 堆 |
+| --- | --- | --- | --- | --- |
+| SQLite | 0 / 1 / 4 | 5 ms | 215 | 30.3 / 59.3 MiB |
+| PostgreSQL 17.11 | 0 / 1 / 4 | 11 ms | 215 | 29.1 / 60.8 MiB |
+
+请求数只统计浏览器对 `/api/relations` 及其子路径的调用。首次查询返回一个项目成员关系，耗时和大小取 Resource Timing。内存用 CDP Runtime.getHeapUsage 的 usedSize，包含整个页面，无强制 GC。两次运行的夹具基线不同，以上为单次观察，不作引擎比较或性能保证。

@@ -97,6 +97,9 @@ test('SQLite 真实备份 → CLI 数据目录 → 新进程登录、关联、�
     attachmentId = upload.id
     noteId = (await server.json('notes', { content: '[test.md](' + upload.url + ')' })).id
     await server.json('notes', { content: '第二条便签' })
+    await server.json('relations', {
+      fromRef: { kind: 'note', id: noteId }, toRef: { kind: 'service', id: 'svc' }, relationType: 'documents',
+    })
     await server.json('backup/remote/config', {
       type: 'postgres', host: '127.0.0.1', port: 1, database: 'test', user: 'test', password: 'fixture-secret',
     })
@@ -140,6 +143,9 @@ test('SQLite 真实备份 → CLI 数据目录 → 新进程登录、关联、�
     const res = await restored.request('attachments/' + attachmentId)
     assert.equal(res.status, 200)
     assert.deepEqual(Buffer.from(await res.arrayBuffer()), bytes)
+    const links = await restored.json('relations?kind=service&id=svc&direction=in')
+    assert.deepEqual(links.items.map((i: { stableRef: unknown }) => i.stableRef), [{ kind: 'note',id: noteId }])
+    assert.equal(links.items[0].edge.relationType,'documents')
     const services = await restored.json('services')
     assert.equal(services.file, join(target, 'services.json'))
     assert.deepEqual(services.servers.map((s: {id: string}) => s.id), ['node-a'])
