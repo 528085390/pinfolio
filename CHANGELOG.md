@@ -7,6 +7,11 @@
 
 ## [未发布]
 
+### 跨模块资源关联（#27）
+
+- 详情按需查看双向引用。所有者可搜索并建立稳定 ID 关联，项目、部署、监控、任务和事件仍由原入口维护。Agent 的 `relations:read` 默认关闭，逐次检查两端。
+- PG17 追加 0011、SQLite 追加 v21。升级前备份，恢复时保留关系、回执与历史 ID 上界。
+
 ### 便签附件上传队列 + 进度条（新）
 
 - **上传中能看见进度**：`web/lib/api/attachments.ts` 的 `upload()` 从 `fetch` 换成 `XMLHttpRequest`，加 `onProgress(loaded, total)` 与 `AbortSignal` 取消（abort 后以 `name === 'AbortError'` 拒绝）；`web/pages/notes/useAttachmentUpload.ts` 把原来的 `pending` 计数换成 `items` 队列（queued / uploading / done / error，带 `loaded` / `size`），每条传完就立刻把它的 Markdown 插进正文，失败的那条标红、其余继续。

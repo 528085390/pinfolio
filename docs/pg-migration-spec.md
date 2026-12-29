@@ -361,7 +361,7 @@
 
 ## 序列校准 SQL（迁库后核对）
 
-迁库工具已按 `current_schema()` 自动校准。应用 `0010_event_webhooks_sources` 后，PG17 逻辑恢复需核对 52 张业务表和 31 条 `IDENTITY` 序列。以 [`PG_IDENTITY_TABLES` 与 `PG_HIGH_WATER_IDENTITY_TABLES`](../server/db/pg/verify-migration.ts) 为准，其中 17 张表必须保留源库历史已用 ID 上界。
+迁库工具已按 `current_schema()` 自动校准。应用 `0011_relations` 后，PG17 逻辑恢复需核对 54 张业务表和 32 条 `IDENTITY` 序列。以 [`PG_IDENTITY_TABLES` 与 `PG_HIGH_WATER_IDENTITY_TABLES`](../server/db/pg/verify-migration.ts) 为准，其中 20 张表必须保留源库历史已用 ID 上界。
 
 下方模板仅适用于 `public`，在停写且已将源库高水位带入目标序列后才可用于手工校准。它只读取目标表和目标序列，无法从剩余行推断源库已删除的 ID。
 
@@ -439,7 +439,7 @@ SELECT 'mail_local_read' AS tbl, COUNT(*) AS orphans FROM mail_local_read WHERE 
 
 ## R4-A 落地工具与验证清单（阶段 21）
 
-- **离线迁库引擎与 CLI**：[migrate-from-sqlite.ts](../server/db/pg/migrate-from-sqlite.ts) + [tools/migrate-sqlite-to-pg.ts](../tools/migrate-sqlite-to-pg.ts)（从环境变量 `DATABASE_URL` 读取目标连接串，严格只读打开源 SQLite，兼容 v10 至 v20，跳过外键孤儿行并输出诊断，批量拓扑迁入 21 表 + `services.json`/`metrics.json` + 增量表 + 31 条 `IDENTITY` 序列 `current_schema()` 动态校准）。
+- **离线迁库引擎与 CLI**：[migrate-from-sqlite.ts](../server/db/pg/migrate-from-sqlite.ts) + [tools/migrate-sqlite-to-pg.ts](../tools/migrate-sqlite-to-pg.ts)（从环境变量 `DATABASE_URL` 读取目标连接串，严格只读打开源 SQLite，兼容 v10 至 v21，跳过外键孤儿行并输出诊断，批量拓扑迁入 21 表 + `services.json`/`metrics.json` + 增量表 + 32 条 `IDENTITY` 序列 `current_schema()` 动态校准）。
 - **统一跨引擎零差异对账**：[verify-migration.ts](../server/db/pg/verify-migration.ts)（唯一真源，`tests/helpers/migration-verifier.mts` 直接复用导出）实现 `extractPgDigest` 与 `compareMigrationDigests`。
 - **PG17 备份恢复与 WAL 归档模板**：[pg-backup-collect.ts](../server/contexts/backup/infrastructure/pg-backup-collect.ts)、[pg-backup-restore.ts](../server/contexts/backup/infrastructure/pg-backup-restore.ts) 与 `deploy/pg17/`。
 - **PG17 全栈组合根与端到端闭环**：[pg-container.ts](../server/bootstrap/pg-container.ts)（含只读 `GET /api/ready` 探针与优雅排空停机）、[server/app.ts](../server/app.ts) 按 `DATABASE_URL` 选择 PG17 启动（无配置时默认保持 SQLite 零回退），以及端到端黄金实测 [pg-r4a-e2e-migration.test.mts](../tests/unit/pg-r4a-e2e-migration.test.mts)。
@@ -496,4 +496,8 @@ agent_audit 的空 agent_id 专指所有者，部分唯一索引保证所有者�
 
 ## 0010 扩展事件源与可选 `event.v1` Webhook
 
-追加 `0010_event_webhooks_sources.sql` 与 SQLite v20。新增 `backup_runs`、`host_alert_rules`、`host_alert_episodes`、`event_webhook_subscriptions`、`event_webhook_deliveries`，并为 `assets` 追加 `deadline_revision`（更新到期日或续费时递增）。PG 逻辑包合计 52 张业务表和 31 条自增序列。新增的 5 张自增表全部纳入 `PG_HIGH_WATER_IDENTITY_TABLES`，迁库与恢复均保留序列高水位上界。`event_webhook_subscriptions` 默认 `enabled = false`、`include_resource_ref = false`，签名密钥以 `enc:v1:` 加密存储并支持 `prev_secret_enc` / `prev_secret_expires_at` 轮换双签兼容期。
+追加 `0010_event_webhooks_sources.sql` 与 SQLite v20。新增 `backup_runs`、`host_alert_rules`、`host_alert_episodes`、`event_webhook_subscriptions`、`event_webhook_deliveries`，并为 `assets` 追加 `deadline_revision`（更新到期日或续费时递增）。0010 的 PG 逻辑包合计 52 张业务表和 31 条自增序列。新增的 5 张自增表全部纳入 `PG_HIGH_WATER_IDENTITY_TABLES`，迁库与恢复均保留序列高水位上界。`event_webhook_subscriptions` 默认 `enabled = false`、`include_resource_ref = false`，签名密钥以 `enc:v1:` 加密存储并支持 `prev_secret_enc` / `prev_secret_expires_at` 轮换双签兼容期。
+
+## 0011 人工关联与回执
+
+[PG17](../server/db/pg/migrations/0011_relations.sql) 和 [SQLite v21](../server/schema/relations.ts) 添加 resource_relations、relation_receipts。按类型和文本 ID 的 UTF-8 字节序规范化 related，两端各有索引。历史项目、部署和任务等源记录不回填。迁库与恢复为 resource_relations、assets、monitors 保留历史 ID 上界，避免重用已删除对象的键。

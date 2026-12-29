@@ -155,3 +155,7 @@ node dist/pinfolio.mjs events subscriptions reset --subscription 1 --start-mode 
 | event_get | events:read | yes |
 | event_pull | events:read | yes |
 | event_ack | events:read + events:ack | no |
+
+## Read-only links
+
+The owner must explicitly enable `relations:read`. Use an Agent Bearer with `GET /api/agent/relations?kind=note&id=1&direction=both`. Missing scope returns 403. Missing and unreadable roots both return 404. Grants are read on each request and both endpoints are checked before pagination. Hidden items are omitted entirely. Notes and projects must be active and in range. Existing task ranges, private inbox spaces, event source checks and asset, monitor and service scopes apply. Hosts have no Agent read scope. There is no candidate or mutation access. Links, tags and projects grant no additional access.

@@ -153,3 +153,7 @@ node dist/pinfolio.mjs events subscriptions reset --subscription 1 --start-mode 
 | event_get | events:read | 是 |
 | event_pull | events:read | 是 |
 | event_ack | events:read + events:ack | 否 |
+
+## 只读双向关联
+
+所有者须显式勾选「读取两端均获准的关联」才会签发 `relations:read`。用 Agent Bearer 调用 `GET /api/agent/relations?kind=note&id=1&direction=both`。缺 scope 返回 403，起点不存在和不可读均返回 404。先核验两端再分页，隐藏项完全省略。每次请求重读授权，撤销立即生效。便签和项目须未归档且在可读范围内，任务使用既有任务范围，收件限自己的空间，事件须同时满足来源权限。资产、服务、观测各需对应读权限，主机无可用 scope。无候选和写接口。引用、标签和项目不扩大权限。

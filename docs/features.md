@@ -39,3 +39,9 @@ Convert an inbox item to a task, or create and assign work in Tasks. Switch betw
 When creating or reviewing a task, search prerequisites by title and status. At delivery, search unarchived notes by content and completion status. Check the ID, status and title before confirming. Create the task or submit the delivery separately.
 
 Dates follow Shanghai days and precise times use local input. Remove or replace cancelled prerequisites to unblock work. Check the requirements, references, progress and delivery before approving. If the result note is unavailable, both Tasks and Collaboration ask you to confirm before approval. The Today, Overdue and To do cards show the five highest-ranked tasks and the total. Open the heading or remaining count to see the same filtered list. Requesting changes and reopening require a reason.
+
+## Links and backlinks
+
+Expand Links and backlinks on a note card or preview, task, project, asset, host, service, monitor, event or inbox detail. Follow a title to open its source page. Arrows show direction relative to the open item. Choose Link resource and search by type, name, ID or text. Check the ID and status for matching names, then choose Related, Documents or References and confirm the direction. Related links appear on both sides.
+
+Stable IDs survive renames. Archived items remain accessible to owners. Remove an unavailable manual link and select a replacement. Use the indicated source module for project membership, deployments, monitors, task dependencies and results or tasks created from events. Refresh links after network errors. This release uses explicit structured links. Saving or previewing Markdown leaves links and ordinary URLs unchanged.

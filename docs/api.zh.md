@@ -334,3 +334,19 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | POST | `/events/webhooks/:id/test` | 发送合成测试，不写入 `domain_events` |
 | GET | `/events/webhook-deliveries` | 分页查看投递日志（支持 `subscriptionId`/`eventId`/`status` 过滤） |
 | POST | `/events/webhook-deliveries/:id/replay` | 仅所有者可手动重投（沿用原 `eventId` 不新建业务事件，订阅禁用返回 `409`） |
+
+## 关联与被引用
+
+路径相对 `/api`。所有者接口限同源非演示 Cookie，拒绝 Bearer。参数错误 400，资源缺失或不可读 404，冲突 409。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/relations` | 必填 kind、id，可选 direction（both 默认，或 in/out）、limit（默认 20，最大 50）、cursor。返回 {items,nextCursor} |
+| GET | `/relations/candidates` | kind 必填，q 最多 200 字符，名称、ID 或文本片段字面搜索，可传 cursor，每页 20 条。含已归档和已加入项目的对象。服务候选可含 context（摘要与部署主机 ID） |
+| POST | `/relations` | {fromRef,toRef,relationType}，201 返回人工边。同一边重复创建返回同一 ID，不允许自身引用 |
+| DELETE | `/relations/:id` | 人工边 ID，version 放 JSON 或查询参数。旧版本 409，成功 {ok:true} |
+| GET | `/agent/relations` | 同一查询参数，须 relations:read 及两端实时权限，无人工边元数据、总数或隐藏占位 |
+
+ResourceRef 示例为 `{"kind":"service","id":"api-1"}`。service、host 用字符串，note、task、project、asset、monitor、event、inbox 用正整数。related 规范排序，双向均可见。documents 从文档指向被说明对象，references 从引用方指向目标。人工边含 id、fromRef、toRef、relationType、origin=manual、version、createdAt、createdBy=owner。两种写入可传 Idempotency-Key（1–128 位字母数字或 . _ : -），同一所有者同键同规范输入重放成功回执，异输入 409。
+
+列表按 relationship、方向和稳定引用排序，按 relationship 分组显示。每项含 stableRef、title、status、direction、source（源端点）、可选 archived、ledgerOnly 和人工边 edge。源投影类型为 capture、membership、deployment、monitoring、inventory、dependency、source、result、eventTask、eventSource，只能通过原模块修改。失效目标 title 为 null 且 status 为 unavailable。原样传回下一页可见偏移 nextCursor，末页 null，筛选或数据变更后从首页重读。

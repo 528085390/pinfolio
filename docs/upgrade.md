@@ -2,6 +2,10 @@
 
 English overview · [Canonical guide in Chinese](upgrade.zh.md) · [Documentation index](README.md)
 
+## Development builds after 0.9.0
+
+Verify backups before applying SQLite v21 or PG17 `0011_relations`. Verify 54 application tables, 32 identity sequences and 20 high-water marks after restore. Existing tokens do not gain `relations:read`. The next section describes the published 0.9.0 baseline.
+
 ## Upgrading to 0.9.0
 
 **Back up before upgrading.** Check the retention rules below, pause writes and [back up](backup-restore.md) the database, configuration and attachments. Keep the encryption key and previous image. In an isolated environment, block outbound deliveries and Agent access, verify recovery with code matching the backup’s migrations and rehearse the upgrade on that copy.
@@ -27,6 +31,7 @@ Versions 0.6.2 and 0.6.3 require PG17 0003 or SQLite v13. Versions 0.6.4 and 0.6
 | [v18](../server/schema/projects.ts) | [`0008_projects_collab`](../server/db/pg/migrations/0008_projects_collab.sql) | Project links, progress notes and Agent proposals |
 | [v19](../server/schema/events.ts) | [`0009_events`](../server/db/pg/migrations/0009_events.sql) | Event log, handling status, subscriptions and independent cursors |
 | [v20](../server/schema/event-webhooks.ts) | [`0010_event_webhooks_sources`](../server/db/pg/migrations/0010_event_webhooks_sources.sql) | Backup runs, asset deadline revisions, host alert rules and webhook deliveries |
+| [v21](../server/schema/relations.ts) | [0011_relations](../server/db/pg/migrations/0011_relations.sql) | Owner links and receipts |
 
 ## Earlier upgrades through 0.6.6
 

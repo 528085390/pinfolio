@@ -2,6 +2,8 @@
 
 [总控台](README.md) · [贡献约定](../CONTRIBUTING.md) · [测试步骤](../tests/README.md)
 
+含 #27 的开发版在 0.9.0 基线上追加 PG17 0011 或 SQLite v21。按[升级手册](upgrade.zh.md)核对 54 张业务表、32 条序列、20 张表的历史 ID 上界。以下 0.9.0 发布记录保留原计数。
+
 ## 版本与镜像
 
 根 [package.json](../package.json) 的 `version` 是应用版本，使用不带 `v` 的三段数字。服务端 [构建信息](../server/shared/infrastructure/build-info.ts) 和桌面打包共用该值。版本号表示源码的发布目标，实际部署还需核对提交。

@@ -2,6 +2,10 @@
 
 [总控台](README.md) · [部署](deploy.zh.md) · [恢复](backup-restore.zh.md)
 
+## 开发版从 0.9.0 升级
+
+备份并验证后追加 SQLite v21 或 PG17 `0011_relations`。新版本恢复核对 54 张业务表、32 条 IDENTITY 序列和 20 张表的历史 ID 上界。已有令牌默认没有 `relations:read`。下节计数只适用于已发布的 0.9.0。
+
 ## 升级到 0.9.0
 
 **升级前先备份**。先按下文检查归档保留规则，再停写并按[恢复手册](backup-restore.zh.md)备份数据库、配置和附件，单独保管主密钥和旧镜像。在隔离环境阻断通知投递和 Agent 访问，用与备份迁移记录匹配的代码验证恢复，再在副本上演练升级。
@@ -76,6 +80,7 @@
 | v18 | [项目关联、进度备注与 Agent 建议](../server/schema/projects.ts)，PG17 追加 [`0008_projects_collab`](../server/db/pg/migrations/0008_projects_collab.sql) |
 | v19 | [事件日志、处置状态、订阅与独立游标](../server/schema/events.ts)，PG17 追加 [`0009_events`](../server/db/pg/migrations/0009_events.sql) |
 | v20 | [备份运行记录、资产到期版本、主机告警规则与 Webhook 投递](../server/schema/event-webhooks.ts)，PG17 追加 [`0010_event_webhooks_sources`](../server/db/pg/migrations/0010_event_webhooks_sources.sql) |
+| v21 | [人工关联与回执](../server/schema/relations.ts)，PG17 追加 [0011_relations](../server/db/pg/migrations/0011_relations.sql) |
 
 有待执行步骤且传入数据目录时，[迁移前快照](../server/backup/premigrate.ts) 对旧版本号大于零的库执行 VACUUM INTO。文件在数据目录 backups 下，匹配 `pre-migrate-v<版本>-<时间戳>.db`，默认留 5 份。版本号为零会跳过。快照抛错时中止升级。
 

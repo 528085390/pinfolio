@@ -89,3 +89,19 @@ Paths are relative to `/api`. Owners require a same-origin session cookie. Agent
 | POST | `/events/webhooks/:id/rotate-secret`, `/preview`, `/test` | Rotate HMAC-SHA256 signing secret (24h default dual-sign grace), preview minimal `event.v1` payload/headers, or send signed synthetic test without writing `domain_events` |
 | GET | `/events/webhook-deliveries` | Paginated delivery log (`subscriptionId`, `eventId`, `status`, `cursor`, `limit`) |
 | POST | `/events/webhook-deliveries/:id/replay` | Owner-only manual replay reusing original `eventId` and stable `delivery_key` derivation (`409` if subscription disabled) |
+
+## Links and backlinks
+
+Paths are relative to `/api`. Owner operations require a same-origin, non-demo session cookie. Invalid input returns 400, inaccessible or missing resources 404 and conflicts 409.
+
+| Method | Path | Contract |
+| --- | --- | --- |
+| GET | `/relations` | Required kind and id, optional direction (both by default, in or out), limit (20 by default, max 50), cursor |
+| GET | `/relations/candidates` | Required kind, optional literal q (name, ID or text, max 200 characters) and cursor. Pages of 20 include archived resources and assigned tasks. Service candidates may include context (summary and deployment host IDs) |
+| POST | `/relations` | {fromRef,toRef,relationType}. Returns the manual edge with 201, including on duplicate submission. Self-links are invalid |
+| DELETE | `/relations/:id` | Manual edge ID and version in JSON or query. Stale versions return 409, success returns {ok:true} |
+| GET | `/agent/relations` | Same filters with relations:read and current access to both endpoints. No edge metadata, totals or hidden placeholders |
+
+A ResourceRef such as `{"kind":"service","id":"api-1"}` uses a string for service and host, a positive integer for note, task, project, asset, monitor, event and inbox. Canonical related edges match either direction. documents points from documentation to its subject and references from the referring resource to its target. Manual edges contain id, fromRef, toRef, relationType, origin=manual, version, createdAt and createdBy=owner. Both mutations accept an optional Idempotency-Key of 1–128 letters, digits or . _ : - characters. Repeating the same normalized input and key as the same owner returns the first receipt. Changed input returns 409.
+
+Reads return {items,nextCursor}. Pass back the visible offset until null and restart after changes. Group by relationship, ordered by type, direction and stable reference. Rows include stableRef, title, status, direction, source endpoint, optional archived, ledgerOnly and manual edge. Missing targets have null titles and unavailable status. Manage capture, membership, deployment, monitoring, inventory, dependency, source, result, eventTask and eventSource in their original modules.
