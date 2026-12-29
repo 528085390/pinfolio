@@ -414,4 +414,4 @@ ResourceRef 示例为 `{"kind":"service","id":"api-1"}`。service、host 用字�
 
 相对日期与固定日期严格互斥：任务 `dueMode`（`relative` 含 `today`/`this_week`/`next7d`/`next30d`/`overdue`/`undated`，`fixed` 含 `dueFrom`/`dueTo`）；资产 `expiryMode`（`relative` 含 `overdue`/`today`/`this_week`/`next7d`/`next30d`/`undated`/`invalid`，`fixed` 含 `expiryFrom`/`expiryTo`）；收件箱 `dateMode`（`relative` 含 `today`/`this_week`/`last7d`/`last30d`，`fixed` 含 `dateFrom`/`dateTo`）。已完成/取消任务永不误列逾期，已退役资产不参与到期筛选。监控支持 `states`（含精确区分 `down` 与 `missing`）、`groups`、`type` 与 `q`。
 
-> 迁移编号说明：本分支预分配 PG `0014_saved_views.sql` / SQLite `v24`（预留 `0013` / `v23` 给并行会话 #29）；在合入 rebase 含 #29 的 `dev` 后统一核对迁移终点与表/序列/高水位计数。
+> 迁移状态：当前分支已合并 #29（`0013_automation_rules` / `v23`）与 #30（`0014_saved_views` / `v24`），双库终点为 PG `0014_saved_views`（14 项迁移、61 张业务表、38 条 `IDENTITY` 序列、26 张高水位表）与 SQLite `v24`（56 张业务表）。

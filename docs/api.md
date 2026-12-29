@@ -148,4 +148,4 @@ Owner-only same-origin `pb_session` cookie endpoints (rejects unauthenticated re
 | GET | `/views/:id/results` | Execute full server-side query across the whole source table using `limit` (1–50, default 20) and opaque `cursor`. Recomputes relative windows in instance time zone (`Asia/Shanghai` by default). Deleted tag/project refs set `stale: true` and return empty items instead of degrading to all records |
 | GET/PUT | `/dashboard/layout` | Read or replace Home “My Views” widgets (`version` optimistic lock, max 12 widgets, unique `viewId`, `presentation`: `list`/`compact`, `limit`: 1–20). Fully compatible with the default Today dashboard |
 
-Migration note: pre-allocated PG `0014_saved_views.sql` and SQLite `v24` (leaving `0013` / `v23` for parallel session #29).
+Current merged endpoint: PG `0014_saved_views.sql` and SQLite `v24` (following `0013_automation_rules` / `v23`).
