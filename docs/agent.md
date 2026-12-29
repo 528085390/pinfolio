@@ -4,7 +4,7 @@
 
 ## Issue one credential per client
 
-Sign in to the self-hosted instance. Send a same-origin JSON request with the session cookie to `POST /api/auth/agents`. Choose a short future expiry in place of the example.
+Sign in to the self-hosted instance. You can issue credentials directly in Settings → Security & tokens → Restricted Agent tokens, which provides searchable multi-select pickers for notes (with project filtering that includes `project_only` documents while requiring explicit note selection — project membership never auto-grants access), projects, and tasks (up to 200 IDs each), secondary confirmation for wildcard `*`, a least-privilege preview, full scope/grant display (including archive state and queue dependencies), and Reissue (prefills a new token form; revoke the old token separately when rotating). You can also send a same-origin JSON request with the session cookie to `POST /api/auth/agents`. Choose a short future expiry in place of the example.
 
 ```json
 {"name":"research","description":"Collect links","noteIds":[7],"scopes":["notes:read","notes:write"],"expiresAt":"2030-01-01T00:00:00Z"}

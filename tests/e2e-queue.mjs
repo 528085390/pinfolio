@@ -31,8 +31,8 @@ try {
 
   // Verify Settings -> AgentCard exposes queue scopes unchecked by default
   await page.locator('.nav-item[data-page="settings"]').click()
-  await page.getByText('queue:claim', { exact: true }).waitFor()
-  await page.getByText('queue:report', { exact: true }).waitFor()
+  await page.locator('.ib-agents form').getByText('queue:claim', { exact: true }).waitFor()
+  await page.locator('.ib-agents form').getByText('queue:report', { exact: true }).waitFor()
   const claimBox = page.locator('label', { hasText: 'queue:claim' }).locator('input[type="checkbox"]')
   assert.equal(await claimBox.isChecked(), false)
 

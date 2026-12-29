@@ -41,7 +41,7 @@ console.log(await response.json())
 
 | 方法 | 路径 | 行为 |
 | --- | --- | --- |
-| GET/POST | `/notes` | 按 q、tag、pinned、archived、done、scope（`normal` / `project_only` / `all`）、assetId 筛选；未归档默认 `scope=normal`，归档与 `archived=all` 默认 `scope=all`。支持 limit（1–500，默认 500）/ offset（默认 0）分页并稳定按 `id DESC` 兜底排序；响应保持数组结构并附带 `scope` 与只读 `projects` 列表，附带 `X-Total-Count` 与 `X-Has-More` 响应头。新建便签不能直接设为 `project_only`（需先关联活跃项目） |
+| GET/POST | `/notes` | 按 q、tag、pinned、archived、done、scope（`normal` / `project_only` / `all`）、assetId、projectId（正整数项目 ID，非法值返回空页）筛选；未归档默认 `scope=normal`，归档与 `archived=all` 默认 `scope=all`。支持 limit（1–500，默认 500）/ offset（默认 0）分页并稳定按 `id DESC` 兜底排序；响应保持数组结构并附带 `scope` 与只读 `projects` 列表，附带 `X-Total-Count` 与 `X-Has-More` 响应头。新建便签不能直接设为 `project_only`（需先关联活跃项目） |
 | POST | `/notes/scope-batch` | 仅所有者可用。批量切换 `scope`（`normal` / `project_only`），请求体 `{scope, items: [{id, version?}]}`（1–100 项，禁止重复 ID）；逐项校验版本（409 含 `currentVersion`）、归档状态（已归档禁设为 `project_only`）与活跃项目关联（至少 1 个未归档项目才可隐藏），返回逐项 `{id, ok, ...}` 与汇总 |
 | GET/PATCH/DELETE | `/notes/:id` | 详情、部分更新（含可选 `scope` 切换与 `version` 乐观锁保护）、删除 |
 | GET/POST | `/assets` | 按 q、kind、status、tag 筛选，支持 limit（1–500，默认 500）/ offset（默认 0）分页并稳定按 `id DESC` 兜底排序；响应保持数组结构，附带 `X-Total-Count` 与 `X-Has-More` 响应头 |
@@ -208,7 +208,7 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 
 | 方法 | 路径 | 所需权限与契约 |
 | --- | --- | --- |
-| GET/POST | `/auth/agents` | 管理会话。GET 分页，POST 传 name（1–80 字符）、可选 description（≤500）、可选 scopes、可选 noteIds（默认空白名单，详见接入指南）、未来的 expiresAt（带时区 ISO 时间），201 一次返回 id、token |
+| GET/POST | `/auth/agents` | 管理会话。GET 分页（传 `includeMeta=1` 可附带脱敏的 `meta.{notes,projects,tasks}` 资源摘要，含便签 `scope`/归档状态/所属项目，省略时保持旧响应），POST 传 name（1–80 字符）、可选 description（≤500）、可选 scopes、可选 noteIds/projectIds/taskIds（默认空白名单，上限 200 或显式 `"*"`，详见接入指南）、未来的 expiresAt（带时区 ISO 时间），201 一次返回 id、token |
 | PATCH | `/auth/agents/:id` | 管理会话。更新 `scopes`、`noteIds`、`taskIds`、`projectIds` 中至少一项 |
 | POST | `/auth/agents/:id/revoke` | 管理会话。传 `{}`，重复撤销保留首次时间 |
 | GET | `/auth/agents/audit` | 管理会话。分页，可按 agentId 过滤 |

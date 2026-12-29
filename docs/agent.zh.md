@@ -4,7 +4,7 @@
 
 ## 签发与撤销
 
-在自托管实例中登录。用同源会话发送 `POST /api/auth/agents`，请求类型为 `application/json`。示例请求体如下，使用时把有效期换成近期的未来时间。
+在自托管实例中登录。可直接在「设置 → 安全与令牌 → 受限 Agent 令牌」签发，界面提供可搜索的多选候选（便签支持按项目筛选且包含 `project_only` 项目资料，但**必须显式勾选才授权，不会因项目成员关系自动扩权**）、项目/任务候选选择、最多 200 项上限提示、全量 `*` 二次确认、最小权限预览、列表范围/归档状态与队列依赖展示，以及「重新签发」（预填旧配置创建新令牌，轮换时需另行撤销旧令牌）。也可通过同源会话发送 `POST /api/auth/agents`，请求类型为 `application/json`。示例请求体如下，使用时把有效期换成近期的未来时间。
 
 ```json
 {"name":"research","description":"Collect links","noteIds":[7],"scopes":["notes:read","notes:write"],"expiresAt":"2030-01-01T00:00:00Z"}

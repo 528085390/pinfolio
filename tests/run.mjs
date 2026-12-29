@@ -66,7 +66,8 @@ const SUITES = {
     ['e2e-today-renewals', 'e2e-today-renewals.mjs'],
     ['e2e-view-paging', 'e2e-view-paging.mjs'],
     ['e2e-queue', 'e2e-queue.mjs'], ['queue-bridge', 'queue-bridge.test.mjs'],
-    ['e2e-note-scope', 'e2e-note-scope.mjs']],
+    ['e2e-note-scope', 'e2e-note-scope.mjs'],
+    ['e2e-agent-grants', 'e2e-agent-grants.mjs']],
   monitor: [
     ['e2e-monitor-note', 'e2e-monitor-note.mjs'],
     ['e2e-monitor-beat-tip', 'e2e-monitor-beat-tip.mjs'],
