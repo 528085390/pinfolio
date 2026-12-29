@@ -15,14 +15,17 @@ const B = BASE
 const results = []
 const ok = (name, cond, extra) => results.push((cond ? 'PASS ' : 'FAIL ') + name + (cond || !extra ? '' : '  → ' + extra))
 
-// ---- 先摸一遍 API，拿到一个真实观测项 ----
+// 组合套件会在同一实例创建其他观测项。只操作 run.mjs 注入的夹具。
 const payload = await (await fetch(B + '/api/monitors')).json()
 const all = (payload.groups || []).flatMap((g) => g.monitors)
-const target = all[0]
-if (!target) {
-  console.log('FAIL 列表里一个观测项都没有')
-  process.exit(1)
+function fixture(name, type) {
+  const item = all.find(m => m.group === 'E2E' && m.name === name && m.type === type)
+  if (!item) throw new Error(`缺少 runner 夹具 E2E/${name} (type=${type})`)
+  return item
 }
+const target = fixture('A-local', 'http')
+const push = fixture('D-push', 'push')
+const cardFor = (page, item) => page.locator('.monitor-card#monitor-' + item.id)
 
 // ---- 列表必须带 active / interval（抽屉与「已暂停」标记要用） ----
 ok('列表项带 active 字段', typeof target.active === 'boolean', JSON.stringify(target.active))
@@ -43,11 +46,22 @@ try {
 ok('GET /api/monitors/:id 返回 200 JSON', detailStatus === 200 && detail !== null, detailStatus + ' ' + detailText.slice(0, 60))
 ok('详情含 monitor.name', detail?.monitor?.name === target.name, JSON.stringify(detail?.monitor?.name))
 ok('详情含 latest / beats / action', !!detail && 'latest' in detail && Array.isArray(detail.beats) && !!detail.action, detail ? Object.keys(detail).join(',') : 'null')
+console.log(`[drawer] target=${target.name} id=${target.id} type=${target.type} action.source=${detail?.action?.source}`)
+ok('A-local 使用可执行的默认探针', detail?.action?.source === 'default' && detail.action.disabledReason === null)
 const SECRETS = ['sshPrivateKey', 'sshPassword', 'sshPassphrase', 'basic_auth_pass', 'basic_auth_user', 'bearer_token',
   'oauth_client_secret', 'mqttPassword', 'radiusSecret', 'kafkaProducerSaslOptions', 'databaseConnectionString', 'tlsKey', 'grpcMetadata', 'pushToken']
 const leaked = SECRETS.filter((k) => detailText.includes(k))
 ok('详情不含任何敏感字段名', leaked.length === 0, leaked.join(','))
 ok('详情不含 ssh 私钥内容', !detailText.includes('PRIVATE KEY'))
+
+// 无配方 Push 只能接收心跳，不能主动探测。先核实详情，再验收抽屉。
+const dp = await jcall('GET', '/monitors/' + push.id)
+const action = dp.data?.action
+console.log(`[drawer] target=${push.name} id=${push.id} type=${push.type} action.source=${action?.source}`)
+ok('推送型没配方时给置灰原因', dp.status === 200 && action?.source === 'none' &&
+  action.steps?.length === 0 && typeof action.disabledReason === 'string' && action.disabledReason.length > 0, JSON.stringify(action))
+const cp = await jcall('POST', '/monitors/' + push.id + '/check', {})
+ok('推送型没配方时立即观测被拒绝（400）', cp.status === 400, cp.status + ' ' + cp.text.slice(0, 120))
 
 // ---- 浏览器侧 ----
 const browser = await chromium.launch({ executablePath: exe })
@@ -64,7 +78,7 @@ try {
   ok('观测页渲染出卡片', (await page.locator('.monitor-card').count()) > 0, String(await page.locator('.monitor-card').count()))
 
   // 点卡片（点图标区域，避开标题链接）
-  await page.locator('.monitor-card').first().locator('.asset-icon').click()
+  await cardFor(page, target).locator('.asset-icon').click()
   await page.waitForTimeout(600)
   const drawer = page.locator('.drawer')
   ok('点卡片弹出抽屉', (await drawer.count()) === 1, String(await drawer.count()))
@@ -86,8 +100,17 @@ try {
   await page.waitForSelector('.drawer', { state: 'detached', timeout: 5000 }).catch(() => {})
   ok('Esc 关闭抽屉', (await page.locator('.drawer').count()) === 0)
 
+  await cardFor(page, push).locator('.asset-icon').click()
+  await nameInput.waitFor({ timeout: 8000 })
+  ok('已打开 D-push 详情', await nameInput.inputValue() === push.name)
+  ok('无配方 Push 不渲染立即观测区块', await drawer.locator('.monitor-drawer-action').count() === 0)
+  ok('无配方 Push 没有立即观测按钮', await drawer.locator('.monitor-drawer-run').count() === 0 &&
+    await drawer.getByRole('button', { name: '立即观测' }).count() === 0)
+  await page.keyboard.press('Escape')
+  await drawer.waitFor({ state: 'detached', timeout: 5000 })
+
   // 遮罩关闭
-  await page.locator('.monitor-card').first().locator('.asset-icon').click()
+  await cardFor(page, target).locator('.asset-icon').click()
   await page.waitForTimeout(500)
   await page.locator('.overlay').click({ position: { x: 30, y: 300 } })
   await page.waitForSelector('.drawer', { state: 'detached', timeout: 5000 }).catch(() => {})
@@ -96,7 +119,7 @@ try {
   // 表格视图行点击
   await page.locator('button[title="表格视图"]').click()
   await page.waitForTimeout(400)
-  await page.locator('table.data tbody tr').first().click()
+  await page.locator('table.data tbody tr#monitor-' + target.id).click()
   await page.waitForTimeout(600)
   ok('表格行点击也能开抽屉', (await page.locator('.drawer').count()) === 1)
   await page.keyboard.press('Escape')
@@ -281,7 +304,7 @@ try {
     await login(p3)
     await p3.goto(B + '/monitors', { waitUntil: 'networkidle' })
     await p3.waitForTimeout(700)
-    const card = p3.locator('.monitor-card', { hasText: ORIG_NAME }).first()
+    const card = cardFor(p3, target)
     await card.locator('.asset-icon').click()
     await p3.waitForTimeout(600)
     const dw = p3.locator('.drawer')
@@ -298,7 +321,7 @@ try {
     await p3.waitForTimeout(2200)
     await p3.keyboard.press('Escape')
     await p3.waitForTimeout(400)
-    const pausedCard = p3.locator('.monitor-card', { hasText: ORIG_NAME + ' ·ui' }).first()
+    const pausedCard = card.filter({ hasText: ORIG_NAME + ' ·ui' })
     ok('暂停后卡片显示「已暂停」', (await pausedCard.innerText()).includes('已暂停'), (await pausedCard.innerText()).slice(0, 60))
 
     // 恢复
@@ -308,7 +331,7 @@ try {
     await p3.waitForTimeout(2200)
     await p3.keyboard.press('Escape')
     await p3.waitForTimeout(400)
-    const resumedCard = p3.locator('.monitor-card', { hasText: ORIG_NAME + ' ·ui' }).first()
+    const resumedCard = card.filter({ hasText: ORIG_NAME + ' ·ui' })
     ok('恢复后卡片不再显示「已暂停」', !(await resumedCard.innerText()).includes('已暂停'), (await resumedCard.innerText()).slice(0, 60))
     ok('UI 写操作无 console / page 错误', errs3.length === 0, errs3.join(' | '))
   } catch (e) {
@@ -390,14 +413,6 @@ try {
     await jcall('POST', '/monitors/' + mD.id + '/resume', {})
   }
 
-  // ---- 推送型：没有配方时按钮置灰并说明原因 ----
-  const push = all.find((m) => m.type === 'push')
-  if (push) {
-    const dp = await jcall('GET', '/monitors/' + push.id)
-    ok('推送型没配方时给置灰原因', dp.data?.action?.source === 'none' && typeof dp.data?.action?.disabledReason === 'string' && dp.data.action.disabledReason.length > 0, JSON.stringify(dp.data?.action?.disabledReason))
-    const cp = await jcall('POST', '/monitors/' + push.id + '/check', {})
-    ok('推送型没配方时立即观测被拒绝（400）', cp.status === 400, cp.status + ' ' + cp.text.slice(0, 120))
-  }
 } catch (e) {
   results.push('FAIL 阶段3 异常: ' + e.message)
 } finally {
@@ -417,7 +432,7 @@ try {
     await login(p4)
     await p4.goto(B + '/monitors', { waitUntil: 'networkidle' })
     await p4.waitForTimeout(700)
-    await p4.locator('.monitor-card', { hasText: ORIG_NAME }).first().locator('.asset-icon').click()
+    await cardFor(p4, target).locator('.asset-icon').click()
     await p4.waitForTimeout(700)
     const dw = p4.locator('.drawer')
     const runBtn = dw.locator('.monitor-drawer-run')
@@ -425,7 +440,7 @@ try {
     ok('抽屉里有「立即观测」按钮', (await runBtn.count()) === 1)
     ok('没暂停时按钮可点', !(await runBtn.isDisabled()))
     await runBtn.click()
-    await p4.waitForTimeout(9000)
+    await dw.locator('.monitor-drawer-result').first().waitFor({ timeout: 15000 })
     ok('点完立即观测后逐步骤回显', (await dw.locator('.monitor-drawer-result').count()) >= 1, String(await dw.locator('.monitor-drawer-result').count()))
     ok('回显里标出了成功', (await dw.locator('.monitor-drawer-result.ok').count()) >= 1)
     ok('回显里写了这次探测的结果', /正常|故障|待定|维护/.test(await dw.locator('.monitor-drawer-result').first().innerText()), (await dw.locator('.monitor-drawer-result').first().innerText()).slice(0, 80))

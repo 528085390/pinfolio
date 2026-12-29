@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { startFakeImap } from './server.mjs'
 
 // 默认打 7788；用隔离实例时：$env:MAIL_E2E_BASE='http://127.0.0.1:7799'; node tests/fakeimap/mail-api-smoke.mjs
@@ -8,15 +9,9 @@ function ok(name, cond, extra = '') {
   results.push((cond ? 'PASS ' : 'FAIL ') + name + (extra ? '  [' + extra + ']' : ''))
   if (!cond) failed++
 }
-function step(name, fn) {
-  return fn().then(
-    (v) => { if (!v) ok(name, false, 'returned falsy'); return v },
-    (e) => { ok(name + ' -> threw', false, e.message) },
-  )
-}
-async function req(method, path, body) {
+async function req(method, path, body, signal) {
   const res = await fetch(BASE + path, {
-    method,
+    method, signal,
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   })
@@ -26,9 +21,38 @@ async function req(method, path, body) {
   return { status: res.status, json, text, headers: res.headers }
 }
 
+// 同一个截止时间覆盖轮询间隔和请求本身。只读本地进度，不用 fresh 反复触发同步。
+async function poll(path, ready) {
+  const signal = AbortSignal.timeout(15_000)
+  let last
+  try {
+    for (let interval = 25; ; interval = Math.min(interval * 2, 250)) {
+      const { status, json } = await req('GET', path, undefined, signal)
+      if (status !== 200 || !json) throw new Error(path + ' HTTP ' + status)
+      if (ready(json)) return json
+      const { syncing, progress, total, errors, accounts } = json
+      last = { syncing, progress, total, errors: errors ?? accounts?.map(a => a.error) }
+      await delay(interval, undefined, { signal })
+    }
+  } catch (e) {
+    if (!signal.aborted) throw e
+    throw new Error(path + ' 等待超时，最后状态 ' + JSON.stringify(last))
+  }
+}
+
 const fake = await startFakeImap(120)
 console.log('fake imap on port', fake.port)
 let accountId = null
+
+// 暂扣第二批，确保即使本机 IMAP 极快，也能在首批已入库时检查列表响应。
+const resume = Promise.withResolvers()
+const fetchUids = fake.server.getCommandHandler('UID FETCH')
+let batches = 0
+fake.server.setCommandHandler('UID FETCH', (...args) => {
+  if (++batches === 1) return fetchUids(...args)
+  fake.server.setCommandHandler('UID FETCH', fetchUids)
+  return resume.promise.then(() => fetchUids(...args))
+})
 
 try {
   // ---- 账号 CRUD ----
@@ -39,6 +63,17 @@ try {
   ok('创建账号返回 201', r.status === 201, 'status=' + r.status + ' ' + r.text.slice(0, 120))
   ok('创建账号不返回密码', r.json && !('password' in r.json) && r.json.hasPassword === true)
   accountId = r.json?.id
+
+  const inbox = '/messages?account=' + accountId + '&limit=1'
+  const waitForInbox = () => poll(inbox, m => m.syncing === false && m.progress?.total === 120 &&
+    m.progress.done === m.progress.total)
+  const partial = await poll(inbox, m => m.total > 0)
+  ok('首批入库时列表即时返回且仍在同步', partial.syncing === true && partial.items?.length === 1 &&
+    partial.total < 120, 'syncing=' + partial.syncing + ' total=' + partial.total)
+  ok('同步中进度对应已入库数和远端总数', partial.progress?.done === partial.total &&
+    partial.progress.total === 120, JSON.stringify(partial.progress))
+  resume.resolve()
+  await waitForInbox() // 修改代理会使正在进行的同步失效。
 
   r = await req('GET', '/accounts')
   ok('账号列表包含新账号', r.json?.accounts?.some((a) => a.id === accountId))
@@ -63,8 +98,9 @@ try {
 
   r = await req('PUT', '/accounts/' + accountId, { ...base, proxy: 'socks5://127.0.0.1:1' })
   ok('代理可保存到端口 1', r.status === 200 && r.json?.proxy === 'socks5://127.0.0.1:1', r.text.slice(0, 120))
-  r = await req('GET', '/accounts?counts=1&fresh=1')
-  const proxyErr = (r.json?.accounts || []).find((a) => a.id === accountId)?.error || ''
+  const proxyState = await poll('/accounts?counts=1', data =>
+    data.accounts?.find(a => a.id === accountId)?.error)
+  const proxyErr = proxyState.accounts.find(a => a.id === accountId).error
   ok('代理不通时错误提示提到代理', /代理/.test(proxyErr), proxyErr)
 
   r = await req('POST', '/accounts/test', { ...base, password: 'testpass', proxy: 'socks5://127.0.0.1:1' })
@@ -89,6 +125,9 @@ try {
   ok('文件夹带 special-use', (r.json?.folders || []).some((f) => f.specialUse === '\\Sent'))
 
   // ---- 未读数 ----
+  const synced = await waitForInbox()
+  ok('收件箱同步结束且无错误', synced.errors?.length === 0 && synced.partial === false,
+    'syncing=' + synced.syncing + ' progress=' + JSON.stringify(synced.progress))
   r = await req('GET', '/accounts?counts=1')
   const acc = r.json?.accounts?.find((a) => a.id === accountId)
   ok('账号带未读数', acc?.unseen === 96, 'unseen=' + acc?.unseen + ' total=' + acc?.total)
@@ -164,7 +203,22 @@ try {
   ok('标记本地已读 200', r.status === 200 && r.json?.ok === true)
   r = await req('GET', '/messages?account=' + accountId + '&limit=5')
   ok('标记后列表 localRead=true', r.json?.items?.find((m) => m.uid === first.uid)?.localRead === true)
-  ok('服务器未读数不变（没有写回 \\Seen）', true)
+  // 第一封本来就已读。另选未读邮件，直接核对假 IMAP 上该 UID 的标志和整个收件箱。
+  const unread = p1.items.find(m => m.unread)
+  const remoteUnread = () => fake.server.getMailbox('INBOX').messages
+    .filter(m => !m.flags.includes('\\Seen')).map(m => m.uid)
+  const before = remoteUnread()
+  ok('本地标记前假 IMAP 目标未读', before.length === 96 && before.includes(unread.uid))
+  r = await req('POST', '/local-read', { account: accountId, folder: 'INBOX', uid: unread.uid })
+  ok('未读邮件标记本地已读成功', r.status === 200 && r.json?.ok === true)
+  r = await req('GET', '/messages?account=' + accountId + '&limit=5')
+  const marked = r.json?.items?.find(m => m.uid === unread.uid)
+  ok('本地已读与远端未读并存', marked?.localRead === true && marked.unread === true)
+  const after = remoteUnread()
+  ok('服务器未读数不变（没有写回 \\Seen）', after.length === 96 && after.includes(unread.uid),
+    'uid=' + unread.uid + ' unseen=' + after.length)
+  r = await req('DELETE', '/local-read?account=' + accountId + '&folder=INBOX&uid=' + unread.uid)
+  ok('取消未读邮件的本地标记后远端仍未读', r.status === 200 && r.json?.ok === true && remoteUnread().includes(unread.uid))
   r = await req('GET', '/accounts?counts=1')
   ok('未读数仍为 96（本地标记不影响服务器）', r.json?.accounts?.find((a) => a.id === accountId)?.unseen === 96, 'unseen=' + r.json?.accounts?.find((a) => a.id === accountId)?.unseen)
   r = await req('DELETE', '/local-read?account=' + accountId + '&folder=INBOX&uid=' + first.uid)
@@ -187,6 +241,7 @@ try {
 } catch (e) {
   ok('测试脚本异常', false, e.stack || e.message)
 } finally {
+  resume.resolve()
   if (accountId) await req('DELETE', '/accounts/' + accountId).catch(() => {})
   await fake.close()
 }
