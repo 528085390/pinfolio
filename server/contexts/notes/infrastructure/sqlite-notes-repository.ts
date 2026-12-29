@@ -38,6 +38,10 @@ export class SqliteNotesRepository implements NotesRepository {
       where.push('n.asset_id = ?')
       params.push(filter.assetId)
     }
+    if (filter.projectId !== undefined && filter.projectId !== null && Number.isSafeInteger(filter.projectId) && filter.projectId > 0) {
+      where.push("CAST(n.id AS TEXT) IN (SELECT pl.resource_id FROM project_links pl WHERE pl.kind = 'note' AND pl.project_id = ?)")
+      params.push(filter.projectId)
+    }
     const whereSql = where.length ? ' WHERE ' + where.join(' AND ') : ''
     const total = Number(get<{ n: number }>('SELECT COUNT(*) AS n FROM notes n' + whereSql, ...params)?.n ?? 0)
     const sql = 'SELECT * FROM notes n' + whereSql +

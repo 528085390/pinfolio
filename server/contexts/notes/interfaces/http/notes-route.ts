@@ -19,20 +19,28 @@ export function createNotesRoute(useCases: NotesUseCases): Hono {
 
   notesRoute.get('/', (c) => handle(c, async () => {
     const assetIdRaw = c.req.query('assetId')
+    const projectIdRaw = c.req.query('projectId')
     const limitRaw = c.req.query('limit')
     const offsetRaw = c.req.query('offset')
     const scope = normalizeNoteScopeFilter(c.req.query('scope'))
+    const emptyPage = () => {
+      const { offset } = parsePageParams(limitRaw, offsetRaw)
+      const headers = paginationHeaders(0, offset, 0)
+      for (const [k, v] of Object.entries(headers)) c.header(k, v)
+      return c.json([])
+    }
     // 阶段 11 nit 收口：非空非法 assetId（如 ?assetId=abc）保持与基线一致的严谨行为，直接返回空页而非静默放宽返回全部便签
     let assetId: number | undefined
     if (assetIdRaw !== undefined && assetIdRaw !== '') {
       const parsed = Number(assetIdRaw)
-      if (!Number.isFinite(parsed)) {
-        const { offset } = parsePageParams(limitRaw, offsetRaw)
-        const headers = paginationHeaders(0, offset, 0)
-        for (const [k, v] of Object.entries(headers)) c.header(k, v)
-        return c.json([])
-      }
+      if (!Number.isFinite(parsed)) return emptyPage()
       assetId = parsed
+    }
+    let projectId: number | undefined
+    if (projectIdRaw !== undefined && projectIdRaw !== '') {
+      const parsed = Number(projectIdRaw)
+      if (!Number.isSafeInteger(parsed) || parsed < 1 || String(parsed) !== projectIdRaw) return emptyPage()
+      projectId = parsed
     }
 
     const page = await useCases.listNotes(
@@ -44,6 +52,7 @@ export function createNotesRoute(useCases: NotesUseCases): Hono {
         done: c.req.query('done'),
         scope,
         assetId,
+        projectId,
       },
       limitRaw,
       offsetRaw,

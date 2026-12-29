@@ -102,7 +102,11 @@ export class AgentAccess {
   async list(input: Row, audit: boolean) {
     const p = pagination(input)
     const id = input.agentId === undefined ? undefined : positive(input.agentId)
-    return page(await this.store.list(p, audit, id), p.limit)
+    const result = page(await this.store.list(p, audit, id), p.limit)
+    if (!audit && (input.includeMeta === '1' || input.includeMeta === 'true') && this.store.resolveMeta) {
+      return { ...result, meta: await this.store.resolveMeta(result.items) }
+    }
+    return result
   }
 
   async revoke(id: string) {

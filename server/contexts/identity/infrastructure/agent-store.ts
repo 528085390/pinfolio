@@ -5,7 +5,7 @@ import { shanghaiDay } from '../../../../shared/expiry.js'
 import { monitorBucket } from '../../../../shared/monitor-status.js'
 import { summarizeWatch } from '../../monitoring/domain/push-watch.js'
 import { attachmentIdsIn } from '../../notes/domain/attachments.js'
-import { authorize, positive, replay, scopes, type Agent, type Intent, type AgentStore, type Action, type Audit, type Grant,
+import { authorize, positive, replay, scopes, type Agent, type AgentResourceMeta, type Intent, type AgentStore, type Action, type Audit, type Grant,
   type Page, type Query, type Receipt, type Row, type Write } from '../domain/agent.js'
 
 type Value = string | number | null
@@ -14,6 +14,12 @@ type Service = { id: string; name: string }
 const iso = (v: unknown) => new Date(v as string | number).toISOString()
 const millis = (v: unknown) => v === null ? null : Number(v)
 const label = (v: unknown) => redactSecrets(v).slice(0, 160)
+const noteFirstLine = (v: unknown) => (redactSecrets(v).split(/\r?\n/).find(l => l.trim())?.trim() ?? '').slice(0, 120)
+const chunk = <T>(list: T[], size = 200): T[][] => {
+  const out: T[][] = []
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size))
+  return out
+}
 export function identity(row: Row) {
   const stored = String(row.scopes).split(',')
   const noteIds = stored.filter(s => /^note:[1-9][0-9]*$/.test(s)).map(s => positive(s.slice(5)))
@@ -112,6 +118,71 @@ export class SqlAgentStore implements AgentStore {
       resourceId: r.resource_id === null ? null : positive(r.resource_id), status: r.status, requestId: r.request_id,
       occurredAt: Number(r.occurred_at), version: r.note_version } : { ...identity(r), name: r.name,
       description: r.description, createdAt: Number(r.created_at), lastUsedAt: millis(r.last_used_at) })
+  }
+
+  async resolveMeta(items: Row[]): Promise<AgentResourceMeta> {
+    const noteIds = [...new Set(items.flatMap(it => Array.isArray(it.noteIds) ? (it.noteIds as number[]) : []))]
+    const projectIds = [...new Set(items.flatMap(it => Array.isArray(it.projectIds) ? (it.projectIds as number[]) : []))]
+    const taskIds = [...new Set(items.flatMap(it => Array.isArray(it.taskIds) ? (it.taskIds as number[]) : []))]
+    const notes: AgentResourceMeta['notes'] = {}
+    const projects: AgentResourceMeta['projects'] = {}
+    const tasks: AgentResourceMeta['tasks'] = {}
+    for (const part of chunk(noteIds)) {
+      const ph = part.map(() => '?').join(',')
+      const rows = await this.run(`SELECT id,content,archived,scope FROM notes WHERE id IN (${ph})`, part)
+      const projByNote = new Map<string, Array<{ id: number; name: string; archived: boolean }>>()
+      const strPart = part.map(String)
+      const linkRows = await this.run(
+        `SELECT pl.resource_id, p.id, p.name, p.archived
+         FROM project_links pl JOIN projects p ON p.id = pl.project_id
+         WHERE pl.kind = 'note' AND pl.resource_id IN (${strPart.map(() => '?').join(',')})
+         ORDER BY p.id ASC`,
+        strPart,
+      )
+      for (const l of linkRows) {
+        const key = String(l.resource_id)
+        const list = projByNote.get(key) ?? []
+        list.push({ id: positive(l.id), name: label(l.name), archived: Boolean(l.archived) })
+        projByNote.set(key, list)
+      }
+      for (const r of rows) {
+        const id = positive(r.id)
+        notes[String(id)] = {
+          id,
+          title: noteFirstLine(r.content),
+          archived: Boolean(r.archived),
+          scope: String(r.scope) === 'project_only' ? 'project_only' : 'normal',
+          projects: projByNote.get(String(id)) ?? [],
+        }
+      }
+    }
+    for (const part of chunk(projectIds)) {
+      const ph = part.map(() => '?').join(',')
+      const rows = await this.run(`SELECT id,name,archived FROM projects WHERE id IN (${ph})`, part)
+      for (const r of rows) {
+        const id = positive(r.id)
+        projects[String(id)] = { id, name: label(r.name), archived: Boolean(r.archived) }
+      }
+    }
+    for (const part of chunk(taskIds)) {
+      const ph = part.map(() => '?').join(',')
+      const rows = await this.run(
+        `SELECT t.id,t.title,t.status,t.project_id,p.name AS project_name
+         FROM tasks t LEFT JOIN projects p ON p.id=t.project_id WHERE t.id IN (${ph})`,
+        part,
+      )
+      for (const r of rows) {
+        const id = positive(r.id)
+        tasks[String(id)] = {
+          id,
+          title: label(r.title),
+          status: String(r.status),
+          projectId: r.project_id == null ? null : positive(r.project_id),
+          projectName: r.project_name == null ? null : label(r.project_name),
+        }
+      }
+    }
+    return { notes, projects, tasks }
   }
 
   async audit(call: Audit, status: number) {

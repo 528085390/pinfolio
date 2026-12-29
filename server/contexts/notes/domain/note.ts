@@ -35,6 +35,7 @@ export type NoteFilter = {
   done?: string
   scope?: NoteScopeFilter
   assetId?: number | null
+  projectId?: number | null
 }
 
 export type CreateNoteCommand = {

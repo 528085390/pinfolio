@@ -78,12 +78,19 @@ export function replay(row: Row | undefined, write: Write): Receipt | undefined 
   return { id: positive(row.resource_id), version: positive(row.note_version), updatedAt: String(row.note_updated_at) }
 }
 
+export type AgentResourceMeta = {
+  notes: Record<string, { id: number; title: string; archived: boolean; scope: 'normal' | 'project_only'; projects: Array<{ id: number; name: string; archived: boolean }> }>
+  projects: Record<string, { id: number; name: string; archived: boolean }>
+  tasks: Record<string, { id: number; title: string; status: string; projectId: number | null; projectName: string | null }>
+}
+
 export interface AgentStore {
   note(agent: Agent, id: number): Promise<Row & { attachments: Row[] }>
   operation(agentId: number, keyHash: string, inputHash?: string, reader?: Agent): Promise<Row | undefined>
   publish(intent: Intent, id: number): Promise<Row>
   issue(grant: Grant, hash: string): Promise<number>
   list(page: Page, audit: boolean, agentId?: number): Promise<Row[]>
+  resolveMeta?(items: Row[]): Promise<AgentResourceMeta>
   revoke(id: number): Promise<boolean>
   update?(id: number, input: { scopes: Scope[]; noteIds: NoteRange; taskIds: NoteRange; projectIds: NoteRange }): Promise<boolean>
   identify(hash: string): Promise<Agent | undefined>

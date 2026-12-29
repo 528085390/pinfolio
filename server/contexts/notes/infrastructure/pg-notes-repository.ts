@@ -239,6 +239,11 @@ export class PgNotesRepository implements NotesRepository {
     if (filter.assetId !== undefined && filter.assetId !== null && Number.isFinite(filter.assetId)) {
       where.push(`n.asset_id = ${push(filter.assetId)}`)
     }
+    if (filter.projectId !== undefined && filter.projectId !== null && Number.isSafeInteger(filter.projectId) && filter.projectId > 0) {
+      where.push(
+        `EXISTS (SELECT 1 FROM project_links pl WHERE pl.kind = 'note' AND pl.project_id = ${push(filter.projectId)} AND pl.resource_id = n.id::text)`,
+      )
+    }
 
     const whereSql = where.length > 0 ? ' WHERE ' + where.join(' AND ') : ''
     const countRes = await this.db.query<{ n: string | number }>(
