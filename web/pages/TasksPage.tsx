@@ -3,10 +3,26 @@ import { Relations } from '../components/Relations'
 import { SavedViewsBar } from '../components/SavedViewsBar'
 import { useSavedView, ViewResultsPanel } from '../components/ViewResultsPanel'
 import type { SavedViewDto, TaskViewFilter } from '../../shared/views'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronRight, CircleCheck, ListChecks, Plus, X } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ChevronRight, CircleCheck, ListChecks, Plus, RefreshCw, X } from 'lucide-react'
 import { request } from '../lib/api'
+import { stamp } from '../lib/format'
 import { t } from '../lib/i18n'
+import {
+  classifySyncFailure,
+  EMPTY_TASK_DRAFTS,
+  getTaskUpdateFields,
+  shouldAutoPollTask,
+  shouldDeferTaskUpdate,
+  shouldLoadTaskQueue,
+  shouldSkipAutoRefresh,
+  TASK_DETAIL_POLL_MS,
+  type TaskDiffKey,
+  type TaskDraftState,
+  type TaskRefreshMode,
+  type TaskSyncState,
+} from '../lib/task-sync'
+import { useVisibilityPoll } from '../lib/visibility-poll'
 import { Spinner } from '../components/ui'
 import { attemptState, confirmTaskApproval, eventSummary, queuePolicy, queueState, taskPriorities as priority, taskQuery, taskState as state, taskActivity as activity } from '../lib/workflow'
 import { Picker, ProjectPicker, type Option } from './ProjectPicker'
@@ -101,7 +117,7 @@ export function useAssignees(activeOnly: boolean) {
   return { agents, failed }
 }
 
-export function Editor({ row, save, inProject }: { row?: Task; save: Save; inProject?: boolean }) {
+export function Editor({ row, save, inProject, onDirtyChange }: { row?: Task; save: Save; inProject?: boolean; onDirtyChange?: (dirty: boolean) => void }) {
   const { agents, failed } = useAssignees(true)
   const [dependency, setDependency] = useState<Option>()
   const [mode, setMode] = useState(row?.dueDate ? 'date' : row?.dueAt ? 'time' : '')
@@ -109,9 +125,16 @@ export function Editor({ row, save, inProject }: { row?: Task; save: Save; inPro
   const [queueEnabled, setQueueEnabled] = useState(Boolean(row?.queueEnabled))
   const [policy, setPolicy] = useState(row?.queuePolicy ?? 'manual_only')
   const [autoRetry, setAutoRetry] = useState(Boolean(row?.queueAutoRetry))
+  const dirtyRef = useRef(false)
+  const markDirty = () => {
+    if (!dirtyRef.current) {
+      dirtyRef.current = true
+      onDirtyChange?.(true)
+    }
+  }
   const isAgent = assigneeVal !== 'owner'
   const canAutoRetry = policy === 'safe_readonly' || policy === 'idempotent'
-  return <form className="task-edit" onSubmit={e => {
+  return <form className="task-edit" onInput={markDirty} onChange={markDirty} onSubmit={e => {
     e.preventDefault()
     const data = new FormData(e.currentTarget)
     const who = String(data.get('assignee'))
@@ -172,47 +195,37 @@ export function Editor({ row, save, inProject }: { row?: Task; save: Save; inPro
           <span>{t('租约过期后允许有限自动重领')}</span></label>
       </div>}
     </div>}
-    {!row && !inProject && <TaskPicker selected={dependency} choose={setDependency} />}
+    {!row && !inProject && <TaskPicker selected={dependency} choose={item => { markDirty(); setDependency(item) }} />}
     {failed && <div role="alert">{t('负责人列表加载失败')}</div>}
     <button className="btn btn-primary">{row ? t('保存修改') : t('创建任务')}</button>
   </form>
 }
 
-function QueueSection({ row, save }: { row: Task; save: Save }) {
-  const [data, setData] = useState<QueueSummary>()
-  const [failed, setFailed] = useState(false)
-  const [reason, setReason] = useState('')
-  const shouldLoad = Boolean(row.queueEnabled || (row.queueFencingEpoch ?? 0) > 0 || (row.queueState && row.queueState !== 'idle'))
-  useEffect(() => {
-    if (!shouldLoad) return
-    let active = true
-    setFailed(false)
-    request<QueueSummary>('/tasks/' + row.id + '/attempts')
-      .then(res => { if (active) setData(res) })
-      .catch(() => { if (active) setFailed(true) })
-    return () => { active = false }
-  }, [row.id, row.version, shouldLoad])
-  if (!shouldLoad) return null
-  const latest = data?.activeAttempt ?? data?.attempts?.[0]
-  const qState = data?.queueState ?? row.queueState ?? 'idle'
+function QueueSection({ row, queue, queueError, reason, onReasonChange, save }: {
+  row: Task; queue?: QueueSummary; queueError: boolean; reason: string; onReasonChange: (v: string) => void; save: Save
+}) {
+  if (!shouldLoadTaskQueue(row) && !queue?.attempts?.length && !queue?.activeAttempt) return null
+  const latest = queue?.activeAttempt ?? queue?.attempts?.[0]
+  const qState = queue?.queueState ?? row.queueState ?? 'idle'
   const closed = ['done', 'cancelled'].includes(row.status)
   return <section className="task-queue-section">
     <h4>{t('执行队列与租约')}</h4>
     <div className="ib-meta">
       <span className={qState === 'unknown' || qState === 'failed' ? 'ib-high' : 'ib-source'}>{queueState(qState)}</span>
-      <span>{queuePolicy(data?.queuePolicy ?? row.queuePolicy ?? 'manual_only')}</span>
-      <span>{t('租约时长（秒）')} {data?.queueLeaseTtlS ?? row.queueLeaseTtlS ?? 300}s</span>
-      <span>{t('隔离纪元')} #{data?.queueFencingEpoch ?? row.queueFencingEpoch ?? 0}</span>
-      <span>{t('尝试上限')} {data?.queueMaxAttempts ?? row.queueMaxAttempts ?? 1}</span>
+      <span>{queuePolicy(queue?.queuePolicy ?? row.queuePolicy ?? 'manual_only')}</span>
+      <span>{t('租约时长（秒）')} {queue?.queueLeaseTtlS ?? row.queueLeaseTtlS ?? 300}s</span>
+      <span>{t('隔离纪元')} #{queue?.queueFencingEpoch ?? row.queueFencingEpoch ?? 0}</span>
+      <span>{t('尝试上限')} {queue?.queueMaxAttempts ?? row.queueMaxAttempts ?? 1}</span>
     </div>
     {qState === 'unknown' && <div className="task-warning" role="alert">
       {t('执行状态未知 / 待恢复：租约已过期，原执行端已失去写入权。请核对结果后再收回、重试或取消。')}
     </div>}
     <p className="task-queue-notice">{t('取消、重派或撤销令牌会立即拒绝旧尝试的写入，但无法保证停止已在外部开始的操作。')}</p>
-    {failed && <div role="alert">{t('队列信息加载失败')}</div>}
+    {queueError && <div className="task-warning" role="alert">{t('队列信息加载失败')}</div>}
     {latest && <div className="task-queue-attempt">
       <div className="ib-meta">
         <strong>#{latest.attemptNo} · {attemptState(latest.state)}</strong>
+        <span>{t('尝试版本')} v{latest.version}</span>
         <span>{latest.agentName || ('#' + latest.agentId)} / {latest.workerIdOpaque}</span>
         <span>{t('隔离纪元')} #{latest.fencingEpoch}</span>
       </div>
@@ -227,7 +240,7 @@ function QueueSection({ row, save }: { row: Task; save: Save }) {
       </div>
     </div>}
     {!closed && <div className="task-queue-controls">
-      <input className="input" maxLength={500} placeholder={t('操作理由（可选）')} value={reason} onChange={e => setReason(e.target.value)} />
+      <input className="input" maxLength={500} placeholder={t('操作理由（可选）')} value={reason} onChange={e => onReasonChange(e.target.value)} />
       <div className="ib-actions">
         <button type="button" className="btn btn-sm" onClick={() => save('/tasks/' + row.id + '/attempts/release', { version: row.version, reason })}>{t('收回租约')}</button>
         {row.assigneeKind === 'agent' && <button type="button" className="btn btn-sm" disabled={row.blocked}
@@ -235,19 +248,37 @@ function QueueSection({ row, save }: { row: Task; save: Save }) {
         <button type="button" className="btn btn-sm" onClick={() => save('/tasks/' + row.id + '/attempts/cancel', { version: row.version, reason })}>{t('取消队列尝试')}</button>
       </div>
     </div>}
-    {!!data?.attempts?.length && <ol className="task-queue-history">{data.attempts.map(a => <li key={a.id}>
-      <span>#{a.attemptNo} · {attemptState(a.state)} · {a.workerIdOpaque} · e{a.fencingEpoch}{a.failureCode ? ' · ' + a.failureCode : ''}</span>
+    {!!queue?.attempts?.length && <ol className="task-queue-history">{queue.attempts.map(a => <li key={a.id}>
+      <span>#{a.attemptNo} · {attemptState(a.state)} · {a.workerIdOpaque} · e{a.fencingEpoch} · v{a.version}{a.failureCode ? ' · ' + a.failureCode : ''}</span>
       <time>{new Date(a.lastHeartbeat).toLocaleString()}</time>
     </li>)}</ol>}
   </section>
 }
 
-function Details({ row, save, openNote, open, refresh }: Props & { refresh: () => void; row: Task; save: Save; open: (id: number) => void }) {
+function Details({ row, queue, queueError, editorResetSeq, onDraftChange, save, openNote, open, refresh }: Props & {
+  refresh: () => void; row: Task; queue?: QueueSummary; queueError: boolean; editorResetSeq: number
+  onDraftChange: (drafts: TaskDraftState) => void; save: Save; open: (id: number) => void
+}) {
   const [summary, setSummary] = useState('')
   const [note, setNote] = useState<Option>()
   const [reason, setReason] = useState('')
   const [noteBody, setNoteBody] = useState('')
+  const [queueReason, setQueueReason] = useState('')
   const [editing, edit] = useState(false)
+  const [editorDirty, setEditorDirty] = useState(false)
+  useEffect(() => {
+    setEditorDirty(false)
+  }, [editorResetSeq, editing])
+  useEffect(() => {
+    onDraftChange({
+      editorDirty: editing && editorDirty,
+      noteBody,
+      summary,
+      hasResultNote: Boolean(note),
+      reason,
+      queueReason,
+    })
+  }, [editing, editorDirty, noteBody, summary, note, reason, queueReason, onDraftChange])
   const path = '/tasks/' + row.id
   const post = (action: string, data = {}, method = 'POST') => save(path + action, { version: row.version, ...data }, method)
   const active = ['doing','todo'].includes(row.status)
@@ -260,7 +291,7 @@ function Details({ row, save, openNote, open, refresh }: Props & { refresh: () =
     <Relations kind="task" id={row.id} />
     {row.blocked && <div className="task-warning" role="status">{t('前置任务尚未完成。取消前置任务后仍需移除依赖。')}</div>}
     <section><h4>{t('要求')}</h4>
-      {editing ? <Editor key={row.version} row={row} save={save} /> : <pre>{row.description}</pre>}
+      {editing ? <Editor key={row.id + ':' + editorResetSeq} row={row} save={save} onDirtyChange={setEditorDirty} /> : <pre>{row.description}</pre>}
       {active && <button className="btn btn-sm" onClick={() => edit(!editing)}>{editing ? t('取消编辑') : t('编辑任务')}</button>}
     </section>
     <section><h4>{t('资料')}</h4>
@@ -298,7 +329,7 @@ function Details({ row, save, openNote, open, refresh }: Props & { refresh: () =
             : pn.taskVersion === row.version ? <button className="btn btn-sm" onClick={() => post('/notes/' + pn.id + '/undo')}>{t('撤销此备注')}</button> : null}
       </li>)}</ol>}
     </section>
-    <QueueSection row={row} save={save} />
+    <QueueSection row={row} queue={queue} queueError={queueError} reason={queueReason} onReasonChange={setQueueReason} save={save} />
     <section><h4>{t('交付')}</h4>
       {row.deliverySummary && <pre>{row.deliverySummary}</pre>}
       {unavailable ? <div role="alert" className="task-warning">{t('成果便签不可用，请在验收前核实交付内容。')}</div> :
@@ -327,30 +358,248 @@ function Details({ row, save, openNote, open, refresh }: Props & { refresh: () =
   </>
 }
 
+type PendingUpdate = {
+  task: Task
+  queue?: QueueSummary
+  fetchedAt: string
+  queueFailed: boolean
+}
+
+function renderDiffRow(field: TaskDiffKey, current: Task, next: Task, currentQueue?: QueueSummary, nextQueue?: QueueSummary) {
+  const nextAttempt = nextQueue?.activeAttempt ?? nextQueue?.attempts?.[0]
+  switch (field) {
+    case 'status':
+      return <div key={field}><dt>{t('状态')}</dt><dd>{state(current.status)} → {state(next.status)}</dd></div>
+    case 'queueState':
+      return <div key={field}><dt>{t('队列状态')}</dt><dd>{queueState(currentQueue?.queueState ?? current.queueState ?? 'idle')} → {queueState(nextQueue?.queueState ?? next.queueState ?? 'idle')}</dd></div>
+    case 'assignee':
+      return <div key={field}><dt>{t('负责人')}</dt><dd>{assignee(current)} → {assignee(next)}</dd></div>
+    case 'priority':
+      return <div key={field}><dt>{t('优先级')}</dt><dd>{priority()[current.priority]} → {priority()[next.priority]}</dd></div>
+    case 'title':
+      return <div key={field}><dt>{t('标题')}</dt><dd>{next.title}</dd></div>
+    case 'description':
+      return <div key={field}><dt>{t('任务说明')}</dt><dd>{next.description || t('暂无')}</dd></div>
+    case 'delivery':
+      return <div key={field}><dt>{t('交付说明')}</dt><dd>{next.deliverySummary || t('暂无')}</dd></div>
+    case 'review':
+      return <div key={field}><dt>{t('决策')}</dt><dd>{next.reviewNote || t('暂无')}</dd></div>
+    case 'progress':
+      return <div key={field}><dt>{t('最新进展')}</dt><dd>{nextAttempt
+        ? `#${nextAttempt.attemptNo} · v${nextAttempt.version} · ${attemptState(nextAttempt.state)}${nextAttempt.progressSummary ? ' — ' + nextAttempt.progressSummary : ''}${nextAttempt.checkpointRef ? ` (${nextAttempt.checkpointRef})` : ''}`
+        : t('暂无')}</dd></div>
+  }
+}
+
 export function Panel({ target, open, close, changed, openNote, onCreated }: Props & {
   open: (id: number) => void; close: () => void; changed: () => void; onCreated?: (id: number) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [row, setRow] = useState<Task>()
+  const [queue, setQueue] = useState<QueueSummary>()
+  const [queueError, setQueueError] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [stale, setStale] = useState(false)
-  const [epoch, reload] = useState(0)
+  const [syncing, setSyncing] = useState(false)
+  const [syncState, setSyncState] = useState<TaskSyncState>('idle')
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>()
+  const [pendingUpdate, setPendingUpdate] = useState<PendingUpdate | null>(null)
+  const [inspectOpen, setInspectOpen] = useState(false)
+  const [editorResetSeq, setEditorResetSeq] = useState(0)
   const retry = useRef<{ path: string; init: RequestInit } | null>(null)
+  const draftsRef = useRef<TaskDraftState>(EMPTY_TASK_DRAFTS)
+  const rowRef = useRef<Task | undefined>(undefined)
+  const queueRef = useRef<QueueSummary | undefined>(undefined)
+  const busyRef = useRef(false)
+  const syncStateRef = useRef<TaskSyncState>('idle')
+  const reqSeqRef = useRef(0)
+  const abortRef = useRef<AbortController | null>(null)
+  const inFlightRef = useRef(false)
+  const lastAttemptAtRef = useRef(0)
+  const mountedRef = useRef(true)
+
+  rowRef.current = row
+  queueRef.current = queue
+  busyRef.current = busy
+  syncStateRef.current = syncState
+
+  const handleDraftChange = useCallback((drafts: TaskDraftState) => {
+    draftsRef.current = drafts
+  }, [])
+
+  const runRefresh = useCallback(async (mode: TaskRefreshMode) => {
+    if (!target || !mountedRef.current) return
+    if (mode === 'auto') {
+      if (document.visibilityState !== 'visible') return
+      if (busyRef.current || retry.current) return
+      if (!shouldAutoPollTask(rowRef.current, queueRef.current)) return
+      if (shouldSkipAutoRefresh({
+        inFlight: inFlightRef.current,
+        lastAttemptAt: lastAttemptAtRef.current,
+        now: Date.now(),
+      })) return
+    } else if (abortRef.current) {
+      abortRef.current.abort()
+    }
+
+    const seq = ++reqSeqRef.current
+    const controller = new AbortController()
+    abortRef.current = controller
+    inFlightRef.current = true
+    lastAttemptAtRef.current = Date.now()
+    setSyncing(true)
+
+    const currentRow = rowRef.current
+    const currentQueue = queueRef.current
+    const fetchAttempts = (signal: AbortSignal) =>
+      request<QueueSummary>('/tasks/' + target + '/attempts', { signal }).then(
+        data => ({ ok: true as const, data }),
+        err => ({ ok: false as const, err }),
+      )
+
+    const initialQueuePromise = currentRow && shouldLoadTaskQueue(currentRow)
+      ? fetchAttempts(controller.signal)
+      : null
+
+    try {
+      const nextTask = await request<Task>('/tasks/' + target, { signal: controller.signal })
+      if (!mountedRef.current || controller.signal.aborted || seq !== reqSeqRef.current) return
+
+      let nextQueue: QueueSummary | undefined
+      let queueFailed = false
+      let queueFailureErr: unknown
+      if (shouldLoadTaskQueue(nextTask)) {
+        const qRes = await (initialQueuePromise ?? fetchAttempts(controller.signal))
+        if (!mountedRef.current || controller.signal.aborted || seq !== reqSeqRef.current) return
+        if (qRes.ok) {
+          nextQueue = qRes.data
+        } else {
+          queueFailed = true
+          queueFailureErr = qRes.err
+          nextQueue = currentQueue
+        }
+      }
+
+      const fetchedAt = new Date().toISOString()
+      if (shouldDeferTaskUpdate(currentRow?.version, nextTask.version, draftsRef.current, mode)) {
+        setPendingUpdate({ task: nextTask, queue: nextQueue, fetchedAt, queueFailed })
+        setQueueError(queueFailed)
+        if (!retry.current) setError('')
+        if (queueFailed) {
+          setSyncState(classifySyncFailure(queueFailureErr) === 'offline' ? 'offline' : 'partial')
+        } else {
+          setSyncState('synced')
+          setLastSyncedAt(fetchedAt)
+        }
+      } else {
+        setRow(nextTask)
+        setQueue(nextQueue)
+        setQueueError(queueFailed)
+        setPendingUpdate(null)
+        setInspectOpen(false)
+        setStale(false)
+        if (!retry.current) setError('')
+        if (queueFailed) {
+          setSyncState(classifySyncFailure(queueFailureErr) === 'offline' ? 'offline' : 'partial')
+        } else {
+          setSyncState('synced')
+          setLastSyncedAt(fetchedAt)
+        }
+      }
+    } catch (err) {
+      if (!mountedRef.current || controller.signal.aborted || seq !== reqSeqRef.current) return
+      const kind = classifySyncFailure(err)
+      setSyncState(kind)
+      if (!rowRef.current) {
+        setError(t('加载失败，重试'))
+      }
+    } finally {
+      if (seq === reqSeqRef.current) {
+        inFlightRef.current = false
+        abortRef.current = null
+        if (mountedRef.current) setSyncing(false)
+      }
+    }
+  }, [target])
+
+  const applyPendingUpdate = () => {
+    if (!pendingUpdate) return
+    if (draftsRef.current.editorDirty && !window.confirm(t('应用服务端新版会重置正在编辑的任务表单，其他文本草稿将保留。继续？'))) {
+      return
+    }
+    setEditorResetSeq(n => n + 1)
+    setRow(pendingUpdate.task)
+    setQueue(pendingUpdate.queue)
+    setQueueError(pendingUpdate.queueFailed)
+    if (!pendingUpdate.queueFailed) {
+      setLastSyncedAt(pendingUpdate.fetchedAt)
+      setSyncState('synced')
+    }
+    setPendingUpdate(null)
+    setInspectOpen(false)
+    setStale(false)
+    if (!retry.current) setError('')
+  }
+
   useLayoutEffect(() => {
     const el = dialog.current!
     el.showModal()
     return () => el.close()
   }, [])
+
   useEffect(() => {
-    if (!target) return
-    let active = true
+    mountedRef.current = true
+    draftsRef.current = EMPTY_TASK_DRAFTS
+    retry.current = null
+    setRow(undefined)
+    setQueue(undefined)
+    setQueueError(false)
     setError('')
-    request<Task>('/tasks/' + target).then(result => { if (active) { setRow(result); setStale(false) } })
-      .catch(() => { if (active) setError(t('加载失败，重试')) })
-    return () => { active = false }
-  }, [target, epoch])
+    setStale(false)
+    setPendingUpdate(null)
+    setInspectOpen(false)
+    setLastSyncedAt(undefined)
+    setSyncState('idle')
+    setEditorResetSeq(0)
+    if (target) void runRefresh('initial')
+    return () => {
+      mountedRef.current = false
+      reqSeqRef.current += 1
+      abortRef.current?.abort()
+      abortRef.current = null
+      inFlightRef.current = false
+    }
+  }, [target, runRefresh])
+
+  const autoPollEnabled = Boolean(target && target > 0 && !busy && !retry.current && shouldAutoPollTask(row, queue))
+  useVisibilityPoll(() => { void runRefresh('auto') }, TASK_DETAIL_POLL_MS, autoPollEnabled)
+
+  useEffect(() => {
+    if (!target || target <= 0) return
+    const onFocus = () => { void runRefresh('auto') }
+    const onOnline = () => {
+      if (busyRef.current || retry.current) return
+      if (syncStateRef.current === 'offline' || syncStateRef.current === 'error' || syncStateRef.current === 'partial') {
+        void runRefresh('manual')
+      } else {
+        void runRefresh('auto')
+      }
+    }
+    window.addEventListener('focus', onFocus)
+    window.addEventListener('online', onOnline)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('online', onOnline)
+    }
+  }, [target, runRefresh])
+
   async function send(path: string, init: RequestInit) {
+    reqSeqRef.current += 1
+    abortRef.current?.abort()
+    abortRef.current = null
+    inFlightRef.current = false
+    setSyncing(false)
     setBusy(true)
     setError('')
     try {
@@ -364,8 +613,20 @@ export function Panel({ target, open, close, changed, openNote, onCreated }: Pro
         return
       }
       changed()
-      if (target) { setRow(undefined); reload(n => n+1) }
-      else open(savedId)
+      if (target) {
+        draftsRef.current = EMPTY_TASK_DRAFTS
+        setRow(undefined)
+        setQueue(undefined)
+        setQueueError(false)
+        setPendingUpdate(null)
+        setInspectOpen(false)
+        setStale(false)
+        setSyncState('idle')
+        setLastSyncedAt(undefined)
+        void runRefresh('initial')
+      } else {
+        open(savedId)
+      }
     } catch (e) {
       const status = (e as {status?:number}).status
       if (!status || status >= 500 || status === 408) {
@@ -379,14 +640,66 @@ export function Panel({ target, open, close, changed, openNote, onCreated }: Pro
     } finally { setBusy(false) }
   }
   const save: Save = (path,data,method='POST') => void send(path, {method,body:JSON.stringify(data),headers:{'Idempotency-Key':crypto.randomUUID()}})
+  const hasDetail = Boolean(target && target > 0)
+  const syncIsStale = syncState === 'offline' || syncState === 'error' || syncState === 'partial'
+  const syncedTime = lastSyncedAt ? stamp(lastSyncedAt) : ''
+  const syncLabel = syncState === 'offline'
+    ? (syncedTime ? t('离线 · 显示旧快照（更新于 {time}）', { time: syncedTime }) : t('离线 · 尚未同步'))
+    : syncState === 'error'
+      ? (syncedTime ? t('刷新失败 · 显示旧快照（更新于 {time}）', { time: syncedTime }) : t('加载失败，重试'))
+      : syncState === 'partial'
+        ? (syncedTime ? t('队列租约刷新失败 · 显示旧租约（更新于 {time}）', { time: syncedTime }) : t('队列租约刷新失败 · 显示旧快照'))
+        : syncedTime
+          ? t('更新于 {time}', { time: syncedTime })
+          : t('加载中…')
+  const diffFields = pendingUpdate && row ? getTaskUpdateFields(row, pendingUpdate.task, queue, pendingUpdate.queue) : []
+
   return <dialog ref={dialog} className="ib-detail task-panel" aria-label={target ? t('任务详情') : t('新建任务')} onCancel={close}>
-    <header><strong>{target ? t('任务详情') + ' #' + target : t('新建任务')}</strong>
-      <button className="btn btn-ghost" aria-label={t('关闭')} onClick={close}><X size={16} /></button></header>
+    <header className="task-panel-header">
+      <div className="task-panel-title">
+        <strong>{target ? t('任务详情') + ' #' + target : t('新建任务')}</strong>
+        {hasDetail && row && <span className="proj-badge">v{row.version}</span>}
+      </div>
+      <div className="task-panel-head-actions">
+        {hasDetail && <button type="button" className="btn btn-sm" aria-label={t('刷新')} disabled={busy}
+          onClick={() => void runRefresh('manual')}>
+          <RefreshCw size={14} className={syncing ? 'task-spin' : undefined} />
+          <span>{syncing ? t('刷新中…') : t('刷新')}</span>
+        </button>}
+        <button type="button" className="btn btn-ghost" aria-label={t('关闭')} onClick={close}><X size={16} /></button>
+      </div>
+    </header>
+    {hasDetail && (row || syncIsStale) && <div className={'task-sync-bar' + (syncIsStale ? ' is-stale' : '')} role={syncIsStale ? 'alert' : 'status'}>
+      <span className="task-sync-meta">
+        <span>{syncLabel}</span>
+        {autoPollEnabled && !syncIsStale && <span className="task-sync-pill">{t('每 {s} 秒自动同步', { s: TASK_DETAIL_POLL_MS / 1000 })}</span>}
+      </span>
+      {syncIsStale && row && <button type="button" className="btn btn-sm" disabled={syncing || busy}
+        onClick={() => void runRefresh('manual')}>{t('重试')}</button>}
+    </div>}
+    {pendingUpdate && row && <div className="task-update-banner" role="alert">
+      <div className="task-update-head">
+        <span>{t('服务端已更新至 v{next}（当前显示 v{current}），本地草稿已保留。', { next: pendingUpdate.task.version, current: row.version })}</span>
+        <div className="ib-actions">
+          <button type="button" className="btn btn-sm" onClick={() => setInspectOpen(v => !v)}>
+            {inspectOpen ? t('收起对比') : t('检查更新')}
+          </button>
+          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={applyPendingUpdate}>
+            {t('应用更新')}
+          </button>
+        </div>
+      </div>
+      {inspectOpen && <dl className="task-update-diff">
+        <div><dt>{t('当前版本')} → {t('最新版本')}</dt><dd>v{row.version} → v{pendingUpdate.task.version}</dd></div>
+        {diffFields.map(field => renderDiffRow(field, row, pendingUpdate.task, queue, pendingUpdate.queue))}
+      </dl>}
+    </div>}
     {error && <div className="task-warning" role="alert">{error}
-      {retry.current ? <button className="btn" disabled={busy} onClick={() => send(retry.current!.path,retry.current!.init)}>{t('用原键重试')}</button> :
-        target && <button className="btn" onClick={() => reload(n => n+1)}>{t('刷新记录')}</button>}</div>}
-    <fieldset disabled={busy || stale || !!retry.current}>
-      {!target ? <Editor save={save}/> : row ? <Details row={row} save={save} refresh={() => { setStale(true); reload(n => n+1); changed() }} open={open} openNote={openNote}/> : !error && <Spinner/>}
+      {retry.current ? <button type="button" className="btn btn-sm" disabled={busy} onClick={() => send(retry.current!.path,retry.current!.init)}>{t('用原键重试')}</button> :
+        hasDetail && <button type="button" className="btn btn-sm" disabled={syncing} onClick={() => void runRefresh('recover')}>{t('刷新记录')}</button>}</div>}
+    <fieldset disabled={busy || stale || !!pendingUpdate || !!retry.current}>
+      {!target ? <Editor save={save}/> : row ? <Details row={row} queue={queue} queueError={queueError} editorResetSeq={editorResetSeq}
+        onDraftChange={handleDraftChange} save={save} refresh={() => { void runRefresh('manual'); changed() }} open={open} openNote={openNote}/> : !error && <Spinner/>}
     </fieldset>
   </dialog>
 }
