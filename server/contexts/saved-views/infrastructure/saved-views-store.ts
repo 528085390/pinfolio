@@ -2,7 +2,7 @@ import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-w
 import { NotFoundError } from '../../../shared/domain/errors.js'
 import type { ViewFilter, ViewIconKey, ViewResourceKind, WidgetPresentation } from '../../../../shared/views.js'
 import type { DashboardWidgetRow, SavedViewRow, SavedViewsStore } from '../domain/repositories.js'
-import { conflict, type CreateViewInput, type PutDashboardWidgetInput, type UpdateViewPatch } from '../domain/saved-view.js'
+import { conflict, type CreateViewInput, type MoveViewInput, type PutDashboardWidgetInput, type UpdateViewPatch } from '../domain/saved-view.js'
 
 type Value = string | number | boolean | null
 type Row = Record<string, unknown>
@@ -120,6 +120,35 @@ function* updateViewSteps(id: number, patch: UpdateViewPatch, nowIso: string, pg
   return mapView(updated)
 }
 
+function* moveViewSteps(id: number, input: MoveViewInput, nowIso: string): Steps<void> {
+  const rows = yield query(
+    `SELECT v.id, v.version, v.position FROM saved_views v
+     JOIN saved_views src ON src.id=? AND v.resource_kind=src.resource_kind
+       AND v.pinned=src.pinned AND v.favorite=src.favorite
+     ORDER BY v.position, v.id`, id,
+  )
+  const group = [...rows]
+  const index = group.findIndex(row => num(row.id) === id)
+  const next = index + (input.direction === 'before' ? -1 : 1)
+  if (index < 0 || num(group[index].version) !== input.version ||
+      num(group[next]?.id) !== input.neighborId || num(group[next]?.version) !== input.neighborVersion) {
+    conflict()
+  }
+
+  // 交换后按组内顺序消除并列位置。即便位置数值未变，移动双方也要推进版本。
+  const neighbor = group[next]
+  group[next] = group[index]
+  group[index] = neighbor
+  for (const [position, row] of group.entries()) {
+    if (position !== index && position !== next && num(row.position) === position) continue
+    const [updated] = yield query(
+      'UPDATE saved_views SET position=?, updated_at=?, version=version+1 WHERE id=? AND version=? RETURNING id',
+      position, nowIso, num(row.id), num(row.version),
+    )
+    if (!updated) conflict()
+  }
+}
+
 function* deleteViewSteps(id: number, version: number, pg: boolean): Steps<void> {
   const lock = pg ? ' FOR UPDATE' : ''
   const [current] = yield query('SELECT id, version FROM saved_views WHERE id=?' + lock, id)
@@ -230,6 +259,7 @@ function makeStore(run: <T>(steps: Steps<T>, write: boolean) => Promise<T>, pg: 
     getView: (id) => run(getViewSteps(id), false),
     createView: (input, nowIso) => run(createViewSteps(input, nowIso, pg), true),
     updateView: (id, patch, nowIso) => run(updateViewSteps(id, patch, nowIso, pg), true),
+    moveView: (id, input, nowIso) => run(moveViewSteps(id, input, nowIso), true),
     deleteView: (id, version) => run(deleteViewSteps(id, version, pg), true),
     getDashboardLayout: () => run(getLayoutSteps(), false),
     putDashboardLayout: (ver, widgets, nowIso) => run(putLayoutSteps(ver, widgets, nowIso, pg), true),
@@ -261,6 +291,11 @@ export function pgSavedViews(uow: UnitOfWork & QueryExecutor): SavedViewsStore {
       }
       return step.value
     }
-    return write ? uow.withTransaction(run) : run()
+    if (!write) return run()
+    return uow.withTransaction(async () => {
+      // 统一串行化视图写事务，防止校验相邻关系后插入新行或切换分组。
+      await uow.query("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('saved_views'))")
+      return run()
+    })
   }, true)
 }

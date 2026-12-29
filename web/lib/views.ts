@@ -156,6 +156,11 @@ export const viewsApi = {
     favorite?: boolean
     position?: number
   }) => request<SavedViewDto>('/views/' + id, { method: 'PATCH', body: JSON.stringify(patch) }),
+  move: (view: SavedViewDto, neighbor: SavedViewDto, direction: 'before' | 'after') =>
+    request<{ ok: true }>(`/views/${view.id}/move`, {
+      method: 'POST',
+      body: JSON.stringify({ version: view.version, neighborId: neighbor.id, neighborVersion: neighbor.version, direction }),
+    }),
   duplicate: (id: number, name?: string) =>
     request<SavedViewDto>(`/views/${id}/duplicate`, {
       method: 'POST',

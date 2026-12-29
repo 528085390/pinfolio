@@ -290,4 +290,32 @@ export async function runSavedViewsContractSuite(env: SavedViewsContractEnv) {
   assert.equal(layoutAfterDel.widgets.length, 1)
   assert.equal(layoutAfterDel.widgets[0]!.viewId, noteView.id)
   assert.ok(layoutAfterDel.version > layout1.version)
+
+  // 同组相邻移动必须同时核对两个版本，位置相同也要持久化。
+  const create = (name: string, pinned = true, favorite = true) =>
+    svc.createView({ resourceKind: 'monitor', name, pinned, favorite, filter: {} })
+  const a = await create('A')
+  const b = await create('B')
+  const c = await create('C')
+  const outside = await create('D', true, false)
+  const group = async () => (await svc.listViews('monitor')).items.filter(v => v.pinned && v.favorite)
+  const move = (version: number, neighborId: number, neighborVersion: number, direction = 'before') =>
+    svc.moveView(c.id, { version, neighborId, neighborVersion, direction })
+  await assert.rejects(move(1, a.id, 1), ConflictError)
+  await assert.rejects(move(1, outside.id, 1, 'after'), ConflictError)
+  await assert.rejects(move(1, b.id, 1, 'left'), ValidationError)
+  await assert.rejects(move(1, b.id, 2), ConflictError)
+  assert.deepEqual(await group(), [a, b, c])
+  const race = await Promise.allSettled([move(1, b.id, 1), move(1, b.id, 1)])
+  assert.equal(race.filter(r => r.status === 'fulfilled').length, 1)
+  assert.ok(race.some(r => r.status === 'rejected' && r.reason instanceof ConflictError))
+  const first = await group()
+  assert.deepEqual(first.map(v => v.name), ['A', 'C', 'B'])
+  await move(first[1].version, a.id, first[0].version)
+  const second = await group()
+  assert.deepEqual(second.map(v => v.name), ['C', 'A', 'B'])
+  await assert.rejects(move(1, a.id, second[1].version, 'after'), ConflictError)
+  await move(second[0].version, a.id, second[1].version, 'after')
+  assert.deepEqual((await group()).map(v => v.name), ['A', 'C', 'B'])
+  assert.deepEqual(await svc.getView(outside.id), outside)
 }

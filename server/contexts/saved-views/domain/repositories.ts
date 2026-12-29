@@ -7,7 +7,7 @@ import type {
   ViewResourceKind,
   WidgetPresentation,
 } from '../../../../shared/views.js'
-import type { CreateViewInput, PutDashboardWidgetInput, UpdateViewPatch } from './saved-view.js'
+import type { CreateViewInput, MoveViewInput, PutDashboardWidgetInput, UpdateViewPatch } from './saved-view.js'
 
 export type SavedViewRow = {
   id: number
@@ -55,6 +55,7 @@ export interface SavedViewsStore {
   getView(id: number): Promise<SavedViewRow | null>
   createView(input: CreateViewInput, nowIso: string): Promise<SavedViewRow>
   updateView(id: number, patch: UpdateViewPatch, nowIso: string): Promise<SavedViewRow>
+  moveView(id: number, input: MoveViewInput, nowIso: string): Promise<void>
   deleteView(id: number, version: number): Promise<void>
   getDashboardLayout(): Promise<{ version: number; widgets: DashboardWidgetRow[] }>
   putDashboardLayout(expectedVersion: number, widgets: PutDashboardWidgetInput[], nowIso: string): Promise<{ version: number; widgets: DashboardWidgetRow[] }>

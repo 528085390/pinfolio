@@ -406,6 +406,7 @@ ResourceRef 示例为 `{"kind":"service","id":"api-1"}`。service、host 用字�
 | POST | `/views/preview` | 实时预览（`resourceKind`、`filter`、`sort?`、`limit?` 1–20），返回匹配总数、前 N 条与动态时间窗口，不落库 |
 | GET | `/views/:id` | 读取单个视图及当前引用校验结果 |
 | PATCH | `/views/:id` | 乐观锁更新（必传 `version`，旧版本 409） |
+| POST | `/views/:id/move` | 同资源、同置顶和收藏状态内原子移动。传 `{version,neighborId,neighborVersion,direction}`，`before` 前移、`after` 后移。成功返回 `{ok:true}`，重新读取组内位置与版本。任一版本、相邻关系或分组不符返回 409 |
 | POST | `/views/:id/duplicate` | 复制视图（可选 `{name}`），201 |
 | DELETE | `/views/:id` | 必传 `version`（查询或请求体），删除视图并解除对应首页组件引用，绝不删除源业务记录 |
 | GET | `/views/:id/results` | 按实时时钟和实例时区（默认 `Asia/Shanghai`）在服务端全库执行查询，支持 `limit`（1–50，默认 20）与不透明 `cursor`，返回 `{view,items,total,totalExact,hasMore,nextCursor,asOf,timeZone,resolvedWindow,issues,stale}`。引用标签/项目已删时 `stale=true` 且返回空数组，不静默退化为全库 |

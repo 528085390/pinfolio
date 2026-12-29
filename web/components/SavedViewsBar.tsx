@@ -44,8 +44,11 @@ export function SavedViewsBar({
   const [editing, setEditing] = useState<SavedViewDto | null>(null)
   const [initialFilter, setInitialFilter] = useState<ViewFilter | undefined>()
   const [error, setError] = useState('')
+  const [moving, setMoving] = useState(false)
   const [notice, setNotice] = useState('')
   const [layoutViewIds, setLayoutViewIds] = useState<Set<number>>(new Set())
+  const selectedId = useRef(activeViewId)
+  selectedId.current = activeViewId
   const loadSeqRef = useRef(0)
   const loadAbortRef = useRef<AbortController | null>(null)
 
@@ -63,6 +66,7 @@ export function SavedViewsBar({
       setViews(res.items)
       if (layout) setLayoutViewIds(new Set(layout.widgets.map((w) => w.viewId)))
       setError('')
+      return res.items
     } catch (err) {
       if (ctrl.signal.aborted || seq !== loadSeqRef.current) return
       setError((err as Error)?.message || t('视图加载失败'))
@@ -145,12 +149,35 @@ export function SavedViewsBar({
     }
   }
 
-  async function moveOrder(v: SavedViewDto, dir: -1 | 1) {
-    const idx = views.findIndex((item) => item.id === v.id)
-    const target = views[idx + dir]
-    if (!target) return
-    const nextPos = target.position === v.position ? v.position + dir : target.position
-    await mutateView(v, { version: v.version, position: Math.max(0, nextPos) })
+  const index = views.findIndex(item => item.id === activeViewId)
+  function neighbor(dir: -1 | 1) {
+    const target = views[index + dir]
+    return activeView && target?.pinned === activeView.pinned && target.favorite === activeView.favorite
+      ? target : undefined
+  }
+
+  async function reloadSelection(id: number) {
+    const items = await load()
+    if (items && selectedId.current === id) onSelectView(items.find(item => item.id === id) ?? null)
+  }
+
+  async function moveOrder(view: SavedViewDto, dir: -1 | 1) {
+    const target = neighbor(dir)
+    if (moving || !target) return
+    setMoving(true)
+    try {
+      await viewsApi.move(view, target, dir < 0 ? 'before' : 'after')
+      await reloadSelection(view.id)
+    } catch (err) {
+      if ((err as { status?: number }).status === 409) {
+        await reloadSelection(view.id)
+        setError(t('视图顺序或内容已变更，请核对最新列表后重试。'))
+      } else {
+        setError((err as Error)?.message || t('操作失败'))
+      }
+    } finally {
+      setMoving(false)
+    }
   }
 
   return (
@@ -215,10 +242,10 @@ export function SavedViewsBar({
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => mutateView(activeView, { version: activeView.version, pinned: !activeView.pinned })} title={activeView.pinned ? t('取消置顶') : t('置顶')}>
                 <Pin size={13} />
               </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => moveOrder(activeView, -1)} title={t('前移')}>
+              <button type="button" className="btn btn-ghost btn-sm" disabled={moving || !neighbor(-1)} onClick={() => moveOrder(activeView, -1)} title={t('前移')}>
                 <ArrowLeft size={13} />
               </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => moveOrder(activeView, 1)} title={t('后移')}>
+              <button type="button" className="btn btn-ghost btn-sm" disabled={moving || !neighbor(1)} onClick={() => moveOrder(activeView, 1)} title={t('后移')}>
                 <ArrowRight size={13} />
               </button>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => toggleHome(activeView)} title={layoutViewIds.has(activeView.id) ? t('从首页移除') : t('添加到首页')}>

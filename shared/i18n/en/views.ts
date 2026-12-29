@@ -14,6 +14,7 @@ export const views: Dict = {
   '收藏': 'Favorite',
   '取消收藏': 'Unfavorite',
   '取消置顶': 'Unpin',
+  '视图顺序或内容已变更，请核对最新列表后重试。': 'Views changed. Check the latest list and try again.',
   '前移': 'Move left',
   '后移': 'Move right',
   '上移': 'Move up',

@@ -144,6 +144,7 @@ Owner-only same-origin `pb_session` cookie endpoints (rejects unauthenticated re
 | GET/POST | `/views` | List (optional `?resourceKind=`) or create a saved view (`task`, `note`, `inbox`, `asset`, `monitor`) with typed reference IDs, icon allowlist, sort, pin and favorite flags |
 | POST | `/views/preview` | Preview count, dynamic time window, ref issues and top N items (1–20) without persisting |
 | GET/PATCH/DELETE | `/views/:id` | Read, optimistic-locked update (`version`, 409 on conflict), or delete (`version`; cascades dashboard widgets without deleting source records) |
+| POST | `/views/:id/move` | Atomically swap adjacent views of the same resource, pin and favorite group. Send `{version,neighborId,neighborVersion,direction}` with `before` or `after`. Reload positions and versions after `{ok:true}`. Stale versions, group or adjacency conflicts return 409 |
 | POST | `/views/:id/duplicate` | Duplicate an existing saved view (optional `{name}`) |
 | GET | `/views/:id/results` | Execute full server-side query across the whole source table using `limit` (1–50, default 20) and opaque `cursor`. Recomputes relative windows in instance time zone (`Asia/Shanghai` by default). Deleted tag/project refs set `stale: true` and return empty items instead of degrading to all records |
 | GET/PUT | `/dashboard/layout` | Read or replace Home “My Views” widgets (`version` optimistic lock, max 12 widgets, unique `viewId`, `presentation`: `list`/`compact`, `limit`: 1–20). Fully compatible with the default Today dashboard |

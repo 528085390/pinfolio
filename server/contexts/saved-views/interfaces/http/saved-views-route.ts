@@ -12,6 +12,7 @@ export function createSavedViewsRoute(
   app.post('/preview', owner(async (c) => service.preview(await body(c))))
   app.post('/', owner(async (c) => service.createView(await body(c)), 201))
   app.get('/:id/results', owner((c) => service.queryResults(c.req.param('id'), c.req.query())))
+  app.post('/:id/move', owner(async (c) => service.moveView(c.req.param('id'), await body(c))))
   app.post('/:id/duplicate', owner(async (c) => {
     const raw = c.req.header('content-type')?.includes('application/json') ? await body(c) : {}
     return service.duplicateView(c.req.param('id'), raw)

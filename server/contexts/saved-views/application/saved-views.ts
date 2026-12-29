@@ -11,6 +11,7 @@ import { DEFAULT_TIME_ZONE, resolveTimeZone } from '../domain/clock.js'
 import type { SavedViewRow, SavedViewsStore, ViewQueryPort } from '../domain/repositories.js'
 import {
   parseCreateView,
+  parseMoveView,
   parsePositiveInt,
   parsePreviewView,
   parsePutDashboardLayout,
@@ -79,6 +80,11 @@ export class SavedViewsService {
     const patch = parseUpdateView(raw, existing.resourceKind)
     const updated = await this.store.updateView(id, patch, this.now().toISOString())
     return this.decorate(updated)
+  }
+
+  async moveView(rawId: unknown, raw: unknown) {
+    await this.store.moveView(parsePositiveInt(rawId), parseMoveView(raw), this.now().toISOString())
+    return { ok: true }
   }
 
   async duplicateView(rawId: unknown, rawBody?: unknown): Promise<SavedViewDto> {

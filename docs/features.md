@@ -54,6 +54,8 @@ Actions are restricted to creating/linking tasks (reusing the manual owner dedup
 
 ## Saved views and Home widgets
 
+Move left or right within the same pin and favorite group. Boundary buttons are disabled. If another edit conflicts, check the refreshed list before retrying.
+
 Tasks, Notes, Inbox, Assets and Monitors provide **Save Current View** to store structured filters and sort order without duplicating source records or removing built-in views. Views support names, optional icons, pinning, favorites, reordering, duplication, live preview (choose **Overwrite existing view** or **Save as new view**) and deletion. Relative date ranges (today, this week, next 7 or 30 days, overdue, etc.) recalculate on every read in the instance time zone (`Asia/Shanghai` by default) and are mutually exclusive with fixed start/end dates. Completed or cancelled tasks are never listed as overdue, and retired assets are excluded from expiry filters.
 
 If a referenced tag, project, agent or asset is deleted, the view and Home widget explicitly display **Filter condition stale** with an edit link instead of degrading to all records. Archived projects show a warning while keeping their tasks accessible. Under **Today → My Views**, add, remove or reorder widgets (up to 12), choose list or compact cards, limit items to the first N with the full count or remaining indicator, and click a card title to open the full matching list. The grid uses two columns on desktop and one on narrow screens, pauses automatic refresh when the tab is hidden, cancels stale async responses when switching filters, and handles concurrent edits with HTTP 409 conflict recovery. Deleting a view removes its Home widget without deleting any source record.

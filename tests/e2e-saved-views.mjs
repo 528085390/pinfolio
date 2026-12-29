@@ -208,6 +208,60 @@ try {
   await page.click('button:has-text("保存首页布局")')
   await page.waitForSelector('.my-view-card.is-compact', { timeout: 10000 })
 
+  // 同位置、同组连续前移，组外已有置顶任务。另一登录会话核对落库顺序。
+  for (const width of [1280, 390]) {
+    const names = ['A', 'B', 'C'].map(letter => `Move-${width}-${letter}`)
+    const group = []
+    for (const name of names) {
+      const created = await ownerApi('/views', {
+        method: 'POST', body: JSON.stringify({
+          name, resourceKind: 'task', filter: {}, pinned: width === 390, favorite: width === 390,
+        }),
+      })
+      assert.equal(created.status, 201)
+      group.push(created.data)
+    }
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto(BASE + '/tasks')
+    const chips = p => p.locator(`.sv-chip[title^="Move-${width}-"]`)
+    const left = page.locator('.sv-bar [title="前移"]')
+    const right = page.locator('.sv-bar [title="后移"]')
+    await chips(page).last().click()
+    assert.ok(await right.isDisabled())
+    const [a, b, c] = names
+    const check = async (p, expected) => {
+      await p.waitForFunction(({ width, expected }) =>
+        JSON.stringify([...document.querySelectorAll(`.sv-chip[title^="Move-${width}-"]`)].map(el => el.title)) === JSON.stringify(expected),
+        { width, expected }, { timeout: 5000 })
+    }
+    // 邻居被其他会话修改时，必须显示 409 并允许基于刷新后的版本重试。
+    const patch = await ownerApi('/views/' + group[1].id, {
+      method: 'PATCH', body: JSON.stringify({ version: 1, icon: 'flag' }),
+    })
+    assert.equal(patch.status, 200)
+    const conflict = page.waitForResponse(r => r.url().endsWith('/move'))
+    await left.click()
+    assert.equal((await conflict).status(), 409)
+    await page.locator('.sv-bar [role="alert"]').filter({ hasText: '已变更' }).waitFor()
+    await check(page, [a, b, c])
+    await left.click()
+    await check(page, [a, c, b])
+    await left.click()
+    await check(page, [c, a, b])
+    assert.ok(await left.isDisabled())
+    await right.click()
+    await check(page, [a, c, b])
+    await left.click()
+    await check(page, [c, a, b])
+    const other = await browser.newPage({ viewport: { width, height: 844 }, locale: 'zh-CN' })
+    await other.goto(BASE + '/tasks')
+    await other.fill('input[type="password"]', PASSWORD)
+    await other.click('button[type="submit"]')
+    await check(other, [c, a, b])
+    await other.close()
+    console.log(`[e2e-saved-views] ${width}px: 409, boundaries, C/A/B in new session`)
+  }
+
   // 9. 删除视图后源任务仍完好
   const delView = await ownerApi(`/views/${taskView.data.id}?version=${taskView.data.version}`, { method: 'DELETE' })
   assert.equal(delView.status, 200)

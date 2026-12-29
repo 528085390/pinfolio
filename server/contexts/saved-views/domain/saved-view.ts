@@ -326,6 +326,19 @@ export function parseFilter(resourceKind: ViewResourceKind, raw: unknown): ViewF
   }
 }
 
+export function parseMoveView(raw: unknown) {
+  const rec = asRecord(raw)
+  checkAllowedKeys(rec, ['version', 'neighborId', 'neighborVersion', 'direction'])
+  return {
+    version: parsePositiveInt(rec.version, 'version'),
+    neighborId: parsePositiveInt(rec.neighborId, 'neighborId'),
+    neighborVersion: parsePositiveInt(rec.neighborVersion, 'neighborVersion'),
+    direction: parseEnum(rec.direction, ['before', 'after'] as const, 'direction'),
+  }
+}
+
+export type MoveViewInput = ReturnType<typeof parseMoveView>
+
 export type CreateViewInput = {
   name: string
   icon: ViewIconKey | null
