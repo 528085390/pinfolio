@@ -233,6 +233,17 @@ async function readPgBackup(opts: Pick<RestorePgBackupOptions, 'file'>) {
     return failure
   }
 
+  if (snapshot.schemaMigrations?.some(m => m.version === '0013_automation_rules')) {
+    for (const table of ['automation_rules', 'automation_runs', 'automation_actions']) {
+      if (!Array.isArray(snapshot.tables[table])) report.errors.push('PG snapshot is missing ' + table)
+      if (table === 'automation_actions') continue
+      const seq = snapshot.sequences?.[table]
+      if (!seq || !/^[1-9]\d{0,18}$/.test(seq.lastValue) || typeof seq.isCalled !== 'boolean')
+        report.errors.push('PG snapshot is missing sequence ' + table)
+    }
+    if (report.errors.length) return failure
+  }
+
   if (snapshot.schemaMigrations?.some(m => m.version === '0011_relations')) {
     for (const table of ['resource_relations','relation_receipts']) {
       if (!Array.isArray(snapshot.tables[table])) report.errors.push('PG snapshot is missing ' + table)

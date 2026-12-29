@@ -36,7 +36,10 @@ import { Collab } from '../contexts/collab/application/collab.js'
 import { sqliteCollab } from '../contexts/collab/infrastructure/collab-store.js'
 import { createCollabRoute } from '../contexts/collab/interfaces/http/collab-route.js'
 import { Events } from '../contexts/events/application/events.js'
-import { sqliteEvents } from '../contexts/events/infrastructure/event-store.js'
+import { Automation } from '../contexts/events/application/automation.js'
+import { automationStore } from '../contexts/events/infrastructure/automation-store.js'
+import { createAutomationRoute } from '../contexts/events/interfaces/http/automation-route.js'
+import { sqliteRunner, sqliteEvents } from '../contexts/events/infrastructure/event-store.js'
 import { sqliteEventWebhooks } from '../contexts/events/infrastructure/webhook-store.js'
 import { createEventRoute } from '../contexts/events/interfaces/http/event-route.js'
 import { Inbox } from '../contexts/inbox/application/inbox.js'
@@ -215,6 +218,11 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
       { getKey: () => loadKey(dataDir) },
     ),
   )
+  const automation = new Automation(
+    automationStore(sqliteRunner((sql, args) => db.prepare(sql).all(...args.map(v => typeof v === 'boolean' ? Number(v) : v)), withTransaction), false),
+    (kind, value) => receiptHash(loadKey(dataDir).toString('hex'), kind, value),
+  )
+  const automationRoute = createAutomationRoute(automation, ownerHandler(identityUseCases, demoInfo))
   const eventRoute = createEventRoute(events, ownerHandler(identityUseCases, demoInfo))
   const relationStore = sqliteRelations((sql, args) => db.prepare(sql).all(...args), withTransaction,
     [workflow, deployments], { ledger: () => servicesRepo.loadSync(), hosts: () => hostsConfigRepo.getConfig().hosts })
@@ -410,7 +418,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   return {
     searchRoute: createSearchRoute(new Search(new SqlSearchIndex('sqlite',
       async (sql, args) => db.prepare(sql).all(...args), () => servicesRepo.loadSync().services))),
-    identity: { useCases: identityUseCases, authMiddleware, agents, inboxRoute, inboxEnrichment, taskRoute, relationRoute, projectRoute, collabRoute, eventRoute, events, route: authRoute },
+    identity: { useCases: identityUseCases, authMiddleware, agents, inboxRoute, inboxEnrichment, taskRoute, relationRoute, projectRoute, collabRoute, eventRoute, events, automationRoute, automation, route: authRoute },
     services: { useCases: servicesUseCases, route: servicesRoute },
     notes: { useCases: notesUseCases, route: notesRoute },
     assets: {

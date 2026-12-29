@@ -89,6 +89,7 @@ container_map = {
     "bundle.identity.relationRoute": ("server/contexts/relations/interfaces/http/relation-route.ts", "app"),
     "bundle.identity.projectRoute": ("server/contexts/projects/interfaces/http/project-route.ts", "app"),
     "bundle.identity.collabRoute": ("server/contexts/collab/interfaces/http/collab-route.ts", "app"),
+    "bundle.identity.automationRoute": ("server/contexts/events/interfaces/http/automation-route.ts", "route"),
     "bundle.identity.eventRoute": ("server/contexts/events/interfaces/http/event-route.ts", "route"),
     "bundle.identity.route": ("server/contexts/identity/interfaces/http/auth-route.ts", "authRoute"),
     "bundle.searchRoute": ("server/contexts/search/interfaces/http/search-route.ts", "app"),

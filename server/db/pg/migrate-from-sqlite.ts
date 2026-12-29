@@ -74,6 +74,9 @@ const additionalTables = [
   { version: 20, table: 'event_webhook_deliveries', filter: '1=1', columns: 'id, subscription_id, event_id, delivery_key, attempt_no, max_attempts, status, next_attempt_at, leased_until, last_http_status, last_error, is_replay, created_at, updated_at' },
   { version: 22, table: 'inbox_attachments', filter: '1=1', columns: 'id, item_id, attachment_id, role, state, name, mime, kind, bytes, sha256, extracted_text, extract_status, created_at, committed_at' },
   { version: 22, table: 'inbox_enrichments', filter: '1=1', columns: 'id, item_id, input_version, content_hash, mode, provider_fingerprint, status, version, attempts, result_json, applied_json, error_code, idempotency_key_hash, idempotency_input_hash, batch_id, created_at, started_at, finished_at, updated_at' },
+  { version: 23, table: 'automation_rules', filter: '1=1', columns: 'id, name, enabled, version, spec, start_seq, cursor_seq, created_by, updated_at' },
+  { version: 23, table: 'automation_runs', filter: '1=1', columns: 'id, rule_id, event_id, rule_version, snapshot, matched, status, started_at, finished_at, attempt, error' },
+  { version: 23, table: 'automation_actions', filter: '1=1', columns: 'run_id, action_id, operation_key, status, attempt, receipt_ref, retry_at, lease_until, started_at, error, history' },
 ]
 
 const ALL_TRUNCATE_TABLES = [
@@ -746,7 +749,7 @@ export async function migrateSqliteToPg(
         log(`[migrate] metrics.json 已关系化入库: hosts=${metricsHostsCount}`)
       }
 
-      // 动态校准全部 34 张 IDENTITY 表序列（兼容自定义 search_path schema 与默认 public）
+      // 动态校准全部 36 张 IDENTITY 表序列（兼容自定义 search_path schema 与默认 public）
       const sequencesCalibrated: string[] = []
       for (const tbl of PG_IDENTITY_TABLES) {
         // 保留已删除资源的序列上界，避免迁库后复用授权或上传回执指向的 ID。
@@ -756,7 +759,8 @@ export async function migrateSqliteToPg(
           (userVersion >= 19 && (tbl === 'domain_events' || tbl === 'event_task_links' || tbl === 'event_subscriptions')) ||
           (userVersion >= 20 && (tbl === 'backup_runs' || tbl === 'host_alert_rules' || tbl === 'host_alert_episodes' || tbl === 'event_webhook_subscriptions' || tbl === 'event_webhook_deliveries')) ||
           (userVersion >= 21 && (tbl === 'resource_relations' || tbl === 'assets' || tbl === 'monitors')) ||
-          (userVersion >= 22 && (tbl === 'inbox_attachments' || tbl === 'inbox_enrichments'))
+          (userVersion >= 22 && (tbl === 'inbox_attachments' || tbl === 'inbox_enrichments')) ||
+          (userVersion >= 23 && (tbl === 'automation_rules' || tbl === 'automation_runs'))
         const floor = preserveSeq
           ? sqlite.prepare('SELECT CAST(seq AS TEXT) AS n FROM sqlite_sequence WHERE name=?').get(tbl)?.n ?? '0'
           : '0'

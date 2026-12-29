@@ -26,12 +26,12 @@ import {
 type Value = string | number | boolean | null
 type Statement = { sql: string; args: Value[] }
 type Rows = readonly Row[]
-type Steps<T> = Generator<Statement, T, Rows>
+export type Steps<T> = Generator<Statement, T, Rows>
 
-const q = (sql: string, ...args: Value[]): Statement => ({ sql, args })
-const iso = (v: unknown) => v instanceof Date ? v.toISOString() : new Date(String(v)).toISOString()
+export const q = (sql: string, ...args: Value[]): Statement => ({ sql, args })
+export const iso = (v: unknown) => v instanceof Date ? v.toISOString() : new Date(String(v)).toISOString()
 const num = (v: unknown) => Number(v)
-const jsonObj = (v: unknown): Row => {
+export const jsonObj = (v: unknown): Row => {
   if (v && typeof v === 'object' && !Array.isArray(v)) return v as Row
   if (typeof v === 'string') {
     try {
@@ -284,7 +284,7 @@ function* handleGen(id: number, input: { version: number; status: HandlingStatus
   }
 }
 
-function* convertToTaskGen(
+export function* convertToTaskGen(
   eventId: number,
   input: {
     title?: string
@@ -1062,18 +1062,28 @@ function makeStore(run: <T>(steps: Steps<T>, write: boolean) => Promise<T>, pg: 
 }
 
 export function sqliteEvents(exec: (sql: string, args: Value[]) => Rows, transaction: <T>(fn: () => T) => T): EventStore {
-  return makeStore(async (steps, write) => {
+  return makeStore(sqliteRunner(exec, transaction), false)
+}
+
+export type Runner = <T>(steps: Steps<T>, write: boolean) => Promise<T>
+
+export function sqliteRunner(exec: (sql: string, args: Value[]) => Rows, transaction: <T>(fn: () => T) => T): Runner {
+  return async (steps, write) => {
     const run = () => {
       let step = steps.next()
       while (!step.done) step = steps.next(exec(step.value.sql, step.value.args))
       return step.value
     }
     return write ? transaction(run) : run()
-  }, false)
+  }
 }
 
 export function pgEvents(uow: UnitOfWork & QueryExecutor): EventStore {
-  return makeStore((steps, write) => {
+  return makeStore(pgRunner(uow), true)
+}
+
+export function pgRunner(uow: UnitOfWork & QueryExecutor): Runner {
+  return (steps, write) => {
     const run = async () => {
       let step = steps.next()
       while (!step.done) {
@@ -1083,7 +1093,7 @@ export function pgEvents(uow: UnitOfWork & QueryExecutor): EventStore {
       return step.value
     }
     return write ? uow.withTransaction(run) : run()
-  }, true)
+  }
 }
 
 /**

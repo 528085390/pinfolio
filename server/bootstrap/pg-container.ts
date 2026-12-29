@@ -58,7 +58,10 @@ import { Collab } from '../contexts/collab/application/collab.js'
 import { pgCollab } from '../contexts/collab/infrastructure/collab-store.js'
 import { createCollabRoute } from '../contexts/collab/interfaces/http/collab-route.js'
 import { Events } from '../contexts/events/application/events.js'
-import { pgEvents } from '../contexts/events/infrastructure/event-store.js'
+import { Automation } from '../contexts/events/application/automation.js'
+import { automationStore } from '../contexts/events/infrastructure/automation-store.js'
+import { createAutomationRoute } from '../contexts/events/interfaces/http/automation-route.js'
+import { pgRunner, pgEvents } from '../contexts/events/infrastructure/event-store.js'
 import { pgEventWebhooks } from '../contexts/events/infrastructure/webhook-store.js'
 import { createEventRoute } from '../contexts/events/interfaces/http/event-route.js'
 import { Inbox } from '../contexts/inbox/application/inbox.js'
@@ -370,6 +373,11 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     () => (opts.secretKey ?? loadKey(dataDir)).toString('hex'),
     pgEventWebhooks(uow, { getKey: () => opts.secretKey ?? loadKey(dataDir) }),
   )
+  const automation = new Automation(
+    automationStore(pgRunner(uow), true),
+    (kind, value) => receiptHash((opts.secretKey ?? loadKey(dataDir)).toString('hex'), kind, value),
+  )
+  const automationRoute = createAutomationRoute(automation, ownerHandler(identityUseCases, demoInfo))
   const eventRoute = createEventRoute(events, ownerHandler(identityUseCases, demoInfo))
   const relationStore = pgRelations(uow, [workflow, deployments], {
     ledger: () => servicesRepo.load(), hosts: async () => (await hostsConfigRepo.getConfig()).hosts,
@@ -1104,7 +1112,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     attachmentsRoute,
     searchRoute: createSearchRoute(new Search(new SqlSearchIndex('pg',
       async (sql, args) => (await uow.query(sql, args)).rows))),
-    identity: { useCases: identityUseCases, authMiddleware, agents, inboxRoute, taskRoute, relationRoute, projectRoute, collabRoute, eventRoute, events, route: authRoute },
+    identity: { useCases: identityUseCases, authMiddleware, agents, inboxRoute, taskRoute, relationRoute, projectRoute, collabRoute, eventRoute, events, automationRoute, automation, route: authRoute },
     services: { useCases: servicesUseCases, route: servicesRoute },
     notes: { useCases: notesUseCases, attachmentsStore, route: notesRoute },
     assets: {
