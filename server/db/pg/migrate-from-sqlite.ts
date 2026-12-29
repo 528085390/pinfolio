@@ -81,6 +81,7 @@ const additionalTables = [
   { version: 24, table: 'dashboard_widgets', filter: '1=1', columns: 'id, view_id, layout_order, presentation, item_limit, version, created_at, updated_at' },
   { version: 25, table: 'queue_attempts', filter: '1=1', columns: 'id, task_id, agent_id, worker_id_opaque, attempt_no, lease_id_hash, fencing_epoch, lease_until, last_heartbeat, checkpoint_ref, external_run_id, progress_summary, operation_id, state, version, failure_code, retry_class, release_reason, created_at, finished_at' },
   { version: 25, table: 'queue_receipts', filter: '1=1', columns: 'agent_id, key_hash, input_hash, action, resource_id, attempt_id, receipt_json, created_at' },
+  { version: 26, table: 'inbox_upload_intents', filter: '1=1', columns: 'id, item_id, client_intent_key, file_name, expected_bytes, mime, state, attachment_id, error_code, created_at, updated_at, finished_at' },
 ]
 
 const ALL_TRUNCATE_TABLES = [
@@ -753,7 +754,7 @@ export async function migrateSqliteToPg(
         log(`[migrate] metrics.json 已关系化入库: hosts=${metricsHostsCount}`)
       }
 
-      // 动态校准全部 39 张 IDENTITY 表序列（兼容自定义 search_path schema 与默认 public）
+      // 动态校准全部 40 张 IDENTITY 表序列（兼容自定义 search_path schema 与默认 public）
       const sequencesCalibrated: string[] = []
       for (const tbl of PG_IDENTITY_TABLES) {
         // 保留已删除资源的序列上界，避免迁库后复用授权或上传回执指向的 ID。
@@ -766,7 +767,8 @@ export async function migrateSqliteToPg(
           (userVersion >= 22 && (tbl === 'inbox_attachments' || tbl === 'inbox_enrichments')) ||
           (userVersion >= 23 && (tbl === 'automation_rules' || tbl === 'automation_runs')) ||
           (userVersion >= 24 && (tbl === 'saved_views' || tbl === 'dashboard_widgets')) ||
-          (userVersion >= 25 && tbl === 'queue_attempts')
+          (userVersion >= 25 && tbl === 'queue_attempts') ||
+          (userVersion >= 26 && tbl === 'inbox_upload_intents')
         const floor = preserveSeq
           ? sqlite.prepare('SELECT CAST(seq AS TEXT) AS n FROM sqlite_sequence WHERE name=?').get(tbl)?.n ?? '0'
           : '0'
