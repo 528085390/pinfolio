@@ -81,6 +81,20 @@ export class SqlSearchIndex implements SearchIndex {
         }
         return results
       }
+      case 'tasks': {
+        const rows = await page('t.id,t.title,t.status,p.id AS project_id,p.name',
+          'tasks t LEFT JOIN projects p ON p.id=t.project_id', ['t.title', 't.description'], ['t.id'], ids)
+        return rows.map(r => ({ kind: 'task', id: number(r.id), label: label(r.title), status: String(r.status),
+          ...(r.project_id ? { project: { id: number(r.project_id), name: label(r.name) } } : {}) }))
+      }
+      case 'inbox': {
+        const rows = await page('id,title,status', 'inbox_items', ['title', 'content'], ['id'], ids)
+        return rows.map(r => ({ kind: 'inbox', id: number(r.id), label: label(r.title), status: String(r.status) }))
+      }
+      case 'projects': {
+        const rows = await page('id,name,archived', 'projects', ['name', 'description'], ['id'], ids)
+        return rows.map(r => ({ kind: 'project', id: number(r.id), label: label(r.name), archived: !!r.archived }))
+      }
       case 'mail': {
         const key = after?.kind === 'mail' ? [after.accountId, after.folder, after.uid] : []
         const rows = await page('m.account_id, m.folder, m.uid, m.subject',

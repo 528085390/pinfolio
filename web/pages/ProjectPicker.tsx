@@ -24,13 +24,15 @@ function statusLabel(kind: LinkKind, status: string) {
 
 type Page<T> = { items: T[]; nextCursor: string | null }
 type Candidate = { resourceId: string; title: string; status: string }
-type Option = { id: string; label: string }
+export type Option = { id: string; label: string }
 
 // 查询变化时撤销旧请求，选择只对当前查询有效。回车搜索不触发关联。
-function Picker<T>({ path, label, option, confirm, disabled, link }: {
+export function Picker<T>({ path, label, option, confirm, disabled, link, statuses }: {
   path: string; label: string; option: (row: T) => Option; confirm: string; disabled?: boolean
-  link: (id: string) => Promise<void>
+  statuses?: Record<string,string>
+  link: (id: string, selected: Option) => Promise<void>
 }) {
+  const [status, setStatus] = useState('')
   const [term, setTerm] = useState('')
   const [page, setPage] = useState<Page<T>>()
   const [cursor, setCursor] = useState('')
@@ -46,7 +48,7 @@ function Picker<T>({ path, label, option, confirm, disabled, link }: {
     setFailed(false)
     const timer = setTimeout(async () => {
       try {
-        const data = await request<Page<T>>(path + '&q=' + encodeURIComponent(term.trim()) +
+        const data = await request<Page<T>>(path + (status ? '&status=' + status : '') + '&q=' + encodeURIComponent(term.trim()) +
           (cursor ? '&cursor=' + cursor : ''), { signal: abort.signal })
         if (!abort.signal.aborted) setPage(old => cursor && old ? { ...data, items: old.items.concat(data.items) } : data)
       } catch {
@@ -56,14 +58,16 @@ function Picker<T>({ path, label, option, confirm, disabled, link }: {
       }
     }, 180)
     return () => { clearTimeout(timer); abort.abort() }
-  }, [path, term, cursor, epoch])
+  }, [path, term, status, cursor, epoch])
   const locked = saving || disabled
   const options = page?.items.map(option) ?? []
   async function submit() {
     setSaving(true)
     setError('')
     try {
-      await link(selected)
+      const chosen = options.find(o => o.id === selected)
+      if (!chosen) return
+      await link(selected, chosen)
       select('')
       setCursor('')
       setPage(undefined)
@@ -72,11 +76,18 @@ function Picker<T>({ path, label, option, confirm, disabled, link }: {
       setError(t('关联失败，请核对资源是否存在或是否存在跨项目依赖冲突。'))
     } finally { setSaving(false) }
   }
+  function reset() {
+    setCursor(''); setPage(undefined); select(''); setError('')
+  }
   return <div className="proj-form-inline proj-picker">
     <input type="search" className="input" maxLength={200} disabled={locked} aria-label={label} placeholder={label}
-      value={term} onChange={e => {
-        setTerm(e.target.value); setCursor(''); setPage(undefined); select(''); setError('')
-      }} />
+      onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.preventDefault() }}
+      value={term} onChange={e => { setTerm(e.target.value); reset() }} />
+    {statuses && <select className="input" aria-label={t('候选状态')} disabled={locked} value={status}
+      onChange={e => { setStatus(e.target.value); reset() }}>
+      <option value="">{t('全部状态')}</option>
+      {Object.entries(statuses).map(([value,name]) => <option key={value} value={value}>{name}</option>)}
+    </select>}
     <select className="input" value={selected} aria-label={t('选择匹配项')} disabled={locked || !page?.items.length}
       onChange={e => { select(e.target.value); setError('') }}>
       <option value="">{loading ? t('加载中…') : page?.items.length ? t('选择匹配项') : t('没有匹配项')}</option>

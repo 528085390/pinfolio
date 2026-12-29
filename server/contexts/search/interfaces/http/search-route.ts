@@ -1,5 +1,6 @@
 import { Hono, type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
+import { demoInfo } from '../../../../demo.js'
 import { t } from '../../../../i18n.js'
 import type { Search } from '../../application/search.js'
 
@@ -11,6 +12,12 @@ export const searchNoStore: MiddlewareHandler = async (c, next) => {
 
 export function createSearchRoute(search: Search) {
   const app = new Hono()
+  // 通用鉴权也接受旧 API 令牌。跨资源搜索只允许非演示站的所有者会话。
+  const owner: MiddlewareHandler = async (c, next) => {
+    if (!c.get('sessionId') || c.req.header('authorization') || demoInfo()) return c.json({ error: 'forbidden' }, 403)
+    return next()
+  }
+  app.use('*', owner)
   app.post('/query', bodyLimit({
     maxSize: 32 * 1024,
     onError: c => c.json({ error: t('搜索请求过大') }, 413),

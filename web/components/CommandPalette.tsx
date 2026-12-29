@@ -1,17 +1,28 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, Search, StickyNote, Mail, Package, Settings, Plus, Download, CornerDownLeft, Activity, Boxes, Server } from 'lucide-react'
+import { ChevronDown, Search, StickyNote, Mail, Package, Settings, Plus, Download, CornerDownLeft, Activity, Boxes, Server, FolderKanban, ListChecks, Inbox, CalendarDays } from 'lucide-react'
 import { api, cx } from '../lib/api'
 import type { SearchItem } from '../../shared/search'
+import { taskState } from '../lib/workflow'
 import { useSearch } from './command-palette/useSearch'
 import { moveSel, paletteHint } from './command-palette/items'
 import { t } from '../lib/i18n'
 
 type Item = { key: string; label: string; sub?: string; group?: string; more?: boolean; busy?: boolean; icon: React.ReactNode; run: () => void }
 
+function detail(hit: SearchItem) {
+  if (hit.kind === 'task') return '#' + hit.id + ' · ' + taskState(hit.status) +
+    (hit.project ? ' · #' + hit.project.id + ' ' + hit.project.name : '')
+  if (hit.kind === 'project') return '#' + hit.id + ' · ' + (hit.archived ? t('已归档') : t('活跃'))
+  if (hit.kind === 'inbox') {
+    const states: Record<string,string> = { pending: t('待整理'), converted: t('已转换'), dismissed: t('已忽略') }
+    return '#' + hit.id + ' · ' + states[hit.status]
+  }
+}
+
 export function CommandPalette({ onClose, onNavigate, onOpenAsset, onResult }: {
   onResult: (item: SearchItem) => void
   onClose: () => void
-  onNavigate: (page: 'notes' | 'mail' | 'assets' | 'monitors' | 'hosts' | 'services' | 'settings') => void
+  onNavigate: (page: 'notes' | 'mail' | 'assets' | 'monitors' | 'hosts' | 'services' | 'settings' | 'today' | 'newTask' | 'capture' | 'projects') => void
   onOpenAsset: (id: number | 'new') => void
 }) {
   const [q, setQ] = useState('')
@@ -32,6 +43,10 @@ export function CommandPalette({ onClose, onNavigate, onOpenAsset, onResult }: {
     const out: Item[] = []
     if (!q.trim()) {
       out.push({ key: 'a1', label: t('新建便签'), sub: t('回到便签页，直接写'), icon: <StickyNote size={15} />, run: () => onNavigate('notes') })
+      out.push({ key: 'today', label: t('今天'), icon: <CalendarDays size={15} />, run: () => onNavigate('today') })
+      out.push({ key: 'task', label: t('新建任务'), icon: <ListChecks size={15} />, run: () => onNavigate('newTask') })
+      out.push({ key: 'capture', label: t('收录'), icon: <Inbox size={15} />, run: () => onNavigate('capture') })
+      out.push({ key: 'projects', label: t('项目空间'), icon: <FolderKanban size={15} />, run: () => onNavigate('projects') })
       out.push({ key: 'a2m', label: t('邮件'), sub: t('多邮箱合并收件箱（只读）'), icon: <Mail size={15} />, run: () => onNavigate('mail') })
       out.push({ key: 'a2', label: t('登记资产'), sub: t('打开资产登记表单'), icon: <Plus size={15} />, run: () => { onNavigate('assets'); onOpenAsset('new') } })
       out.push({ key: 'a3', label: t('观测台'), sub: t('看所有观测项的实时状态'), icon: <Activity size={15} />, run: () => onNavigate('monitors') })
@@ -52,8 +67,10 @@ export function CommandPalette({ onClose, onNavigate, onOpenAsset, onResult }: {
       })
       return out
     }
-    const titles = { notes: t('便签'), assets: t('资产'), services: t('服务'), monitoring: t('观测台'), mail: t('本地邮件') }
-    const icons = { note: StickyNote, asset: Package, service: Boxes, monitor: Activity, incident: Activity, mail: Mail }
+    const titles = { notes: t('便签'), assets: t('资产'), services: t('服务'), monitoring: t('观测台'),
+      tasks: t('任务'), inbox: t('收件箱'), projects: t('项目空间'), mail: t('本地邮件') }
+    const icons = { note: StickyNote, asset: Package, service: Boxes, monitor: Activity, incident: Activity,
+      task: ListChecks, inbox: Inbox, project: FolderKanban, mail: Mail }
     for (const group of groups) {
       const title = titles[group.scope]
       group.items.forEach((hit, index) => {
@@ -64,7 +81,7 @@ export function CommandPalette({ onClose, onNavigate, onOpenAsset, onResult }: {
           group: index === 0 ? title : undefined,
           label: hit.kind === 'incident' ? t('故障记录 #{id}', { id: hit.id }) : hit.label || (isMail ? t('（无主题）') : title),
           sub: isMail ? t('账号 #{account} · {folder} · UID {uid}', { account: hit.accountId, folder: hit.folder, uid: hit.uid })
-            : hit.kind === 'incident' ? hit.label || t('观测项 {id}', { id: hit.monitorId }) : undefined,
+            : hit.kind === 'incident' ? hit.label || t('观测项 {id}', { id: hit.monitorId }) : detail(hit),
           icon: <Icon size={15} />,
           run: () => onResult(hit),
         })
@@ -131,7 +148,7 @@ export function CommandPalette({ onClose, onNavigate, onOpenAsset, onResult }: {
             ref={inputRef}
             className="palette-input"
             maxLength={200}
-            placeholder={t('搜索便签、资产、服务、观测或执行命令…')}
+            placeholder={t('搜索任务、收件箱、项目、便签等或执行命令…')}
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />

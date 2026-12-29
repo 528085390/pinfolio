@@ -96,6 +96,7 @@ export const shell: Dict = {
   '搜索便签、资产，或执行命令…': 'Search notes, assets, or run a command…',
   '搜索请求过大': 'Search request too large',
   '搜索参数无效': 'Invalid search parameters',
+  '搜索任务、收件箱、项目、便签等或执行命令…': 'Search tasks, inbox, projects, notes, assets, services, monitors or run a command…',
   '搜索便签、资产、服务、观测或执行命令…': 'Search notes, assets, services, monitors or run a command…',
   '账号 #{account} · {folder} · UID {uid}': 'Account #{account} · {folder} · UID {uid}',
   '本地邮件': 'Local mail',

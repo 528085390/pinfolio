@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { defaultScopes, searchScopes, type SearchItem, type SearchScope } from '../../../../shared/search.js'
 
 export type Position =
-  | { kind: 'note' | 'asset' | 'monitor' | 'incident'; id: number }
+  | { kind: 'note' | 'asset' | 'monitor' | 'incident' | 'task' | 'inbox' | 'project'; id: number }
   | { kind: 'service'; id: string }
   | { kind: 'mail'; accountId: number; folder: string; uid: number }
 
@@ -39,7 +39,8 @@ function decode(cursor: unknown, scope: SearchScope, q: string): Position | unde
     key = { kind, accountId: id, folder, uid }
   if (scope === 'services' && kind === 'service' && validText(id) && id) key = { kind, id }
   if (positive(id) && ((scope === 'notes' && kind === 'note') || (scope === 'assets' && kind === 'asset') ||
-    (scope === 'monitoring' && (kind === 'monitor' || kind === 'incident')))) key = { kind, id }
+    (scope === 'tasks' && kind === 'task') || (scope === 'inbox' && kind === 'inbox') ||
+    (scope === 'projects' && kind === 'project') || (scope === 'monitoring' && (kind === 'monitor' || kind === 'incident')))) key = { kind, id }
   if (key && cursorFor(q, key) === cursor) return key
 }
 

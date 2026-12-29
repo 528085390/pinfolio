@@ -3,6 +3,19 @@
 }
 .task-toolbar .ib-actions { justify-content: flex-start; gap: 6px; }
 .task-toolbar [aria-pressed="true"] { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent); }
+.task-filters {
+  display: grid; gap: 8px; grid-template-columns: minmax(180px, 2fr) repeat(3, minmax(0, 1fr)) auto;
+}
+.task-filters .input, .task-picker { min-width: 0; }
+.task-picker summary { color: var(--accent-strong); padding: 6px 0; }
+.task-picker .proj-picker { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.task-picker .proj-picker select:last-of-type, .task-picker .proj-selection { grid-column: 1 / -1; }
+.task-picker .btn { justify-self: start; }
+@media (max-width: 860px) {
+  .task-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .task-filters input { grid-column: 1 / -1; }
+  .task-filters .input { font-size: 16px; }
+}
 .task-panel { width: min(640px, calc(100% - 24px)); }
 .task-panel header, .task-panel > .task-warning { position: sticky; top: -22px; padding: 10px 0; z-index: 1; background: var(--surface-elevated); }
 .task-panel > .task-warning { top: 30px; }

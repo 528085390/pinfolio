@@ -37,11 +37,15 @@ export function App() {
   const [taskView, setTaskView] = useState<string>()
   const [eventTarget, setEventTarget] = useState<{ id?: number }>()
   const [taskTarget, setTaskTarget] = useState<number>()
+  const [inboxTarget, setInboxTarget] = useState<{ id?: number }>()
+  const [projectTarget, setProjectTarget] = useState<{ id: number; archived: boolean }>()
   const [noteTarget, setNoteTarget] = useState<number>()
   const [mailTarget, setMailTarget] = useState<{ key: number; message: MailTarget }>()
   const [incidentTarget, setIncidentTarget] = useState<{ monitorId: number; id?: number }>()
   useEffect(() => {
     if (s.page !== 'tasks') { setTaskTarget(undefined); setTaskView(undefined) }
+    if (s.page !== 'inbox') setInboxTarget(undefined)
+    if (s.page !== 'projects') setProjectTarget(undefined)
     if (s.page !== 'events') setEventTarget(undefined)
     if (s.page !== 'notes') setNoteTarget(undefined)
     if (s.page !== 'mail') setMailTarget(undefined)
@@ -49,6 +53,15 @@ export function App() {
   }, [s.page])
   function openResult(hit: SearchItem) {
     switch (hit.kind) {
+      case 'task':
+        setTaskTarget(hit.id)
+        return s.setPage('tasks')
+      case 'inbox':
+        setInboxTarget(hit)
+        return s.setPage('inbox')
+      case 'project':
+        setProjectTarget(hit)
+        return s.setPage('projects')
       case 'asset': return s.openAsset(hit.id)
       case 'monitor': return s.openMonitor(hit.id)
       case 'service': return jump({ kind: 'service', id: hit.id })
@@ -128,11 +141,11 @@ export function App() {
               openNote={id => { setNoteTarget(id); s.setPage('notes') }}
               navigate={s.setPage} />
           ) : s.page === 'notes' ? null : s.page === 'inbox' ? (
-            <InboxPage openTask={id => { setTaskTarget(id); s.setPage('tasks') }} attempts={inboxAttempts} refreshMeta={s.refreshMeta} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
+            <InboxPage target={inboxTarget} openTask={id => { setTaskTarget(id); s.setPage('tasks') }} attempts={inboxAttempts} refreshMeta={s.refreshMeta} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
           ) : s.page === 'tasks' ? (
-            <TasksPage initialView={taskView} target={taskTarget} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
+            <TasksPage clearTarget={() => setTaskTarget(undefined)} initialView={taskView} target={taskTarget} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
           ) : s.page === 'projects' ? (
-            <ProjectsPage onJump={(kind, resourceId) => {
+            <ProjectsPage target={projectTarget} onJump={(kind, resourceId) => {
               if (kind === 'note') { setNoteTarget(Number(resourceId)); s.setPage('notes') }
               else if (kind === 'task') { setTaskTarget(Number(resourceId)); s.setPage('tasks') }
               else if (kind === 'asset') s.openAsset(Number(resourceId))
@@ -196,7 +209,11 @@ export function App() {
       {s.paletteOpen && <CommandPalette
         onResult={openResult}
         onClose={() => s.setPaletteOpen(false)}
-        onNavigate={(p) => s.setPage(p)}
+        onNavigate={p => {
+          if (p === 'newTask') { setTaskTarget(0); s.setPage('tasks') }
+          else if (p === 'capture') { setInboxTarget({}); s.setPage('inbox') }
+          else s.setPage(p)
+        }}
         onOpenAsset={(id) => { s.setPage('assets'); s.setOpenAssetId(id) }}
       />}
     </div>

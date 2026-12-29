@@ -13,13 +13,21 @@ test('F5 empty queries and invalid input never touch the index', async () => {
   const calls: string[] = []
   const search = new Search({ async find(scope) { calls.push(scope); return [] } })
   assert.equal(await search.query({ q: 'a', scopes: [] }), undefined)
-  assert.deepEqual((await search.query({ q: '  ' }))?.groups.map(g => g.items), [[], [], [], []])
+  assert.deepEqual((await search.query({ q: '  ' }))?.groups.map(g => g.items), defaultScopes.map(() => []))
   assert.deepEqual(calls, [])
   await search.query({ q: 'a' })
   assert.deepEqual(calls, [...defaultScopes])
 })
 
 const fixture = `
+  INSERT INTO projects (name,description,created_at,updated_at) VALUES
+    ('跨组 Alpha %_!\\','',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),('Beta','跨组',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+  INSERT INTO tasks (title,description,project_id,created_by_kind,created_by_id,created_at,updated_at) VALUES
+    ('跨组 Alpha %_!\\','',1,'owner','owner',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
+    ('Beta','跨组 body',NULL,'owner','owner',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+  INSERT INTO inbox_items (title,content,source_type,content_fingerprint,space_key,created_by_kind,captured_at,updated_at) VALUES
+    ('跨组 Alpha %_!\\','body','text','a','owner','owner',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
+    ('Beta','跨组 body','text','b','owner','owner',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
   INSERT INTO notes (content, archived, created_at, updated_at) VALUES
     ('跨组 Alpha %_!\\ password=private', FALSE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
     ('跨组 Beta', FALSE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
@@ -70,6 +78,10 @@ async function contract(t: TestContext, app: Hono, read: (sql: string) => Promis
   }
   expectError(await post({ q: '跨组' }), 401)
   cookie = setup.headers.get('set-cookie')!.split(';')[0]
+  const { token } = await (await post({ name: 'legacy' }, '/api/auth/tokens')).json() as { token: string }
+  assert.ok(token)
+  expectError(await app.request(path, { method: 'POST', body: JSON.stringify({ q: '跨组' }),
+    headers: { Cookie: cookie, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' } }), 403)
   expectError(await post({}, path, 'text/plain'), 415)
   expectError(await post({ q: 'x'.repeat(32 * 1024) }), 413)
   const search = async (body: unknown) => {
@@ -90,7 +102,9 @@ async function contract(t: TestContext, app: Hono, read: (sql: string) => Promis
   assert.deepEqual((await search({ q })).map(g => g.scope), [...defaultScopes])
   assert.deepEqual((await search({ q: ' ', scopes: ['mail'] }))[0].items, [])
   const all = await search({ q, scopes: searchScopes, limit: 50 })
-  assert.deepEqual(all.map(g => g.items.length), [2, 2, 2, 3, 4])
+  assert.deepEqual(all.map(g => g.items.length), [2, 2, 2, 3, 2, 2, 2, 4])
+  assert.deepEqual(all[4].items[1], { kind: 'task', id: 1, label: '跨组 Alpha %_!\\', status: 'todo',
+    project: { id: 1, name: '跨组 Alpha %_!\\' } })
   assert.deepEqual(all[3].items.map(i => i.kind), ['monitor', 'incident', 'incident'])
   for (const group of all) {
     const scopes = [group.scope]
@@ -113,7 +127,7 @@ async function contract(t: TestContext, app: Hono, read: (sql: string) => Promis
     assert.equal(new Set(items.map(i => JSON.stringify(i))).size, items.length)
   }
   for (const term of ['%', '_', '!', '\\', 'aLpHa %_!\\']) {
-    assert.deepEqual((await search({ q: term, scopes: searchScopes })).map(g => g.items.length), [1, 1, 1, 3, 1])
+    assert.deepEqual((await search({ q: term, scopes: searchScopes })).map(g => g.items.length), [1, 1, 1, 3, 1, 1, 1, 1])
   }
   for (const term of ['nameonly', 'addronly', 'snippetonly']) {
     assert.equal((await search({ q: term, scopes: ['mail'] }))[0].items.length, 1)

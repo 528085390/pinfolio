@@ -35,11 +35,12 @@ type Suggestion = { kind: LinkKind; resourceId: string; title: string; matchedTa
 type Page<T> = { items: T[]; nextCursor: string | null }
 
 export type ProjectsPageProps = {
+  target?: { id: number; archived: boolean }
   onJump: (kind: LinkKind, resourceId: string) => void
 }
 
-export default function ProjectsPage({ onJump }: ProjectsPageProps) {
-  const [archived, setArchived] = useState(false)
+export default function ProjectsPage({ onJump, target }: ProjectsPageProps) {
+  const [archived, setArchived] = useState(target?.archived ?? false)
   const [list, setList] = useState<Page<ProjectSummary>>()
   const [selectedId, setSelectedId] = useState<number>()
   const [detail, setDetail] = useState<ProjectDetail>()
@@ -104,12 +105,24 @@ export default function ProjectsPage({ onJump }: ProjectsPageProps) {
 
   useEffect(() => {
     setList(undefined)
-    setSelectedId(undefined)
-    setDetail(undefined)
     setSuggestions(null)
     void loadList()
     return () => { listSerial.current += 1 }
   }, [archived])
+
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    if (target) {
+      setArchived(target.archived)
+      setSelectedId(target.id)
+    }
+  }, [target])
+  useEffect(() => {
+    if (target && detail?.id === target.id && selectedId === target.id) heading.current?.scrollIntoView({ block: 'nearest' })
+  }, [target, detail, selectedId, loadingList])
+  function switchArchive(value: boolean) {
+    if (archived !== value) { setSelectedId(undefined); setArchived(value) }
+  }
 
   useEffect(() => {
     setSuggestions(null)
@@ -132,8 +145,8 @@ export default function ProjectsPage({ onJump }: ProjectsPageProps) {
   return <div className="page page-wide ib-page projects-page">
     <div className="proj-toolbar">
       <div className="ib-actions">
-        <button className="btn btn-sm" disabled={busy} aria-pressed={!archived} onClick={() => setArchived(false)}>{t('活跃项目')}</button>
-        <button className="btn btn-sm" disabled={busy} aria-pressed={archived} onClick={() => setArchived(true)}>{t('已归档')}</button>
+        <button className="btn btn-sm" disabled={busy} aria-pressed={!archived} onClick={() => switchArchive(false)}>{t('活跃项目')}</button>
+        <button className="btn btn-sm" disabled={busy} aria-pressed={archived} onClick={() => switchArchive(true)}>{t('已归档')}</button>
       </div>
       <button className="btn btn-primary" onClick={() => setCreating(v => !v)}><Plus size={16} />{t('新建项目')}</button>
     </div>
@@ -180,7 +193,7 @@ export default function ProjectsPage({ onJump }: ProjectsPageProps) {
             detail?.id !== selectedId ? <Spinner /> : <>
               <div className="proj-head">
                 <div>
-                  <h3 style={{ margin: 0 }}>#{detail.id} · {detail.name}</h3>
+                  <h3 ref={heading} style={{ margin: 0 }}>#{detail.id} · {detail.name}</h3>
                   {detail.description && <p className="muted" style={{ margin: '4px 0 0' }}>{detail.description}</p>}
                 </div>
                 <div className="ib-actions">

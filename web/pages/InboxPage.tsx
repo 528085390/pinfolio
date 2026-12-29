@@ -213,11 +213,16 @@ export function QuickCapture({ attempts, openTask, openNote, refreshMeta }: Prop
   </Attempts.Provider>
 }
 
-export default function InboxPage({ openTask, openNote, refreshMeta, attempts }: Props & { attempts: Map<string, Attempt> }) {
+export default function InboxPage({ openTask, openNote, refreshMeta, attempts, target }: Props & { target?: { id?: number }; attempts: Map<string, Attempt> }) {
   const [status, setStatus] = useState('pending')
   const [source, setSource] = useState('')
   const [tag, setTag] = useState('')
   const [selected, select] = useState<number>()
+  useEffect(() => {
+    if (!target) return
+    if (target.id) select(target.id)
+    else document.querySelector<HTMLTextAreaElement>('.ib-capture textarea')?.focus()
+  }, [target])
   const [list, setList] = useState<Page>({ items: [], nextCursor: null })
   const [busy, setBusy] = useState(true)
   const [failed, setFailed] = useState(false)
