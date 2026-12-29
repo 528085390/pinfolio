@@ -544,6 +544,16 @@ export async function runInboxEnrichmentHttpContract(app: Hono) {
   assert.equal(page2.items.length, 1)
   assert.equal(page2.nextCursor, null)
   assert.equal(page2.items[0].id, f1Data.id)
+
+  // Deleting target note must make recovery replay return 404 instead of stale success receipt
+  const delNote = await req(`/notes/${guardNoteId}`, { method: 'DELETE' })
+  assert.equal(delNote.status, 200)
+  const deletedReplay = await req(`/inbox/${guardItem.id}/attachments/recover-upload?name=late.txt&targetNoteId=${guardNoteId}&confirm=1&intentKey=${lateKey}`, {
+    method: 'POST',
+    headers: { 'x-pinfolio-upload': '1', 'content-type': 'text/plain' },
+    body: lateBytes,
+  })
+  assert.equal(deletedReplay.status, 404)
 }
 
 /**

@@ -116,7 +116,7 @@ function UploadQueueTray({
             <span className="ib-upload-state">
               {f.status === 'uploading' ? `${pct}%` : f.status === 'done' ? t('已上传') : f.status === 'error' ? t('失败') : f.status === 'cancelled' ? t('已取消') : t('待上传')}
             </span>
-            {f.status === 'error' && f.itemId != null && !canRecoverToNote && !convertedToTask && (
+            {f.status === 'error' && f.itemId != null && !canRecoverToNote && !convertedToTask && f.errorCode !== 'upload_cancelled' && (
               <button type="button" className="btn btn-sm" onClick={() => void uploads.uploadForItem(f.itemId!, f.key).then(r => { if (r.ok) onAfterChange?.() })}>
                 {t('重试')}
               </button>
@@ -124,6 +124,11 @@ function UploadQueueTray({
             <button type="button" className="btn btn-ghost btn-sm" aria-label={t('移除')} onClick={() => void uploads.remove(f.key).then(() => onAfterChange?.())}>
               <X size={13} />
             </button>
+            {f.status === 'cancelled' && f.errorCode === 'upload_cancelled' && (
+              <div className="ib-upload-recover" role="status">
+                <span>{t('上传已被其他窗口取消，如需附件请重新添加文件。')}</span>
+              </div>
+            )}
             {canRecoverToNote && (
               <div className="ib-upload-recover" role="alert">
                 <span>{t('文件还未入库（该记录已转为便签 #{id}）', { id: targetId! })}</span>

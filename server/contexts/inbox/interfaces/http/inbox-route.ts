@@ -132,6 +132,7 @@ export function createInboxRoute(
             replayed: true,
           }
         }
+        enrichment.markUploadStreamActive(Number(itemId), intentKey, true)
         try {
           const uploaded = await streamUploadToAttachments(c, attachments, name)
           return await enrichment.attach(itemId, { attachmentId: uploaded.id }, { intentKey })
@@ -139,6 +140,8 @@ export function createInboxRoute(
           const code = err instanceof DomainError ? err.code : 'upload_failed'
           await enrichment.failUploadIntent(itemId, intentKey, code)
           throw err
+        } finally {
+          enrichment.markUploadStreamActive(Number(itemId), intentKey, false)
         }
       }, 201))
       app.post('/:id/attachments/recover-upload', owner(async c => {

@@ -143,6 +143,7 @@ export const MAX_PDF_SCAN_BYTES = 4 * 1024 * 1024
 export const MAX_PDF_PAGES = 20
 export const MAX_INBOX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 export const MAX_UPLOAD_INTENTS_PER_REQUEST = 20
+export const STALE_UPLOAD_INTENT_TTL_MS = 30 * 60 * 1000
 
 export function validateIntentKey(raw: unknown): string {
   if (typeof raw !== 'string') badInput('Invalid upload intent key')

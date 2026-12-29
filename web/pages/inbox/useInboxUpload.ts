@@ -168,7 +168,7 @@ export class InboxUploadStore {
     return () => { this.changeCallbacks.delete(cb) }
   }
 
-  private emit(changedItemId?: number) {
+  private emit(changedItemId?: number, notifyChange = true) {
     this.version++
     this.snapshot = {
       items: this.items,
@@ -177,19 +177,19 @@ export class InboxUploadStore {
       version: this.version,
     }
     for (const l of this.listeners) l()
-    if (changedItemId !== undefined) {
+    if (notifyChange && changedItemId !== undefined) {
       for (const cb of this.changeCallbacks) cb(changedItemId)
     }
   }
 
-  private updateItem(key: number, updater: (item: StagedUploadItem) => StagedUploadItem) {
+  private updateItem(key: number, updater: (item: StagedUploadItem) => StagedUploadItem, notifyChange = true) {
     let changedId: number | undefined
     this.items = this.items.map(f => {
       if (f.key !== key) return f
       changedId = f.itemId ?? undefined
       return updater(f)
     })
-    this.emit(changedId)
+    this.emit(changedId, notifyChange)
   }
 
   private validateAndBuild(list: File[], itemId: number | null): { accepted: StagedUploadItem[]; err: string } {
@@ -323,7 +323,7 @@ export class InboxUploadStore {
         const res = await uploadToInbox(itemId, entry.file, {
           intentKey: entry.intentKey,
           signal: ac.signal,
-          onProgress: loaded => this.updateItem(entry.key, f => ({ ...f, loaded })),
+          onProgress: loaded => this.updateItem(entry.key, f => ({ ...f, loaded }), false),
         })
         uploaded.push(res.attachment)
         this.updateItem(entry.key, f => ({
@@ -336,8 +336,14 @@ export class InboxUploadStore {
         }))
       } catch (e) {
         const err = e as UploadError
-        if (err?.name === 'AbortError') {
-          this.updateItem(entry.key, f => ({ ...f, status: 'cancelled', loaded: 0 }))
+        if (err?.name === 'AbortError' || err?.code === 'upload_cancelled') {
+          this.updateItem(entry.key, f => ({
+            ...f,
+            status: 'cancelled',
+            loaded: 0,
+            error: err?.code === 'upload_cancelled' ? err.message : undefined,
+            errorCode: err?.code === 'upload_cancelled' ? 'upload_cancelled' : undefined,
+          }))
         } else {
           failed++
           const isConverted = err?.code === 'item_converted' ||
@@ -381,7 +387,7 @@ export class InboxUploadStore {
       const res = await recoverUploadToNote(itemId, targetNoteId, entry.file, {
         intentKey: entry.intentKey,
         signal: ac.signal,
-        onProgress: loaded => this.updateItem(key, f => ({ ...f, loaded })),
+        onProgress: loaded => this.updateItem(key, f => ({ ...f, loaded }), false),
       })
       this.updateItem(key, f => ({
         ...f,

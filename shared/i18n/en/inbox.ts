@@ -144,4 +144,5 @@ export const inbox: Dict = {
   '例如：核对附件清单': 'e.g. Check attachment checklist',
   '任务说明（可选）': 'Description (optional)',
   '确认创建': 'Confirm create',
+  '上传已被其他窗口取消，如需附件请重新添加文件。': 'Upload was cancelled in another tab. Re-add the file if you still want to attach it.',
 }

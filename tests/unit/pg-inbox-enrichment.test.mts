@@ -62,6 +62,33 @@ test('PG 0012 inbox enrichment contract, 24-item batch queue and backup/restore'
         },
       })
 
+      // Stale pending upload intent (>30 min) expires safely on PG17 without touching active/fresh intents
+      const pgNow = new Date().toISOString()
+      const pgOld = new Date(Date.now() - 31 * 60 * 1000).toISOString()
+      const expItem = (await pool.query(
+        `INSERT INTO inbox_items(title,content,source_type,content_fingerprint,space_key,
+         created_by_kind,created_by_id,created_by_name,captured_at,updated_at)
+         VALUES('PG Expiry','Body','text','fp-pg-exp','owner','owner','owner','owner',$1,$2) RETURNING id`,
+        [pgNow, pgNow],
+      )).rows[0] as { id: string }
+      await pool.query(
+        `INSERT INTO inbox_upload_intents(item_id,client_intent_key,file_name,expected_bytes,mime,state,created_at,updated_at,finished_at)
+         VALUES($1,'stale-pg','stale.txt',10,'text/plain','pending',$2,$2,NULL),
+               ($1,'fresh-pg','fresh.txt',10,'text/plain','pending',$3,$3,NULL)`,
+        [Number(expItem.id), pgOld, pgNow],
+      )
+      const expSvc = new InboxEnrichmentService({
+        store: pgEnrichmentStore(container.uow),
+        hash: receiptHash,
+        ownerKey: () => loadKey(dataDir).toString('hex'),
+        readAttachmentBytes: async () => null,
+        extractAttachment: defaultExtractAttachment,
+      })
+      const listed = await expSvc.listAttachmentsWithIntents(String(expItem.id))
+      assert.equal(listed.uploadIntents.find(u => u.key === 'stale-pg')?.state, 'failed')
+      assert.equal(listed.uploadIntents.find(u => u.key === 'stale-pg')?.errorCode, 'upload_intent_expired')
+      assert.equal(listed.uploadIntents.find(u => u.key === 'fresh-pg')?.state, 'pending')
+
       // Backup & independent schema restore with sequence calibration
       const archive = await collectPgBackup({ pool, dataDir, outputDir: dataDir, date: new Date(), instanceId: 'enrich-test' })
       await withTestPgSchema(config, async dest => {

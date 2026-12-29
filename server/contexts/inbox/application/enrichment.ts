@@ -15,6 +15,7 @@ import {
   ENRICHMENT_HISTORY_LIMIT,
   ENRICHMENT_MODES,
   MAX_INBOX_ATTACHMENT_BYTES,
+  STALE_UPLOAD_INTENT_TTL_MS,
   jaccardSimilarity,
   tokenizeForSimilarity,
   validateApplyInput,
@@ -109,6 +110,7 @@ export type UrlExtractorPort = (url: string, signal: AbortSignal) => Promise<{
 export interface EnrichmentStore {
   getItem(itemId: number): Promise<ItemSnapshot | undefined>
   getItemTarget(itemId: number): Promise<{ targetKind: string | null; targetId: number | null; status: string } | undefined>
+  noteExists(noteId: number): Promise<boolean>
   listExistingTags(): Promise<string[]>
   listActiveProjects(): Promise<Array<{ id: number; name: string }>>
   listSameSpaceItems(spaceKey: string, excludeId: number, limit: number): Promise<Array<{
@@ -136,6 +138,7 @@ export interface EnrichmentStore {
   markUploadIntentFailedInTx(itemId: number, key: string, errorCode: string, now: string): Promise<InboxUploadIntentView | undefined>
   cancelUploadIntentInTx(itemId: number, key: string, now: string): Promise<InboxUploadIntentView>
   cancelAllUploadIntentsInTx(itemId: number, includeFailed: boolean, now: string): Promise<{ cancelled: number }>
+  expireStaleUploadIntentsInTx(params: { itemId?: number; cutoffIso: string; now: string; excludeKeys?: string[] }): Promise<{ expired: number }>
   attachInTx(params: {
     itemId: number
     attachmentId: number
@@ -277,6 +280,7 @@ export class InboxEnrichmentService {
   private readonly activeJobs = new Set<number>()
   private readonly activeControllers = new Map<number, AbortController>()
   private readonly pendingResolvers = new Map<number, Array<() => void>>()
+  private readonly activeUploads = new Set<string>()
   private runningCount = 0
 
   constructor(private readonly opts: EnrichmentServiceOptions) {
@@ -289,7 +293,40 @@ export class InboxEnrichmentService {
   }
 
   async recoverOnStart(): Promise<number> {
-    return this.store.recoverUnfinishedJobs(new Date().toISOString())
+    const now = new Date()
+    const cutoffIso = new Date(now.getTime() - STALE_UPLOAD_INTENT_TTL_MS).toISOString()
+    const recoveredJobs = await this.store.recoverUnfinishedJobs(now.toISOString())
+    await this.store.expireStaleUploadIntentsInTx({ cutoffIso, now: now.toISOString() })
+    return recoveredJobs
+  }
+
+  private activeUploadToken(itemId: number, key: string): string {
+    return `${itemId}:${key}`
+  }
+
+  markUploadStreamActive(itemId: number, key: string, active: boolean): void {
+    const token = this.activeUploadToken(itemId, key)
+    if (active) this.activeUploads.add(token)
+    else this.activeUploads.delete(token)
+  }
+
+  async expireStaleUploadIntents(itemId?: number, ttlMs = STALE_UPLOAD_INTENT_TTL_MS): Promise<number> {
+    const now = new Date()
+    const cutoffIso = new Date(now.getTime() - Math.max(0, ttlMs)).toISOString()
+    const excludeKeys: string[] = []
+    if (itemId !== undefined) {
+      const prefix = `${itemId}:`
+      for (const token of this.activeUploads) {
+        if (token.startsWith(prefix)) excludeKeys.push(token.slice(prefix.length))
+      }
+    }
+    const res = await this.store.expireStaleUploadIntentsInTx({
+      itemId,
+      cutoffIso,
+      now: now.toISOString(),
+      ...(excludeKeys.length ? { excludeKeys } : {}),
+    })
+    return res.expired
   }
 
   async stop(): Promise<void> {
@@ -347,6 +384,7 @@ export class InboxEnrichmentService {
     const itemId = id(rawItemId)
     const item = await this.store.getItem(itemId)
     if (!item) throw new NotFoundError('Inbox item unavailable')
+    await this.expireStaleUploadIntents(itemId)
     const [rows, uploadIntents] = await Promise.all([
       this.store.listAttachments(itemId),
       this.store.listUploadIntents(itemId),
@@ -447,7 +485,13 @@ export class InboxEnrichmentService {
     if (!item) throw new NotFoundError('Inbox item unavailable')
     const itemRow = await this.store.getItemTarget(itemId)
     if (!itemRow || item.status !== 'converted' || itemRow.targetKind !== 'note' || itemRow.targetId !== targetNoteId) {
-      throw new ConflictError('Inbox item is not converted to the specified target note', { code: 'target_mismatch' })
+      throw new ConflictError('Inbox item is not converted to the specified target note', {
+        code: 'target_mismatch',
+        includeCode: true,
+      })
+    }
+    if (!(await this.store.noteExists(targetNoteId))) {
+      throw new NotFoundError('Target note unavailable')
     }
     const intentKey = rawIntentKey ? validateIntentKey(rawIntentKey) : undefined
     if (intentKey) {
@@ -524,7 +568,10 @@ export class InboxEnrichmentService {
     const item = await this.store.getItem(itemId)
     if (!item) throw new NotFoundError('Inbox item unavailable')
     if (item.status !== 'pending') {
-      throw new ConflictError('Only pending inbox items can accept attachments', { code: 'item_converted' })
+      throw new ConflictError('Only pending inbox items can accept attachments', {
+        code: 'item_converted',
+        includeCode: true,
+      })
     }
 
     const meta = await this.store.findAttachmentMeta(attachmentId)

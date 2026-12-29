@@ -361,7 +361,7 @@
 
 ## 序列校准 SQL（迁库后核对）
 
-迁库工具已按 `current_schema()` 自动校准。应用至 `0015_queue_attempts`（含 `0011_relations`、`0012_inbox_enrichment`、`0013_automation_rules`、`0014_saved_views`）后，PG 逻辑恢复需核对 **63 张业务表和 39 条 `IDENTITY` 序列**（0.9.0 基线 52/31/17，0011 为 54/32/20，0012 为 56/34/22，0013–0014 为 61/38/26），以 [`PG_IDENTITY_TABLES` 与 `PG_HIGH_WATER_IDENTITY_TABLES`](../server/db/pg/verify-migration.ts) 为准，其中 **27 张表**必须保留源库历史已用 ID 上界。
+迁库工具已按 `current_schema()` 自动校准。0.10.0 发布基线应用至 `0015_queue_attempts` 为 63 表 / 39 序列 / 27 高水位（0.9.0 基线 52/31/17，0011 为 54/32/20，0012 为 56/34/22，0013–0014 为 61/38/26）；当前开发分支继续应用 `0016_inbox_upload_intents`（#32）后，PG 逻辑恢复需核对 **64 张业务表和 40 条 `IDENTITY` 序列**，以 [`PG_IDENTITY_TABLES` 与 `PG_HIGH_WATER_IDENTITY_TABLES`](../server/db/pg/verify-migration.ts) 为准，其中 **28 张表**必须保留源库历史已用 ID 上界。
 
 下方模板仅适用于 `public`，在停写且已将源库高水位带入目标序列后才可用于手工校准。它只读取目标表和目标序列，无法从剩余行推断源库已删除的 ID。
 
@@ -516,4 +516,8 @@ agent_audit 的空 agent_id 专指所有者，部分唯一索引保证所有者�
 
 ## 0015 Agent 持久工作队列
 
-追加 `0015_queue_attempts.sql` 与 SQLite v25。为 `tasks` 追加默认关闭的队列配置列（`queue_enabled`、`queue_policy`、`queue_max_attempts`、`queue_lease_ttl_s`、`queue_fencing_epoch`、`queue_state`、`queue_auto_retry`），新增 `queue_attempts`（部分唯一索引保证单任务至多一个活跃租约、历史只追加）与 `queue_receipts`（脱敏回执表）。**0.10.0** PG 逻辑包与离线迁库（`migrate-from-sqlite.ts`）合计 **63 张业务表、39 条自增序列**，`queue_attempts` 纳入 `PG_HIGH_WATER_IDENTITY_TABLES`（合计 **27 张**），迁库与恢复均保留序列高水位上界。
+追加 `0015_queue_attempts.sql` 与 SQLite v25。为 `tasks` 追加默认关闭的队列配置列（`queue_enabled`、`queue_policy`、`queue_max_attempts`、`queue_lease_ttl_s`、`queue_fencing_epoch`、`queue_state`、`queue_auto_retry`），新增 `queue_attempts`（部分唯一索引保证单任务至多一个活跃租约、历史只追加）与 `queue_receipts`（脱敏回执表）。**0.10.0** 发布基线 PG 逻辑包与离线迁库（`migrate-from-sqlite.ts`）合计 63 张业务表、39 条自增序列、`queue_attempts` 纳入 `PG_HIGH_WATER_IDENTITY_TABLES`（27 张）。
+
+## 0016 收件箱附件上传意图
+
+追加 `0016_inbox_upload_intents.sql` 与 SQLite v26（Issue #32）。新增 `inbox_upload_intents` 表记录未完成/已完成/失败/取消的附件上传意图，转换与忽略事务校验不存在 `pending` 意图（否则返回 `409 uploads_pending`）；超时未活跃更新（默认 30 分钟）的遗留 `pending` 意图在启动恢复与读取附件列表时安全标为 `failed`（`upload_intent_expired`）。当前开发分支合计 **64 张业务表、40 条自增序列、28 张高水位表**。

@@ -18,7 +18,7 @@ After startup, check `schemaVersion` at `/api/system/status` against the table b
 
 ## Schema requirements
 
-Versions 0.6.2 and 0.6.3 require PG17 0003 or SQLite v13. Versions 0.6.4 and 0.6.5 require PG17 0004 or SQLite v14. Version 0.6.6 requires PG17 `0005_agent_access` or SQLite v15. Versions 0.7.0, 0.7.1, 0.8.0 and 0.9.0 require PG17 `0010_event_webhooks_sources` or SQLite v20 (52 application tables, 31 sequences, 17 high-water tables). Historical baselines keep `0011_relations` (v21) at 54/32/20, `0012_inbox_enrichment` (v22) at 56/34/22, and `0013–0014` (`v23–v24`) at 61/38/26. Version **0.10.0** requires PG17 `0015_queue_attempts` (0001–0015, 15 migrations) or SQLite `v25`: 63 application tables (adding `queue_attempts` and `queue_receipts`), 39 identity sequences and 27 high-water identity tables (adding `queue_attempts`).
+Versions 0.6.2 and 0.6.3 require PG17 0003 or SQLite v13. Versions 0.6.4 and 0.6.5 require PG17 0004 or SQLite v14. Version 0.6.6 requires PG17 `0005_agent_access` or SQLite v15. Versions 0.7.0, 0.7.1, 0.8.0 and 0.9.0 require PG17 `0010_event_webhooks_sources` or SQLite v20 (52 application tables, 31 sequences, 17 high-water tables). Historical baselines keep `0011_relations` (v21) at 54/32/20, `0012_inbox_enrichment` (v22) at 56/34/22, and `0013–0014` (`v23–v24`) at 61/38/26. Version **0.10.0** requires PG17 `0015_queue_attempts` (0001–0015, 15 migrations) or SQLite `v25`: 63 application tables (adding `queue_attempts` and `queue_receipts`), 39 identity sequences and 27 high-water identity tables (adding `queue_attempts`). Current development branch appends PG17 `0016_inbox_upload_intents` (0001–0016, 16 migrations) / SQLite `v26` (Issue #32): **64 application tables, 40 identity sequences and 28 high-water tables** (adding `inbox_upload_intents`).
 
 | SQLite | PostgreSQL 17 | Changes |
 | --- | --- | --- |
@@ -32,6 +32,7 @@ Versions 0.6.2 and 0.6.3 require PG17 0003 or SQLite v13. Versions 0.6.4 and 0.6
 | [v23](../server/schema/automation-rules.ts) | [`0013_automation_rules`](../server/db/pg/migrations/0013_automation_rules.sql) | Constrained internal event automation rules, runs and actions |
 | [v24](../server/schema/saved-views.ts) | [`0014_saved_views`](../server/db/pg/migrations/0014_saved_views.sql) | Saved personal views and Home “My Views” dashboard widgets |
 | [v25](../server/schema/queue-attempts.ts) | [`0015_queue_attempts`](../server/db/pg/migrations/0015_queue_attempts.sql) | Durable Agent work queue (`queue_attempts`, `queue_receipts`, task queue settings) |
+| [v26](../server/schema/inbox-upload-intents.ts) | [`0016_inbox_upload_intents`](../server/db/pg/migrations/0016_inbox_upload_intents.sql) | Inbox attachment upload intents (`inbox_upload_intents`, Issue #32) |
 
 ## Earlier upgrades through 0.6.6
 

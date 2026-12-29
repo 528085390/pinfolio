@@ -277,7 +277,7 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | POST | `/inbox/:id/enrichment/:jobId/apply` | 传 `{version, jobVersion?, selectedFields, editedValues}`。校验当前版本与建议版本（旧建议或编辑冲突返回 409，绝不覆盖人工分类），仅写入确认字段并记录 `applied` 审计，之后再显式走 `POST /inbox/:id/convert` |
 | POST | `/inbox/:id/extract-url` | 可选网页正文提取，默认关闭（返回 403）。仅在 `INBOX_URL_EXTRACT=1` 时启用，强制 HTTP(S)、无 Cookie、复用 `withProbeResponse` 逐跳防 SSRF/私网/云元数据 |
 
-转换语义：当箱项存在 `pending` 上传意图（`inbox_upload_intents`，SQLite v26 / PG 0016）时，转换（`note`/`task`）与忽略（`dismissed`）事务均返回 409（`code: "uploads_pending"`），阻止跨客户端提前结束箱项；所有者可通过 `POST /inbox` 传入可选 `uploadIntents` 与箱项同事务落库。当箱项存在 `staging` 附件且 `POST /inbox/:id/convert` 转为 `note` 时，在同一事务内原子写入 `note_attachments`、清除 `orphaned_at`、追加附件 Markdown 引用并保留来源 URL，同时将 `inbox_attachments.state` 置为 `committed`；无 `inbox_attachments` 的旧箱项仍保持禁用自动正文附件绑定。转为 `task` 时不会把未归档暂存附件挂为任务成果。暂存附件在 7 天孤儿清扫中受保护，不会被误删。
+转换语义：当箱项存在 `pending` 上传意图（`inbox_upload_intents`，SQLite v26 / PG 0016）时，转换（`note`/`task`）与忽略（`dismissed`）事务均返回 409（`code: "uploads_pending"`），阻止跨客户端提前结束箱项；所有者可通过 `POST /inbox` 传入可选 `uploadIntents` 与箱项同事务落库。若进程崩溃或客户端断连遗留超过 30 分钟无更新且本进程无活跃上传流的 `pending` 意图，启动恢复（`recoverOnStart`）与读取 `GET /inbox/:id/attachments` 会安全将其标记为 `failed`（`error_code: "upload_intent_expired"`），避免永久阻塞。当箱项存在 `staging` 附件且 `POST /inbox/:id/convert` 转为 `note` 时，在同一事务内原子写入 `note_attachments`、清除 `orphaned_at`、追加附件 Markdown 引用并保留来源 URL，同时将 `inbox_attachments.state` 置为 `committed`；无 `inbox_attachments` 的旧箱项仍保持禁用自动正文附件绑定。转为 `task` 时不会把未归档暂存附件挂为任务成果。暂存附件在 7 天孤儿清扫中受保护，不会被误删。
 
 ## 事务中心
 
@@ -439,4 +439,4 @@ ResourceRef 示例为 `{"kind":"service","id":"api-1"}`。service、host 用字�
 
 有活跃租约或处于 `unknown` 待恢复状态的任务，旧普通 `/api/agent/tasks/:id` 修改/交付/备注接口返回 `409 lease_required`，普通手动任务不受影响。`claim` 幂等重放与 `GET /api/agent/operation` 返回脱敏回执（`state="committed"` 与 `attemptState`，无明文 `leaseProof`），不续签过期租约、不复活旧权限。调度器每 15 秒扫描到期租约，默认标为 `unknown` 等待人工恢复；事件中心同步发布 `task.queue.claimed`、`task.queue.expired`、`task.queue.submitted`、`task.queue.failed`。
 
-> 迁移状态：0.10.0 已合并 #27–#31，双库终点为 PG `0015_queue_attempts`（0001–0015 共 15 项迁移、63 张业务表、39 条 `IDENTITY` 序列、27 张高水位表）与 SQLite `v25`。
+> 迁移状态：0.10.0 已发布基线为 PG `0015_queue_attempts`（0001–0015 共 15 项迁移、63 张业务表、39 条 `IDENTITY` 序列、27 张高水位表）与 SQLite `v25`。当前开发分支在 #32 中追加 PG `0016_inbox_upload_intents` / SQLite `v26`，合计 **16 项迁移、64 张业务表、40 条 `IDENTITY` 序列、28 张高水位表**。

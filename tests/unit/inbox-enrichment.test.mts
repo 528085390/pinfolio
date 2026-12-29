@@ -70,6 +70,36 @@ test('SQLite v20->v22 upgrade, smart inbox HTTP contract, 24-item batch queue, o
       },
     })
 
+    // Stale pending upload intent (>30 min) expires safely to failed without touching fresh pending intents
+    const nowIso = new Date().toISOString()
+    const oldIso = new Date(Date.now() - 31 * 60 * 1000).toISOString()
+    const expItem = db.prepare(`INSERT INTO inbox_items(title,content,source_type,content_fingerprint,space_key,
+      created_by_kind,created_by_id,created_by_name,captured_at,updated_at)
+      VALUES('Expiry test','Body','text','fp-exp-test','owner','owner','owner','owner',?,?) RETURNING id`)
+      .get(nowIso, nowIso) as { id: number }
+    db.prepare(`INSERT INTO inbox_upload_intents(item_id,client_intent_key,file_name,expected_bytes,mime,state,created_at,updated_at,finished_at)
+      VALUES(?,'stale-k','stale.txt',10,'text/plain','pending',?,?,NULL)`).run(expItem.id, oldIso, oldIso)
+    db.prepare(`INSERT INTO inbox_upload_intents(item_id,client_intent_key,file_name,expected_bytes,mime,state,created_at,updated_at,finished_at)
+      VALUES(?,'fresh-k','fresh.txt',10,'text/plain','pending',?,?,NULL)`).run(expItem.id, nowIso, nowIso)
+    const expSvc = new InboxEnrichmentService({
+      store: sqliteEnrichmentStore((sql, args) => db.prepare(sql).all(...args), withTransaction),
+      hash: receiptHash,
+      ownerKey: () => loadKey(dir).toString('hex'),
+      readAttachmentBytes: async () => null,
+      extractAttachment: defaultExtractAttachment,
+    })
+    const listed = await expSvc.listAttachmentsWithIntents(String(expItem.id))
+    const staleRow = listed.uploadIntents.find(u => u.key === 'stale-k')
+    const freshRow = listed.uploadIntents.find(u => u.key === 'fresh-k')
+    assert.equal(staleRow?.state, 'failed')
+    assert.equal(staleRow?.errorCode, 'upload_intent_expired')
+    assert.equal(freshRow?.state, 'pending')
+    // Active in-flight stream must never be expired even with ttlMs=0
+    expSvc.markUploadStreamActive(expItem.id, 'fresh-k', true)
+    assert.equal(await expSvc.expireStaleUploadIntents(expItem.id, 0), 0)
+    expSvc.markUploadStreamActive(expItem.id, 'fresh-k', false)
+    assert.equal(await expSvc.expireStaleUploadIntents(expItem.id, 0), 1)
+
     // SQLite backup round-trip keeps inbox_attachments and inbox_enrichments intact
     const copy = join(dir, 'backup.db')
     await backup(db, copy)

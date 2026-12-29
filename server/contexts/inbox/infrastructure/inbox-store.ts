@@ -144,6 +144,7 @@ function* mutate(cmd: Mutation, pg: boolean): Generator<Step, { result: Receipt;
       if (pendingIntents.length > 0) {
         throw new ConflictError('Pending attachment uploads must finish or be cancelled before continuing', {
           code: 'uploads_pending',
+          includeCode: true,
         })
       }
     }

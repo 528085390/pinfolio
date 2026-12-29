@@ -99,3 +99,14 @@ node --import tsx tests/with-pg17.mjs node --import tsx --test --test-concurrenc
 | PostgreSQL 17.11 | 0 / 1 / 4 | 11 ms | 215 | 29.1 / 60.8 MiB |
 
 请求数只统计浏览器对 `/api/relations` 及其子路径的调用。首次查询返回一个项目成员关系，耗时和大小取 Resource Timing。内存用 CDP Runtime.getHeapUsage 的 usedSize，包含整个页面，无强制 GC。两次运行的夹具基线不同，以上为单次观察，不作引擎比较或性能保证。
+
+## 收件箱上传意图与关联任务（Issue #32 / #34）
+
+2026-12-29 隔离抽样（分支 `kettu/65issue32-34`，SQLite `v26` / PG `0016_inbox_upload_intents`），Windows、Node 24.16，临时空库写入 500 条历史便签、1 条已转换收件箱记录与 60 条关联任务，经隔离 Hono 应用请求：
+
+| 接口 | 状态与结果 | 耗时 | 进程 `heapUsed` |
+| --- | --- | --- | --- |
+| `GET /api/inbox/:id/linked-tasks?limit=10` | `200`，`total=60`，`pageSize=10`，`hasNext=true` | 3.03 ms | 62.1 MiB |
+| `GET /api/inbox/:id/attachments` | `200`，`uploadIntents=[]` | 0.88 ms | 62.1 MiB |
+
+单次隔离抽样，仅作当前分支回归参考，不作引擎比较或性能保证。

@@ -149,7 +149,7 @@ function* attachSteps(pg: boolean, p: Parameters<EnrichmentStore['attachInTx']>[
     )
     if (intentRow) {
       if (intentRow.state === 'cancelled') {
-        throw new ConflictError('Upload was cancelled', { code: 'upload_cancelled' })
+        throw new ConflictError('Upload was cancelled', { code: 'upload_cancelled', includeCode: true })
       }
       if (intentRow.state === 'completed' && intentRow.attachment_id != null) {
         const [priorAtt] = yield query(
@@ -163,7 +163,7 @@ function* attachSteps(pg: boolean, p: Parameters<EnrichmentStore['attachInTx']>[
     }
   }
   if (item.status !== 'pending') {
-    throw new ConflictError('Only pending inbox items can accept attachments', { code: 'item_converted' })
+    throw new ConflictError('Only pending inbox items can accept attachments', { code: 'item_converted', includeCode: true })
   }
   const [existing] = yield query(
     'SELECT * FROM inbox_attachments WHERE item_id=? AND attachment_id=?' + lock,
@@ -243,10 +243,10 @@ function* upsertPendingIntentSteps(
     }
   }
   if (existing && existing.state === 'cancelled') {
-    throw new ConflictError('Upload was cancelled', { code: 'upload_cancelled' })
+    throw new ConflictError('Upload was cancelled', { code: 'upload_cancelled', includeCode: true })
   }
   if (item.status !== 'pending') {
-    throw new ConflictError('Only pending inbox items can accept attachments', { code: 'item_converted' })
+    throw new ConflictError('Only pending inbox items can accept attachments', { code: 'item_converted', includeCode: true })
   }
   if (existing) {
     const [updated] = yield query(
@@ -319,6 +319,27 @@ function* cancelAllIntentsSteps(pg: boolean, itemId: number, includeFailed: bool
   return { cancelled: rows.length }
 }
 
+function* expireStaleIntentsSteps(
+  p: Parameters<EnrichmentStore['expireStaleUploadIntentsInTx']>[0],
+): Steps<{ expired: number }> {
+  const conds = ["state='pending'", 'updated_at<=?']
+  const args: Value[] = [p.now, p.now, p.cutoffIso]
+  if (p.itemId !== undefined) {
+    conds.push('item_id=?')
+    args.push(p.itemId)
+  }
+  if (p.excludeKeys?.length) {
+    conds.push(`client_intent_key NOT IN (${p.excludeKeys.map(() => '?').join(',')})`)
+    args.push(...p.excludeKeys)
+  }
+  const rows = yield query(
+    `UPDATE inbox_upload_intents SET state='failed', error_code='upload_intent_expired',
+     updated_at=?, finished_at=? WHERE ${conds.join(' AND ')} RETURNING id`,
+    ...args,
+  )
+  return { expired: rows.length }
+}
+
 function* recoverToNoteSteps(
   pg: boolean,
   p: Parameters<EnrichmentStore['recoverAttachmentToNoteInTx']>[0],
@@ -327,7 +348,7 @@ function* recoverToNoteSteps(
   const [item] = yield query('SELECT id, status, target_kind, target_id FROM inbox_items WHERE id=?' + lock, p.itemId)
   if (!item) throw new NotFoundError('Inbox item unavailable')
   if (item.status !== 'converted' || item.target_kind !== 'note' || id(item.target_id) !== p.targetNoteId) {
-    throw new ConflictError('Inbox item is not converted to the specified target note', { code: 'target_mismatch' })
+    throw new ConflictError('Inbox item is not converted to the specified target note', { code: 'target_mismatch', includeCode: true })
   }
   if (p.intentKey) {
     const [existingIntent] = yield query(
@@ -578,6 +599,10 @@ function buildStore(
         targetId: row.target_id === null || row.target_id === undefined ? null : id(row.target_id),
       }
     },
+    async noteExists(noteId) {
+      const [row] = await run(query('SELECT id FROM notes WHERE id=?', noteId))
+      return !!row
+    },
     async listExistingTags() {
       const rows = await run(query('SELECT name FROM tags ORDER BY id ASC LIMIT 200'))
       return rows.map(r => String(r.name))
@@ -691,6 +716,7 @@ function buildStore(
       runSteps(() => cancelIntentSteps(pg, itemId, key, now)),
     cancelAllUploadIntentsInTx: (itemId, includeFailed, now) =>
       runSteps(() => cancelAllIntentsSteps(pg, itemId, includeFailed, now)),
+    expireStaleUploadIntentsInTx: p => runSteps(() => expireStaleIntentsSteps(p)),
     detachInTx: (itemId, attachmentId, now) => runSteps(() => detachSteps(pg, itemId, attachmentId, now)),
     async findJobById(jobId) {
       const [row] = await run(query('SELECT * FROM inbox_enrichments WHERE id=?', jobId))
