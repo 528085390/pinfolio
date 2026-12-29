@@ -11,8 +11,8 @@ try {
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   await login(page, BASE, { pin: false })
-  const api = async (path, data, method = data ? 'POST' : 'GET') => {
-    const res = await page.request.fetch(BASE + '/api/' + path, { method, data })
+  const api = async (path, data, method = data ? 'POST' : 'GET', headers) => {
+    const res = await page.request.fetch(BASE + '/api/' + path, { method, data, headers })
     assert.ok(res.ok(), method + ' ' + path + ' ' + res.status())
     return res.json()
   }
@@ -105,6 +105,77 @@ try {
   }
   assert.deepEqual(errors, [])
   console.log('PASS 7 overdue, 5 shown, 2 more, priority, matching queue links and 390px layout')
+
+  const grant = await api('auth/agents', { name: prefix, scopes: ['tasks:read'], taskIds: [conflict.id],
+    expiresAt: new Date(Date.now() + 600000).toISOString() })
+  await api('agent/proposals', { taskId: conflict.id, actionType: 'advisory', riskLevel: 'low',
+    summary: prefix + '-proposal', evidenceRefs: [] }, 'POST', { authorization: 'Bearer ' + grant.token })
+  await page.goto(BASE + '/collab')
+  const agentInput = page.getByPlaceholder('按 Agent ID 筛选')
+  const taskInput = page.getByPlaceholder('按任务 ID 筛选')
+  const feed = page.locator('.collab-tabs + .proj-card')
+  const streams = ['activities', 'audit', 'proposals']
+  const suffix = '?agentId=' + grant.id + '&taskId=' + archived.id
+  const refresh = async (action, query) => {
+    const responses = streams.map(stream => page.waitForResponse(r =>
+      r.url() === BASE + '/api/collab/' + stream + query && r.request().method() === 'GET'))
+    await button(action).click()
+    return Promise.all((await Promise.all(responses)).map(async response => {
+      assert.equal(response.status(), 200)
+      return (await response.json()).items.length
+    }))
+  }
+  const checkStreams = async counts => {
+    for (const [i, label] of ['业务进度流','安全审计流','结构化建议'].entries()) {
+      await page.locator('.collab-tabs button', { hasText: label }).click()
+      await feed.waitFor()
+      assert.equal(await feed.locator('.collab-item').count(), counts[i], label)
+      await fits('.collab-page, .collab-filters, .collab-filters .btn, .collab-tabs, .collab-tabs .btn')
+    }
+  }
+  await feed.waitFor()
+  const fillFilters = async () => {
+    await agentInput.fill(String(grant.id))
+    await taskInput.fill(String(archived.id))
+  }
+  await fillFilters()
+  const empty = await refresh('筛选', suffix)
+  assert.deepEqual(empty, [0,0,0])
+  await checkStreams(empty)
+  const full = await refresh('清空', '')
+  assert.ok(full.every(n => n > 0))
+  assert.equal(await agentInput.inputValue(), '')
+  assert.equal(await taskInput.inputValue(), '')
+  await checkStreams(full)
+  await feed.getByText(prefix + '-proposal').waitFor()
+
+  // 暂扣真实筛选响应，等清空后的全量结果已显示再交给页面。
+  const release = Promise.withResolvers()
+  const url = BASE + '/api/collab/activities' + suffix
+  await page.route(url, async route => {
+    const response = await route.fetch()
+    await release.promise
+    await route.fulfill({ response })
+  }, { times: 1 })
+  await fillFilters()
+  const held = page.waitForRequest(r => r.url() === url)
+  await button('筛选').click()
+  await held
+  assert.deepEqual(await refresh('清空', ''), full)
+  await feed.getByText(prefix + '-proposal').waitFor()
+  const late = page.waitForResponse(r => r.url() === url)
+  release.resolve()
+  await (await late).finished()
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  await checkStreams(full)
+  await api('auth/agents/' + grant.id + '/revoke', {})
+  await page.evaluate(() => localStorage.setItem('pinboard-locale', 'en'))
+  await page.goto(BASE + '/today')
+  await queue('Overdue').getByText('2 more · View all').waitFor()
+  assert.equal(await queue('Overdue').locator('.today-priority').first().innerText(), 'High priority')
+  await fits('.today-page, .today-queue, .today-entry, .today-priority, .today-count, .today-more, .today-queue h3 button')
+  assert.deepEqual(errors, [])
+  console.log('PASS all three collaboration feeds clear immediately and ignore a late filtered response at 390px')
 } finally {
   await browser.close()
 }

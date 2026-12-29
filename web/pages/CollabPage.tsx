@@ -97,19 +97,33 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
   const [proposals, setProposals] = useState<Page<Proposal>>()
   const [agentFilter, setAgentFilter] = useState('')
   const [taskFilter, setTaskFilter] = useState('')
+  const [filtered, setFiltered] = useState(false)
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const applied = useRef('')
   const [rejectReasons, setRejectReasons] = useState<Record<number, string>>({})
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const serial = useRef(0)
   const mounted = useRef(true)
 
-  async function loadAll() {
-    const n = ++serial.current
-    setError('')
+  function applyFilters(agentId: string, taskId: string) {
     const qs = new URLSearchParams()
-    if (agentFilter.trim()) qs.set('agentId', agentFilter.trim())
-    if (taskFilter.trim()) qs.set('taskId', taskFilter.trim())
-    const suffix = qs.toString() ? '?' + qs.toString() : ''
+    if (agentId.trim()) qs.set('agentId', agentId.trim())
+    if (taskId.trim()) qs.set('taskId', taskId.trim())
+    setAgentFilter(agentId.trim())
+    setTaskFilter(taskId.trim())
+    setFiltered(qs.size > 0)
+    applied.current = qs.size ? '?' + qs.toString() : ''
+    void loadAll()
+  }
+
+  async function loadAll() {
+    if (!mounted.current) return
+    const n = ++serial.current
+    // 异步写入完成后的刷新也只读最新已应用条件，避免带回清空前的输入。
+    const suffix = applied.current
+    setError('')
+    setLoadState('loading')
     try {
       const [ov, acts, aud, props] = await Promise.all([
         request<Overview>('/collab/overview'),
@@ -122,8 +136,9 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
       setActivities(acts)
       setAudit(aud)
       setProposals(props)
+      setLoadState('ready')
     } catch {
-      if (n === serial.current && mounted.current) setError(t('操作冲突，请刷新后重试。'))
+      if (n === serial.current && mounted.current) setLoadState('failed')
     }
   }
 
@@ -154,14 +169,16 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
       <div className="collab-filters">
         <input className="input" placeholder={t('按 Agent ID 筛选')} value={agentFilter} onChange={e => setAgentFilter(e.target.value)} />
         <input className="input" placeholder={t('按任务 ID 筛选')} value={taskFilter} onChange={e => setTaskFilter(e.target.value)} />
-        <button className="btn btn-sm" disabled={busy} onClick={() => void loadAll()}>{t('筛选')}</button>
-        {(agentFilter || taskFilter) && <button className="btn btn-ghost btn-sm" onClick={() => { setAgentFilter(''); setTaskFilter('') }}>{t('清空')}</button>}
+        <button className="btn btn-sm" disabled={busy} onClick={() => applyFilters(agentFilter, taskFilter)}>{t('筛选')}</button>
+        {(filtered || agentFilter || taskFilter) && <button className="btn btn-ghost btn-sm" onClick={() => applyFilters('', '')}>{t('清空')}</button>}
       </div>
-      <button className="btn btn-sm" disabled={busy} onClick={() => void loadAll()}><RefreshCw size={14} />{t('刷新面板')}</button>
+      <button className="btn btn-sm" disabled={busy} onClick={() => applyFilters(agentFilter, taskFilter)}><RefreshCw size={14} />{t('刷新面板')}</button>
     </div>
 
     {error && <div className="proj-warn" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
-    {!overview ? <Spinner /> : <>
+    {loadState === 'failed' && <button className="btn btn-sm" onClick={() => void loadAll()}>{t('加载失败，重试')}</button>}
+    {!overview && loadState === 'loading' && <Spinner />}
+    {overview && <>
       <div className="collab-grid">
         <section className="proj-card">
           <h4 style={{ margin: 0 }}>{t('哪些结果等我验收')} ({overview.reviewQueue.length})</h4>
@@ -252,7 +269,7 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
         <button className="btn btn-sm" aria-pressed={tab === 'proposals'} onClick={() => setTab('proposals')}>{t('结构化建议')} ({overview.openProposalCount})</button>
       </div>
 
-      <div className="proj-card" style={{ marginTop: 10 }}>
+      {loadState === 'loading' ? <Spinner /> : loadState === 'ready' && <div className="proj-card" style={{ marginTop: 10 }}>
         {tab === 'activities' && (!activities?.items.length ? <div className="muted">{t('暂无进度记录')}</div> :
           <div className="collab-scroll">
             {activities.items.map(a => <div className="collab-item" key={a.id}>
@@ -315,7 +332,7 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
               </div>}
             </div>)}
           </div>)}
-      </div>
+      </div>}
     </>}
   </div>
 }
