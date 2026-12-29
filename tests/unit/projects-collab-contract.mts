@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
+import { withAgentSession } from './agent-session.mts'
 import type { Hono } from 'hono'
 import { hashToken } from '../../server/contexts/identity/domain/tokens.js'
 
@@ -241,12 +242,42 @@ export async function sliceCContract(
   assert.equal((await agentReq(reader.token,'GET','/relations/candidates?kind=note')).status,403)
   assert.equal((await ownerReq('POST','/relations',link,{ authorization: 'Bearer ' + reader.token })).status,403)
   const editReader = (patch: unknown) => ownerReq('PATCH','/auth/agents/' + reader.id,patch)
-  assert.equal((await editReader({ projectIds: [] })).status,200)
-  assert.deepEqual((await visibleLinks(linksPath)).body,{ items: [],nextCursor: null })
-  assert.equal((await editReader({ noteIds: [] })).status,200)
-  assert.equal((await visibleLinks(linksPath)).status,404)
-  assert.equal((await editReader({ scopes: ['notes:read'] })).status,200)
-  assert.equal((await visibleLinks(linksPath)).status,403)
+  await withAgentSession(app, reader.token, async ({ cli, rpc, call }) => {
+    const tool = async () => (await rpc('tools/list')).result.tools.find((t: any) => t.name === 'relation_list')
+    assert.equal((await tool())?.annotations.readOnlyHint, true)
+    const args = { kind: 'project', id: p1.id, direction: 'both', limit: 1 }
+    const cmd = ['relations','list','--kind','project','--id',String(p1.id),'--direction','both','--limit','1']
+    const page = (await visibleLinks('/relations?kind=project&id=' + p1.id + '&limit=1')).body
+    assert.deepEqual(await call('relation_list', args), page)
+    assert.deepEqual(JSON.parse((await cli(...cmd)).out), page)
+    assert.deepEqual(await call('relation_list', fromRef), (await visibleLinks(linksPath)).body)
+    await call('relation_list', { kind: 'note', id: noteHidden.id }, 'http_404')
+    assert.equal((await cli(...cmd, '--cursor', '0')).code, 2)
+    for (const bad of [{}, { ...args, id: 0 }, { ...args, kind: 'mail' }, { ...args, direction: 'all' }]) {
+      assert.equal((await rpc('tools/call', { name: 'relation_list', arguments: bad })).error.code, -32602)
+    }
+    assert.equal((await editReader({ scopes: ['notes:read','projects:read','relations:read','services:read'] })).status,200)
+    const service = { kind: 'service', id: serviceId }
+    const next = await call('relation_list', args)
+    assert.equal(next.nextCursor, '1')
+    const tail = await call('relation_list', { ...args, cursor: next.nextCursor })
+    assert.deepEqual([next.items[0].stableRef, tail.items[0].stableRef],[fromRef,service])
+    assert.equal(tail.nextCursor,null)
+    assert.deepEqual(JSON.parse((await cli(...cmd, '--cursor', next.nextCursor)).out),tail)
+    const byService = await call('relation_list', service)
+    assert.deepEqual(JSON.parse((await cli('relations','list','--kind','service','--id',serviceId)).out),byService)
+    assert.equal((await editReader({ scopes: ['notes:read','projects:read','relations:read'] })).status,200)
+    assert.equal((await editReader({ projectIds: [] })).status,200)
+    assert.deepEqual((await visibleLinks(linksPath)).body,{ items: [],nextCursor: null })
+    await call('relation_list', args, 'http_404')
+    assert.equal((await editReader({ noteIds: [] })).status,200)
+    assert.equal((await visibleLinks(linksPath)).status,404)
+    assert.equal((await editReader({ scopes: ['notes:read'] })).status,200)
+    assert.equal((await visibleLinks(linksPath)).status,403)
+    assert.equal(await tool(), undefined)
+    await call('relation_list', args, 'http_403')
+    assert.equal((await cli(...cmd)).code, 3)
+  })
 
   // Restricted Agent: ONLY projects:read + notes:read (noteAllowed ONLY) + tasks:read/write (taskAllowed ONLY)
   // NO assets:read, NO monitors:read, NO services:read, NO host access!

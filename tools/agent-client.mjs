@@ -88,7 +88,13 @@ function tool(scope, method, path, description, properties, required = []) {
 }
 const sourceType = { type: 'string', enum: ['web', 'agent', 'link', 'text', 'api'] }
 const tag = { type: 'string', minLength: 1, maxLength: 64 }
+const catalogId = { type: 'string', minLength: 1, maxLength: 200, pattern: '^(?![\\s\\S]*\\u0000)\\s*\\S' }
 export const tools = new Map([
+  ['relation_list', tool('relations:read', 'GET', '/relations', 'List one-hop relations visible at both endpoints. Hosts are unavailable to Agents.',
+    { kind: { type: 'string', enum: ['note','task','project','service','host','asset','monitor','event','inbox'] },
+      id: { anyOf: [integer, catalogId], description: 'String for service or host, positive integer otherwise.' },
+      direction: { type: 'string', enum: ['both','in','out'] },
+      cursor: { ...filters.cursor, pattern: '^[1-9][0-9]*$', maxLength: 16 }, limit: filters.limit }, ['kind','id'])],
   ['task_list', tool('tasks:read', 'GET', '/tasks', 'List visible tasks by deadline, status or assignee.',
     { cursor: filters.cursor, limit: filters.limit, assignee: { type: 'string', maxLength: 40 },
       view: { type: 'string', enum: ['all','today','overdue','in_review','done'] },
@@ -195,7 +201,10 @@ export function validate(name, args) {
   if (name === 'task_create' && args.dueAt && args.dueDate) throw invalid
   for (const [key, value] of Object.entries(args)) {
     if (!Object.hasOwn(schema.properties, key)) throw invalid
-    const prop = schema.properties[key]
+    const prop = name === 'relation_list' && key === 'id'
+      ? (['service','host'].includes(args.kind) ? catalogId : integer)
+      : schema.properties[key]
+    if (name === 'relation_list' && key === 'cursor' && !Number.isSafeInteger(Number(value))) throw invalid
     if (prop.type === 'array') {
       if (!Array.isArray(value) || value.length > prop.maxItems || value.some(item =>
         typeof item !== 'string' || item.length < prop.items.minLength || item.length > prop.items.maxLength)) throw invalid
@@ -250,6 +259,8 @@ export async function available() {
 export async function call(name, args) {
   validate(name, args)
   const { method, path } = tools.get(name)
+  // 关系起点 id 属于查询参数，不能拼入详情路径。
+  if (name === 'relation_list') return request(method, path, args)
   const { id, key, ...input } = args
   const endpoint = id
     ? path + '/' + id + (

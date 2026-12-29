@@ -14,6 +14,7 @@ const commands = new Map([
   ['attachments download', 'attachment_download'], ['attachments upload', 'attachment_upload'],
   ['operations status', 'operation_status'], ['notes create', 'note_create'], ['notes update', 'note_update'],
   ['assets expiring', 'asset_expiring'], ['monitors status', 'monitor_status'], ['services list', 'service_list'],
+  ['relations list', 'relation_list'],
   ['projects list', 'project_list'], ['projects get', 'project_get'],
   ['events list', 'event_list'], ['events get', 'event_get'],
   ['events pull', 'event_pull'], ['events ack', 'event_ack'],
@@ -23,12 +24,13 @@ const commands = new Map([
 ])
 async function main() {
   if (process.argv[2] === 'login' && process.argv.length === 3) return login()
-  const usage = new ClientError('usage', 'Use queue list|claim|get|heartbeat|fail|submit, events list|get|pull|ack|subscriptions list|create|reset, projects list|get, tasks list|get|create|update|submit, inbox add|list|get, notes search|get|create|update, attachments upload|download, operations status, assets expiring, monitors status, services list or login')
+  const usage = new ClientError('usage', 'Use queue list|claim|get|heartbeat|fail|submit, events list|get|pull|ack|subscriptions list|create|reset, relations list --kind KIND --id ID, projects list|get, tasks list|get|create|update|submit, inbox add|list|get, notes search|get|create|update, attachments upload|download, operations status, assets expiring, monitors status, services list or login')
   const string = { type: 'string' }
   let parsed
   try {
     parsed = parseArgs({ allowPositionals: true, options: {
       json: { type: 'boolean' }, q: string, days: string, limit: string, cursor: string,
+      kind: string, id: string, direction: string,
       description: string, view: string, assignee: string, summary: string, 'result-note-id': string,
       'due-date': string, 'due-at': string, 'source-kind': string, 'source-id': string,
       title: string, tags: string, priority: string, status: string, tag: string, 'source-type': string, 'source-url': string,
@@ -50,7 +52,7 @@ async function main() {
     throw usage
   }
   const name = commands.get(key3)
-  if (!name || extra.length) throw usage
+  if (!name || extra.length || (values.id !== undefined && name !== 'relation_list')) throw usage
   const { json, out, note, subscription, ...args } = values
   for (const field of ['source-type', 'source-url', 'due-date','due-at','result-note-id','source-kind','source-id', 'after-seq', 'start-mode', 'from-seq', 'task-id', 'worker-id', 'operation-id', 'lease-proof', 'task-version', 'external-run-id', 'failure-code', 'retry-class']) {
     if (args[field] !== undefined) {
@@ -96,6 +98,7 @@ async function main() {
   }
   for (const field of ['id', 'taskId', 'fencingEpoch', 'taskVersion', 'sourceId', 'resultNoteId', 'noteId', 'version', 'days', 'limit']) {
     if (args[field] === undefined) continue
+    if (field === 'id' && name === 'relation_list' && ['service','host'].includes(args.kind)) continue
     if (!/^[1-9]\d*$/.test(String(args[field]))) throw usage
     args[field] = Number(args[field])
   }
