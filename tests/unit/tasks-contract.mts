@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { withAgentSession } from './agent-session.mts'
 import { clientRunner } from './inbox-clients.mts'
 import { serve } from '@hono/node-server'
 import type { Hono } from 'hono'
@@ -234,6 +235,43 @@ await send(401, 'tasks')
   assert.equal((await send(200,'inbox/'+fail.id)).status,'pending')
   assert.equal((await sql("SELECT id FROM tasks WHERE source_kind='inbox' AND source_id="+fail.id)).length,0)
   await sql(pg ? 'ALTER TABLE agent_audit DROP CONSTRAINT fail_task' : 'DROP TRIGGER fail_task')
+  // 100 条可见匹配分布在标题与说明中，穿插无权读取、优先级或关键词不匹配的记录。
+  const q = 'provider benchmarks'
+  const matches: number[] = []
+  for (let i = 0; i < 100; i++) {
+    const row = await create(i % 2 ? q : 'report', { description: i % 2 ? '' : q, priority: 'high' })
+    matches.unshift(row.id)
+    if (i % 5 === 0) await create(q, { priority: 'high' })
+  }
+  const other = await create(q, { priority: 'low' })
+  const unrelated = await create('unrelated', { priority: 'high' })
+  const searcher = await grant('search', ['tasks:read'], { taskIds: [...matches, other.id, unrelated.id] })
+  await withAgentSession(app, searcher.token, async ({ cli, rpc, call }) => {
+    const tool = (await rpc('tools/list')).result.tools.find((t: any) => t.name === 'task_list')
+    assert.equal(tool.inputSchema.properties.q.maxLength, 200)
+    assert.deepEqual(tool.inputSchema.properties.priority.enum, ['low','normal','high'])
+    for (const bad of [{ q: 'x'.repeat(201) }, { priority: 'urgent' }, { limit: 51 }, { q: 1 }, { q: '\0' }, { assignee: 'user' }]) {
+      assert.equal((await rpc('tools/call', { name: 'task_list', arguments: bad })).error.code, -32602)
+    }
+    assert.equal((await cli('tasks','list','--priority','urgent')).code, 2)
+    for (const status of ['', 'todo']) {
+      let cursor = ''
+      const found: number[] = []
+      for (let i = 0; i < 3; i++) {
+        const args = { q, priority: 'high', assignee: 'owner', limit: 40, ...(status && { status }), ...(cursor && { cursor }) }
+        const page = await call('task_list', args)
+        const result = await cli('tasks', 'list', ...Object.entries(args).flatMap(([k,v]) => ['--' + k, String(v)]))
+        assert.equal(result.code, 0)
+        assert.deepEqual(JSON.parse(result.out), page)
+        assert.equal(page.total, 100)
+        assert.equal(page.items.length, i < 2 ? 40 : 20)
+        found.push(...page.items.map((item: { id: number }) => item.id))
+        cursor = page.nextCursor
+        assert.equal(cursor === null, i === 2)
+      }
+      assert.deepEqual(found, matches)
+    }
+  })
   await clients(app,a.token)
   return { legacy,a,captured,key }
 }
