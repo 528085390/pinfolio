@@ -361,7 +361,7 @@
 
 ## 序列校准 SQL（迁库后核对）
 
-迁库工具已按 `current_schema()` 自动校准。0.10.0 发布基线应用至 `0015_queue_attempts` 为 63 表 / 39 序列 / 27 高水位（0.9.0 基线 52/31/17，0011 为 54/32/20，0012 为 56/34/22，0013–0014 为 61/38/26）；当前开发分支继续应用 `0016_inbox_upload_intents`（#32）后，PG 逻辑恢复需核对 **64 张业务表和 40 条 `IDENTITY` 序列**，以 [`PG_IDENTITY_TABLES` 与 `PG_HIGH_WATER_IDENTITY_TABLES`](../server/db/pg/verify-migration.ts) 为准，其中 **28 张表**必须保留源库历史已用 ID 上界。
+迁库工具已按 `current_schema()` 自动校准。0.10.0 历史基线应用至 `0015_queue_attempts` 为 63 表 / 39 序列 / 27 高水位（0.9.0 基线 52/31/17，0011 为 54/32/20，0012 为 56/34/22，0013–0014 为 61/38/26）；**0.10.1** 发布基线继续应用 `0016_inbox_upload_intents`（#32）后，PG 逻辑恢复需核对 **64 张业务表和 40 条 `IDENTITY` 序列**，以 [`PG_IDENTITY_TABLES` 与 `PG_HIGH_WATER_IDENTITY_TABLES`](../server/db/pg/verify-migration.ts) 为准，其中 **28 张表**必须保留源库历史已用 ID 上界。
 
 下方模板仅适用于 `public`，在停写且已将源库高水位带入目标序列后才可用于手工校准。它只读取目标表和目标序列，无法从剩余行推断源库已删除的 ID。
 
@@ -390,6 +390,7 @@ BEGIN
     'public.inbox_items',
     'public.inbox_attachments',
     'public.inbox_enrichments',
+    'public.inbox_upload_intents',
     'public.automation_rules',
     'public.automation_runs',
     'public.tasks',
@@ -447,7 +448,7 @@ SELECT 'mail_local_read' AS tbl, COUNT(*) AS orphans FROM mail_local_read WHERE 
 
 ## R4-A 落地工具与验证清单（阶段 21）
 
-- **离线迁库引擎与 CLI**：[migrate-from-sqlite.ts](../server/db/pg/migrate-from-sqlite.ts) + [tools/migrate-sqlite-to-pg.ts](../tools/migrate-sqlite-to-pg.ts)（从环境变量 `DATABASE_URL` 读取目标连接串，严格只读打开源 SQLite，兼容 v10 至 v25，跳过外键孤儿行并输出诊断，批量拓扑迁入 21 表 + `services.json`/`metrics.json` + 增量表 + 39 条 `IDENTITY` 序列 `current_schema()` 动态校准）。
+- **离线迁库引擎与 CLI**：[migrate-from-sqlite.ts](../server/db/pg/migrate-from-sqlite.ts) + [tools/migrate-sqlite-to-pg.ts](../tools/migrate-sqlite-to-pg.ts)（从环境变量 `DATABASE_URL` 读取目标连接串，严格只读打开源 SQLite，兼容 v10 至 v26，跳过外键孤儿行并输出诊断，批量拓扑迁入 21 表 + `services.json`/`metrics.json` + 增量表 + 40 条 `IDENTITY` 序列 `current_schema()` 动态校准）。
 - **统一跨引擎零差异对账**：[verify-migration.ts](../server/db/pg/verify-migration.ts)（唯一真源，`tests/helpers/migration-verifier.mts` 直接复用导出）实现 `extractPgDigest` 与 `compareMigrationDigests`。
 - **PG17 备份恢复与 WAL 归档模板**：[pg-backup-collect.ts](../server/contexts/backup/infrastructure/pg-backup-collect.ts)、[pg-backup-restore.ts](../server/contexts/backup/infrastructure/pg-backup-restore.ts) 与 `deploy/pg17/`。
 - **PG17 全栈组合根与端到端闭环**：[pg-container.ts](../server/bootstrap/pg-container.ts)（含只读 `GET /api/ready` 探针与优雅排空停机）、[server/app.ts](../server/app.ts) 按 `DATABASE_URL` 选择 PG17 启动（无配置时默认保持 SQLite 零回退），以及端到端黄金实测 [pg-r4a-e2e-migration.test.mts](../tests/unit/pg-r4a-e2e-migration.test.mts)。
@@ -520,4 +521,4 @@ agent_audit 的空 agent_id 专指所有者，部分唯一索引保证所有者�
 
 ## 0016 收件箱附件上传意图
 
-追加 `0016_inbox_upload_intents.sql` 与 SQLite v26（Issue #32）。新增 `inbox_upload_intents` 表记录未完成/已完成/失败/取消的附件上传意图，转换与忽略事务校验不存在 `pending` 意图（否则返回 `409 uploads_pending`）；超时未活跃更新（默认 30 分钟）的遗留 `pending` 意图在启动恢复与读取附件列表时安全标为 `failed`（`upload_intent_expired`）。当前开发分支合计 **64 张业务表、40 条自增序列、28 张高水位表**。
+追加 `0016_inbox_upload_intents.sql` 与 SQLite v26（Issue #32）。新增 `inbox_upload_intents` 表记录未完成/已完成/失败/取消的附件上传意图，转换与忽略事务校验不存在 `pending` 意图（否则返回 `409 uploads_pending`）；超时未活跃更新（默认 30 分钟）的遗留 `pending` 意图在启动恢复与读取附件列表时安全标为 `failed`（`upload_intent_expired`）。**0.10.1** 发布基线合计 **64 张业务表、40 条自增序列、28 张高水位表**。
