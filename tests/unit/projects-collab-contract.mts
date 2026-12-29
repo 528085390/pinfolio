@@ -154,8 +154,39 @@ export async function sliceCContract(
   assert.equal(sugg.status, 200)
   assert.ok((sugg.body as Array<{ resourceId: string }>).some(s => s.resourceId === String(noteSuggested.id)))
 
+  const fromRef = { kind: 'note', id: noteAllowed.id }
+  const toRef = { kind: 'service', id: serviceId }
+  const link = { fromRef, toRef, relationType: 'related' }
+  const add = (data: unknown, key = randomUUID()) => ownerReq('POST','/relations',data,{ 'Idempotency-Key': key }).then(json)
+  const receipt = randomUUID()
+  const [forward, backward] = await Promise.all([add(link,receipt),add({ ...link,fromRef: toRef,toRef: fromRef })])
+  assert.equal(forward.status,201)
+  assert.deepEqual(forward.body,backward.body)
+  assert.deepEqual(forward.body.fromRef,fromRef)
+  assert.equal((await add({ ...link, relationType: 'references' },receipt)).status,409)
+  assert.equal((await add({ ...link, toRef: fromRef })).status,400)
+  assert.equal((await add({ ...link, toRef: { kind: 'note', id: 909090 } })).status,404)
+  assert.equal((await ownerReq('GET','/relations/candidates?kind=service&q=alpha')).status,200)
+  assert.equal((await ownerReq('GET','/relations/candidates?kind=unknown')).status,400)
+  assert.equal((await related('service',serviceId)).items.filter((x: any) => x.edge).length,1)
+  const removeEdge = (version: number) => ownerReq('DELETE','/relations/' + forward.body.id,{ version })
+  assert.equal((await removeEdge(99)).status,409)
+  assert.equal((await removeEdge(forward.body.version)).status,200)
+  assert.deepEqual((await add(link,receipt)).body,forward.body)
+  assert.equal((await related('service',serviceId)).items.length,1)
+  const docs = await add({ ...link,relationType: 'documents' })
+  assert.equal(docs.status,201)
+  assert.deepEqual((await related('service',serviceId,'&direction=in')).items[0].stableRef,fromRef)
+  assert.equal((await add({ ...link, toRef: { kind: 'note', id: noteDangling.id } })).status,201)
+  const failedSave = await ownerReq('PATCH','/notes/' + noteAllowed.id, { version: 999, content: '[[task:1]]' })
+  assert.equal(failedSave.status,409)
+  assert.equal((await related('note',noteAllowed.id)).items.length,3)
+
   // Delete dangling note -> owner sees unavailable placeholder
   await ownerReq('DELETE', `/notes/${noteDangling.id}`)
+  const lost = (await related('note',noteAllowed.id)).items.find((x: any) => x.relationship === 'related')
+  assert.equal(lost.title,null)
+  assert.equal(lost.status,'unavailable')
   const ownerDetail = await json(await ownerReq('GET', `/projects/${p1.id}`))
   assert.equal(ownerDetail.status, 200)
   assert.ok(ownerDetail.body.links.some((l: any) => l.resourceId === String(noteDangling.id) && l.status === 'unavailable'))
@@ -232,6 +263,7 @@ export async function sliceCContract(
   assert.equal((await ownerReq('POST', `/projects/${p2.id}/archive`, { version: p2.version })).status, 200)
   const activeList = await json(await ownerReq('GET', '/projects'))
   assert.ok(!activeList.body.items.some((x: any) => x.id === p2.id))
+  assert.ok((await related('task',taskDep.id)).items.some((x: any) => x.archived && x.stableRef.id === p2.id))
   const archivedList = await json(await ownerReq('GET', '/projects?archived=true'))
   assert.ok(archivedList.body.items.some((x: any) => x.id === p2.id))
 

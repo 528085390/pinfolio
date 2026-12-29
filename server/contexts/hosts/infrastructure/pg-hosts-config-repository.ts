@@ -56,6 +56,7 @@ export class PgHostsConfigRepository implements HostsConfigRepository {
     private readonly db: QueryExecutor,
     private readonly uow: UnitOfWork,
     private readonly secretKeyLoader?: () => Buffer,
+    private readonly afterSave?: () => Promise<void>,
   ) {}
 
   private sealBase(raw: string): string {
@@ -147,6 +148,7 @@ export class PgHostsConfigRepository implements HostsConfigRepository {
       for (let i = 0; i < hosts.length; i++) {
         await this.upsertHostRowInTx(hosts[i], i, now)
       }
+      await this.afterSave?.()
     })
     return (await this.getConfig()).hosts
   }

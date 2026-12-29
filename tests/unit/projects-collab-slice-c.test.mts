@@ -40,7 +40,7 @@ test('SQLite v17 backup upgrade and v18 projects/collab contract', async t => {
     await backup(db, copy)
     const restored = new DatabaseSync(copy)
     try {
-      for (const table of ['projects', 'project_links', 'task_progress_notes', 'agent_proposals', 'agent_tokens', 'sqlite_sequence']) {
+      for (const table of ['resource_relations', 'relation_receipts', 'projects', 'project_links', 'task_progress_notes', 'agent_proposals', 'agent_tokens', 'sqlite_sequence']) {
         const q = 'SELECT * FROM ' + table + ' ORDER BY rowid'
         assert.deepEqual(restored.prepare(q).all(), db.prepare(q).all())
       }

@@ -32,7 +32,7 @@ export const ALL_SQLITE_V11_TABLES = [
 
 export type SqliteV11Table = (typeof ALL_SQLITE_V11_TABLES)[number]
 
-/** 31 张带 BIGINT IDENTITY 主键的 PG 表（迁入后必须执行 setval 校准序列） */
+/** 32 张带 BIGINT IDENTITY 主键的 PG 表（迁入后必须执行 setval 校准序列） */
 export const PG_IDENTITY_TABLES = [
   'tags',
   'field_defs',
@@ -65,9 +65,10 @@ export const PG_IDENTITY_TABLES = [
   'host_alert_episodes',
   'event_webhook_subscriptions',
   'event_webhook_deliveries',
+  'resource_relations',
 ] as const
 
-/** 删除尾行后仍须保留序列高水位的 17 张 IDENTITY 表（恢复与演练共用，防止复用历史授权/回执/事件/投递 ID） */
+/** 删除尾行后仍须保留序列高水位的 20 张 IDENTITY 表（恢复与演练共用，防止复用历史授权/回执/事件/投递 ID） */
 export const PG_HIGH_WATER_IDENTITY_TABLES = new Set<string>([
   'notes',
   'attachments',
@@ -86,6 +87,7 @@ export const PG_HIGH_WATER_IDENTITY_TABLES = new Set<string>([
   'host_alert_episodes',
   'event_webhook_subscriptions',
   'event_webhook_deliveries',
+  'resource_relations', 'assets', 'monitors',
 ])
 
 export type CanonicalColumnType =

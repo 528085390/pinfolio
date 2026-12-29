@@ -110,8 +110,8 @@ test('PG17 events Slice E contract, backup restore and sequence high-water', loc
   }))
 })
 
-test('SQLite v20 deleted tail rows preserve sequence high-water marks on PG migration', localPgOnly, async t => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'events-mig-v20-'))
+test('SQLite v21 deleted tail rows preserve sequence high-water marks on PG migration', localPgOnly, async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'events-mig-v21-'))
   t.after(() => rmSync(dataDir, { recursive: true, force: true }))
   const sqlitePath = join(dataDir, 'pinboard.db')
   const { migrate } = await import('../../server/migrations.js')
@@ -120,7 +120,11 @@ test('SQLite v20 deleted tail rows preserve sequence high-water marks on PG migr
 
   const db = new DatabaseSync(sqlitePath)
   migrate(db)
-  assert.equal(Number(db.prepare('PRAGMA user_version').get()?.user_version), 20)
+  assert.equal(Number(db.prepare('PRAGMA user_version').get()?.user_version), 21)
+  db.exec(`INSERT INTO resource_relations(id,from_kind,from_id,to_kind,to_id,relation_type,created_at)
+    VALUES (80,'note','1','service','abc','related','2026-12-28T00:00:00Z'),
+           (90,'note','1','service','xyz','related','2026-12-28T00:00:00Z');
+    DELETE FROM resource_relations WHERE id=90;`)
   db.prepare("INSERT INTO backup_runs(id,run_key,trigger,status,started_at) VALUES (50,'old-run','manual','succeeded','2026-12-28T00:00:00Z')").run()
   db.prepare('DELETE FROM backup_runs WHERE id=50').run()
   db.prepare("INSERT INTO host_alert_rules(id,host_id,metric,threshold,recover_threshold,created_at,updated_at) VALUES (60,'h1','cpu_pct',90,80,'2026-12-28T00:00:00Z','2026-12-28T00:00:00Z')").run()
@@ -131,6 +135,8 @@ test('SQLite v20 deleted tail rows preserve sequence high-water marks on PG migr
 
   await withTempPgCluster(config => withTestPgSchema(config, async pool => {
     const res = await migrateSqliteToPg({ sqlitePath, dataDir, pool, truncateTarget: true })
+    assert.deepEqual((await pool.query('SELECT to_id FROM resource_relations')).rows, [{ to_id: 'abc' }])
+    assert.ok(Number((await pool.query("SELECT nextval(pg_get_serial_sequence('resource_relations','id')) AS n")).rows[0].n) > 90)
     assert.ok(res.sequencesCalibrated.includes('backup_runs'))
     assert.ok(res.sequencesCalibrated.includes('host_alert_rules'))
     assert.ok(res.sequencesCalibrated.includes('event_webhook_subscriptions'))

@@ -221,7 +221,8 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
   const authRoute = createAuthRoute(identityUseCases)
 
   // 2. Services
-  const servicesRepo = new PgServicesRepository(uow, uow)
+  const invalidateRelations = (): Promise<void> => relationStore.invalidate()
+  const servicesRepo = new PgServicesRepository(uow, uow, invalidateRelations)
   const servicesUseCases = new ServicesUseCases(servicesRepo)
 
   // 3. Notes & Attachments
@@ -333,9 +334,10 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     pgEventWebhooks(uow, { getKey: () => opts.secretKey ?? loadKey(dataDir) }),
   )
   const eventRoute = createEventRoute(events, ownerHandler(identityUseCases, demoInfo))
-  const relations = new Relations(pgRelations(uow, [workflow, deployments], {
+  const relationStore = pgRelations(uow, [workflow, deployments], {
     ledger: () => servicesRepo.load(), hosts: async () => (await hostsConfigRepo.getConfig()).hosts,
-  }))
+  })
+  const relations = new Relations(relationStore, receiptHash, () => (opts.secretKey ?? loadKey(dataDir)).toString('hex'))
   const relationRoute = createRelationRoute(relations, ownerHandler(identityUseCases, demoInfo))
   const agents = createAgentRoute(new AgentAccess(agentStore, inbox, tasks, projects, collab, events), identityUseCases, demoInfo, attachmentsRoute)
 
@@ -430,6 +432,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     uow,
     uow,
     opts.secretKey ? getKey : undefined,
+    invalidateRelations,
   )
   const hostSamplesRepo = new PgHostsRepository(uow)
   const hostServiceRulesRepo = new JsonServiceRulesRepository()

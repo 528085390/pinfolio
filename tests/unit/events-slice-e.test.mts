@@ -7,7 +7,7 @@ import { DatabaseSync, backup } from 'node:sqlite'
 import { Hono } from 'hono'
 import { sliceEContract } from './events-slice-e-contract.mts'
 
-test('SQLite events Slice E contract and v19->v20 migration', async t => {
+test('SQLite events Slice E contract and v19->v21 migration', async t => {
   const dataDir = mkdtempSync(join(tmpdir(), 'events-sqlite-e-'))
   process.env.PINBOARD_DATA = dataDir
   process.env.PINBOARD_TEST_MODE = '1'
@@ -30,7 +30,7 @@ test('SQLite events Slice E contract and v19->v20 migration', async t => {
   old.close()
 
   const { db, withTransaction } = await import('../../server/db.js')
-  assert.equal(Number(db.prepare('PRAGMA user_version').get()?.user_version), 20)
+  assert.equal(Number(db.prepare('PRAGMA user_version').get()?.user_version), 21)
   const assetCols = (db.prepare('PRAGMA table_info(assets)').all() as Array<{ name: string }>).map(c => c.name)
   assert.ok(assetCols.includes('deadline_revision'))
 

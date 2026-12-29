@@ -11,8 +11,13 @@ export type Resource = {
 export type Projection = 'membership' | 'deployment' | 'monitoring' | 'inventory' | 'dependency' |
   'source' | 'result' | 'eventTask' | 'eventSource'
 export type Direction = 'in' | 'out' | 'both'
+export const manualTypes = ['related','documents','references'] as const
+export type ManualType = typeof manualTypes[number]
+export type EdgeInput = { fromRef: ResourceRef; toRef: ResourceRef; relationType: ManualType }
+export type ManualEdge = EdgeInput & { id: number; version: number; createdAt: string; createdBy: 'owner'; origin: 'manual' }
 export type Relation = Resource & {
-  relationship: Projection
+  relationship: Projection | ManualType
+  edge?: ManualEdge
   direction: Direction
   source: ResourceRef
 }

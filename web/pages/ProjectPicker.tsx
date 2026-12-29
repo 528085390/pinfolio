@@ -24,12 +24,12 @@ export function statusLabel(kind: LinkKind, status: string) {
 
 type Page<T> = { items: T[]; nextCursor: string | null }
 type Candidate = { resourceId: string; title: string; status: string }
-export type Option = { id: string; label: string }
+export type Option = { id: string; label: string; resource?: import('../../shared/relations').Resource }
 
 // 查询变化时撤销旧请求，选择只对当前查询有效。回车搜索不触发关联。
-export function Picker<T>({ path, label, option, confirm, disabled, link, statuses }: {
+export function Picker<T>({ path, label, option, confirm, disabled, link, statuses, exclude }: {
   path: string; label: string; option: (row: T) => Option; confirm: string; disabled?: boolean
-  statuses?: Record<string,string>
+  statuses?: Record<string,string>; exclude?: string
   link: (id: string, selected: Option) => Promise<void>
 }) {
   const [status, setStatus] = useState('')
@@ -60,7 +60,7 @@ export function Picker<T>({ path, label, option, confirm, disabled, link, status
     return () => { clearTimeout(timer); abort.abort() }
   }, [path, term, status, cursor, epoch])
   const locked = saving || disabled
-  const options = page?.items.map(option) ?? []
+  const options = page?.items.map(option).filter(o => o.id !== exclude) ?? []
   async function submit() {
     setSaving(true)
     setError('')
@@ -88,9 +88,9 @@ export function Picker<T>({ path, label, option, confirm, disabled, link, status
       <option value="">{t('全部状态')}</option>
       {Object.entries(statuses).map(([value,name]) => <option key={value} value={value}>{name}</option>)}
     </select>}
-    <select className="input" value={selected} aria-label={t('选择匹配项')} disabled={locked || !page?.items.length}
+    <select className="input" value={selected} aria-label={t('选择匹配项')} disabled={locked || !options.length}
       onChange={e => { select(e.target.value); setError('') }}>
-      <option value="">{loading ? t('加载中…') : page?.items.length ? t('选择匹配项') : t('没有匹配项')}</option>
+      <option value="">{loading ? t('加载中…') : options.length ? t('选择匹配项') : t('没有匹配项')}</option>
       {options.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
     </select>
     {failed || page?.nextCursor ? <button type="button" className="btn btn-sm" disabled={locked || loading}

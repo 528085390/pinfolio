@@ -24,6 +24,7 @@ function NotePreview({ id, close }: { id: number; close: () => void }) {
   return <Modal open title={t('便签') + ' #' + id} onClose={close}>
     {error ? <div role="alert">{error}</div> : note
       ? <div className="note-body"><Markdown text={note.content} attachments={note.attachments} /></div> : <Spinner />}
+  {note?.archived && <span>{t('已归档')}</span>}
   {note && <Relations kind="note" id={note.id} />}
   </Modal>
 }

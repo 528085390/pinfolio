@@ -1,8 +1,8 @@
-import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
-import { NotFoundError } from '../../../shared/domain/errors.js'
+import type { UnitOfWork } from '../../../shared/domain/unit-of-work.js'
+import { ConflictError, NotFoundError } from '../../../shared/domain/errors.js'
 import { redactSecrets } from '../../../secrets/crypto.js'
-import { key, type Filter, type RelationStore } from '../domain/relation.js'
-import type { Resource, ResourceRef, Relation, RelationPage, Kind } from '../../../../shared/relations.js'
+import { key, resource, type Command, type Receipt, type Result, type CandidateFilter, type Filter, type RelationStore } from '../domain/relation.js'
+import type { Resource, ResourceRef, Relation, RelationPage, ManualEdge, ManualType } from '../../../../shared/relations.js'
 import { load, q, type Catalog, type Reader, type Snapshot, type Steps, type Statement } from './sources.js'
 
 const unavailable = () => new NotFoundError('Resource unavailable')
@@ -44,6 +44,85 @@ function* resolve(refs: ResourceRef[], snapshot: Snapshot): Steps<Map<string,Res
   return out
 }
 
+function manual(row: Record<string, unknown>): ManualEdge {
+  return {
+    id: Number(row.id), version: Number(row.version), createdBy: 'owner', origin: 'manual',
+    fromRef: resource({ kind: row.from_kind, id: row.from_id }), toRef: resource({ kind: row.to_kind, id: row.to_id }),
+    relationType: row.relation_type as ManualType, createdAt: new Date(row.created_at as string).toISOString(),
+  }
+}
+
+function* mutate(command: Command, snapshot: Snapshot, receipt?: Receipt): Steps<Result> {
+  if (receipt) {
+    const [prior] = yield q('SELECT input_hash,result FROM relation_receipts WHERE key_hash=?', receipt.keyHash)
+    if (prior) {
+      if (prior.input_hash !== receipt.inputHash) throw new ConflictError('Key already used')
+      return JSON.parse(String(prior.result))
+    }
+  }
+  let result: Result
+  if ('id' in command) {
+    const deleted = yield q('DELETE FROM resource_relations WHERE id=? AND version=? RETURNING id',command.id,command.version)
+    if (!deleted.length) {
+      if ((yield q('SELECT id FROM resource_relations WHERE id=?',command.id)).length) throw new ConflictError('Version conflict')
+      throw unavailable()
+    }
+    result = { ok: true }
+  } else {
+    const { fromRef: a, toRef: b, relationType } = command
+    if ((yield* resolve([a,b],snapshot)).size !== 2) throw unavailable()
+    const params = [a.kind,String(a.id),b.kind,String(b.id),relationType]
+    const [inserted] = yield q(`INSERT INTO resource_relations(from_kind,from_id,to_kind,to_id,relation_type,created_at)
+      VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING *`, ...params,new Date().toISOString())
+    const row = inserted ?? (yield q(`SELECT * FROM resource_relations WHERE from_kind=? AND from_id=?
+      AND to_kind=? AND to_id=? AND relation_type=?`, ...params))[0]
+    if (!row || row.invalid_from || row.invalid_to) throw new ConflictError('Remove invalid relation first')
+    result = manual(row)
+  }
+  if (receipt) yield q('INSERT INTO relation_receipts(key_hash,input_hash,result) VALUES (?,?,?)',
+    receipt.keyHash,receipt.inputHash,JSON.stringify(result))
+  return result
+}
+
+// 台账和主机可复用字符串 ID。只在源写入时标失效，预览没有副作用。
+function* invalidate(snapshot: Snapshot): Steps<void> {
+  for (const side of ['from','to']) {
+    const rows = yield q(`SELECT DISTINCT ${side}_kind AS kind,${side}_id AS id FROM resource_relations
+      WHERE ${side}_kind IN ('service','host') AND invalid_${side}=0`)
+    const refs = rows.map(resource)
+    const valid = yield* resolve(refs,snapshot)
+    for (const ref of refs) if (!valid.has(key(ref)))
+      yield q(`UPDATE resource_relations SET invalid_${side}=1,version=version+1 WHERE ${side}_kind=? AND ${side}_id=?`,
+        ref.kind,ref.id)
+  }
+}
+
+function* candidates({ kind, cursor, term }: CandidateFilter, snapshot: Snapshot) {
+  const size = 20
+  let refs: ResourceRef[]
+  if (kind === 'host' || kind === 'service') {
+    const data = yield* load(snapshot,kind === 'host')
+    const options = new Map<string,string>()
+    if (kind === 'host') {
+      for (const s of data.servers) options.set(s.id,s.name)
+      for (const h of snapshot.hosts!) options.set(h.id,h.label)
+    } else for (const s of data.services) options.set(s.id,s.name + ' ' + s.summary)
+    refs = [...options].filter(([id,name]) => id.toLowerCase().includes(term) || name.toLowerCase().includes(term))
+      .slice(cursor,cursor+size+1).map(([id]) => ({ kind,id }))
+  } else {
+    const [table,display] = fields[kind]
+    const text = kind === 'note' ? 'content' : kind === 'task' ? "title || ' ' || description" : display
+    const pattern = '%' + term.replace(/[!%_]/g, '!$&') + '%'
+    const rows: readonly Record<string,unknown>[] = yield q(`SELECT id FROM ${table}
+      WHERE lower(${text}) LIKE ? ESCAPE '!' OR CAST(id AS TEXT) LIKE ? ESCAPE '!'
+      ORDER BY id DESC LIMIT ? OFFSET ?`, pattern,pattern,size+1,cursor)
+    refs = rows.map(row => ({ kind,id: Number(row.id) }))
+  }
+  const page = refs.slice(0,size)
+  const found = yield* resolve(page,snapshot)
+  return { items: page.map(ref => found.get(key(ref))!), nextCursor: refs.length > size ? String(cursor + size) : null }
+}
+
 function* list({ root, limit, direction, cursor }: Filter, readers: Reader[], snapshot: Snapshot): Steps<RelationPage> {
   if (!(yield* resolve([root], snapshot)).size) throw unavailable()
   const unique = new Map<string,Relation>()
@@ -59,16 +138,35 @@ function* list({ root, limit, direction, cursor }: Filter, readers: Reader[], sn
       })
     }
   }
+  const invalid = new Set<number>()
+  for (const row of yield q(`SELECT * FROM resource_relations WHERE (from_kind=? AND from_id=?)
+    OR (to_kind=? AND to_id=?)`, root.kind,String(root.id),root.kind,String(root.id))) {
+    const edge = manual(row)
+    const outgoing = key(edge.fromRef) === key(root)
+    if (outgoing ? row.invalid_from : row.invalid_to) continue
+    const dir = edge.relationType === 'related' ? 'both' : outgoing ? 'out' : 'in'
+    if (direction !== 'both' && dir !== 'both' && dir !== direction) continue
+    if (outgoing ? row.invalid_to : row.invalid_from) invalid.add(edge.id)
+    const stableRef = outgoing ? edge.toRef : edge.fromRef
+    unique.set([edge.relationType,dir,key(stableRef)].join('/'), {
+      edge, relationship: edge.relationType, source: edge.fromRef, stableRef, direction: dir, title: null, status: 'unavailable',
+    })
+  }
   const ordered = [...unique.keys()].sort()
   const items = ordered.slice(cursor,cursor + limit).map(k => unique.get(k)!)
   const targets = yield* resolve(items.map(i => i.stableRef), snapshot)
-  return { items: items.map(i => ({ ...i, ...targets.get(key(i.stableRef)) })),
+  return { items: items.map(i => i.edge && invalid.has(i.edge.id) ? i : ({ ...i, ...targets.get(key(i.stableRef)) })),
     nextCursor: ordered.length > cursor + limit ? String(cursor + limit) : null }
 }
 
 type Run = <T>(fn: (snapshot: Snapshot) => Steps<T>, write: boolean) => Promise<T>
 function store(run: Run, readers: Reader[]): RelationStore {
-  return { list: filter => run(snapshot => list(filter, readers, snapshot), false) }
+  return {
+    list: filter => run(snapshot => list(filter, readers, snapshot), false),
+    candidates: filter => run(snapshot => candidates(filter,snapshot),false),
+    mutate: (command, receipt) => run(snapshot => mutate(command,snapshot,receipt),true),
+    invalidate: () => run(invalidate,true),
+  }
 }
 
 export function sqliteRelations(exec: (sql: string, args: Statement['args']) => readonly Record<string,unknown>[],
@@ -97,6 +195,7 @@ export function pgRelations(uow: UnitOfWork, readers: Reader[], catalog: {
   hosts: () => Promise<ReturnType<Catalog['hosts']>>
 }) {
   return store((fn, write) => uow.withTransaction(async tx => {
+    if (write) await tx.query("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('resource_relations'))")
     const snapshot: Snapshot = {}
     const steps = fn(snapshot)
     let step = steps.next()

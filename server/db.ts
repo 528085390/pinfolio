@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { verifyEventSnapshot } from './schema/events.js'
+import { verifyRelationSnapshot } from './schema/relations.js'
 import { verifyEventWebhooksSnapshot } from './schema/event-webhooks.js'
 import { verifyProjectSnapshot } from './schema/projects.js'
 import { verifyTaskSnapshot } from './schema/tasks.js'
@@ -29,6 +30,7 @@ verifyTaskSnapshot(db)
 verifyProjectSnapshot(db)
 verifyEventSnapshot(db)
 verifyEventWebhooksSnapshot(db)
+verifyRelationSnapshot(db)
 
 export function all<T = any>(sql: string, ...params: any[]): T[] {
   return db.prepare(sql).all(...params) as T[]

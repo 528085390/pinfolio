@@ -98,7 +98,7 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
         assert.equal(cmp.summary.tablesMatched, 21)
         assert.equal(pgDigest.secrets.failedCount, 0)
 
-        // 校验全部 31 张 IDENTITY 表序列已校准（插入新行 id > max_old_id，零 23505）
+        // 校验全部 32 张 IDENTITY 表序列已校准（插入新行 id > max_old_id，零 23505）
         const seqChecks: Array<{ tbl: string; sql: string; params: unknown[] }> = [
           { tbl: 'tags', sql: 'INSERT INTO tags (name, color) VALUES ($1, $2) RETURNING id', params: ['r4a-seq-tag', '#123456'] },
           { tbl: 'field_defs', sql: 'INSERT INTO field_defs (key, label) VALUES ($1, $2) RETURNING id', params: ['r4a_seq_field', 'Seq Field'] },
@@ -123,6 +123,7 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
           { tbl: 'host_alert_rules', sql: "INSERT INTO host_alert_rules(host_id,metric,threshold,recover_threshold,created_at,updated_at) VALUES ('*','cpu_pct',90,80,NOW(),NOW()) RETURNING id", params: [] },
           { tbl: 'host_alert_episodes', sql: "INSERT INTO host_alert_episodes(rule_id,host_id,status,opened_at,updated_at) SELECT MAX(id),'node-a','open',NOW(),NOW() FROM host_alert_rules RETURNING id", params: [] },
           { tbl: 'event_webhook_subscriptions', sql: "INSERT INTO event_webhook_subscriptions(name,url,secret_enc,secret_fingerprint,created_at,updated_at) VALUES ('r4a-seq','https://example.com/hook','enc:v1:seq','fp-seq',NOW(),NOW()) RETURNING id", params: [] },
+          { tbl: 'resource_relations', sql: "INSERT INTO resource_relations(from_kind,from_id,to_kind,to_id,relation_type,created_at) VALUES ('note','1','task','2','related',NOW()) RETURNING id", params: [] },
           { tbl: 'event_webhook_deliveries', sql: "INSERT INTO event_webhook_deliveries(subscription_id,event_id,delivery_key,status,next_attempt_at,created_at,updated_at) SELECT (SELECT MAX(id) FROM event_webhook_subscriptions),(SELECT MAX(id) FROM domain_events),'r4a:seq:del','pending',NOW(),NOW(),NOW() RETURNING id", params: [] },
           { tbl: 'inbox_items', sql: "INSERT INTO inbox_items(title,content,source_type,content_fingerprint,space_key,created_by_kind,captured_at,updated_at) VALUES ('title','body','text','test','owner','owner',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id", params: [] },
           { tbl: 'agent_audit', sql: "INSERT INTO agent_audit(agent_id,action,occurred_at,status,request_id) SELECT MAX(id),'search',1,200,'test' FROM agent_tokens RETURNING id", params: [] },

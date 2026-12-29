@@ -27,7 +27,7 @@ export class JsonServicesRepository implements ServicesLedgerRepository {
   private readonly file: string
   private readonly backupDir: string
 
-  constructor(file: string = SERVICES_FILE) {
+  constructor(file: string = SERVICES_FILE, private afterSave?: () => Promise<void>) {
     this.file = file
     this.backupDir = join(dirname(file), 'services-backups')
   }
@@ -90,7 +90,11 @@ export class JsonServicesRepository implements ServicesLedgerRepository {
 
   async readLedger(file: string = this.file): Promise<ServicesLedger> { return this.readLedgerSync(file) }
   async load(): Promise<ServicesPayload> { return this.loadSync() }
-  async save(data: ServicesData): Promise<ServicesPayload> { return this.saveSync(data) }
+  async save(data: ServicesData): Promise<ServicesPayload> {
+    const saved = this.saveSync(data)
+    await this.afterSave?.()
+    return saved
+  }
   async listBackups(): Promise<string[]> { return this.listBackupsSync() }
 
   async exportLedgerJson(): Promise<string> {

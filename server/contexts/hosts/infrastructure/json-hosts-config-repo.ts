@@ -10,7 +10,7 @@ const DEFAULT_HOSTS: HostMeta[] = []
 export class JsonHostsConfigRepository implements HostsConfigRepository {
   private cached: MetricsConfig | null = null
 
-  constructor(private readonly dataDir: string) {}
+  constructor(private readonly dataDir: string, private afterSave?: () => Promise<void>) {}
 
   private configFile(): string {
     return join(this.dataDir, 'metrics.json')
@@ -45,7 +45,7 @@ export class JsonHostsConfigRepository implements HostsConfigRepository {
     this.cached = null
   }
 
-  saveHosts(hosts: HostMeta[]): HostMeta[] {
+  async saveHosts(hosts: HostMeta[]): Promise<HostMeta[]> {
     const file = this.configFile()
     const next = mergeMetricsFile(this.readRaw(), hosts)
     mkdirSync(this.dataDir, { recursive: true })
@@ -53,6 +53,7 @@ export class JsonHostsConfigRepository implements HostsConfigRepository {
     writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n', 'utf8')
     renameSync(tmp, file)
     this.resetConfig()
+    await this.afterSave?.()
     return this.getConfig().hosts
   }
 }

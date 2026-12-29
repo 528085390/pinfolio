@@ -1,8 +1,8 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import type { Kind, Resource, ResourceRef, Relation, RelationPage } from '../../shared/relations'
+import { kinds, manualTypes, type ManualType, type Kind, type Resource, type ResourceRef, type RelationPage } from '../../shared/relations'
 import { request } from '../lib/api'
 import { t } from '../lib/i18n'
-import { kindLabel, statusLabel } from '../pages/ProjectPicker'
+import { Picker, kindLabel, statusLabel } from '../pages/ProjectPicker'
 import '../styles/relations.css'
 
 export const OpenResource = createContext<(resource: Resource) => void>(() => {})
@@ -22,10 +22,45 @@ function state({ stableRef: { kind }, status, archived }: Resource) {
 
 function groups() {
   return {
+    related: t('双向关联'), documents: t('文档说明'), references: t('资源引用'),
     membership: t('项目归属'), source: t('任务来源'), result: t('任务成果'), dependency: t('任务依赖'),
     inventory: t('资产关联'), deployment: t('部署关系'), monitoring: t('观测配置'),
     eventTask: t('事件关联任务'), eventSource: t('事件来源'),
   }
+}
+
+function Chooser({ root, saving, add }: {
+  root: ResourceRef; saving: boolean
+  add: (target: ResourceRef, type: ManualType, reverse: boolean) => void
+}) {
+  const [kind, choose] = useState<Kind>(root.kind === 'note' ? 'service' : 'note')
+  const [target, select] = useState<Resource>()
+  const [type, setType] = useState<ManualType>('related')
+  const [reverse, flip] = useState(false)
+  if (target) return <div className="rel-list">
+    <strong>{name(target.stableRef.kind)} #{target.stableRef.id} · {target.title}</strong>
+    <select className="input" disabled={saving} aria-label={t('关系类型')} value={type}
+      onChange={e => { setType(e.target.value as ManualType); flip(false) }}>
+      {manualTypes.map(k => <option key={k} value={k}>{groups()[k]}</option>)}
+    </select>
+    {type !== 'related' && <select className="input" disabled={saving} aria-label={t('关系方向')}
+      value={Number(reverse)} onChange={e => flip(e.target.value === '1')}>
+      <option value="0">{name(root.kind)} #{root.id} → {name(kind)} #{target.stableRef.id}</option>
+      <option value="1">{name(kind)} #{target.stableRef.id} → {name(root.kind)} #{root.id}</option>
+    </select>}
+    <button type="button" className="btn btn-primary btn-sm" disabled={saving}
+      onClick={() => add(target.stableRef,type,reverse)}>{t('确认关联')}</button>
+    <button type="button" className="btn btn-sm" disabled={saving} onClick={() => select(undefined)}>{t('重选对象')}</button>
+  </div>
+  return <>
+    <select className="input" aria-label={t('资源类型')} value={kind} onChange={e => choose(e.target.value as Kind)}>
+      {kinds.map(k => <option key={k} value={k}>{name(k)}</option>)}
+    </select>
+    <Picker<Resource> key={kind} path={'/relations/candidates?kind=' + kind} label={t('搜索名称、ID 或片段')}
+      option={r => ({ id: String(r.stableRef.id), label: name(kind) + ' #' + r.stableRef.id + ' · ' + state(r) + ' · ' + r.title, resource: r })}
+      confirm={t('选择对象')} exclude={root.kind === kind ? String(root.id) : undefined}
+      link={async (_, option) => select(option.resource)} />
+  </>
 }
 
 function List({ root }: { root: ResourceRef }) {
@@ -35,6 +70,24 @@ function List({ root }: { root: ResourceRef }) {
   const [epoch, retry] = useState(0)
   const [failed, fail] = useState(false)
   const [loading, busy] = useState(true)
+  const [choosing, choose] = useState(false)
+  const [saving, save] = useState(false)
+  const [notice, notify] = useState('')
+  async function change(path: string, body: object, remove = false) {
+    save(true)
+    notify('')
+    try {
+      await request('/relations' + path, { method: remove ? 'DELETE' : 'POST',
+        headers: { 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify(body) })
+      notify(remove ? t('关联已移除') : t('已关联'))
+      choose(false)
+      setPage(undefined)
+      more('')
+      retry(v => v + 1)
+    } catch {
+      notify(t('未确认更改，请刷新关联后核对。'))
+    } finally { save(false) }
+  }
   useEffect(() => {
     const abort = new AbortController()
     busy(true)
@@ -48,6 +101,15 @@ function List({ root }: { root: ResourceRef }) {
     return () => abort.abort()
   }, [root.kind, root.id, cursor, epoch])
   return <div className="rel-list">
+    <div className="proj-form-inline">
+      <button type="button" className="btn btn-sm" disabled={saving} onClick={() => { choose(!choosing); notify('') }}>
+        {choosing ? t('取消') : t('关联资源')}</button>
+      <button type="button" className="btn btn-sm" disabled={saving || loading}
+        onClick={() => { setPage(undefined); more(''); retry(v => v+1); notify('') }}>{t('刷新关联')}</button>
+    </div>
+    {choosing && <Chooser root={root} saving={saving} add={(target, relationType, reverse) =>
+      change('', { fromRef: reverse ? target : root, toRef: reverse ? root : target, relationType })} />}
+    {notice && <span role="status">{notice}</span>}
     {Object.entries(groups()).map(([type,label]) => {
       const rows = page?.items.filter(i => i.relationship === type)
       if (!rows?.length) return null
@@ -57,10 +119,12 @@ function List({ root }: { root: ResourceRef }) {
           const missing = row.title === null
           return <div className="rel-row" key={row.direction + kind + id}>
             <button type="button" disabled={missing} onClick={() => open(row)}>
-              {row.direction === 'in' ? '←' : '→'} {name(kind)} #{id} · {missing ? t('已失效') : row.title}
+              {row.direction === 'both' ? '↔' : row.direction === 'in' ? '←' : '→'} {name(kind)} #{id} · {missing ? t('已失效') : row.title}
               {!missing && <small> · {state(row)}</small>}
             </button>
-            <small>{t('管理入口')} · {name(row.source.kind)} #{row.source.id}</small>
+            {row.edge ? <button type="button" disabled={saving}
+              onClick={() => change('/' + row.edge!.id, { version: row.edge!.version }, true)}>{t('移除人工关联')}</button>
+              : <small>{t('管理入口')} · {name(row.source.kind)} #{row.source.id}</small>}
           </div>
         })}
       </div>
@@ -74,11 +138,12 @@ function List({ root }: { root: ResourceRef }) {
 
 function Panel({ root }: { root: ResourceRef }) {
   const [expanded, expand] = useState(false)
-  return <details className="rel-panel" onDoubleClick={e => e.stopPropagation()}
-    onToggle={e => expand(e.currentTarget.open)}>
-    <summary>{t('关联与被引用')}</summary>
+  return <div className="rel-panel" onDoubleClick={e => e.stopPropagation()}>
+    <button type="button" className="rel-toggle" aria-expanded={expanded} onClick={() => expand(!expanded)}>
+      <span aria-hidden="true">{expanded ? '▾' : '▸'}</span> {t('关联与被引用')}
+    </button>
     {expanded && <List root={root} />}
-  </details>
+  </div>
 }
 
 export function Relations(root: ResourceRef) {

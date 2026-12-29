@@ -4,6 +4,7 @@ import { basename, join } from 'node:path'
 import { backup as sqliteBackup, type DatabaseSync } from 'node:sqlite'
 import { gzipSync } from 'node:zlib'
 import { verifyEventSnapshot } from '../../../schema/events.js'
+import { verifyRelationSnapshot } from '../../../schema/relations.js'
 import { verifyEventWebhooksSnapshot } from '../../../schema/event-webhooks.js'
 import { verifyProjectSnapshot } from '../../../schema/projects.js'
 import { verifyTaskSnapshot } from '../../../schema/tasks.js'
@@ -25,6 +26,7 @@ export async function snapshotDb(db: DatabaseSync, target: string): Promise<void
   verifyProjectSnapshot(db)
   verifyEventSnapshot(db)
   verifyEventWebhooksSnapshot(db)
+  verifyRelationSnapshot(db)
   await sqliteBackup(db, target)
 }
 

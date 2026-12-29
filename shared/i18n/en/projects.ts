@@ -1,6 +1,19 @@
 import type { Dict } from '../core'
 
 export const projects: Dict = {
+  '双向关联': 'Related',
+  '文档说明': 'Documents',
+  '资源引用': 'References',
+  '关系类型': 'Relation type',
+  '关系方向': 'Direction',
+  '重选对象': 'Choose another resource',
+  '搜索名称、ID 或片段': 'Search name, ID or text',
+  '选择对象': 'Select resource',
+  '关联已移除': 'Link removed',
+  '已关联': 'Linked',
+  '未确认更改，请刷新关联后核对。': 'Change unconfirmed. Refresh links to check.',
+  '刷新关联': 'Refresh links',
+  '移除人工关联': 'Remove manual link',
   '关联与被引用': 'Links and backlinks',
   '管理入口': 'Manage in',
   '已失效': 'Unavailable',

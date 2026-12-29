@@ -186,7 +186,7 @@ test('PG17 临时集群演练检查归档、迁移和实际回读，成功或失
   assert.equal(result.archiveSha256, archiveSha256)
   assert.equal(result.restored, true)
   assert.match(result.postgres, /^17\./)
-  assert.deepEqual(result.migrations, ['0001_initial', '0002_push_watch', '0003_incidents', '0004_notifications', '0005_agent_access', '0006_inbox', '0007_tasks', '0008_projects_collab', '0009_events', '0010_event_webhooks_sources'])
+  assert.deepEqual(result.migrations, ['0001_initial', '0002_push_watch', '0003_incidents', '0004_notifications', '0005_agent_access', '0006_inbox', '0007_tasks', '0008_projects_collab', '0009_events', '0010_event_webhooks_sources', '0011_relations'])
   assert.equal(result.sequences, PG_IDENTITY_TABLES.length)
   assert.deepEqual(result.counts, dry.counts)
   assert.equal(Object.keys(result.checksums).length, PG_BACKUP_TABLES.length)
@@ -220,6 +220,7 @@ test('PG17 临时集群演练检查归档、迁移和实际回读，成功或失
     repack(s => {
       s.schemaMigrations = s.schemaMigrations.filter(m => m.version <= version)
       const removed = [
+        'resource_relations', 'relation_receipts',
         'tasks', 'task_dependencies', 'task_activities',
         'projects', 'project_links', 'task_progress_notes', 'agent_proposals',
         'event_publish_state', 'domain_events', 'event_handlings', 'event_task_links', 'event_subscriptions', 'event_checkpoints',

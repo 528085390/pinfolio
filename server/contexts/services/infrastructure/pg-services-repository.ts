@@ -93,6 +93,7 @@ export class PgServicesRepository implements ServicesLedgerRepository {
   constructor(
     private readonly db: QueryExecutor,
     private readonly uow: UnitOfWork,
+    private readonly afterSave?: () => Promise<void>,
   ) {}
 
   private async readCurrentState(
@@ -316,6 +317,7 @@ export class PgServicesRepository implements ServicesLedgerRepository {
         [MAX_REVISIONS],
       )
 
+      await this.afterSave?.()
       return { ...normalized, file: PG_LEDGER_SOURCE, version: nextVersion }
     })
   }

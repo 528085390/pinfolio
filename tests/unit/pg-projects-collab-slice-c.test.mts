@@ -27,7 +27,7 @@ test('PG17 projects/collab contract and independent schema restore', localPgOnly
         const report = await restorePgBackup({ pool: dest, file: archive.file })
         assert.ok(report.ok, JSON.stringify(report.errors))
         assert.equal(report.sequencesCalibrated.length, PG_IDENTITY_TABLES.length)
-        for (const table of ['projects', 'project_links', 'task_progress_notes', 'agent_proposals', 'agent_tokens', 'agent_audit']) {
+        for (const table of ['resource_relations', 'relation_receipts', 'projects', 'project_links', 'task_progress_notes', 'agent_proposals', 'agent_tokens', 'agent_audit']) {
           const query = 'SELECT * FROM ' + table + ' ORDER BY 1,2'
           assert.deepEqual((await dest.query(query)).rows, (await pool.query(query)).rows)
         }

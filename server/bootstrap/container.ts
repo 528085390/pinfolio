@@ -145,7 +145,8 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   const authRoute = createAuthRoute(identityUseCases)
 
   // 2. Services
-  const servicesRepo = new JsonServicesRepository()
+  const invalidateRelations = (): Promise<void> => relationStore.invalidate()
+  const servicesRepo = new JsonServicesRepository(undefined, invalidateRelations)
   const servicesUseCases = new ServicesUseCases(servicesRepo)
 
   // 3. Notes
@@ -161,7 +162,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   const tasks = new Tasks(sqliteTasks((sql, args) => db.prepare(sql).all(...args), withTransaction), receiptHash, () => loadKey(dataDir).toString('hex'))
   const taskRoute = createTaskRoute(tasks, ownerHandler(identityUseCases, demoInfo))
   const inboxRoute = createInboxRoute(inbox, ownerHandler(identityUseCases, demoInfo))
-  const hostsConfigRepo = new JsonHostsConfigRepository(dataDir)
+  const hostsConfigRepo = new JsonHostsConfigRepository(dataDir, invalidateRelations)
   const projects = new Projects(sqliteProjects((sql, args) => db.prepare(sql).all(...(args as Array<string | number | null>)), withTransaction, {
     services: () => servicesRepo.loadSync().services.map(s => ({ id: s.id, name: s.name })),
     hosts: () => hostsConfigRepo.getConfig().hosts.map(h => ({ id: h.id, name: h.label })),
@@ -180,8 +181,9 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
     ),
   )
   const eventRoute = createEventRoute(events, ownerHandler(identityUseCases, demoInfo))
-  const relations = new Relations(sqliteRelations((sql, args) => db.prepare(sql).all(...args), withTransaction,
-    [workflow, deployments], { ledger: () => servicesRepo.loadSync(), hosts: () => hostsConfigRepo.getConfig().hosts }))
+  const relationStore = sqliteRelations((sql, args) => db.prepare(sql).all(...args), withTransaction,
+    [workflow, deployments], { ledger: () => servicesRepo.loadSync(), hosts: () => hostsConfigRepo.getConfig().hosts })
+  const relations = new Relations(relationStore, receiptHash, () => loadKey(dataDir).toString('hex'))
   const relationRoute = createRelationRoute(relations, ownerHandler(identityUseCases, demoInfo))
   const agents = createAgentRoute(new AgentAccess(agentStore, inbox, tasks, projects, collab, events), identityUseCases, demoInfo, attachmentsRoute)
   const notesUseCases = new NotesUseCases(notesRepo)

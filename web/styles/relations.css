@@ -1,5 +1,5 @@
 .rel-panel { margin-block: 10px; min-width: 0; font-size: 13px; text-align: start; overflow-wrap: anywhere; }
-.rel-panel summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.rel-panel .rel-toggle { background: none; border: none; color: inherit; font: inherit; cursor: pointer; font-weight: 600; padding: 6px 0; }
 .rel-list, .rel-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .rel-list { padding: 8px; border: 1px solid var(--line); border-radius: 10px; }
 .rel-row { padding-block: 6px; gap: 2px; }
