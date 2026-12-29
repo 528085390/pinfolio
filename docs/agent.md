@@ -140,7 +140,7 @@ node dist/pinfolio.mjs projects get 1 --json
 
 ## Event subscriptions and cursors
 
-`events:read` and `events:ack` default to off. `events:ack` requires `events:read`. Event visibility intersects with live resource permissions (`monitors:read` for monitor incidents, `tasks:read` + `taskRange` for overdue tasks). Changing filters, Agent scopes/ranges (`authz_version`), or lagging behind `retention_floor_seq` returns `409 CURSOR_REBUILD_REQUIRED` until explicitly reset.
+`events:read` and `events:ack` default to off. `events:ack` requires `events:read`. Event visibility intersects with live resource permissions (`monitors:read` for monitor incidents, `tasks:read` + `taskRange` for task events). Changing filters, Agent scopes/ranges (`authz_version`), or lagging behind `retention_floor_seq` returns `409 CURSOR_REBUILD_REQUIRED` until explicitly reset.
 
 ```sh
 node dist/pinfolio.mjs events list --json

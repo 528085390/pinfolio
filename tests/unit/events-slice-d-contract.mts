@@ -96,10 +96,11 @@ export async function sliceDContract(
   // 0. Sources contract: all 5 sources supported since Slice E
   const sourcesRes = await ownerReq('/events/sources')
   assert.equal(sourcesRes.status, 200)
-  const sourcesBody = (await json(sourcesRes)) as { items: Array<{ source: string; supported: boolean }> }
+  const sourcesBody = (await json(sourcesRes)) as { items: Array<{ source: string; label: string; supported: boolean }> }
   const sourceMap = new Map(sourcesBody.items.map(s => [s.source, s.supported]))
   assert.equal(sourceMap.get('monitor'), true)
   assert.equal(sourceMap.get('task'), true)
+  assert.equal(sourcesBody.items.find(s => s.source === 'task')?.label, 'Task events')
   assert.equal(sourceMap.get('backup'), true)
   assert.equal(sourceMap.get('asset'), true)
   assert.equal(sourceMap.get('host'), true)

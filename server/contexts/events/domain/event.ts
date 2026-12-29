@@ -4,7 +4,7 @@ export type Row = Record<string, unknown>
 
 export const EVENT_SOURCES = [
   { source: 'monitor', label: 'Monitor incidents', supported: true },
-  { source: 'task', label: 'Task overdue', supported: true },
+  { source: 'task', label: 'Task events', supported: true },
   { source: 'backup', label: 'Backup failures', supported: true },
   { source: 'asset', label: 'Asset expiry', supported: true },
   { source: 'host', label: 'Host metrics (explicit rules only)', supported: true },

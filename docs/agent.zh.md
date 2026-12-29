@@ -140,7 +140,7 @@ node dist/pinfolio.mjs projects get 1 --json
 
 ## 事件订阅与独立游标
 
-`events:read` 与 `events:ack` 默认关闭，`events:ack` 需配套 `events:read`。事件可见性与底层资源实时权限取交集（监控故障需 `monitors:read`，任务逾期需 `tasks:read` + `taskRange`）。修改筛选条件、管理员调整权限（`authz_version` 递增）或游标早于 `retention_floor_seq` 时拉流/ACK 返回 `409 CURSOR_REBUILD_REQUIRED`，必须显式 `reset` 重建游标。
+`events:read` 与 `events:ack` 默认关闭，`events:ack` 需配套 `events:read`。事件可见性与底层资源实时权限取交集（监控故障需 `monitors:read`，任务事件需 `tasks:read` + `taskRange`）。修改筛选条件、管理员调整权限（`authz_version` 递增）或游标早于 `retention_floor_seq` 时拉流/ACK 返回 `409 CURSOR_REBUILD_REQUIRED`，必须显式 `reset` 重建游标。
 
 ```sh
 node dist/pinfolio.mjs events list --json

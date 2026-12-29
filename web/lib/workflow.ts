@@ -62,6 +62,16 @@ export function actionLabel(action: string) {
   return label === activity ? action : label
 }
 
+export function eventSourceLabel(source: string): string {
+  return ({
+    monitor: t('监控故障'),
+    task: t('任务事件'),
+    backup: t('备份'),
+    asset: t('资产到期'),
+    host: t('主机指标'),
+  } as Record<string, string>)[source] ?? source
+}
+
 export function eventTypes(): Record<string, string> {
   return {
     'monitor.incident.opened': t('观测故障发生'), 'monitor.incident.closed': t('观测故障结束'),
@@ -75,6 +85,29 @@ export function eventTypes(): Record<string, string> {
 
 // 只识别生产者的固定前缀和结尾，保留用户标题、未知格式和原始审计数据。
 export function eventSummary({ type, summary }: { type: string; summary: string }) {
+  if (type === 'task.queue.claimed') {
+    const m = /^Task #(\d+) claimed \(attempt #(\d+), epoch #?(\d+)\)$/.exec(summary)
+    return m ? t('任务 #{taskId} 已领取（第 {attempt} 次尝试，代次 {epoch}）', { taskId: m[1], attempt: m[2], epoch: m[3] }) : summary
+  }
+  if (type === 'task.queue.submitted') {
+    const m = /^Task #(\d+) submitted via queue attempt #(\d+)$/.exec(summary)
+    return m ? t('任务 #{taskId} 已通过队列交付（第 {attempt} 次尝试）', { taskId: m[1], attempt: m[2] }) : summary
+  }
+  if (type === 'task.queue.expired') {
+    const m = /^Task #(\d+) lease expired on attempt #(\d+)(?: \((requeued|unknown outcome)\))?$/.exec(summary)
+    if (!m) return summary
+    if (m[3] === 'requeued') {
+      return t('任务 #{taskId} 租约过期（第 {attempt} 次尝试，已重入队）', { taskId: m[1], attempt: m[2] })
+    }
+    if (m[3] === 'unknown outcome') {
+      return t('任务 #{taskId} 租约过期（第 {attempt} 次尝试，结果未知待恢复）', { taskId: m[1], attempt: m[2] })
+    }
+    return t('任务 #{taskId} 租约过期（第 {attempt} 次尝试）', { taskId: m[1], attempt: m[2] })
+  }
+  if (type === 'task.queue.failed') {
+    const m = /^Task #(\d+) queue attempt #(\d+) failed \(([^)]+)\)$/.exec(summary)
+    return m ? t('任务 #{taskId} 队列执行失败（第 {attempt} 次尝试，{code}）', { taskId: m[1], attempt: m[2], code: m[3] }) : summary
+  }
   const prefixes: Record<string, RegExp> = {
     'monitor.incident.opened': /^Monitor incident opened: /,
     'monitor.incident.closed': /^Monitor incident closed: /,

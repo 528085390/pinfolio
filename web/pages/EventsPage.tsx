@@ -4,7 +4,7 @@ import { AlertTriangle, BellRing, CheckCircle2, ChevronRight, KeyRound, ListPlus
 import { request } from '../lib/api'
 import { t } from '../lib/i18n'
 import { Spinner } from '../components/ui'
-import { eventSummary, eventTypes, taskState } from '../lib/workflow'
+import { eventSourceLabel, eventSummary, eventTypes, taskState } from '../lib/workflow'
 import '../styles/inbox.css'
 import '../styles/events.css'
 
@@ -81,13 +81,7 @@ const severityLabel = (s: string) => ({
   critical: t('严重'),
 } as Record<string, string>)[s] ?? s
 
-const sourceLabel = (s: string) => ({
-  monitor: t('监控故障'),
-  task: t('任务逾期'),
-  backup: t('备份'),
-  asset: t('资产到期'),
-  host: t('主机指标'),
-} as Record<string, string>)[s] ?? s
+const EVENT_SOURCE_ORDER = ['monitor', 'task', 'backup', 'asset', 'host'] as const
 
 export default function EventsPage({
   focusId,
@@ -461,7 +455,7 @@ export default function EventsPage({
       <div className="ev-sources" aria-label={t('事件来源状态')}>
         {sources.map(s => (
           <span key={s.source} className={`ev-source-pill ${s.supported ? 'is-on' : 'is-off'}`}>
-            {sourceLabel(s.source)} · {s.supported ? t('已启用') : t('未支持')}
+            {eventSourceLabel(s.source)} · {s.supported ? t('已启用') : t('未支持')}
           </span>
         ))}
       </div>
@@ -611,20 +605,28 @@ export default function EventsPage({
         </div>
       )}
 
-      {tab === 'stream' && (
+      {tab === 'stream' && (() => {
+        const types = eventTypes()
+        const groupedTypes = EVENT_SOURCE_ORDER.map(src => ({
+          source: src,
+          entries: Object.entries(types).filter(([key]) => key.startsWith(src + '.')),
+        })).filter(group => group.entries.length > 0)
+        return (
         <>
       <div className="ev-filters">
         <select className="input" aria-label={t('来源')} value={source} onChange={e => setSource(e.target.value)}>
           <option value="">{t('全部来源')}</option>
-          <option value="monitor">{t('监控故障')}</option>
-          <option value="task">{t('任务逾期')}</option>
-          <option value="backup">{t('备份')}</option>
-          <option value="asset">{t('资产到期')}</option>
-          <option value="host">{t('主机指标')}</option>
+          {EVENT_SOURCE_ORDER.map(src => (
+            <option key={src} value={src}>{eventSourceLabel(src)}</option>
+          ))}
         </select>
         <select className="input" aria-label={t('类型')} value={type} onChange={e => setType(e.target.value)}>
           <option value="">{t('全部类型')}</option>
-          {Object.entries(eventTypes()).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          {groupedTypes.map(group => (
+            <optgroup key={group.source} label={eventSourceLabel(group.source)}>
+              {group.entries.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </optgroup>
+          ))}
         </select>
         <select className="input" aria-label={t('严重级')} value={severity} onChange={e => setSeverity(e.target.value)}>
           <option value="">{t('全部级别')}</option>
@@ -666,7 +668,8 @@ export default function EventsPage({
                     <strong>#{ev.id} · {eventSummary(ev)}</strong>
                     <span className="ib-meta">
                       <span className={`ev-badge ev-sev-${ev.severity}`}>{severityLabel(ev.severity)}</span>
-                      <span className="ib-source">{sourceLabel(ev.source)}</span>
+                      <span className="ib-source">{eventSourceLabel(ev.source)}</span>
+                      <span className="ev-badge ev-type">{types[ev.type] ?? ev.type}</span>
                       <span>{handlingLabel(ev.handling.status)}</span>
                       <time>{new Date(ev.recordedAt).toLocaleString()}</time>
                     </span>
@@ -708,8 +711,8 @@ export default function EventsPage({
                   <Relations kind="event" id={detail.id} />
                   <details><summary>{t('审计字段')}</summary><code>{detail.type} · {detail.summary}</code></details>
                   <div className="ev-kv">
-                    <span>{t('类型')}</span><span>{eventTypes()[detail.type] ?? detail.type}</span>
-                    <span>{t('来源')}</span><span>{sourceLabel(detail.source)}</span>
+                    <span>{t('类型')}</span><span>{types[detail.type] ?? detail.type}</span>
+                    <span>{t('来源')}</span><span>{eventSourceLabel(detail.source)}</span>
                     <span>{t('严重级')}</span><span className={`ev-badge ev-sev-${detail.severity}`}>{severityLabel(detail.severity)}</span>
                     <span>{t('首次发生')}</span><span>{new Date(detail.occurredAt).toLocaleString()}</span>
                     <span>{t('系统记录')}</span><span>{new Date(detail.recordedAt).toLocaleString()}</span>
@@ -807,7 +810,8 @@ export default function EventsPage({
         </aside>
       </div>
         </>
-      )}
+        )
+      })()}
     </div>
   )
 }

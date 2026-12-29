@@ -46,6 +46,10 @@ Expand Links and backlinks on a note card or preview, task, project, asset, host
 
 Stable IDs survive renames. Archived items remain accessible to owners. Remove an unavailable manual link and select a replacement. Use the indicated source module for project membership, deployments, monitors, task dependencies and results or tasks created from events. Refresh links after network errors. This release uses explicit structured links. Saving or previewing Markdown leaves links and ordinary URLs unchanged.
 
+## Events
+
+In Events, the `task` source is labeled **Task events**, with separate type labels and filter options for overdue tasks and queue lifecycle events (claimed, lease expired, submitted, failed) alongside raw audit fields. Queue summaries localize to the active UI language while stored event semantics, webhook payloads, and consumer cursors remain unchanged.
+
 ## Automation rules
 
 Configure constrained internal event rules in **Settings → Automation rules** using **When… happens / And… matches / Then… run**. New rules start as disabled drafts and can be dry-run against real events or a synthetic fixture without writing tasks, events, or receipts. Enabling only consumes events committed after the enable position; bounded historical replay (up to 20 events) requires explicit preview and confirmation.
