@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { searchScopes, type SearchGroup } from '../../../shared/search'
 import { api } from '../../lib/api'
 
@@ -11,7 +11,7 @@ export function useSearch(term: string, mail: boolean) {
   const [attempt, setAttempt] = useState(0)
   const generation = useRef(0)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setGroups([])
     setFailed(false)
     setLoading(Boolean(term))

@@ -287,7 +287,8 @@ export default function TasksPage({ target, openNote, initialView, clearTarget }
   }, [query,epoch])
   function chooseView(key: string) {
     setView(key)
-    setFilters({ ...filters, status: '' })
+    const compatible = !fixedStatus(key) && (key === 'all' || !['done','cancelled'].includes(filters.status))
+    setFilters({ ...filters, status: compatible ? filters.status : '' })
   }
   function changeStatus(status: string) {
     if (fixedStatus(view) || status === 'done' || status === 'cancelled') setView('all')
@@ -299,7 +300,7 @@ export default function TasksPage({ target, openNote, initialView, clearTarget }
         onClick={() => chooseView(key)}>{label}</button>)}
     </div><button className="btn btn-primary" onClick={() => select(0)}><Plus size={16}/>{t('新建任务')}</button></div>
     <div className="task-filters">
-      <input className="input" type="search" maxLength={200} aria-label={t('搜索任务标题或说明')} placeholder={t('搜索任务标题或说明')}
+      <input className="input" type="search" maxLength={200} aria-label={t('搜索标题或说明')} placeholder={t('搜索标题或说明')}
         value={filters.q} onChange={e => setFilters({ ...filters, q: e.target.value })} />
       <select className="input" aria-label={t('负责人')} value={filters.assignee}
         onChange={e => setFilters({ ...filters, assignee: e.target.value })}>

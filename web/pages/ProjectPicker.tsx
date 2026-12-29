@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { Link2 } from 'lucide-react'
 import { request } from '../lib/api'
 import { STATUS_META } from '../lib/format'
@@ -42,7 +42,7 @@ export function Picker<T>({ path, label, option, confirm, disabled, link, status
   const [epoch, reload] = useState(0)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  useEffect(() => {
+  useLayoutEffect(() => {
     const abort = new AbortController()
     setLoading(true)
     setFailed(false)

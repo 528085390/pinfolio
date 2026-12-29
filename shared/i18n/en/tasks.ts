@@ -15,7 +15,7 @@ export const tasks: Dict = {
   '创建、开始和交付任务': 'Create, start and submit tasks',
   '创建任务': 'Create task',
   '前置任务': 'Prerequisites',
-  '搜索任务标题或说明': 'Search task titles or descriptions',
+  '搜索标题或说明': 'Search task titles or descriptions',
   '全部负责人': 'All assignees',
   '全部优先级': 'All priorities',
   '共 {n} 项任务': v => v.n === 1 ? '1 task' : v.n + ' tasks',

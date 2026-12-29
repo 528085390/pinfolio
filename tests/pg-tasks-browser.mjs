@@ -36,7 +36,7 @@ try {
       await pool.query("INSERT INTO api_tokens(id,name,token_hash,created_at) VALUES ($1,'e2e',$2,NOW())",
         [randomBytes(8).toString('hex'),createHash('sha256').update(token).digest('hex')])
       const runner = spawn(process.execPath, ['tests/run.mjs','--only=ci'], {
-        env: { ...process.env, E2E_BASE: base, PINBOARD_TOKEN: token, E2E_ONLY: 'e2e-tasks,e2e-task-queues' },
+        env: { ...process.env, E2E_BASE: base, PINBOARD_TOKEN: token, E2E_ONLY: 'e2e-tasks,e2e-task-queues,e2e-task-search' },
         stdio: 'inherit', windowsHide: true,
       })
       const [code] = await once(runner, 'close')
