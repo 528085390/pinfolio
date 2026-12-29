@@ -251,6 +251,29 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 
 录入 201 返回 `{id,version,updatedAt,deduplicated}`，按 id 回读当前详情。网页写可带 Idempotency-Key。相同身份和键重试同操作及输入，返回首次成功回执。异键同空间命中返回原 ID 和 deduplicated=true，保留分类与状态。转换后只回链，目标被删也不自动重建。
 
+### 智能收件箱附件与整理建议（Issue #28，SQLite v22 / PG 0012）
+
+以下扩展接口均仅限所有者同源 Cookie 会话（拒绝 Bearer 与演示身份），状态独立于 `inbox_items.status`（`pending`/`converted`/`dismissed`）。受限 Agent 仅保留原有投递与读取自己箱项的能力，访问下列路径返回 403。
+
+| 方法 | 路径 | 参数与结果 |
+|---|---|---|
+| GET | `/inbox/:id/attachments` | 列出该箱项关联的附件（含 `state`: `staging`/`committed`、`extractStatus`、`extractedPreview`、`sha256`） |
+| POST | `/inbox/:id/attachments` | 绑定已上传附件（`{attachmentId, role?}`），严格校验魔数白名单（PNG/JPEG/WebP、TXT/MD、PDF），单个上限 25 MiB；递增箱项 `version` 并将旧建议标 `stale` |
+| POST | `/inbox/:id/attachments/upload` | 带 `x-pinfolio-upload: 1` 与 `?name=` 的二进制上传，复用附件存储/配额/SHA-256 并以 `staging` 挂接到箱项 |
+| GET | `/inbox/:id/attachments/:attachmentId` | 所有者回读箱项附件（校验归属关系，沿用 `inline`/`attachment` 与 `nosniff` 响应头，支持 Range） |
+| DELETE | `/inbox/:id/attachments/:attachmentId` | 移除 `staging` 附件（已归档 `committed` 返回 409），递增箱项 `version` 并将旧建议标 `stale` |
+| GET | `/inbox/:id/duplicates` | 同空间候选重复提示（精确指纹、同附件 `sha256`、近似文本 Jaccard），不跨 Agent 空间泄露存在性 |
+| POST | `/inbox/:id/enrichment` | 传 `{version?, mode?, key?, sync?}`（默认 `mode="rules"` 纯本地规则，默认不开启在线模型）。支持 `Idempotency-Key` 幂等重放，返回 `InboxEnrichment` |
+| POST | `/inbox/enrichment/batch` | 批量提交 `{itemIds, mode?, key?}`，硬上限 24 条；有界队列并发执行，各任务状态独立，重放不重复执行已成功项 |
+| GET | `/inbox/:id/enrichment` | 返回 `{latest, status, items}`（限量历史，无记录时 `status="not_requested"`） |
+| GET | `/inbox/:id/enrichment/jobs/:jobId` | 查询单条整理任务状态与结构化结果（`queued`/`running`/`succeeded`/`failed`/`cancelled`/`stale`） |
+| POST | `/inbox/:id/enrichment/:jobId/cancel` | 取消排队中或运行中的任务（终态冲突返回 409） |
+| POST | `/inbox/:id/enrichment/:jobId/retry` | 重试 `failed`/`cancelled` 且输入版本未变的任务；拒绝重试 `succeeded`（409） |
+| POST | `/inbox/:id/enrichment/:jobId/apply` | 传 `{version, jobVersion?, selectedFields, editedValues}`。校验当前版本与建议版本（旧建议或编辑冲突返回 409，绝不覆盖人工分类），仅写入确认字段并记录 `applied` 审计，之后再显式走 `POST /inbox/:id/convert` |
+| POST | `/inbox/:id/extract-url` | 可选网页正文提取，默认关闭（返回 403）。仅在 `INBOX_URL_EXTRACT=1` 时启用，强制 HTTP(S)、无 Cookie、复用 `withProbeResponse` 逐跳防 SSRF/私网/云元数据 |
+
+转换语义：当箱项存在 `staging` 附件且 `POST /inbox/:id/convert` 转为 `note` 时，在同一事务内原子写入 `note_attachments`、清除 `orphaned_at`、追加附件 Markdown 引用并保留来源 URL，同时将 `inbox_attachments.state` 置为 `committed`；无 `inbox_attachments` 的旧箱项仍保持禁用自动正文附件绑定。转为 `task` 时不会把未归档暂存附件挂为任务成果。暂存附件在 7 天孤儿清扫中受保护，不会被误删。
+
 ## 事务中心
 
 以下路径相对 `/api`。所有者需同源 Cookie，会话外访问返回 401。Agent 缺 scope 或调用所有者操作返回 403。目标不存在或不可见返回 404，参数错误 400，版本、键、状态、环路或阻塞冲突 409。错误为 `{error,code,message,requestId}`，error 等于 message。

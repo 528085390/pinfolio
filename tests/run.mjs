@@ -48,6 +48,7 @@ const CORE = [
   ['e2e-notifications', 'e2e-notifications.mjs'],
   ['e2e-tasks', 'e2e-tasks.mjs'],
   ['e2e-inbox', 'e2e-inbox.mjs'],
+  ['e2e-inbox-smart', 'e2e-inbox-smart.mjs'],
   ['e2e-i18n', 'e2e-i18n.mjs'],
   // e2e-services 已按当前服务台账 UI 重写，在 --only=services 与 CI 独立步骤中运行。
 ]

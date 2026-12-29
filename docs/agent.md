@@ -95,6 +95,8 @@ node tools/pinfolio.mjs operations status --key capture-1 --json
 
 With inbox:read and inbox:write, call inbox_capture with `{"content":"example","key":"capture-2","tags":["docs"]}`. Example receipt `{"id":7,"version":1,"updatedAt":"2026-12-01T00:00:00Z","deduplicated":false}`. With inbox:read, inbox_list accepts `{"tag":"docs"}` and returns items and nextCursor. inbox_get accepts `{"id":7}` and returns the capture including untrusted text. All tools are scoped to this Agent. Query operation_status with the same key using the original operation's permissions. Retry an unknown result with the same key and payload.
 
+Smart Inbox endpoints added in Issue #28 (`/api/inbox/:id/attachments*`, `/duplicates`, `/enrichment*`, `/enrichment/batch`, `/extract-url`) are strictly owner-only same-origin session routes. Restricted Agents receive `403` and cannot inspect other Agents' captures or duplicate attachment fingerprints.
+
 ## Task grants and delivery
 
 tasks:write requires tasks:read. No new scopes are granted on upgrade. Explicit taskIds (positive integer array, default empty, or "*") supplement tasks created by or currently assigned to this identity. Reassignment removes assignment-based access. Task grants never authorize a note or attachment. Save the result note before submitting its ID, or provide a summary. in_review awaits owner acceptance. Query operation_status using the same key and identity after response loss. Retry unconfirmed requests unchanged and re-read on 409. Run pnpm build:clients first. The detail example is abbreviated.
