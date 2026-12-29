@@ -55,7 +55,8 @@ const SUITES = {
   core: CORE,
   services: [['e2e-services', 'e2e-services.mjs']],
   // CI 只跑「不依赖外部服务」的那批：core 全部 + 影响查询 + 空观测页 + 首次工作流。
-  ci: [...CORE, ['e2e-impact', 'e2e-impact.mjs'], ['e2e-monitor-empty', 'e2e-monitor-empty.mjs'], ['e2e-workflow', 'e2e-workflow.mjs']],
+  ci: [...CORE, ['e2e-impact', 'e2e-impact.mjs'], ['e2e-monitor-empty', 'e2e-monitor-empty.mjs'],
+    ['e2e-workflow', 'e2e-workflow.mjs'], ['e2e-task-queues', 'e2e-task-queues.mjs']],
   monitor: [
     ['e2e-monitor-note', 'e2e-monitor-note.mjs'],
     ['e2e-monitor-beat-tip', 'e2e-monitor-beat-tip.mjs'],

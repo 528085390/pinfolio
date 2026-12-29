@@ -3,7 +3,7 @@ import { Check, RefreshCw, ShieldAlert, X } from 'lucide-react'
 import { request } from '../lib/api'
 import { Spinner } from '../components/ui'
 import { t } from '../lib/i18n'
-import { actionLabel, taskState } from '../lib/workflow'
+import { actionLabel, confirmTaskApproval, taskState } from '../lib/workflow'
 import '../styles/inbox.css'
 import '../styles/projects.css'
 
@@ -176,15 +176,20 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
                   <span>{item.assigneeName}</span>
                   {item.resultNote.status === 'available' && item.resultNote.id ? (
                     <button className="btn btn-ghost btn-sm" onClick={() => openNote(item.resultNote.id!)}>#{item.resultNote.id}</button>
-                  ) : <span>{item.resultNote.status === 'unavailable' ? t('成果便签不可用') : t('无成果便签')}</span>}
+                  ) : item.resultNote.status === 'unavailable'
+                    ? <span className="proj-warn" role="alert">{t('成果便签不可用，请在验收前核实交付内容。')}</span>
+                    : <span>{t('无成果便签')}</span>}
                 </div>
                 {item.deliverySummary && <div className="collab-delivery">{item.deliverySummary}</div>}
                 <div className="proj-form-inline">
                   <input className="input" placeholder={t('退回理由（必填）')} value={rejectReasons[item.id] ?? ''}
                     onChange={e => setRejectReasons(old => ({ ...old, [item.id]: e.target.value }))} />
-                  <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => void act(async () => {
-                    await request('/tasks/' + item.id + '/approve', { method: 'POST', body: JSON.stringify({ version: item.version }) })
-                  })}><Check size={14} />{t('通过验收')}</button>
+                  <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => {
+                    if (!confirmTaskApproval(item.resultNote)) return
+                    void act(async () => {
+                      await request('/tasks/' + item.id + '/approve', { method: 'POST', body: JSON.stringify({ version: item.version }) })
+                    })
+                  }}><Check size={14} />{t('通过验收')}</button>
                   <button className="btn btn-sm" disabled={busy || !(rejectReasons[item.id] ?? '').trim()} onClick={() => void act(async () => {
                     await request('/tasks/' + item.id + '/reject', { method: 'POST', body: JSON.stringify({ version: item.version, reason: rejectReasons[item.id] }) })
                     setRejectReasons(old => ({ ...old, [item.id]: '' }))

@@ -3,7 +3,7 @@ import { ChevronRight, CircleCheck, ListChecks, Plus, X } from 'lucide-react'
 import { request } from '../lib/api'
 import { t } from '../lib/i18n'
 import { Spinner } from '../components/ui'
-import { eventSummary, taskState as state, taskActivity as activity } from '../lib/workflow'
+import { confirmTaskApproval, eventSummary, taskState as state, taskActivity as activity } from '../lib/workflow'
 import { ProjectPicker } from './ProjectPicker'
 import '../styles/inbox.css'
 import '../styles/tasks.css'
@@ -163,7 +163,7 @@ function Details({ row, save, openNote, open, refresh }: Props & { refresh: () =
           <button className="btn" onClick={() => post('/cancel')}>{t('取消任务')}</button>
           {row.status === 'in_review' && <button className="btn" disabled={row.blocked || !reason.trim()} onClick={() => post('/reject',{reason})}>{t('退回修改')}</button>}
           {(row.status === 'in_review' || row.assigneeKind === 'owner') && <button className="btn btn-primary" disabled={row.blocked}
-            onClick={() => { if (!unavailable || window.confirm(t('成果便签不可用，仍然验收？'))) post('/approve') }}>
+            onClick={() => { if (confirmTaskApproval(row.resultNote)) post('/approve') }}>
             <CircleCheck size={15} />{row.status === 'in_review' ? t('验收通过') : t('确认完成')}</button>}
         </>}
       </div>

@@ -1,5 +1,9 @@
 import { t } from './i18n'
 
+export function confirmTaskApproval(resultNote?: { status: string }) {
+  return resultNote?.status !== 'unavailable' || window.confirm(t('成果便签不可用，仍然验收？'))
+}
+
 export const taskState = (key: string) => (({ todo: t('待办'), doing: t('进行中'), in_review: t('待我验收'), done: t('已完成'),
   cancelled: t('已取消') } as Record<string,string>)[key] ?? key)
 export const taskActivity = (key: string) => (({ create: t('创建任务'), update: t('更新任务'), submit: t('提交验收'),
