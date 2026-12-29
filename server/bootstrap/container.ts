@@ -40,8 +40,12 @@ import { sqliteEvents } from '../contexts/events/infrastructure/event-store.js'
 import { sqliteEventWebhooks } from '../contexts/events/infrastructure/webhook-store.js'
 import { createEventRoute } from '../contexts/events/interfaces/http/event-route.js'
 import { Inbox } from '../contexts/inbox/application/inbox.js'
+import { InboxEnrichmentService } from '../contexts/inbox/application/enrichment.js'
+import { MAX_PDF_SCAN_BYTES } from '../contexts/inbox/domain/enrichment.js'
 import { sqliteInbox } from '../contexts/inbox/infrastructure/inbox-store.js'
+import { createSafeUrlExtractor, defaultExtractAttachment, sqliteEnrichmentStore } from '../contexts/inbox/infrastructure/enrichment-store.js'
 import { createInboxRoute } from '../contexts/inbox/interfaces/http/inbox-route.js'
+import { findAttachment, openAttachment } from '../attachments/store.js'
 import { receiptHash } from '../contexts/identity/domain/tokens.js'
 import { createAgentRoute, ownerHandler } from '../contexts/identity/interfaces/http/agent-route.js'
 import { normalizeCreateNoteInput } from '../contexts/notes/domain/note.js'
@@ -159,9 +163,38 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   const inboxStore = sqliteInbox((sql, args) => db.prepare(sql).all(...args), withTransaction,
     content => notesRepo.createSync(normalizeCreateNoteInput({ content }), false).id)
   const inbox = new Inbox(inboxStore, receiptHash, () => loadKey(dataDir).toString('hex'))
+  const enrichmentStore = sqliteEnrichmentStore((sql, args) => db.prepare(sql).all(...args), withTransaction)
+  const inboxEnrichment = new InboxEnrichmentService({
+    store: enrichmentStore,
+    hash: receiptHash,
+    ownerKey: () => loadKey(dataDir).toString('hex'),
+    readAttachmentBytes: async (attachmentId) => {
+      const row = findAttachment(attachmentId)
+      if (!row || row.kind === 'image' || row.bytes > MAX_PDF_SCAN_BYTES) return null
+      const blob = await openAttachment(row)
+      if (!blob?.body || blob.status !== 200) return null
+      const reader = blob.body.getReader()
+      const chunks: Uint8Array[] = []
+      let total = 0
+      try {
+        for (;;) {
+          const part = await reader.read()
+          if (part.done) break
+          total += part.value.byteLength
+          if (total > MAX_PDF_SCAN_BYTES) { void reader.cancel().catch(() => {}); break }
+          chunks.push(part.value)
+        }
+      } finally { try { reader.releaseLock() } catch {} }
+      return Buffer.concat(chunks)
+    },
+    extractAttachment: defaultExtractAttachment,
+    urlExtractor: createSafeUrlExtractor(),
+    urlExtractEnabled: () => process.env.INBOX_URL_EXTRACT === '1',
+  })
+  void inboxEnrichment.recoverOnStart().catch(() => {})
   const tasks = new Tasks(sqliteTasks((sql, args) => db.prepare(sql).all(...args), withTransaction), receiptHash, () => loadKey(dataDir).toString('hex'))
   const taskRoute = createTaskRoute(tasks, ownerHandler(identityUseCases, demoInfo))
-  const inboxRoute = createInboxRoute(inbox, ownerHandler(identityUseCases, demoInfo))
+  const inboxRoute = createInboxRoute(inbox, ownerHandler(identityUseCases, demoInfo), inboxEnrichment, attachmentsRoute)
   const hostsConfigRepo = new JsonHostsConfigRepository(dataDir, invalidateRelations)
   const projects = new Projects(sqliteProjects((sql, args) => db.prepare(sql).all(...(args as Array<string | number | null>)), withTransaction, {
     services: () => servicesRepo.loadSync().services.map(s => ({ id: s.id, name: s.name })),

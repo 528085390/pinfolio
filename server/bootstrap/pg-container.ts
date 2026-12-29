@@ -62,7 +62,10 @@ import { pgEvents } from '../contexts/events/infrastructure/event-store.js'
 import { pgEventWebhooks } from '../contexts/events/infrastructure/webhook-store.js'
 import { createEventRoute } from '../contexts/events/interfaces/http/event-route.js'
 import { Inbox } from '../contexts/inbox/application/inbox.js'
+import { InboxEnrichmentService } from '../contexts/inbox/application/enrichment.js'
+import { MAX_PDF_SCAN_BYTES } from '../contexts/inbox/domain/enrichment.js'
 import { pgInbox } from '../contexts/inbox/infrastructure/inbox-store.js'
+import { createSafeUrlExtractor, defaultExtractAttachment, pgEnrichmentStore } from '../contexts/inbox/infrastructure/enrichment-store.js'
 import { createInboxRoute } from '../contexts/inbox/interfaces/http/inbox-route.js'
 import { receiptHash } from '../contexts/identity/domain/tokens.js'
 import { createAgentRoute, ownerHandler } from '../contexts/identity/interfaces/http/agent-route.js'
@@ -320,9 +323,43 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
   const inboxStore = pgInbox(uow, async content =>
     (await notesRepo.create(normalizeCreateNoteInput({ content }), false)).id)
   const inbox = new Inbox(inboxStore, receiptHash, () => (opts.secretKey ?? loadKey(dataDir)).toString('hex'))
+  const inboxEnrichment = new InboxEnrichmentService({
+    store: pgEnrichmentStore(uow),
+    hash: receiptHash,
+    ownerKey: () => (opts.secretKey ?? loadKey(dataDir)).toString('hex'),
+    readAttachmentBytes: async (attachmentId) => {
+      const row = await attachmentsStore.findAttachment(attachmentId)
+      if (!row || row.kind === 'image' || row.state !== 'ready' || row.bytes > MAX_PDF_SCAN_BYTES) return null
+      if (row.storage === 's3') {
+        if (!row.object_key) return null
+        const res = await storage().client!.getObject(row.object_key)
+        if (!res.body) return null
+        const reader = res.body.getReader()
+        const chunks: Uint8Array[] = []
+        let total = 0
+        try {
+          for (;;) {
+            const part = await reader.read()
+            if (part.done) break
+            total += part.value.byteLength
+            if (total > MAX_PDF_SCAN_BYTES) { void reader.cancel().catch(() => {}); break }
+            chunks.push(part.value)
+          }
+        } finally { try { reader.releaseLock() } catch {} }
+        return Buffer.concat(chunks)
+      }
+      const p = join(dataDir, 'uploads', `${row.id}.${row.ext}`)
+      if (!existsSync(p)) return null
+      return readFileSync(p).subarray(0, MAX_PDF_SCAN_BYTES)
+    },
+    extractAttachment: defaultExtractAttachment,
+    urlExtractor: createSafeUrlExtractor(),
+    urlExtractEnabled: () => process.env.INBOX_URL_EXTRACT === '1',
+  })
+  await inboxEnrichment.recoverOnStart()
   const tasks = new Tasks(pgTasks(uow), receiptHash, () => (opts.secretKey ?? loadKey(dataDir)).toString('hex'))
   const taskRoute = createTaskRoute(tasks, ownerHandler(identityUseCases, demoInfo))
-  const inboxRoute = createInboxRoute(inbox, ownerHandler(identityUseCases, demoInfo))
+  const inboxRoute = createInboxRoute(inbox, ownerHandler(identityUseCases, demoInfo), inboxEnrichment, attachmentsRoute)
   const projects = new Projects(pgProjects(uow))
   const projectRoute = createProjectRoute(projects, ownerHandler(identityUseCases, demoInfo))
   const collab = new Collab(pgCollab(uow))
@@ -1032,6 +1069,9 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     } catch { /* ignore */ }
     try {
       mailUseCases.shutdown()
+    } catch { /* ignore */ }
+    try {
+      await inboxEnrichment.stop()
     } catch { /* ignore */ }
   }
   const closePool = async (): Promise<void> => {

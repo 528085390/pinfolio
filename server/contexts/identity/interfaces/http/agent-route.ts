@@ -81,7 +81,7 @@ function fileTransport(c: Context, attachments: Hono) {
   }
 }
 
-async function respond(c: Context, fn: (requestId: string) => Promise<unknown>, status: 200 | 201 = 200) {
+async function respond(c: Context, fn: (requestId: string) => Promise<unknown>, status: 200 | 201 | 202 = 200) {
   const requestId = c.get('requestId') ?? randomUUID()
   c.header('Cache-Control', 'no-store')
   c.header('X-Request-Id', requestId)
@@ -111,7 +111,7 @@ export const sameOrigin = async (c: Context, next: () => Promise<void>) => {
 }
 
 export function ownerHandler(identity: IdentityUseCases, demo: () => unknown) {
-  return (fn: (c: Context, requestId: string) => Promise<unknown>, status: 200 | 201 = 200) => (c: Context) =>
+  return (fn: (c: Context, requestId: string) => Promise<unknown>, status: 200 | 201 | 202 = 200) => (c: Context) =>
     respond(c, async requestId => {
       if (c.req.header('authorization') || demo()) throw new ForbiddenError()
       const session = parseCookies(c.req.header('cookie') ?? '')[COOKIE_NAME]
