@@ -2,7 +2,7 @@ import { Relations } from '../components/Relations'
 import { SavedViewsBar } from '../components/SavedViewsBar'
 import { ViewResultsPanel } from '../components/ViewResultsPanel'
 import type { NoteViewFilter, SavedViewDto } from '../../shared/views'
-import { useEffect, useState, useRef, type MouseEvent } from 'react'
+import { useCallback, useEffect, useState, useRef, type MouseEvent } from 'react'
 import { Archive, Inbox, Pin } from 'lucide-react'
 import { api, type Note, type Tag } from '../lib/api'
 import { Button, Empty, Spinner, Modal } from '../components/ui'
@@ -43,12 +43,16 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
   onOpenAsset: (id: number) => void
   archivedCount: number
 }) {
-  const N = useNotes(refreshMeta, active)
-  const C = useComposer({ visible: active && !N.archivedMode, reload: N.reload, refreshMeta, onError: N.setError })
+  const [svRev, setSvRev] = useState(0)
+  const refreshAll = useCallback(() => {
+    refreshMeta()
+    setSvRev((n) => n + 1)
+  }, [refreshMeta])
+  const N = useNotes(refreshAll, active)
+  const C = useComposer({ visible: active && !N.archivedMode, reload: N.reload, refreshMeta: refreshAll, onError: N.setError })
   const [savedView, setSavedView] = useState<SavedViewDto | null>(null)
   const [editView, setEditView] = useState<SavedViewDto | null>(null)
   const [previewNoteId, setPreviewNoteId] = useState<number>()
-  const [svRev, setSvRev] = useState(0)
   useEffect(() => {
     if (initialView) {
       setSavedView(initialView)

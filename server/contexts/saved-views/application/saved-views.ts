@@ -16,6 +16,7 @@ import {
   parsePutDashboardLayout,
   parseResourceKind,
   parseResultsQuery,
+  parseText,
   parseUpdateView,
 } from '../domain/saved-view.js'
 
@@ -38,7 +39,7 @@ export class SavedViewsService {
   }
 
   private async decorate(row: SavedViewRow): Promise<SavedViewDto> {
-    const refInfo = await this.queryPort.inspectRefs(row.resourceKind, row.filter)
+    const refInfo = await this.queryPort.inspectRefs(row.resourceKind, row.filter, this.now())
     return {
       ...row,
       issues: refInfo.issues,
@@ -87,8 +88,8 @@ export class SavedViewsService {
     const rec = rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody)
       ? rawBody as Record<string, unknown>
       : {}
-    const nextName = typeof rec.name === 'string' && rec.name.trim()
-      ? rec.name.trim().slice(0, 120)
+    const nextName = rec.name !== undefined
+      ? parseText(rec.name, 120, true, 'name')
       : (existing.name + ' (Copy)').slice(0, 120)
     const created = await this.store.createView({
       name: nextName,

@@ -61,7 +61,7 @@ export interface SavedViewsStore {
 }
 
 export interface ViewQueryPort {
-  inspectRefs(resourceKind: ViewResourceKind, filter: ViewFilter): Promise<{
+  inspectRefs(resourceKind: ViewResourceKind, filter: ViewFilter, now?: Date): Promise<{
     issues: ViewFilterIssue[]
     stale: boolean
     resolvedRefs: ResolvedRefSummary

@@ -120,6 +120,18 @@ test('HTTP /api/views 与 /api/dashboard/layout 仅限 owner Cookie，拒绝未�
     migrate(db, MIGRATIONS)
     const exec = execSqlite(db)
     const svc = new SavedViewsService(sqliteSavedViews(exec, txSqlite(db)), sqliteViewQueryPort(exec))
+    // 冻结时钟验证 task.assignee 与 inbox.space 统一按注入 now 判断 Agent 过期并产生 warning
+    const agId = Number(db.prepare(
+      `INSERT INTO agent_tokens(name, token_hash, scopes, created_at, expires_at) VALUES ('clock-bot', '${'a'.repeat(64)}', '["tasks:read","inbox:read"]', 1000, 2000)`,
+    ).run().lastInsertRowid)
+    const beforeExpiry = new SavedViewsService(sqliteSavedViews(exec, txSqlite(db)), sqliteViewQueryPort(exec), { now: () => new Date(1500) })
+    const afterExpiry = new SavedViewsService(sqliteSavedViews(exec, txSqlite(db)), sqliteViewQueryPort(exec), { now: () => new Date(2500) })
+    const taskAgView = await beforeExpiry.createView({ name: 'Task Agent', resourceKind: 'task', filter: { assignee: { kind: 'agent', id: agId } } })
+    const inboxAgView = await beforeExpiry.createView({ name: 'Inbox Agent', resourceKind: 'inbox', filter: { space: { kind: 'agent', id: agId } } })
+    assert.equal(taskAgView.issues.some((i) => i.code === 'inactive_agent'), false)
+    assert.equal(inboxAgView.issues.some((i) => i.code === 'inactive_agent'), false)
+    assert.equal((await afterExpiry.getView(taskAgView.id)).issues.some((i) => i.code === 'inactive_agent'), true)
+    assert.equal((await afterExpiry.getView(inboxAgView.id)).issues.some((i) => i.code === 'inactive_agent'), true)
     const { ownerHandler } = await import('../../server/contexts/identity/interfaces/http/agent-route.js')
     const { IdentityUseCases } = await import('../../server/contexts/identity/application/identity-use-cases.js')
     const { SqliteIdentityRepository } = await import('../../server/contexts/identity/infrastructure/sqlite-identity-repository.js')

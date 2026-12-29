@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -46,22 +46,36 @@ export function SavedViewsBar({
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [layoutViewIds, setLayoutViewIds] = useState<Set<number>>(new Set())
+  const loadSeqRef = useRef(0)
+  const loadAbortRef = useRef<AbortController | null>(null)
 
   const load = useCallback(async () => {
+    loadAbortRef.current?.abort()
+    const ctrl = new AbortController()
+    loadAbortRef.current = ctrl
+    const seq = ++loadSeqRef.current
     try {
       const [res, layout] = await Promise.all([
-        viewsApi.list(resourceKind),
-        viewsApi.getLayout().catch(() => null),
+        viewsApi.list(resourceKind, ctrl.signal),
+        viewsApi.getLayout(ctrl.signal).catch(() => null),
       ])
+      if (ctrl.signal.aborted || seq !== loadSeqRef.current) return
       setViews(res.items)
       if (layout) setLayoutViewIds(new Set(layout.widgets.map((w) => w.viewId)))
       setError('')
     } catch (err) {
+      if (ctrl.signal.aborted || seq !== loadSeqRef.current) return
       setError((err as Error)?.message || t('视图加载失败'))
     }
   }, [resourceKind])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    void load()
+    return () => {
+      loadAbortRef.current?.abort()
+      loadSeqRef.current += 1
+    }
+  }, [load])
 
   useEffect(() => {
     if (externalEditView) {

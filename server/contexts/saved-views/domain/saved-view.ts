@@ -81,7 +81,7 @@ function parseNonNegInt(value: unknown, field: string): number {
   invalid(`Invalid ${field}`)
 }
 
-function parseText(value: unknown, max: number, required = false, field = 'text'): string {
+export function parseText(value: unknown, max: number, required = false, field = 'text'): string {
   if (typeof value !== 'string' || value.length > max || /[\0\uD800-\uDFFF]/u.test(value)) {
     invalid(`Invalid ${field}`)
   }

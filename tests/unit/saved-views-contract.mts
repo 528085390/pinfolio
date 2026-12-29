@@ -49,6 +49,12 @@ export async function runSavedViewsContractSuite(env: SavedViewsContractEnv) {
   assert.throws(() => parseFilter('asset', { expiryPreset: 'next7d', expiryTo: '2026-12-31' }), ValidationError)
   assert.throws(() => parseFilter('inbox', { datePreset: 'today', dateFrom: '2026-12-01' }), ValidationError)
   assert.throws(() => parseFilter('monitor', { states: ['invalid_state'] } as any), ValidationError)
+  assert.deepEqual(parseFilter('monitor', { type: 'json-query' }), { type: 'json-query' })
+  assert.deepEqual(parseFilter('monitor', { type: 'real-browser' }), { type: 'real-browser' })
+  assert.deepEqual(parseFilter('monitor', { type: 'keyword' }), { type: 'keyword' })
+  assert.deepEqual(parseFilter('monitor', { type: 'grpc' }), { type: 'grpc' })
+  assert.deepEqual(parseFilter('monitor', { type: 'ping' }), { type: 'ping' })
+  assert.deepEqual(parseFilter('monitor', { type: 'dns' }), { type: 'dns' })
   assert.throws(() => parseFilter('task', JSON.parse('{"__proto__":{"polluted":true}}')), ValidationError)
   assert.throws(() => parsePutDashboardLayout({
     version: 1,
@@ -187,6 +193,10 @@ export async function runSavedViewsContractSuite(env: SavedViewsContractEnv) {
   await env.seed.createAsset({ name: 'Retired Soon', status: 'retired', expiresAt: '2027-01-10', tagIds: [env.seed.tagId] })
   await env.seed.createAsset({ name: 'Far Domain', status: 'active', expiresAt: '2027-06-10' })
   await env.seed.createAsset({ name: 'Bad Date Asset', status: 'active', expiresAt: '2026-02-30' })
+  await env.seed.createAsset({ name: 'Bad NonLeap Asset', status: 'active', expiresAt: '2026-02-29' })
+  await env.seed.createAsset({ name: 'Good Leap Asset', status: 'active', expiresAt: '2024-02-29' })
+  await env.seed.createAsset({ name: 'Bad ZeroYear Asset', status: 'active', expiresAt: '0000-01-01' })
+  await env.seed.createAsset({ name: 'Bad Text Asset', status: 'active', expiresAt: 'soon' })
   const assetView = await svc.createView({
     name: 'Renewals 30d',
     resourceKind: 'asset',
@@ -203,8 +213,11 @@ export async function runSavedViewsContractSuite(env: SavedViewsContractEnv) {
     filter: { expiryMode: 'relative', expiryPreset: 'invalid' },
   })
   const invalidDateRes = await svc.queryResults(invalidDateView.id, {})
-  assert.equal(invalidDateRes.total, 1)
-  assert.equal(invalidDateRes.items[0]!.name, 'Bad Date Asset')
+  assert.equal(invalidDateRes.total, 4)
+  assert.deepEqual(
+    invalidDateRes.items.map((r) => r.name).sort(),
+    ['Bad Date Asset', 'Bad NonLeap Asset', 'Bad Text Asset', 'Bad ZeroYear Asset'],
+  )
 
   // 7. 监控视图：down + missing 精确筛选
   await env.seed.createMonitor({ name: 'Healthy API', group: 'prod', active: true, lastStatus: 1 })
@@ -239,7 +252,9 @@ export async function runSavedViewsContractSuite(env: SavedViewsContractEnv) {
   // 旧版本并发写 layout 返回 409
   await assert.rejects(() => svc.putDashboardLayout({ version: 1, widgets: [] }), ConflictError)
 
-  // 复制视图 & 旧版本 PATCH 返回 409
+  // 复制视图校验 name（拒绝 \0 / 孤立代理对）& 旧版本 PATCH 返回 409
+  await assert.rejects(() => svc.duplicateView(next7View.id, { name: 'bad\0name' }), ValidationError)
+  await assert.rejects(() => svc.duplicateView(next7View.id, { name: 'bad\uD800name' }), ValidationError)
   const copied = await svc.duplicateView(next7View.id, { name: 'Holiday Copy' })
   assert.equal(copied.resourceKind, 'task')
   assert.equal(copied.name, 'Holiday Copy')

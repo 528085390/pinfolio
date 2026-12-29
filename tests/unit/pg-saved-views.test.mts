@@ -114,11 +114,13 @@ test('PG17 0014_saved_views 契约、高水位迁移与备份恢复', localPgOnl
     try {
       const sqlitePath = join(dataDir, 'pinboard.db')
       const db = new DatabaseSync(sqlitePath)
+      db.exec('PRAGMA foreign_keys = ON')
       migrate(db)
       db.prepare("INSERT INTO saved_views(id, name, resource_kind, filter_json, sort_key, created_at, updated_at) VALUES (95, 'kept', 'task', '{}', 'queue', '2026-12-28T00:00:00Z', '2026-12-28T00:00:00Z')").run()
       db.prepare("INSERT INTO saved_views(id, name, resource_kind, filter_json, sort_key, created_at, updated_at) VALUES (99, 'deleted', 'task', '{}', 'queue', '2026-12-28T00:00:00Z', '2026-12-28T00:00:00Z')").run()
       db.prepare("INSERT INTO dashboard_widgets(id, view_id, layout_order, presentation, item_limit, created_at, updated_at) VALUES (77, 99, 0, 'list', 5, '2026-12-28T00:00:00Z', '2026-12-28T00:00:00Z')").run()
       db.prepare('DELETE FROM saved_views WHERE id=99').run()
+      assert.equal(Number((db.prepare('SELECT COUNT(*) AS n FROM dashboard_widgets WHERE id=77').get() as { n: number }).n), 0)
       db.close()
 
       await withTestPgSchema(config, async (pool) => {

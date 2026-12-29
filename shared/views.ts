@@ -49,7 +49,7 @@ export const ASSET_EXPIRY_PRESETS = ['overdue', 'today', 'this_week', 'next7d', 
 export const ASSET_VIEW_SORTS = ['status_updated_desc', 'expires_asc', 'expires_desc', 'updated_desc', 'newest'] as const
 
 export const MONITOR_VIEW_STATES = ['up', 'down', 'missing', 'pending', 'waiting_first', 'paused', 'unknown'] as const
-export const MONITOR_VIEW_TYPES = ['http', 'port', 'ssh', 'push'] as const
+export const MONITOR_VIEW_TYPES = ['http', 'port', 'ssh', 'push', 'keyword', 'json-query', 'grpc', 'real-browser', 'ping', 'dns'] as const
 export const MONITOR_VIEW_SORTS = ['status_severity', 'name_asc', 'id_asc', 'id_desc'] as const
 
 export const DEFAULT_SORT_BY_KIND: Record<ViewResourceKind, string> = {

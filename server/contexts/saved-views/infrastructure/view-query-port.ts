@@ -1,5 +1,4 @@
 import type { QueryExecutor } from '../../../shared/domain/unit-of-work.js'
-import { validDay } from '../../../../shared/expiry.js'
 import { monitorBucket } from '../../../../shared/monitor-status.js'
 import type {
   AssetViewFilter,
@@ -80,9 +79,11 @@ async function inspectRefsImpl(
   run: QueryFn,
   resourceKind: ViewResourceKind,
   filter: ViewFilter,
+  now: Date,
 ): Promise<{ issues: ViewFilterIssue[]; stale: boolean; resolvedRefs: ResolvedRefSummary }> {
   const issues: ViewFilterIssue[] = []
   const resolvedRefs: ResolvedRefSummary = {}
+  const nowMs = now.getTime()
 
   if (resourceKind === 'task') {
     const f = filter as TaskViewFilter
@@ -109,7 +110,7 @@ async function inspectRefsImpl(
       if (!ag) {
         issues.push({ code: 'missing_agent', field: 'assignee', refId: f.assignee.id, severity: 'error' })
       } else {
-        const active = ag.revoked_at == null && Number(ag.expires_at) > Date.now()
+        const active = ag.revoked_at == null && Number(ag.expires_at) > nowMs
         resolvedRefs.agent = { id: Number(ag.id), name: String(ag.name), active }
         if (!active) {
           issues.push({
@@ -163,8 +164,17 @@ async function inspectRefsImpl(
       const [ag] = await run('SELECT id, name, revoked_at, expires_at FROM agent_tokens WHERE id=?', [f.space.id])
       if (!ag) issues.push({ code: 'missing_agent', field: 'space', refId: f.space.id, severity: 'error' })
       else {
-        const active = ag.revoked_at == null && Number(ag.expires_at) > Date.now()
+        const active = ag.revoked_at == null && Number(ag.expires_at) > nowMs
         resolvedRefs.agent = { id: Number(ag.id), name: String(ag.name), active }
+        if (!active) {
+          issues.push({
+            code: 'inactive_agent',
+            field: 'space',
+            refId: f.space.id,
+            severity: 'warning',
+            label: String(ag.name),
+          })
+        }
       }
     }
   }
@@ -504,16 +514,26 @@ async function queryAssets(
   const dayPatternSql = pg
     ? "a.expires_at ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'"
     : "a.expires_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'"
+  const validDaySql = pg
+    ? `CASE WHEN a.expires_at ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' AND substr(a.expires_at,1,4) <> '0000'
+         THEN (
+           substr(a.expires_at,6,2)::int BETWEEN 1 AND 12
+           AND substr(a.expires_at,9,2)::int BETWEEN 1 AND (
+             CASE substr(a.expires_at,6,2)::int
+               WHEN 2 THEN CASE WHEN (substr(a.expires_at,1,4)::int % 400 = 0) OR (substr(a.expires_at,1,4)::int % 4 = 0 AND substr(a.expires_at,1,4)::int % 100 <> 0) THEN 29 ELSE 28 END
+               WHEN 4 THEN 30 WHEN 6 THEN 30 WHEN 9 THEN 30 WHEN 11 THEN 30
+               ELSE 31
+             END
+           )
+         )
+         ELSE FALSE END`
+    : "(a.expires_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND substr(a.expires_at,1,4) <> '0000' AND strftime('%Y-%m-%d', a.expires_at) = a.expires_at)"
 
   if (f.expiryMode === 'relative' && f.expiryPreset) {
     if (f.expiryPreset === 'undated') {
       add("(a.expires_at IS NULL OR a.expires_at = '')")
     } else if (f.expiryPreset === 'invalid') {
-      add("a.status <> 'retired' AND a.expires_at IS NOT NULL AND a.expires_at <> ''")
-      const candidates = await run('SELECT a.id, a.expires_at FROM assets a WHERE ' + where.join(' AND '), args)
-      const invalidIds = candidates.filter((r) => !validDay(r.expires_at)).map((r) => Number(r.id))
-      if (!invalidIds.length) return emptyResult(window, refInfo.issues, false, refInfo.resolvedRefs)
-      add(`a.id IN (${placeholders(invalidIds.length)})`, ...invalidIds)
+      add(`a.status <> 'retired' AND a.expires_at IS NOT NULL AND a.expires_at <> '' AND NOT (${validDaySql})`)
     } else {
       add("a.status <> 'retired' AND a.expires_at IS NOT NULL AND a.expires_at <> '' AND " + dayPatternSql)
       if (f.expiryPreset === 'overdue') {
@@ -710,9 +730,9 @@ async function queryMonitors(
 
 function makeQueryPort(run: QueryFn, pg: boolean): ViewQueryPort {
   return {
-    inspectRefs: (kind, filter) => inspectRefsImpl(run, kind, filter),
+    inspectRefs: (kind, filter, now = new Date()) => inspectRefsImpl(run, kind, filter, now),
     async executeQuery({ resourceKind, filter, sort, limit, offset, now, timeZone }) {
-      const refInfo = await inspectRefsImpl(run, resourceKind, filter)
+      const refInfo = await inspectRefsImpl(run, resourceKind, filter, now)
       switch (resourceKind) {
         case 'task':
           return queryTasks(run, pg, filter as TaskViewFilter, sort, limit, offset, now, timeZone, refInfo)

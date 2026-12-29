@@ -88,6 +88,7 @@ export const views: Dict = {
   '实时预览': 'Live preview',
   '计算中…': 'Calculating…',
   '预览失败': 'Preview failed',
+  '加载失败': 'Failed to load',
   '共 {n} 条': '{n} total',
   '至少 {n} 条': '≥{n} total',
   '刷新于 {time}': 'Refreshed {time}',
