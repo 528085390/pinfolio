@@ -12,6 +12,7 @@ import { INBOX_SCHEMA } from './schema/inbox.js'
 import { AUTOMATION_SCHEMA } from './schema/automation-rules.js'
 import { INBOX_ENRICHMENT_SCHEMA } from './schema/inbox-enrichment.js'
 import { INBOX_UPLOAD_INTENTS_SCHEMA } from './schema/inbox-upload-intents.js'
+import { NOTE_SCOPE_COLUMN_SQL, NOTE_SCOPE_INDEX_SQL } from './schema/note-scope.js'
 import { SAVED_VIEWS_SCHEMA } from './schema/saved-views.js'
 import { AGENT_ACCESS_SCHEMA } from './schema/agent-access.js'
 import { CORE_SCHEMA } from './schema/core.js'
@@ -243,6 +244,13 @@ export const MIGRATIONS: Migration[] = [
   { version: 24, up: db => db.exec(SAVED_VIEWS_SCHEMA) },
   { version: 25, up: db => db.exec(QUEUE_ATTEMPTS_SCHEMA) },
   { version: 26, up: db => db.exec(INBOX_UPLOAD_INTENTS_SCHEMA) },
+  {
+    version: 27,
+    up: db => {
+      if (!columns(db, 'notes').includes('scope')) db.exec(NOTE_SCOPE_COLUMN_SQL)
+      db.exec(NOTE_SCOPE_INDEX_SQL)
+    },
+  },
 ]
 
 export type MigrateOptions = {

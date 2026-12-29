@@ -226,6 +226,16 @@ async function readPgBackup(opts: Pick<RestorePgBackupOptions, 'file'>) {
     return failure
   }
 
+  if (snapshot.schemaMigrations?.some(m => m.version === '0017_note_scope')) {
+    if (
+      !Array.isArray(snapshot.tables.notes) ||
+      snapshot.tables.notes.some(row => row.scope !== 'normal' && row.scope !== 'project_only')
+    ) {
+      report.errors.push('PG snapshot is missing valid notes.scope')
+      return failure
+    }
+  }
+
   // 旧快照没有监视行。已应用 0002 的快照缺表则拒绝清库，避免误丢断报状态。
   if (snapshot.schemaMigrations?.some(m => m.version === '0002_push_watch') &&
       !Array.isArray(snapshot.tables.push_watch)) {

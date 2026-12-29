@@ -608,6 +608,7 @@ export async function migrateSqliteToPg(
       for (const table of MIGRATION_TOPOLOGICAL_ORDER) {
         const colTypes: Record<string, CanonicalColumnType> = { ...TABLE_COLUMN_TYPES[table] }
         if (table === 'notes' && userVersion >= 15) colTypes.version = 'int'
+        if (table === 'notes' && userVersion >= 27) colTypes.scope = 'text'
         if (table === 'assets' && userVersion >= 20) colTypes.deadline_revision = 'int'
         const baseCols = Object.keys(colTypes)
         const insertCols = table === 'attachments' ? [...baseCols, 'state'] : baseCols
