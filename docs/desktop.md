@@ -23,7 +23,7 @@ Use Node 24, stable Rust MSVC, Visual Studio C++ tools, the Windows SDK and WebV
 | `Pinfolio Rust_0.6.5_x64-setup.exe` (NSIS) | 1,765,718 | 1.68 | `DFC90D67895F5C4E495D0781268876C44F1D395B2181FB0CFDEC1E80E86867F1` |
 | `pinfolio-rs.exe` | 5,731,840 | 5.47 | `819D224458A8D79BB21B20701E881CFFA459F98C235742CEB41C736E4C9CD621` |
 
-The 0.10.3 version bump does not repackage the Rust preview. The measurements above apply to 0.6.5 only. For another build, follow the [release guide](release.md#rust-preview-verification) and use the native Windows `sizes.txt` matching both the target commit and application version.
+The 0.11.0 version bump does not repackage the Rust preview. The measurements above apply to 0.6.5 only. For another build, follow the [release guide](release.md#rust-preview-verification) and use the native Windows `sizes.txt` matching both the target commit and application version.
 
 **Historical phx-arm measurements (0.6.5)**. The [earlier build](desktop.zh.md#构建与实测) at `3343d472df49a9172b26ba10db2e64d0ced79666` used Linux ARM64 with Rust 1.101.0, cargo-xwin 0.25.0 and Tauri CLI 2.13.1. Both Windows files below were cross-compiled on Linux.
 
