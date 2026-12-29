@@ -8,6 +8,7 @@ import { EVENT_WEBHOOKS_SCHEMA } from './schema/event-webhooks.js'
 import { RELATIONS_SCHEMA } from './schema/relations.js'
 import { TASKS_SCHEMA } from './schema/tasks.js'
 import { INBOX_SCHEMA } from './schema/inbox.js'
+import { INBOX_ENRICHMENT_SCHEMA } from './schema/inbox-enrichment.js'
 import { AGENT_ACCESS_SCHEMA } from './schema/agent-access.js'
 import { CORE_SCHEMA } from './schema/core.js'
 import { MAIL_CACHE_SCHEMA, MAIL_SCHEMA } from './schema/mail.js'
@@ -233,6 +234,7 @@ export const MIGRATIONS: Migration[] = [
   { version: 19, up: db => db.exec(EVENTS_SCHEMA) },
   { version: 20, up: db => db.exec(EVENT_WEBHOOKS_SCHEMA) },
   { version: 21, up: db => db.exec(RELATIONS_SCHEMA) },
+  { version: 22, up: db => db.exec(INBOX_ENRICHMENT_SCHEMA) },
 ]
 
 export type MigrateOptions = {

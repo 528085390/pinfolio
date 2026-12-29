@@ -650,6 +650,9 @@ export async function sweepAttachments(now = Date.now(), ttlDays = ORPHAN_TTL_DA
   })
 
   const cutoff = new Date(now - ttlDays * 86400_000).toISOString()
+  const hasInboxAtt = !!get<{ n: number }>("SELECT 1 AS n FROM sqlite_master WHERE type='table' AND name='inbox_attachments'")
+  const isStagedInInbox = (aid: number) =>
+    hasInboxAtt && !!get<{ n: number }>("SELECT 1 AS n FROM inbox_attachments WHERE attachment_id = ? AND state = 'staging' LIMIT 1", aid)
   const stale = all<AttachmentRow>(
     'SELECT ' + COLS + ' FROM attachments WHERE orphaned_at IS NOT NULL AND orphaned_at < ?',
     cutoff,
@@ -657,10 +660,11 @@ export async function sweepAttachments(now = Date.now(), ttlDays = ORPHAN_TTL_DA
   let deleted = 0
   for (const row of stale) {
     if (referencedNoteIds(row.id).length) continue
+    if (isStagedInInbox(row.id)) continue
     const ok = await removeBlob(row)
     if (!ok) continue
     withTransaction(() => {
-      if (referencedNoteIds(row.id).length) return
+      if (referencedNoteIds(row.id).length || isStagedInInbox(row.id)) return
       run('DELETE FROM attachments WHERE id = ?', row.id)
       deleted++
     })

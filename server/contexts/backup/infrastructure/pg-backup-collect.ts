@@ -54,6 +54,8 @@ export const PG_BACKUP_TABLES = [
   'agent_tokens',
   'agent_audit',
   'inbox_items',
+  'inbox_attachments',
+  'inbox_enrichments',
   'tasks',
   'task_dependencies',
   'task_activities',

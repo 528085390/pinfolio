@@ -816,6 +816,9 @@ export class PgAttachmentsStore {
              AND NOT EXISTS (SELECT 1 FROM note_attachments na WHERE na.attachment_id = a.id)
            )
          )
+         AND NOT EXISTS (
+           SELECT 1 FROM inbox_attachments ia WHERE ia.attachment_id = a.id AND ia.state = 'staging'
+         )
          ORDER BY a.id ASC
          LIMIT $3
          FOR UPDATE OF a SKIP LOCKED`,

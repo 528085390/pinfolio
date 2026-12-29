@@ -59,6 +59,14 @@ function repository(pg: boolean, run: (stmt: Statement) => Promise<Rows>, write:
 
 // 同一个事务步骤序列供两个执行器使用。SQLite 在 BEGIN IMMEDIATE 内全程同步，
 // PG 在工作单元的同一连接上等待行锁，创建便签也复用该连接。
+function imageMd(aid: number, name: string) {
+  return '![' + name.replace(/[[\]\r\n]/g, '') + '](/api/attachments/' + aid + ')'
+}
+function fileMd(aid: number, name: string) {
+  const label = name.replace(/[[\]\r\n]/g, '').trim() || ('attachment-' + aid)
+  return '[' + label + '](/api/attachments/' + aid + ')'
+}
+
 function* mutate(cmd: Mutation, pg: boolean): Generator<Step, { result: Receipt; replayed: boolean }, Rows> {
   const lock = pg ? ' FOR UPDATE' : ''
   const { key, agentId, action } = cmd
@@ -124,7 +132,47 @@ function* mutate(cmd: Mutation, pg: boolean): Generator<Step, { result: Receipt;
         const content = edit.content ?? String(current.content)
         const description = [content, current.source_url === content.trim() ? null : current.source_url].filter(Boolean).join('\n\n')
         target = id((yield* fromInbox(current, description, cmd.requestId, now)).id)
-      } else target = id((yield { note: noteText(current, edit) })[0].id)
+      } else {
+        const staged = yield query(
+          "SELECT attachment_id, kind, name FROM inbox_attachments WHERE item_id=? AND state='staging' ORDER BY id ASC" + lock,
+          cmd.id,
+        )
+        const stagedIds: number[] = []
+        const extraLines: string[] = []
+        let baseNote = noteText(current, edit)
+        for (const s of staged) {
+          const aid = id(s.attachment_id)
+          const [att] = yield query(
+            'SELECT id' + (pg ? ', state' : '') + ' FROM attachments WHERE id=?' + lock,
+            aid,
+          )
+          if (!att || (pg && att.state !== 'ready')) {
+            throw new ConflictError('Staged attachment is not ready for conversion')
+          }
+          stagedIds.push(aid)
+          const needle = '/api/attachments/' + aid
+          if (!baseNote.includes(needle)) {
+            extraLines.push(s.kind === 'image' ? imageMd(aid, String(s.name ?? '')) : fileMd(aid, String(s.name ?? '')))
+          }
+        }
+        if (extraLines.length) baseNote = [baseNote, extraLines.join('\n')].filter(Boolean).join('\n\n')
+        target = id((yield { note: baseNote })[0].id)
+        if (stagedIds.length) {
+          for (const aid of stagedIds) {
+            yield query(
+              pg
+                ? 'INSERT INTO note_attachments(note_id,attachment_id,created_at) VALUES(?,?,?) ON CONFLICT(note_id,attachment_id) DO NOTHING'
+                : 'INSERT OR IGNORE INTO note_attachments(note_id,attachment_id,created_at) VALUES(?,?,?)',
+              target, aid, now,
+            )
+            yield query('UPDATE attachments SET note_id=COALESCE(note_id,?), orphaned_at=NULL WHERE id=?', target, aid)
+          }
+          yield query(
+            "UPDATE inbox_attachments SET state='committed', committed_at=? WHERE item_id=? AND state='staging'",
+            now, cmd.id,
+          )
+        }
+      }
     }
     const [updated] = yield convert
       ? query(`UPDATE inbox_items SET status='converted',target_kind=?,target_id=?,converted_at=?,updated_at=?,
@@ -135,6 +183,14 @@ function* mutate(cmd: Mutation, pg: boolean): Generator<Step, { result: Receipt;
         JSON.stringify(edit.tags ?? parseTags(current.tags)), edit.priority ?? String(current.priority), status,
         status === 'dismissed' ? current.dismissed_at ? iso(current.dismissed_at) : now : null, now, cmd.id, edit.version)
     if (!updated) conflict()
+    // 编辑原始分类/内容后，既有待审/进行中/成功建议一律标记为 stale，防止旧建议覆盖新人工分类。
+    if (!convert && (edit.title !== undefined || edit.tags !== undefined || edit.priority !== undefined)) {
+      yield query(
+        `UPDATE inbox_enrichments SET status='stale', version=version+1, updated_at=?
+         WHERE item_id=? AND status IN ('queued','running','succeeded')`,
+        now, cmd.id,
+      )
+    }
     row = updated
   }
   const result: Receipt = { id: id(row.id), version: id(row.version), updatedAt: iso(row.updated_at) }
