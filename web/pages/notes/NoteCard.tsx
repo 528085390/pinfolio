@@ -7,20 +7,15 @@ import { relativeTime, fullTime } from '../../lib/format'
 import { Button, TagChip } from '../../components/ui'
 import { Markdown } from '../../components/Markdown'
 import { KindIcon } from '../../components/KindIcon'
-import { useAttachmentUpload } from './useAttachmentUpload'
+import type { useNoteEdit } from './useNoteEdit'
 import { UploadTray } from './UploadTray'
 import { t } from '../../lib/i18n'
 
 export type NoteCardProps = {
   note: Note
   archivedMode: boolean
-  editing: boolean
-  editText: string
+  edit: ReturnType<typeof useNoteEdit>
   activeTag: string | null
-  onEditText: (v: string) => void
-  onStartEdit: () => void
-  onCancelEdit: () => void
-  onSaveEdit: () => void
   onToggleDone: () => void
   onTogglePin: () => void
   onArchive: () => void
@@ -36,15 +31,13 @@ export type NoteCardProps = {
 /** 单张便签卡片。所有状态由 NotesPage 持有，这里只负责渲染与回调。 */
 export function NoteCard(p: NoteCardProps) {
   const n = p.note
-  const editRef = useRef<HTMLTextAreaElement | null>(null)
+  const { edit } = p
+  const { att, locked, conflict } = edit
+  const editing = edit.base?.id === n.id && !p.archivedMode
   const [copied, setCopied] = useState(false)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const copySeq = useRef(0)
   const mountedRef = useRef(true)
-  // 行内编辑也能贴图 / 拖图：改的是 p.editText，保存时随正文一起提交
-  const att = useAttachmentUpload({ value: p.editText, onChange: p.onEditText, taRef: editRef, onError: p.onError })
-  // 退出行内编辑（保存 / 取消）就把上传列表清掉
-  useEffect(() => { if (!p.editing) att.clear() }, [p.editing])
   useEffect(() => {
     mountedRef.current = true
     return () => {
@@ -118,10 +111,10 @@ export function NoteCard(p: NoteCardProps) {
               <Button variant="ghost" size="sm" icon title={n.pinned ? t('取消置顶') : t('置顶')} aria-label={n.pinned ? t('取消置顶') : t('置顶')} onClick={p.onTogglePin}>
                 {n.pinned ? <PinOff size={14} /> : <Pin size={14} />}
               </Button>
-              <Button variant="ghost" size="sm" icon title={t('编辑')} aria-label={t('编辑')} onClick={p.onStartEdit}>
+              <Button variant="ghost" size="sm" icon title={t('编辑')} aria-label={t('编辑')} disabled={editing || locked} onClick={() => edit.start(n)}>
                 <Pencil size={14} />
               </Button>
-              <Button variant="ghost" size="sm" icon title={t('归档')} aria-label={t('归档')} onClick={p.onArchive}>
+              <Button variant="ghost" size="sm" icon title={t('归档')} aria-label={t('归档')} disabled={editing} onClick={p.onArchive}>
                 <Archive size={14} />
               </Button>
             </>
@@ -129,30 +122,53 @@ export function NoteCard(p: NoteCardProps) {
         </div>
       </div>
 
-      {p.editing && !p.archivedMode ? (
+      {editing && edit.base ? (
         <div onDrop={att.onDrop} onDragOver={att.onDragOver} onDragLeave={att.onDragLeave}>
+          {conflict && (
+            <div className="note-conflict">
+              <strong role="alert">{t('版本冲突，已保留本地草稿。')}</strong>
+              <div>{t('请对比新版并在下方修改草稿，确认后再保存。')}</div>
+              <div className="row">
+                <Button size="sm" disabled={locked} onClick={edit.compare}>
+                  {edit.reading ? t('读取中…') : t('保留草稿并刷新')}
+                </Button>
+                {conflict.latest && (
+                  <Button size="sm" variant="ghost" disabled={locked} onClick={edit.adopt}>{t('采用服务端新版')}</Button>
+                )}
+              </div>
+              {conflict.error && <div role="alert">{conflict.error}</div>}
+              {conflict.latest && <>
+                <strong>{t('服务端新版 v{version}', { version: conflict.latest.version })}</strong>
+                <pre>{conflict.latest.content}</pre>
+              </>}
+              <strong>{t('本地草稿（基于 v{version}）', { version: edit.base.version })}</strong>
+            </div>
+          )}
           <textarea
-            ref={editRef}
+            ref={edit.taRef}
+            readOnly={locked}
             className="textarea"
-            value={p.editText}
+            value={edit.text}
             autoFocus
-            onChange={(e) => p.onEditText(e.target.value)}
+            onChange={(e) => edit.setText(e.target.value)}
             onPaste={att.onPaste}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) p.onSaveEdit()
-              if (e.key === 'Escape') p.onCancelEdit()
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void edit.save() }
+              if (e.key === 'Escape') edit.cancel()
             }}
             style={{ minHeight: 90 }}
           />
-          <UploadTray items={att.items} onRemove={att.remove} />
+          <UploadTray att={att} locked={locked} />
           <div className="row" style={{ marginTop: 8 }}>
-            <Button size="sm" variant="primary" onClick={p.onSaveEdit}><Check size={13} /> {t('保存')}</Button>
-            <Button size="sm" variant="ghost" onClick={p.onCancelEdit}><X size={13} /> {t('取消')}</Button>
+            <Button size="sm" variant="primary" onClick={edit.save} disabled={!edit.canSave}>
+              <Check size={13} /> {conflict ? t('确认保存草稿') : t('保存')}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={edit.cancel} disabled={locked}><X size={13} /> {t('取消')}</Button>
             <Button
               size="sm"
               variant="ghost"
               onClick={att.pickFiles}
-              disabled={att.busy > 0}
+              disabled={locked || att.busy > 0}
               title={t('插入文件（也可以直接粘贴或拖进来）')}
             >
               <Paperclip size={13} /> {att.busy > 0 ? t('上传中…') : t('附件')}

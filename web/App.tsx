@@ -111,6 +111,11 @@ export function App() {
 
         <div className="content">
           {s.error ? <div className="alert" style={{ margin: '0 0 14px' }}>{t('接口出错：{msg}', { msg: s.error })}</div> : null}
+          {/* 让草稿随登录会话存活。切页卸下便签 DOM，上传及离开保护继续工作。 */}
+          {s.ready && <ErrorBoundary scope="page" resetKey={s.page}>
+            <NotesPage active={s.page === 'notes'} focusId={noteTarget} onFocusDone={() => setNoteTarget(undefined)}
+              tags={s.tags} refreshMeta={s.refreshMeta} onOpenAsset={s.openAsset} archivedCount={s.stats?.archived ?? 0} />
+          </ErrorBoundary>}
           {!s.ready ? (
             <div className="empty"><Spinner /></div>
           ) : (
@@ -122,9 +127,7 @@ export function App() {
               openEvent={id => { setEventTarget({ id }); s.setPage('events') }}
               openNote={id => { setNoteTarget(id); s.setPage('notes') }}
               navigate={s.setPage} />
-          ) : s.page === 'notes' ? (
-            <NotesPage focusId={noteTarget} onFocusDone={() => setNoteTarget(undefined)} tags={s.tags} refreshMeta={s.refreshMeta} onOpenAsset={s.openAsset} archivedCount={s.stats?.archived ?? 0} />
-          ) : s.page === 'inbox' ? (
+          ) : s.page === 'notes' ? null : s.page === 'inbox' ? (
             <InboxPage openTask={id => { setTaskTarget(id); s.setPage('tasks') }} attempts={inboxAttempts} refreshMeta={s.refreshMeta} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
           ) : s.page === 'tasks' ? (
             <TasksPage initialView={taskView} target={taskTarget} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />

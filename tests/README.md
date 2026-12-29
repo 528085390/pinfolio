@@ -24,6 +24,10 @@
 3. 显式传入 `E2E_BASE` 时仅允许回环地址，且目标实例必须在 `/api/health` 声明 `isolated:true` 或 `testMode:true`，同时必须自带 `PINBOARD_TOKEN`；runner 绝不回退到本地库发令牌。避免遗留 `ALERT_E2E_BASE`、`E2E_ONLY` 等覆盖。
 4. 检查最终通过数和失败项，另看浏览器日志。结束后确认只清理了本次临时数据。
 
+## 便签草稿与上传
+
+先执行 `pnpm build`，设置 `E2E_ONLY=e2e-note-drafts,e2e-files,e2e-image` 后运行 `node tests/run.mjs --only=ci`。[草稿用例](e2e-note-drafts.mjs) 在 1280px 和 390px 下拦截上传，核验两种编辑器、切页和刷新保护、文件字节、失败处理与连续版本冲突。保存、下载和冲突均使用隔离实例的真实接口。
+
 ## PostgreSQL 17
 
 全量单测和 PG 专项以普通用户运行。将 `PG_BIN_DIR` 指向包含 `initdb`、`pg_ctl` 和 `postgres` 的 PG17 目录。[测试助手](helpers/pg-test-harness.mts)在随机回环端口启动临时集群，测试结束后停库并清理目录。

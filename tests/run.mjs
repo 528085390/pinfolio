@@ -41,6 +41,7 @@ const CORE = [
   ['e2e-router', 'e2e-router.mjs'],
   ['e2e-tagpop', 'e2e-tagpop.mjs'],
   ['e2e-image', 'e2e-image.mjs'],
+  ['e2e-note-drafts', 'e2e-note-drafts.mjs'],
   ['e2e-files', 'e2e-files.mjs'],
   ['e2e-tagpop-outside', 'e2e-tagpop-outside.mjs'],
   ['e2e-renewals', 'e2e-renewals.mjs'],

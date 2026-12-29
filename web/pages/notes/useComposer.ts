@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import { useAttachmentUpload } from './useAttachmentUpload'
+import { t } from '../../lib/i18n'
 import { api } from '../../lib/api'
 
 type Options = {
+  visible: boolean
   /** 保存成功后重新拉列表 */
   reload: () => Promise<void> | void
   refreshMeta: () => void
@@ -12,7 +15,7 @@ type Options = {
  * 顶部 composer：草稿、置顶开关、标签弹层（含「往上还是往下展开」）、新建标签。
  * 标签弹层的方向/高度必须在这里算——.content 是滚动容器，往上顶出去就被裁掉且滚不回来。
  */
-export function useComposer({ reload, refreshMeta, onError }: Options) {
+export function useComposer({ visible, reload, refreshMeta, onError }: Options) {
   const [draft, setDraft] = useState('')
   const [draftPinned, setDraftPinned] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -24,31 +27,43 @@ export function useComposer({ reload, refreshMeta, onError }: Options) {
   const [newTagName, setNewTagName] = useState('')
   const [newTagColor, setNewTagColor] = useState('#b45309')
   const taRef = useRef<HTMLTextAreaElement | null>(null)
+  const att = useAttachmentUpload({ value: draft, onChange: setDraft, taRef, onError, locked: saving })
+  const dirty = !!(draft || draftPinned || att.items.length)
+
+  function discard() {
+    if (saving || !confirm(t('放弃草稿并取消上传？未引用附件将在 7 天后回收。'))) return
+    att.discard()
+    setDraft('')
+    setDraftPinned(false)
+    setTagMenu(false)
+  }
+
   const tagBtnRef = useRef<HTMLButtonElement | null>(null)
   const tagWrapRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
+    if (!visible) { setTagMenu(false); return }
     const el = taRef.current
     if (!el) return
     el.style.height = 'auto'
     el.style.height = Math.max(54, el.scrollHeight) + 'px'
-  }, [draft])
+  }, [draft, visible])
 
-  /** 返回是否真的保存成功（Composer 用它决定要不要清空上传列表） */
-  async function submit(): Promise<boolean> {
+  const canSave = !!draft.trim() && !saving && !att.busy
+
+  async function submit() {
     const content = draft.trim()
-    if (!content || saving) return false
+    if (!canSave || !att.allowSave()) return
     setSaving(true)
     try {
       await api.notes.create({ content, pinned: draftPinned })
+      att.clear()
       setDraft('')
       setDraftPinned(false)
       await reload()
       refreshMeta()
-      return true
     } catch (e: any) {
       onError(e.message)
-      return false
     } finally {
       setSaving(false)
       taRef.current?.focus()
@@ -145,7 +160,7 @@ export function useComposer({ reload, refreshMeta, onError }: Options) {
 
   return {
     draft, setDraft, draftPinned, setDraftPinned, saving,
-    submit,
+    submit, att, dirty, discard, canSave,
     tagMenu, tagPopPlacement, openTagMenu, closeTagMenu, pickTag, insertTag,
     taRef, tagBtnRef, tagWrapRef,
     newTagOpen, setNewTagOpen, newTagName, setNewTagName, newTagColor, setNewTagColor,

@@ -26,7 +26,8 @@ function NotePreview({ id, close }: { id: number; close: () => void }) {
   </Modal>
 }
 
-export function NotesPage({ tags, refreshMeta, onOpenAsset, archivedCount, focusId, onFocusDone }: {
+export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCount, focusId, onFocusDone }: {
+  active: boolean
   focusId?: number
   onFocusDone?: () => void
   tags: Tag[]
@@ -34,22 +35,35 @@ export function NotesPage({ tags, refreshMeta, onOpenAsset, archivedCount, focus
   onOpenAsset: (id: number) => void
   archivedCount: number
 }) {
-  const N = useNotes(refreshMeta)
-  const C = useComposer({ reload: N.reload, refreshMeta, onError: N.setError })
+  const N = useNotes(refreshMeta, active)
+  const C = useComposer({ visible: active && !N.archivedMode, reload: N.reload, refreshMeta, onError: N.setError })
+
+  const dirty = C.dirty || N.edit.dirty
+  useEffect(() => {
+    if (!dirty) return
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
 
   // 三个列表各自排瀑布流（归档 / 置顶 / 其余），卡片高度变了就重量一遍。
   const archivedRef = useRef<HTMLDivElement | null>(null)
   const pinnedRef = useRef<HTMLDivElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
-  useMasonry(archivedRef, [N.notes])
-  useMasonry(pinnedRef, [N.pinned])
-  useMasonry(listRef, [N.notes, N.pinned, N.rest, N.pinnedOnly, N.editingId])
+  useMasonry(archivedRef, [active, N.notes])
+  useMasonry(pinnedRef, [active, N.pinned])
+  useMasonry(listRef, [active, N.notes, N.pinned, N.rest, N.pinnedOnly, N.edit.base?.id])
+
+  if (!active) return null
 
   const usedTags = tags.filter((tg) => (tg.notes || 0) > 0)
 
   // 双击卡片切换完成状态（避开按钮、链接、标签、编辑框这些自带交互的元素）
   function onCardDoubleClick(e: MouseEvent<HTMLElement>, n: Note) {
-    if (N.editingId === n.id) return
+    if (N.edit.base?.id === n.id) return
     const target = e.target as HTMLElement
     if (target.closest('button, a, input, textarea, select, .tag')) return
     const sel = window.getSelection()
@@ -63,13 +77,8 @@ export function NotesPage({ tags, refreshMeta, onOpenAsset, archivedCount, focus
         key={n.id}
         note={n}
         archivedMode={N.archivedMode}
-        editing={N.editingId === n.id}
-        editText={N.editText}
+        edit={N.edit}
         activeTag={N.tag}
-        onEditText={N.setEditText}
-        onStartEdit={() => N.startEdit(n)}
-        onCancelEdit={N.cancelEdit}
-        onSaveEdit={N.saveEdit}
         onToggleDone={() => N.toggleDone(n)}
         onTogglePin={() => N.togglePin(n)}
         onArchive={() => N.archive(n)}
@@ -86,7 +95,7 @@ export function NotesPage({ tags, refreshMeta, onOpenAsset, archivedCount, focus
   return (
     <div className="page page-notes">
       {focusId && onFocusDone && <NotePreview key={focusId} id={focusId} close={onFocusDone} />}
-      {N.archivedMode ? null : <Composer c={C} tags={tags} onError={N.setError} />}
+      {N.archivedMode ? null : <Composer c={C} tags={tags} />}
 
       <FilterBar
         archivedMode={N.archivedMode}
@@ -106,6 +115,14 @@ export function NotesPage({ tags, refreshMeta, onOpenAsset, archivedCount, focus
       />
 
       {N.error ? <div className="alert" style={{ marginTop: 14 }}>{N.error}</div> : null}
+
+      {/* 筛选、翻页或别处的更新可能让正在编辑的卡片离开列表。 */}
+      {!N.archivedMode && N.edit.base && !N.notes.some(n => n.id === N.edit.base?.id) && (
+        <div className="note-list">
+          <div className="section-title">{t('列表外的编辑草稿')}</div>
+          {renderNote(N.edit.base)}
+        </div>
+      )}
 
       {N.loading && N.notes.length === 0 ? (
         <div className="empty"><Spinner /></div>

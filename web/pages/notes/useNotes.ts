@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type Note } from '../../lib/api'
 import { fetchUpToDepth, mergeUniqueById, PAGE_SIZE } from '../../lib/pagination'
+import { useNoteEdit } from './useNoteEdit'
 import { t } from '../../lib/i18n'
 
 export type DoneFilter = '' | '0' | '1'
 
 /** 便签列表 + 筛选 + 单条操作。草稿输入框的状态在 useComposer 里，不在这里。 */
-export function useNotes(refreshMeta: () => void) {
+export function useNotes(refreshMeta: () => void, active: boolean) {
   const [notes, setNotes] = useState<Note[]>([])
   const [total, setTotal] = useState(0)
   const [hasMore, setHasMore] = useState(false)
@@ -19,9 +20,6 @@ export function useNotes(refreshMeta: () => void) {
   const [pinnedOnly, setPinnedOnly] = useState(false)
   const [doneFilter, setDoneFilter] = useState<DoneFilter>('')
   const [archivedMode, setArchivedMode] = useState(false)
-  const [editingId, setEditingId] = useState<number | null>(null)
-  const editingVersion = useRef(0)
-  const [editText, setEditText] = useState('')
   const reqSeqRef = useRef(0)
   const mountedRef = useRef(true)
   const loadedCountRef = useRef(0)
@@ -124,7 +122,7 @@ export function useNotes(refreshMeta: () => void) {
     }
   }, [loading, loadingMore, hasMore, q, tag, pinnedOnly, doneFilter, archivedMode, notes.length])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => { if (active) void load() }, [load, active])
 
   // 快捷操作只重试原来选定的单个布尔值，不把旧正文写回。
   async function setFlag(n: Note, patch: Partial<Pick<Note, 'done' | 'pinned' | 'archived'>>) {
@@ -160,7 +158,6 @@ export function useNotes(refreshMeta: () => void) {
     setTag(null)
     setPinnedOnly(false)
     setDoneFilter('')
-    setEditingId(null)
   }
 
   async function toggleDone(n: Note) {
@@ -185,31 +182,7 @@ export function useNotes(refreshMeta: () => void) {
     refreshMeta()
   }
 
-  function startEdit(n: Note) {
-    editingVersion.current = n.version
-    setEditingId(n.id)
-    setEditText(n.content)
-  }
-
-  function cancelEdit() {
-    setEditingId(null)
-  }
-
-  async function saveEdit() {
-    if (editingId === null) return
-    const content = editText.trim()
-    if (!content) return
-    try {
-      await api.notes.update(editingId, { content, version: editingVersion.current })
-    } catch (error) {
-      setError((error as Error).message)
-      return
-    }
-    setEditingId(null)
-    await reload()
-    refreshMeta()
-  }
-
+  const edit = useNoteEdit(reload, refreshMeta, setError)
   const pinned = notes.filter((n) => n.pinned)
   const rest = notes.filter((n) => !n.pinned)
 
@@ -218,10 +191,9 @@ export function useNotes(refreshMeta: () => void) {
     searchInput, setSearchInput, q,
     tag, setTag, pinnedOnly, setPinnedOnly, doneFilter, setDoneFilter,
     archivedMode, toggleArchivedMode,
-    editingId, editText, setEditText,
+    edit,
     reload, loadMore,
     togglePin, archive, restore, toggleDone, remove,
-    startEdit, cancelEdit, saveEdit,
     pinned, rest,
   }
 }

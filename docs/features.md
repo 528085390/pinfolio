@@ -6,6 +6,8 @@ English overview · [Canonical guide in Chinese](features.zh.md) · [Documentati
 
 The [Windows quick note window](desktop.zh.md) saves notes and incident reviews locally with OS encryption. Press Ctrl+Alt+N, enter an incident ID for a review, then press Ctrl+Enter. Saved drafts sync after reconnecting and signing in. Check ambiguous submissions against the server before retrying. Server backups exclude unsynced drafts.
 
+[Web note drafts](features.zh.md#便签草稿与冲突恢复) and uploads stay in memory as you switch pages in the same tab. Save before reloading or closing. Wait for uploads to finish, then retry or remove failed files. Saving with failed uploads requires confirmation. On a version conflict, keep your draft and refresh, compare the server copy, and confirm your edits or adopt the server version.
+
 Notes and assets share tags. Native monitoring, host metrics and the deployment catalog have distinct data sources. Mail uses read-only IMAP with a local cache. See the [code map](code-map.md) to trace each page.
 
 Open **View impact** in deployment details, host actions or a service, asset or monitor drawer. Review affected deployments, single-replica risks, unknown states and ledger diagnostics. Select a linked record to inspect it or press Escape to return. Queries read cached signals only. Other healthy replicas do not imply automatic failover.

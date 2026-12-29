@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, ClipboardEvent, DragEvent, RefObject } from 'react'
 import { api } from '../../lib/api'
 import {
@@ -59,6 +59,7 @@ export type UploadItem = {
 }
 
 type Options = {
+  locked: boolean
   /** 当前正文 */
   value: string
   /** 正文变更（受控 textarea 的 setter） */
@@ -72,13 +73,19 @@ type Options = {
  * 图片走浏览器压缩 + `![](…)`；其它文件原样上传 + `[文件名](…)`（视频/音频/下载卡片由渲染侧决定）。
  * composer 与行内编辑框共用这一个 hook（各自持有一份 items / dragging 状态）。
  */
-export function useAttachmentUpload({ value, onChange, taRef, onError }: Options) {
+export function useAttachmentUpload({ value, onChange, taRef, onError, locked }: Options) {
   const [items, setItems] = useState<UploadItem[]>([])
   const [dragging, setDragging] = useState(false)
   const fileRef = useRef<HTMLInputElement | null>(null)
+  const failed = useRef(new Map<number, File>())
+  const [notice, setNotice] = useState<'canceled' | 'removed' | ''>('')
   const keyRef = useRef(0)
   /** 每条的上传控制器：上传中/排队中 → abort() 即取消；已完成/失败 → 已删掉，直接移出列表 */
   const abortRefs = useRef(new Map<number, AbortController>())
+  useEffect(() => {
+    const controllers = abortRefs.current
+    return () => { for (const ac of controllers.values()) ac.abort() }
+  }, [])
   // 上传要几百毫秒，期间用户可能还在打字：始终拿最新的正文来插，别把新打的字冲掉
   const valueRef = useRef(value)
   valueRef.current = value
@@ -92,7 +99,9 @@ export function useAttachmentUpload({ value, onChange, taRef, onError }: Options
     setItems((prev) => prev.filter((it) => it.key !== key))
   }
 
-  async function addFiles(files: File[]) {
+  async function addFiles(files: File[], append = false) {
+    if (locked) return
+    setNotice('')
     const list = pickFiles(files)
     if (!list.length) {
       if (files.length) onError(t('空文件传不了'))
@@ -104,10 +113,11 @@ export function useAttachmentUpload({ value, onChange, taRef, onError }: Options
       return
     }
     const ta = taRef.current
-    const start = ta?.selectionStart ?? valueRef.current.length
-    const end = ta?.selectionEnd ?? start
+    const start = append ? valueRef.current.length : ta?.selectionStart ?? valueRef.current.length
+    const end = append ? start : ta?.selectionEnd ?? start
     // 串行上传：每传完一条就把光标挪到它那段 Markdown 的末尾，下一条接在后面
     let cursor = { start, end }
+    let original = valueRef.current
 
     const batch = list.map((file) => ({ key: ++keyRef.current, file, ac: new AbortController() }))
     for (const b of batch) abortRefs.current.set(b.key, b.ac)
@@ -141,26 +151,29 @@ export function useAttachmentUpload({ value, onChange, taRef, onError }: Options
           signal: ac.signal,
           onProgress: (loaded) => patch(key, { loaded }),
         })
+        if (ac.signal.aborted) continue
         const snippet = isImage ? imageMarkdown(up.id) : fileMarkdown(up.id, up.name || file.name)
         patch(key, { status: 'done', loaded: up.bytes, size: up.bytes })
+        // 上传期间若用户改了选区内的内容，改为追加，避免旧坐标覆盖新输入。
+        if (original !== valueRef.current) cursor = { start: valueRef.current.length, end: valueRef.current.length }
         const r = insertSnippet(valueRef.current, snippet, cursor.start, cursor.end)
-        valueRef.current = r.text
+        original = valueRef.current = r.text
         onChange(r.text)
         cursor = { start: r.caret, end: r.caret }
         // 受控组件：等 React 把新值画进 textarea，再放光标
         requestAnimationFrame(() => {
           const el = taRef.current
-          if (!el) return
+          if (!el || el !== ta || el.value !== r.text) return
           el.focus()
           el.setSelectionRange(r.caret, r.caret)
         })
       } catch (e: any) {
-        if (e && e.name === 'AbortError') {
+        if (ac.signal.aborted || e?.name === 'AbortError') {
           drop(key) // 用户取消：列表里拿掉，也不插正文
         } else {
           const msg = e && e.message ? t('附件上传失败：{msg}', { msg: e.message }) : t('附件上传失败')
           patch(key, { status: 'error', error: msg })
-          onError(msg)
+          failed.current.set(key, file)
         }
       } finally {
         abortRefs.current.delete(key)
@@ -170,18 +183,44 @@ export function useAttachmentUpload({ value, onChange, taRef, onError }: Options
 
   /** ✕：上传中（或排队中）= 取消上传；已完成 / 失败 = 从列表里移除（正文里已插入的引用不动） */
   function remove(key: number) {
+    if (locked) return
     const ac = abortRefs.current.get(key)
     if (ac) {
       ac.abort()
-      return
+      abortRefs.current.delete(key)
+      setNotice('canceled')
     }
+    if (items.some(it => it.key === key && it.status === 'done')) {
+      setNotice('removed')
+    }
+    failed.current.delete(key)
     drop(key)
   }
 
-  /** 便签保存后清掉整个列表（还在传的也一并取消） */
+  function retry(key: number) {
+    const file = failed.current.get(key)
+    if (!file || locked) return
+    remove(key)
+    void addFiles([file], true)
+  }
+
+  function allowSave() {
+    if (locked || busy || abortRefs.current.size) return false
+    return !failed.current.size || confirm(t('放弃所有上传失败的附件，只保存当前正文及其中的附件引用？'))
+  }
+
+  // 保存只清队列。只有用户主动放弃草稿才会取消未完成的请求。
   function clear() {
+    failed.current.clear()
+    setItems([])
+    setDragging(false)
+    setNotice('')
+  }
+
+  function discard() {
     for (const ac of abortRefs.current.values()) ac.abort()
-    setItems((prev) => (prev.length ? [] : prev))
+    abortRefs.current.clear()
+    clear()
   }
 
   function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
@@ -234,6 +273,7 @@ export function useAttachmentUpload({ value, onChange, taRef, onError }: Options
     onDragOver,
     onDragLeave,
     addFiles,
+    notice, retry, allowSave, discard,
     remove,
     clear,
   }
