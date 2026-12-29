@@ -358,6 +358,27 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | GET | `/events/webhook-deliveries` | 分页查看投递日志（支持 `subscriptionId`/`eventId`/`status` 过滤） |
 | POST | `/events/webhook-deliveries/:id/replay` | 仅所有者可手动重投（沿用原 `eventId` 不新建业务事件，订阅禁用返回 `409`） |
 
+## 轻量事件规则引擎（Issue #29，SQLite v23 / PG 0013）
+
+以下路径全部相对 `/api`，仅限网页所有者同源非演示 Cookie 会话（拒绝 Bearer 与受限 Agent，返回 `403`/`401`）。
+
+| 方法 | 路径 | 行为 |
+|---|---|---|
+| GET | `/automation-rules` | 列出规则（含启用状态、`version`、`lastRun`、`lastError`、近 3 次运行、`timeZone`、`workerEnabled`） |
+| GET | `/automation-rules/options` | 只读返回安全下拉选项（监控/资产 ID 与名称分组、已配置通知渠道 `id/kind/enabled/events` 且不含目标地址或凭据、最近 30 条事件摘要、`timeZone`、`workerEnabled`） |
+| POST | `/automation-rules` | 创建默认禁用草稿（`enabled: false`、`version: 1`），支持可选 `Idempotency-Key` |
+| GET | `/automation-rules/:id` | 查看单条规则详情 |
+| PATCH | `/automation-rules/:id` | 带 `version` 乐观锁更新规则（冲突 `409`），递增版本且不默认重放旧事件 |
+| POST | `/automation-rules/:id/enable` | 带 `version` 启用规则，将 `start_seq` 与 `cursor_seq` 设为当前已提交 `last_seq`，仅消费之后的新事件 |
+| POST | `/automation-rules/:id/disable` | 带 `version` 暂停规则，原子阻止新 run 计划与待执行动作领取；在途完成可见 |
+| POST | `/automation-rules/:id/preview` | 只读试运行：`{eventId}` 或 `{fixture: true}`，返回匹配结果、原因、渲染动作与去重键，不写 task/event/receipt |
+| POST | `/automation-rules/:id/replay` | 限量历史回放（最多 20 个 `eventIds`）：`confirm: false` 只读预览；`confirm: true` 校验 `version` 并写入 `replay: true` 的计划运行（按 `UNIQUE(rule_id, event_id)` 去重，不推进 `cursor_seq`） |
+| GET | `/automation-rules/:id/runs` | 分页查看运行记录与动作明细（支持 `status`/`cursor`/`limit<=50`），含冻结快照版本、回执引用、尝试次数、下次重试与历史轨迹 |
+| POST | `/automation-rules/:id/runs/:runId/retry` | 重试 `failed` 动作（规则须已启用，沿用原冻结快照与 `operationKey`，不套用新版模板） |
+| POST | `/automation-rules/:id/runs/:runId/cancel` | 仅取消尚未开始的 `pending`/`retrying` 动作；已在途或已完成动作不可假装撤销（无可用动作返回 `409`） |
+
+条件与动作闭集（v1）：8 类触发类型（`monitor.incident.opened/closed`、`task.overdue`、`backup.failed`、`asset.expiring/expired`、`host.metric.alert.opened/closed`）；字面 AND 条件按来源限制可选项（`tag` 仅 `monitor/asset`、`priority` 仅 `task`、`incident` 仅 `monitor`、`from/to` 为实例时区半开时间窗）。动作仅允许：`task`（白名单占位符 `{type}`/`{resourceId}`/`{summary}`/`{eventId}`，复用人工转待办 `dedup_key`）、`suggest`（仅记录建议回执，不替代所有者处置）、`notify`（仅 `monitor` 触发可选，默认关闭，复用 `notification_deliveries` 与 `UNIQUE(channel_id, dedup)`，不读取或输出目标地址/凭据）。设置 `AUTOMATION_WORKER=0` 时不注册后台调度任务 `automation_rules_worker`。
+
 ## 关联与被引用
 
 路径相对 `/api`。所有者接口限同源非演示 Cookie，拒绝 Bearer。参数错误 400，资源缺失或不可读 404，冲突 409。

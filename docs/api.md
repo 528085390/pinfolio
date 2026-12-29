@@ -98,6 +98,27 @@ Paths are relative to `/api`. Owners require a same-origin session cookie. Agent
 | GET | `/events/webhook-deliveries` | Paginated delivery log (`subscriptionId`, `eventId`, `status`, `cursor`, `limit`) |
 | POST | `/events/webhook-deliveries/:id/replay` | Owner-only manual replay reusing original `eventId` and stable `delivery_key` derivation (`409` if subscription disabled) |
 
+## Automation rules (Issue #29, SQLite v23 / PG 0013)
+
+All endpoints under `/api/automation-rules` require an owner same-origin, non-demo session cookie; Bearer tokens and restricted Agents receive `403`/`401`.
+
+| Method | Path | Behavior |
+|---|---|---|
+| GET | `/automation-rules` | List rules with `enabled`, `version`, `lastRun`, `lastError`, last 3 runs, `timeZone`, and `workerEnabled` |
+| GET | `/automation-rules/options` | Safe read-only picker metadata (monitors, assets, channel `id/kind/enabled/events` without targets/secrets, recent 30 events, `timeZone`, `workerEnabled`) |
+| POST | `/automation-rules` | Create disabled draft (`enabled: false`, `version: 1`); optional `Idempotency-Key` |
+| GET | `/automation-rules/:id` | Get single rule |
+| PATCH | `/automation-rules/:id` | Optimistic-locked edit with `version` (`409` on conflict); increments version without replaying past events |
+| POST | `/automation-rules/:id/enable` | Enable with `version`; sets `start_seq` and `cursor_seq` to current committed `last_seq` |
+| POST | `/automation-rules/:id/disable` | Pause with `version`; atomically blocks new plans and pending claims while in-flight work finishes visibly |
+| POST | `/automation-rules/:id/preview` | Read-only dry run (`{eventId}` or `{fixture: true}`); writes no task, event, or receipt |
+| POST | `/automation-rules/:id/replay` | Bounded historical replay (max 20 `eventIds`): `confirm: false` previews; `confirm: true` validates `version`, plans `replay: true` runs deduplicated by `UNIQUE(rule_id, event_id)` without moving `cursor_seq` |
+| GET | `/automation-rules/:id/runs` | Paginated runs and action runs (`status`, `cursor`, `limit <= 50`) with frozen snapshot version, receipts, attempts, `retryAt`, and history |
+| POST | `/automation-rules/:id/runs/:runId/retry` | Retry `failed` actions (requires enabled rule; keeps frozen snapshot and original `operationKey`) |
+| POST | `/automation-rules/:id/runs/:runId/cancel` | Cancel only unstarted `pending`/`retrying` actions (`409` if none cancellable) |
+
+Actions are allowlisted to `task` (fixed placeholders `{type}`, `{resourceId}`, `{summary}`, `{eventId}`, reusing the manual owner event-to-task `dedup_key`), `suggest` (records advisory receipt without mutating owner handling), and `notify` (monitor triggers only, off by default, reuses `notification_deliveries` and `UNIQUE(channel_id, dedup)` without exposing channel targets or credentials). Setting `AUTOMATION_WORKER=0` skips registering `automation_rules_worker`.
+
 ## Links and backlinks
 
 Paths are relative to `/api`. Owner operations require a same-origin, non-demo session cookie. Invalid input returns 400, inaccessible or missing resources 404 and conflicts 409.

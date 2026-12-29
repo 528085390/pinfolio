@@ -45,3 +45,9 @@ Dates follow Shanghai days and precise times use local input. Remove or replace 
 Expand Links and backlinks on a note card or preview, task, project, asset, host, service, monitor, event or inbox detail. Follow a title to open its source page. Arrows show direction relative to the open item. Choose Link resource and search by type, name, ID or text. Check the ID and status for matching names, then choose Related, Documents or References and confirm the direction. Related links appear on both sides.
 
 Stable IDs survive renames. Archived items remain accessible to owners. Remove an unavailable manual link and select a replacement. Use the indicated source module for project membership, deployments, monitors, task dependencies and results or tasks created from events. Refresh links after network errors. This release uses explicit structured links. Saving or previewing Markdown leaves links and ordinary URLs unchanged.
+
+## Automation rules
+
+Configure constrained internal event rules in **Settings → Automation rules** using **When… happens / And… matches / Then… run**. New rules start as disabled drafts and can be dry-run against real events or a synthetic fixture without writing tasks, events, or receipts. Enabling only consumes events committed after the enable position; bounded historical replay (up to 20 events) requires explicit preview and confirmation.
+
+Actions are restricted to creating/linking tasks (reusing the manual owner dedup key), recording advisory event-handling suggestions (without replacing owner ACK), and optionally enqueueing enabled notification channels (monitor triggers only, off by default, never exposing targets or credentials). Runs keep frozen rule snapshots, respect per-rule rate limits and global budgets, pause cleanly, and support retrying failed actions or cancelling unstarted ones. Set `AUTOMATION_WORKER=0` to disable background execution.

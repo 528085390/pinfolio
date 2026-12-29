@@ -95,6 +95,8 @@ stdio 工具 inbox_capture 输入 `{"content":"example","key":"capture-2","tags"
 
 智能收件箱（Issue #28）新增的附件绑定/上传、重复提示、规则建议生成、批量排队、取消/重试、采纳与可选网页提取接口（`/api/inbox/*`）均仅限网页所有者同源会话；受限 Agent 调用一律返回 403，且无法看到其他 Agent 的箱项或附件指纹去重信息。
 
+轻量事件规则引擎（Issue #29）全部管理、试运行、回放、运行记录与重试/取消接口（`/api/automation-rules/*`）均仅限网页所有者同源会话；受限 Agent 不可管理规则、通知渠道或扩大分派范围，也无法触发或查看其他身份的自动化动作。事件派生任务带 `source_kind = 'event'` 标记，默认阻止自触发与循环。
+
 ## 任务权限与交付
 
 tasks:write 需配套 tasks:read。旧令牌默认没有任务权限。taskIds 取正整数数组或显式 "*"，默认空数组，另可见自己创建及当前指派给自己的任务。改派不会保留历史经手权限。任务、依赖和回执不授权便签或附件。Agent 仅可为自己建任务、开始和提交。上传后须先保存并核对成果便签，交付可传 resultNoteId 或非空 summary。in_review 表示等待所有者验收。丢响应后用原键查 operation_status，unconfirmed 时原样重试，409 时先重读版本。运行 pnpm build:clients 后可使用以下命令。表中详情仅展示部分字段。
