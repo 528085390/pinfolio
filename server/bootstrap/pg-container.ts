@@ -370,7 +370,8 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
   const tasks = new Tasks(pgTasks(uow), receiptHash, () => (opts.secretKey ?? loadKey(dataDir)).toString('hex'))
   const taskRoute = createTaskRoute(tasks, ownerHandler(identityUseCases, demoInfo))
   const inboxRoute = createInboxRoute(inbox, ownerHandler(identityUseCases, demoInfo), inboxEnrichment, attachmentsRoute)
-  const projects = new Projects(pgProjects(uow))
+  const projects = new Projects(pgProjects(uow, input => notesRepo.create(normalizeCreateNoteInput(input))),
+    (kind, value) => receiptHash((opts.secretKey ?? loadKey(dataDir)).toString('hex'), kind, value))
   const projectRoute = createProjectRoute(projects, ownerHandler(identityUseCases, demoInfo))
   const collab = new Collab(pgCollab(uow))
   const collabRoute = createCollabRoute(collab, ownerHandler(identityUseCases, demoInfo))

@@ -181,11 +181,12 @@ export function parseFilter(resourceKind: ViewResourceKind, raw: unknown): ViewF
 
   switch (resourceKind) {
     case 'task': {
-      checkAllowedKeys(rec, ['statuses', 'priorities', 'assignee', 'projectId', 'dueMode', 'duePreset', 'dueFrom', 'dueTo', 'q'])
+      checkAllowedKeys(rec, ['statuses', 'priorities', 'assignee', 'projectId', 'blocked', 'dueMode', 'duePreset', 'dueFrom', 'dueTo', 'q'])
       const out: TaskViewFilter = {}
       if (rec.statuses !== undefined) out.statuses = parseEnumArray(rec.statuses, TASK_VIEW_STATUSES, 5, 'statuses')
       if (rec.priorities !== undefined) out.priorities = parseEnumArray(rec.priorities, TASK_VIEW_PRIORITIES, 3, 'priorities')
       if (rec.assignee !== undefined && rec.assignee !== null) out.assignee = parseTypedAssignee(rec.assignee, 'assignee')
+      if (rec.blocked !== undefined) out.blocked = parseBool(rec.blocked, 'blocked')
       if (rec.projectId !== undefined && rec.projectId !== null) out.projectId = parsePositiveInt(rec.projectId, 'projectId')
       if (rec.q !== undefined && rec.q !== null) {
         const q = parseText(rec.q, 200, false, 'q')

@@ -12,6 +12,8 @@ export function createProjectRoute(projects: Projects, owner: ReturnType<typeof 
   app.patch('/:id', owner(async c => projects.update(c.req.param('id')!, await body(c))))
   app.post('/:id/archive', owner(async c => projects.archive(c.req.param('id')!, await body(c))))
   app.post('/:id/restore', owner(async c => projects.restore(c.req.param('id')!, await body(c))))
+  app.post('/:id/notes', owner(async (c, requestId) => projects.createNote(
+    c.req.param('id')!, await body(c), c.req.header('idempotency-key'), requestId), 201))
   app.post('/:id/links', owner(async c => projects.addLink(c.req.param('id')!, await body(c)), 201))
   app.delete('/:id/links/:linkId', owner(c => projects.removeLink(c.req.param('id')!, c.req.param('linkId')!)))
   app.delete('/:id/links', owner(c => projects.removeLink(c.req.param('id')!, undefined, c.req.query())))

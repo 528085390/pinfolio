@@ -271,6 +271,8 @@ async function queryTasks(
   const args: Value[] = []
   const add = (sql: string, ...vals: Value[]) => { where.push(sql); args.push(...vals) }
 
+  if (f.blocked) add(`EXISTS(SELECT 1 FROM task_dependencies d JOIN tasks parent ON parent.id=d.depends_on_task_id
+    WHERE d.task_id=tasks.id AND parent.status<>'done')`)
   if (f.statuses?.length) {
     add(`tasks.status IN (${placeholders(f.statuses.length)})`, ...f.statuses)
   } else if (f.dueMode === 'relative' && f.duePreset && ['today', 'this_week', 'next7d', 'next30d', 'overdue'].includes(f.duePreset)) {

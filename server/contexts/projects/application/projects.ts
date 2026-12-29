@@ -15,7 +15,17 @@ import {
 } from '../domain/project.js'
 
 export class Projects {
-  constructor(private store: ProjectStore) {}
+  constructor(private store: ProjectStore, private hash: (kind: 'key' | 'input', value: string) => string) {}
+
+  createNote(id: string, input: Row, key: string | undefined, requestId: string) {
+    if (!key || !/^[a-zA-Z0-9._:-]{1,128}$/.test(key)) throw new ValidationError('Invalid Idempotency-Key')
+    if (Object.keys(input).some(k => !['content','pinned','version'].includes(k)) ||
+        (input.pinned !== undefined && typeof input.pinned !== 'boolean')) throw new ValidationError('Invalid note')
+    const data = { projectId: positiveId(id), version: positiveId(input.version),
+      content: cleanText(input.content, 128 * 1024, true), pinned: input.pinned === true }
+    return this.store.createNote({ ...data, requestId, keyHash: this.hash('key', key),
+      inputHash: this.hash('input', JSON.stringify(data)) })
+  }
 
   list(input: Row, agentId?: number) {
     return this.store.list(parseProjectListFilter(input, agentId))
@@ -23,6 +33,10 @@ export class Projects {
 
   get(id: string, input: Row = {}, agentId?: number) {
     const q = input.q === undefined ? '' : cleanText(input.q, 200)
+    if (!agentId && input.materials === '1') {
+      return this.store.get(positiveId(id), { materials: true,
+        cursor: input.cursor === undefined ? undefined : positiveId(input.cursor) })
+    }
     return this.store.get(positiveId(id), { agentId, q })
   }
 

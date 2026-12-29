@@ -1,5 +1,5 @@
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
-import { NotFoundError, UnauthorizedError } from '../../../shared/domain/errors.js'
+import { ConflictError, NotFoundError, UnauthorizedError } from '../../../shared/domain/errors.js'
 import { redactSecrets } from '../../../secrets/crypto.js'
 import { authorize, type Agent } from '../../identity/domain/agent.js'
 import { identity, taskRange, visible } from '../../identity/infrastructure/agent-store.js'
@@ -10,6 +10,7 @@ import {
   LINK_KINDS,
   positiveId,
   type CandidatePage,
+  type NoteWrite,
   type LinkKind,
   type ProjectDetail,
   type ProjectLinkItem,
@@ -23,7 +24,9 @@ import {
 type Value = string | number | boolean | null
 type Statement = { sql: string; args: Value[] }
 type Rows = readonly Row[]
-type Steps<T> = Generator<Statement, T, Rows>
+type NoteInput = Pick<NoteWrite, 'content' | 'pinned'>
+type NoteResult = { id: number; updatedAt: string; version: number }
+type Steps<T> = Generator<Statement | { note: NoteInput }, T, Rows>
 type ServiceItem = { id: string; name: string }
 type HostItem = { id: string; name: string }
 export type ProjectCatalog = {
@@ -328,7 +331,8 @@ function* listProjects(filter: ProjectListFilter, catalog: ProjectCatalog, pg: b
   const slice = matched.slice(0, filter.limit)
   const items: ProjectSummary[] = []
   for (const r of slice) {
-    const { counts } = yield* countLinks(positiveId(r.id), agent, catalog, pg)
+    const counts = agent ? (yield* countLinks(positiveId(r.id), agent, catalog, pg)).counts
+      : yield* ownerCounts(positiveId(r.id))
     items.push(formatSummary(r, counts))
   }
   return {
@@ -337,9 +341,46 @@ function* listProjects(filter: ProjectListFilter, catalog: ProjectCatalog, pg: b
   }
 }
 
+// 所有者计数包含不可用链接。Agent 必须走逐项授权的投影。
+function* ownerCounts(projectId: number) {
+  const counts = emptyCounts()
+  const rows: Rows = yield query('SELECT kind, COUNT(*) AS n FROM project_links WHERE project_id=? GROUP BY kind', projectId)
+  for (const row of rows) counts[row.kind as LinkKind] = Number(row.n)
+  return counts
+}
+
+const phaseKey = (id: number) => 'projects.phase.' + id
+
+function* materials(row: Row, cursor: number | undefined, catalog: ProjectCatalog, pg: boolean): Steps<ProjectDetail> {
+  const id = positiveId(row.id)
+  const counts = yield* ownerCounts(id)
+  const taskProgress = { todo: 0, doing: 0, in_review: 0, done: 0, cancelled: 0, blocked: 0 }
+  const totals = yield query(`SELECT status, COUNT(*) AS n, MAX(updated_at) AS latest,
+    SUM(CASE WHEN EXISTS(SELECT 1 FROM task_dependencies d JOIN tasks parent ON parent.id=d.depends_on_task_id
+      WHERE d.task_id=tasks.id AND parent.status<>'done') THEN 1 ELSE 0 END) AS blocked
+    FROM tasks WHERE project_id=? GROUP BY status`, id)
+  let updatedAt = iso(row.updated_at)
+  for (const item of totals) {
+    taskProgress[item.status as keyof typeof taskProgress] = Number(item.n)
+    taskProgress.blocked += Number(item.blocked)
+    if (iso(item.latest) > updatedAt) updatedAt = iso(item.latest)
+  }
+  const rows = yield query("SELECT * FROM project_links WHERE project_id=? AND kind<>'task'" +
+    (cursor ? ' AND id<?' : '') + ' ORDER BY id DESC LIMIT 21', id, ...(cursor ? [cursor] : []))
+  const links: ProjectLinkItem[] = []
+  const grouped = emptyGrouped()
+  for (const link of rows.slice(0,20)) {
+    const resolved = yield* resolveLink(link, undefined, catalog, pg)
+    if (resolved) { links.push(resolved); grouped[resolved.kind].push(resolved) }
+  }
+  const [phase] = yield query('SELECT value FROM settings WHERE key=?', phaseKey(id))
+  return { ...formatSummary(row, counts), updatedAt, phase: String(phase?.value ?? ''), taskProgress,
+    links, grouped, nextCursor: rows.length > 20 ? String(rows[19].id) : null }
+}
+
 function* getProject(
   projectId: number,
-  opts: { agentId?: number; q?: string },
+  opts: { agentId?: number; q?: string; materials?: boolean; cursor?: number },
   catalog: ProjectCatalog,
   pg: boolean,
 ): Steps<ProjectDetail> {
@@ -353,6 +394,7 @@ function* getProject(
   }
   const [row] = yield query('SELECT * FROM projects WHERE ' + where.join(' AND '), ...args)
   if (!row) throw unavailable()
+  if (!agent && opts.materials) return yield* materials(row, opts.cursor, catalog, pg)
   const resolved = yield* countLinks(projectId, agent, catalog, pg)
   const needle = (opts.q ?? '').toLowerCase()
   const links = needle
@@ -397,7 +439,7 @@ function* createProject(input: { name: string; description: string }): Steps<Pro
 function* updateProject(
   projectId: number,
   version: number,
-  patch: { name?: string; description?: string },
+  patch: { name?: string; description?: string; phase?: string },
 ): Steps<ProjectSummary> {
   const [existing] = yield query('SELECT id,version FROM projects WHERE id=?', projectId)
   if (!existing) throw unavailable()
@@ -413,6 +455,10 @@ function* updateProject(
     version,
   )
   if (!row) conflict()
+  if (patch.phase !== undefined) {
+    yield query('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+      phaseKey(projectId), patch.phase)
+  }
   return formatSummary(row, emptyCounts())
 }
 
@@ -469,6 +515,33 @@ function* ensureTaskDependenciesCompatible(taskId: number, targetProjectId: numb
   }
 }
 
+function* createNote(input: NoteWrite, pg: boolean): Steps<{ id: number; projectId: number }> {
+  const { projectId, keyHash, inputHash, requestId, content, pinned } = input
+  if (pg) yield query("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('inbox:owner'))")
+  const [prior] = yield query('SELECT * FROM agent_audit WHERE agent_id IS NULL AND key_hash=?', keyHash)
+  if (prior) {
+    if (prior.action !== 'project_note_create' || prior.input_hash !== inputHash) conflict('Idempotency key reused')
+    const id = positiveId(prior.resource_id)
+    const [linked] = yield query(`SELECT l.id FROM project_links l JOIN notes n ON CAST(n.id AS TEXT)=l.resource_id
+      WHERE l.project_id=? AND l.kind='note' AND n.id=? AND NOT n.archived`, projectId, id)
+    if (!linked) throw new ConflictError('Note no longer linked', { details: { resourceId: id } })
+    return { id, projectId }
+  }
+  const [project] = yield query('SELECT version FROM projects WHERE id=? AND NOT archived' + (pg ? ' FOR UPDATE' : ''), projectId)
+  if (!project) throw unavailable()
+  if (Number(project.version) !== input.version) conflict()
+  const [note] = yield { note: { content, pinned } }
+  const id = positiveId(note.id)
+  const now = iso(note.updatedAt)
+  yield query("INSERT INTO project_links(project_id,kind,resource_id,created_at) VALUES (?,'note',?,?)",
+    projectId, String(id), now)
+  yield query('UPDATE projects SET updated_at=? WHERE id=?', now, projectId)
+  yield query(`INSERT INTO agent_audit(agent_id,action,resource_id,occurred_at,status,request_id,key_hash,input_hash,
+    note_version,note_updated_at) VALUES (NULL,'project_note_create',?,?,201,?,?,?,?,?)`,
+    id, Date.now(), requestId, keyHash, inputHash, positiveId(note.version), now)
+  return { id, projectId }
+}
+
 function* addLink(
   projectId: number,
   kind: LinkKind,
@@ -479,7 +552,7 @@ function* addLink(
   if (pg) {
     yield query("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('task_dependencies'))")
   }
-  const [proj] = yield query('SELECT id,archived FROM projects WHERE id=?', projectId)
+  const [proj] = yield query('SELECT id,archived FROM projects WHERE id=?' + (pg ? ' FOR UPDATE' : ''), projectId)
   if (!proj || proj.archived) throw unavailable()
 
   // Verify source resource exists and is linkable
@@ -580,6 +653,7 @@ function* addLink(
     resourceId,
     now,
   )
+  yield query('UPDATE projects SET updated_at=? WHERE id=?', now, projectId)
   return {
     created: true,
     link: {
@@ -616,6 +690,7 @@ function* removeLink(
     }
   }
   yield query('DELETE FROM project_links WHERE project_id=? AND id=?', projectId, positiveId(link.id))
+  yield query('UPDATE projects SET updated_at=? WHERE id=?', new Date().toISOString(), projectId)
   if (String(link.kind) === 'note') {
     const noteId = positiveId(link.resource_id)
     const [note] = yield query('SELECT scope, archived FROM notes WHERE id=?', noteId)
@@ -768,6 +843,7 @@ function makeStore(
   return {
     list: filter => run(listProjects(filter, catalog, pg), false),
     get: (id, opts = {}) => run(getProject(id, opts, catalog, pg), false),
+    createNote: input => run(createNote(input, pg), true),
     create: input => run(createProject(input), true),
     update: (id, version, patch) => run(updateProject(id, version, patch), true),
     setArchived: (id, version, archived) => run(setArchived(id, version, archived), true),
@@ -781,12 +857,14 @@ function makeStore(
 export function sqliteProjects(
   exec: (sql: string, args: Value[]) => Rows,
   transaction: <T>(fn: () => T) => T,
-  catalog: ProjectCatalog = {},
+  catalog: ProjectCatalog,
+  writeNote: (input: NoteInput) => NoteResult,
 ): ProjectStore {
   return makeStore(async (steps, write) => {
     const run = () => {
       let step = steps.next()
       while (!step.done) {
+        if ('note' in step.value) { step = steps.next([writeNote(step.value.note)]); continue }
         const args = step.value.args.map(a => typeof a === 'boolean' ? (a ? 1 : 0) : a)
         step = steps.next(exec(step.value.sql, args))
       }
@@ -796,11 +874,12 @@ export function sqliteProjects(
   }, catalog, false)
 }
 
-export function pgProjects(uow: UnitOfWork & QueryExecutor, catalog: ProjectCatalog = {}): ProjectStore {
+export function pgProjects(uow: UnitOfWork & QueryExecutor, writeNote: (input: NoteInput) => Promise<NoteResult>, catalog: ProjectCatalog = {}): ProjectStore {
   return makeStore((steps, write) => {
     const run = async () => {
       let step = steps.next()
       while (!step.done) {
+        if ('note' in step.value) { step = steps.next([await writeNote(step.value.note)]); continue }
         let i = 0
         const sql = step.value.sql.replace(/\?/g, () => '$' + ++i)
         step = steps.next((await uow.query(sql, step.value.args)).rows)

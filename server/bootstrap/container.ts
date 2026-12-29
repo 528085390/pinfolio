@@ -212,7 +212,8 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   const projects = new Projects(sqliteProjects((sql, args) => db.prepare(sql).all(...(args as Array<string | number | null>)), withTransaction, {
     services: () => servicesRepo.loadSync().services.map(s => ({ id: s.id, name: s.name })),
     hosts: () => hostsConfigRepo.getConfig().hosts.map(h => ({ id: h.id, name: h.label })),
-  }))
+  }, input => notesRepo.createSync(normalizeCreateNoteInput(input))),
+    (kind, value) => receiptHash(loadKey(dataDir).toString('hex'), kind, value))
   const projectRoute = createProjectRoute(projects, ownerHandler(identityUseCases, demoInfo))
   const collab = new Collab(sqliteCollab((sql, args) => db.prepare(sql).all(...(args as Array<string | number | null>)), withTransaction))
   const collabRoute = createCollabRoute(collab, ownerHandler(identityUseCases, demoInfo))

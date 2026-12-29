@@ -28,6 +28,8 @@ export type ProjectLinkItem = {
 }
 
 export type ProjectDetail = ProjectSummary & {
+  phase?: string
+  nextCursor?: string | null
   links: ProjectLinkItem[]
   grouped: Record<LinkKind, ProjectLinkItem[]>
   taskProgress?: {
@@ -36,6 +38,7 @@ export type ProjectDetail = ProjectSummary & {
     in_review: number
     done: number
     cancelled: number
+    blocked?: number
   }
 }
 
@@ -126,9 +129,10 @@ export function parseCreateProject(input: Row) {
 }
 
 export function parseUpdateProject(input: Row) {
-  allowedFields(input, ['name', 'description', 'version'])
+  allowedFields(input, ['name', 'description', 'phase', 'version'])
   const version = positiveId(input.version, 'Expected positive version')
-  const patch: { name?: string; description?: string } = {}
+  const patch: { name?: string; description?: string; phase?: string } = {}
+  if ('phase' in input) patch.phase = cleanText(input.phase, 80)
   if ('name' in input) patch.name = cleanText(input.name, 120, true)
   if ('description' in input) patch.description = cleanText(input.description, 4000)
   if (!Object.keys(patch).length) invalid('Nothing to update')
@@ -156,11 +160,17 @@ export function emptyGrouped(): Record<LinkKind, ProjectLinkItem[]> {
   return { note: [], task: [], asset: [], service: [], host: [], monitor: [] }
 }
 
+export type NoteWrite = {
+  projectId: number; version: number; content: string; pinned: boolean
+  keyHash: string; inputHash: string; requestId: string
+}
+
 export interface ProjectStore {
+  createNote(input: NoteWrite): Promise<{ id: number; projectId: number }>
   list(filter: ProjectListFilter): Promise<{ items: ProjectSummary[]; nextCursor: string | null }>
-  get(projectId: number, opts?: { agentId?: number; q?: string }): Promise<ProjectDetail>
+  get(projectId: number, opts?: { agentId?: number; q?: string; materials?: boolean; cursor?: number }): Promise<ProjectDetail>
   create(input: { name: string; description: string }): Promise<ProjectSummary>
-  update(projectId: number, version: number, patch: { name?: string; description?: string }): Promise<ProjectSummary>
+  update(projectId: number, version: number, patch: { name?: string; description?: string; phase?: string }): Promise<ProjectSummary>
   setArchived(projectId: number, version: number, archived: boolean): Promise<ProjectSummary & { orphanedProjectOnlyNotes?: Array<{ id: number; title: string }> }>
   addLink(projectId: number, kind: LinkKind, resourceId: string): Promise<{ link: ProjectLinkItem; created: boolean }>
   removeLink(projectId: number, linkIdOrSpec: { linkId?: number; kind?: LinkKind; resourceId?: string }): Promise<{ ok: true; noteScopeWarning?: { noteId: number; scope: 'project_only'; activeProjectCount: number } }>

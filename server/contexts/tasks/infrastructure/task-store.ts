@@ -11,8 +11,9 @@ type Steps<T> = Generator<Statement,T,Rows>
 const query = (sql: string, ...args: Value[]): Statement => ({ sql, args })
 const iso = (v: unknown) => new Date(v as string).toISOString()
 const unavailable = () => new NotFoundError('Task unavailable')
-const columns = `tasks.*, EXISTS(SELECT 1 FROM task_dependencies d JOIN tasks p ON p.id=d.depends_on_task_id
-  WHERE d.task_id=tasks.id AND p.status<>'done') AS blocked`
+const blocked = `EXISTS(SELECT 1 FROM task_dependencies d JOIN tasks p ON p.id=d.depends_on_task_id
+  WHERE d.task_id=tasks.id AND p.status<>'done')`
+const columns = `tasks.*, ${blocked} AS blocked`
 const select = 'SELECT ' + columns + ' FROM tasks'
 
 function present(row: Row, now: ReturnType<typeof calendar>, detail = false) {
@@ -86,6 +87,8 @@ function* list(filter: Parameters<TaskStore['list']>[0], pg: boolean): Steps<Awa
   const add = (sql: string, ...values: Value[]) => { where.push(sql); args.push(...values) }
   const now = calendar(new Date())
   if (filter.q) add('(' + match('title', pg) + ' OR ' + match('description', pg) + ')', pattern(filter.q), pattern(filter.q))
+  if (filter.projectId) add('project_id=?', filter.projectId)
+  if (filter.blocked) add(blocked)
   if (filter.priority) add('priority=?', filter.priority)
   if (filter.status) add('status=?', filter.status)
   if (filter.assignee) add('assignee_id=?', filter.assignee)
@@ -93,7 +96,9 @@ function* list(filter: Parameters<TaskStore['list']>[0], pg: boolean): Steps<Awa
     add("status NOT IN ('done','cancelled')")
     if (filter.view === 'today') add('(due_date=? OR (due_at>=? AND due_at<?))', now.today, now.start, now.end)
     else add('(due_date<? OR due_at<?)', now.today, now.now)
-  } else if (filter.view !== 'all') add('status=?', filter.view)
+  } else if (filter.view === 'next') add("status NOT IN ('done','cancelled')")
+  else if (filter.view === 'undated') add('due_at IS NULL AND due_date IS NULL')
+  else if (filter.view !== 'all') add('status=?', filter.view)
   const { limit, cursor } = filter
 
   // 上海自然日按当日最后一毫秒排序。两个驱动统一为 UTC 毫秒，无截止排在同级最后。
@@ -112,7 +117,9 @@ function* list(filter: Parameters<TaskStore['list']>[0], pg: boolean): Steps<Awa
   ), page AS (
     SELECT * FROM eligible page ${after} ORDER BY ${order} LIMIT ?
   )
-  SELECT ${columns}, totals.total${filter.queue ? ', page.urgency, page.deadline' : ''}
+  SELECT ${columns}, totals.total
+    ${filter.projectId ? `, (SELECT p.title FROM task_dependencies d JOIN tasks p ON p.id=d.depends_on_task_id
+      WHERE d.task_id=tasks.id AND p.status<>'done' ORDER BY p.id LIMIT 1) AS blocker` : ''}${filter.queue ? ', page.urgency, page.deadline' : ''}
     ${filter.agentId ? '' : ', (SELECT name FROM projects WHERE id=tasks.project_id) AS project_name'}
   FROM (SELECT COUNT(*) AS total FROM eligible) totals
   LEFT JOIN page ON TRUE LEFT JOIN tasks ON tasks.id=page.id
@@ -120,7 +127,7 @@ function* list(filter: Parameters<TaskStore['list']>[0], pg: boolean): Steps<Awa
   const last = rows[limit-1]
   return {
     total: Number(rows[0].total),
-    items: rows[0].id == null ? [] : rows.slice(0, limit).map(r => ({ ...present(r, now),
+    items: rows[0].id == null ? [] : rows.slice(0, limit).map(r => ({ ...present(r, now), ...(r.blocker ? { blocker: r.blocker } : {}),
       ...(r.project_name ? { projectId: id(r.project_id), projectName: r.project_name } : {}) })),
     nextCursor: rows.length <= limit ? null : filter.queue ? [last.urgency, last.deadline, last.id].join('_') : String(last.id),
   }
@@ -291,6 +298,9 @@ function* mutate(cmd: Command, pg: boolean): Steps<{ result: Receipt; replayed: 
       const result: Receipt = { id: id(prior.resource_id), status: String(prior.task_status),
         version: id(prior.note_version), updatedAt: String(prior.note_updated_at) }
       if (!(yield query('SELECT id FROM tasks WHERE id=? AND ' + range.sql, result.id, ...range.args)).length) throw unavailable()
+      if (cmd.patch.project_id && !(yield query(
+        "SELECT id FROM project_links WHERE kind='task' AND project_id=? AND resource_id=?", cmd.patch.project_id, String(result.id)
+      )).length) throw new ConflictError('Task no longer linked', { details: { resourceId: result.id } })
       if (prior.task_result_note_id && (!agent || (yield* noteAvailable(id(prior.task_result_note_id), agent)))) {
         result.resultNoteId = id(prior.task_result_note_id)
       }
@@ -351,7 +361,17 @@ function* mutate(cmd: Command, pg: boolean): Steps<{ result: Receipt; replayed: 
   if (note && !(yield* noteAvailable(id(note), agent, pg ? ' FOR SHARE' : ''))) throw new NotFoundError('Note unavailable')
   let row: Row
   if (!target) {
+    if (patch.project_id) {
+      const [project] = yield query('SELECT version FROM projects WHERE id=? AND NOT archived' + lock, patch.project_id)
+      if (!project) throw new NotFoundError('Project unavailable')
+      if (Number(project.version) !== cmd.projectVersion) conflict('Project changed')
+    }
     row = yield* insert(patch, actor, requestId, now)
+    if (patch.project_id) {
+      yield query("INSERT INTO project_links(project_id,kind,resource_id,created_at) VALUES (?,'task',?,?)",
+        patch.project_id, String(row.id), now)
+      yield query('UPDATE projects SET updated_at=? WHERE id=?', now, patch.project_id)
+    }
     if (cmd.dependency) yield* edge({ ...cmd, target: id(row.id) }, row, now)
   } else {
     if (cmd.dependency) {

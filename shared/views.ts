@@ -78,6 +78,7 @@ export type TaskViewFilter = {
   priorities?: (typeof TASK_VIEW_PRIORITIES)[number][]
   assignee?: TypedAssigneeFilter
   projectId?: number
+  blocked?: boolean
   dueMode?: 'relative' | 'fixed'
   duePreset?: (typeof TASK_DUE_PRESETS)[number]
   dueFrom?: string

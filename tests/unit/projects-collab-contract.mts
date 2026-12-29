@@ -568,5 +568,70 @@ export async function sliceCContract(
   assert.equal((await ownerReq('DELETE','/relations/' + initial.body.id,{ version: 1 })).status,409)
   assert.equal((await ownerReq('DELETE','/relations/' + initial.body.id,{ version: 2 })).status,200)
 
+  // 工作台写入必须原子、可重放，项目版本与所属项目均属于请求身份。
+  const board = (await json(await ownerReq('POST','/projects',{ name: 'Board' }))).body
+  const path = '/projects/' + board.id
+  const boardDetail = async () => (await json(await ownerReq('GET',path + '?materials=1'))).body
+  assert.equal((await boardDetail()).phase,'')
+  assert.equal((await ownerReq('PATCH',path,{ version: 1, phase: 'Pilot' })).status,200)
+  assert.equal((await ownerReq('PATCH',path,{ version: 1, phase: 'Stale' })).status,409)
+  assert.equal((await boardDetail()).phase,'Pilot')
+  const create = async (url: string, input: object, key = randomUUID()) =>
+    json(await ownerReq('POST',url,input,{ 'Idempotency-Key': key }))
+  const noteInput = { content: 'Board material #pilot', version: 2 }
+  const taskInput = { projectId: board.id, projectVersion: 2, title: 'Board action' }
+  const outsider = (await json(await ownerReq('POST','/auth/agents',{
+    name:'Outsider', scopes:['projects:read','tasks:read','tasks:write'], projectIds:[p1.id], taskIds:[taskAllowed.id], expiresAt:futureIso,
+  }))).body
+  const noteUrl = path + '/notes'
+  assert.equal((await create(noteUrl,{ ...noteInput, version: 1 })).status,409)
+  assert.equal((await create('/tasks',{ ...taskInput, projectVersion: 1 })).status,409)
+  assert.equal((await create('/tasks',{ ...taskInput, dependsOnTaskId: taskAllowed.id })).status,404)
+  assert.equal((await ownerReq('POST',noteUrl,noteInput)).status,400)
+  assert.equal((await ownerReq('POST','/tasks',taskInput)).status,400)
+  assert.equal((await ownerReq('POST',noteUrl,noteInput,{ authorization: 'Bearer ' + outsider.token })).status,403)
+  assert.equal((await agentReq(outsider.token,'GET',path + '?materials=1')).status,404)
+  assert.ok(!(await agentReq(outsider.token,'POST','/tasks',taskInput,{ 'Idempotency-Key': randomUUID() })).ok)
+  for (const [url,input] of [[noteUrl,noteInput],['/tasks',taskInput]] as const) {
+    const key = randomUUID()
+    const [a,b] = await Promise.all([create(url,input,key),create(url,input,key)])
+    assert.equal(a.status,201, JSON.stringify(a.body))
+    assert.deepEqual(a,b)
+    assert.equal((await create(url,url === noteUrl ? { ...noteInput, content: 'changed' } :
+      { ...taskInput, title: 'changed' },key)).status,409)
+  }
+  assert.equal((await query("SELECT id FROM tasks WHERE title='Board action'")).length,1)
+  assert.equal((await query("SELECT id FROM notes WHERE content='Board material #pilot'")).length,1)
+  const firstBoard = await boardDetail()
+  assert.equal(firstBoard.counts.note,1)
+  assert.equal(firstBoard.counts.task,1)
+  assert.equal(firstBoard.links.length,1)
+  const boardList = async (q = '') => (await json(await ownerReq('GET','/tasks?projectId=' + board.id + q))).body
+  const baseTask = (await boardList()).items[0]
+  const blockedTask = await create('/tasks',{ ...taskInput, title: 'Blocked action', dependsOnTaskId: baseTask.id,
+    priority: 'high', dueDate: '2020-01-01' })
+  assert.equal(blockedTask.status,201)
+  const nextTask = (await boardList('&view=next&limit=1')).items[0]
+  assert.equal(nextTask.blocker,'Board action')
+  assert.equal(nextTask.overdue,true)
+  assert.equal((await boardList('&blocked=true&view=overdue&assignee=owner&priority=high')).total,1)
+  assert.deepEqual((await boardDetail()).taskProgress,{ todo:2,doing:0,in_review:0,done:0,cancelled:0,blocked:1 })
+  const view = await create('/views',{ name:'Board',resourceKind:'task',filter:{projectId:board.id},sort:'newest' })
+  const results = async (cursor = '') => json(await ownerReq('GET','/views/' + view.body.id + '/results?limit=1' +
+    (cursor ? '&cursor=' + encodeURIComponent(cursor) : '')))
+  const page = (await results()).body
+  assert.equal(page.total,2)
+  assert.match(page.nextCursor,/^sv1:/)
+  assert.equal((await results(page.nextCursor)).body.items[0].id,baseTask.id)
+  assert.ok((await ownerReq('PATCH','/views/' + view.body.id,{ version:1,filter:{projectId:board.id,blocked:true} })).ok)
+  assert.equal((await results(page.nextCursor)).status,409)
+  assert.equal((await results()).body.total,1)
+  assert.ok((await ownerReq('POST','/tasks/' + baseTask.id + '/approve',{ version:1 })).ok)
+  assert.equal((await results()).body.total,0)
+  assert.equal((await boardDetail()).taskProgress.blocked,0)
+  assert.ok((await ownerReq('POST',path + '/archive',{ version:2 })).ok)
+  assert.equal((await create(noteUrl,noteInput)).status,404)
+  assert.equal((await create('/tasks',taskInput)).status,404)
+
   return { p1, p2, legacy, restricted, noteAllowed, taskAllowed, propId, tokenSuffix: randomBytes(4).toString('hex') }
 }

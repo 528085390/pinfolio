@@ -47,13 +47,15 @@ function queueCursor(value: unknown) {
   return { rank: Number(parts[1]), deadline: Number(parts[2]), id: id(parts[3]) }
 }
 export function filters(input: Row, agentId?: number) {
-  fields(input, ['view','status','assignee','priority','q','limit','cursor'])
+  fields(input, ['view','status','assignee','priority','q','limit','cursor',...(!agentId ? ['projectId','blocked'] : [])])
   const limit = id(input.limit ?? 20)
   if (limit > 50) invalid()
-  const view = one(input.view ?? 'all', ['today','overdue','in_review','done','all'])
+  const view = one(input.view ?? 'all', ['today','overdue','in_review','done','all', ...(!agentId && input.projectId !== undefined ? ['next','undated'] : [])])
   const status = input.status === undefined ? undefined : one(input.status, statuses)
-  const queue = view === 'today' || view === 'overdue' || (view === 'all' && status === 'todo')
+  const queue = view === 'next' || view === 'today' || view === 'overdue' || (view === 'all' && status === 'todo')
   return { agentId, limit, view, status, queue,
+    projectId: input.projectId === undefined ? undefined : id(input.projectId),
+    blocked: input.blocked === undefined ? undefined : one(input.blocked, ['true']),
     q: text(input.q ?? '', 200),
     priority: input.priority === undefined ? undefined : one(input.priority, ['low','normal','high']),
     cursor: input.cursor === undefined ? undefined : queue ? queueCursor(input.cursor) : id(input.cursor),
@@ -82,7 +84,7 @@ export function command(action: Action, input: Row, actor: Actor, target?: strin
       ('status' in input && input.status !== 'doing'))))) throw new ForbiddenError()
     fields(input, ['title','description','priority','dueDate','dueAt','assigneeKind','assigneeId',
       ...(!agent ? queueFields : []),
-      ...(create ? ['sourceKind','sourceId', ...(!agent ? ['dependsOnTaskId'] : [])] : ['version','status'])])
+      ...(create ? ['sourceKind','sourceId', ...(!agent ? ['dependsOnTaskId','projectId','projectVersion'] : [])] : ['version','status'])])
     if (create || 'title' in input) patch.title = text(input.title, 200, true)
     if ('description' in input) patch.description = text(input.description, 20000)
     if ('priority' in input) patch.priority = one(input.priority, ['low','normal','high'])
@@ -98,6 +100,10 @@ export function command(action: Action, input: Row, actor: Actor, target?: strin
       patch.assignee_id = kind === 'owner' ? 'owner' : String(agent ?? id(input.assigneeId))
     }
     if (create) {
+      if ('projectId' in input || 'projectVersion' in input) {
+        patch.project_id = id(input.projectId)
+        id(input.projectVersion)
+      }
       patch.source_kind = one(input.sourceKind ?? 'manual', ['manual','note'])
       if (patch.source_kind === 'note') patch.source_id = id(input.sourceId)
       else if ('sourceId' in input) invalid()
@@ -143,7 +149,7 @@ export function command(action: Action, input: Row, actor: Actor, target?: strin
     if ('reason' in input && 'reviewNote' in input) invalid()
     patch.review_note = text(input.reason ?? input.reviewNote ?? '', 2000, action === 'reject' || action === 'reopen') || null
   }
-  return { ...actor, action, patch, target: create ? undefined : id(target),
+  return { ...actor, action, patch, projectVersion: patch.project_id ? id(input.projectVersion) : undefined, target: create ? undefined : id(target),
     version: create || (edge && input.version === undefined) ? undefined : id(input.version),
     dependency: edge || (create && 'dependsOnTaskId' in input) ? id(input.dependsOnTaskId) : undefined }
 }
