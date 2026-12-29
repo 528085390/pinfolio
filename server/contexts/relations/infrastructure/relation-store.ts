@@ -152,7 +152,15 @@ function* candidates({ kind, cursor, term }: CandidateFilter, snapshot: Snapshot
   }
   const page = refs.slice(0,size)
   const found = yield* resolve(page,snapshot)
-  return { items: page.map(ref => found.get(key(ref))!), nextCursor: refs.length > size ? String(cursor + size) : null }
+  const items = page.map(ref => {
+    const item = found.get(key(ref))!
+    if (ref.kind !== 'service') return item
+    const summary = snapshot.ledger!.services.find(s => s.id === ref.id)?.summary
+    const hosts = snapshot.ledger!.deploys.filter(d => d.service === ref.id).map(d => d.server)
+    const context = [summary, ...hosts].filter(Boolean).join(' · ')
+    return context ? { ...item, context: label(context) } : item
+  })
+  return { items, nextCursor: refs.length > size ? String(cursor + size) : null }
 }
 
 function* list({ root, limit, direction, cursor, agentId }: Filter, readers: Reader[], snapshot: Snapshot): Steps<RelationPage> {

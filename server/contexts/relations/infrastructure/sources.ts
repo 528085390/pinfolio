@@ -59,6 +59,11 @@ export function* workflow(root: ResourceRef): Steps<Edge[]> {
     for (const e of events) if (['monitor','host','asset','task'].includes(String(e.resource_kind)))
       add(ref('event', e.id), ref(e.resource_kind, e.resource_id), 'eventSource')
   }
+  if (kind === 'inbox' || kind === 'note') {
+    const converted = yield q("SELECT id,target_id FROM inbox_items WHERE target_kind='note' AND " +
+      (kind === 'inbox' ? 'id=?' : 'target_id=?'),id)
+    for (const item of converted) add(ref('note',item.target_id),ref('inbox',item.id),'capture',ref('inbox',item.id))
+  }
   if (kind === 'asset' || kind === 'note') {
     for (const n of yield q('SELECT id,asset_id FROM notes WHERE ' + (kind === 'note' ? 'id=?' : 'asset_id=?'), id))
       if (n.asset_id) add(ref('note', n.id), ref('asset', n.asset_id), 'inventory')
@@ -83,6 +88,22 @@ export function* deployments(root: ResourceRef, catalog: Snapshot): Steps<Edge[]
     const service = { kind: 'service', id: d.service } as const
     link(service, { kind: 'host', id: d.server }, 'deployment')
     bindings(service, d, d.monitor)
+  }
+  // 只投影明确登记的资产键，不按同名推断主机。
+  if (root.kind !== 'service') {
+    const assets = root.kind === 'asset' ? yield q('SELECT id,custom FROM assets WHERE id=?',root.id)
+      : yield q('SELECT id,custom FROM assets')
+    for (const row of assets) {
+      let custom = row.custom
+      if (typeof custom === 'string') {
+        try { custom = JSON.parse(custom) } catch { continue }
+      }
+      if (!custom || typeof custom !== 'object') continue
+      const asset = { kind: 'asset', id: Number(row.id) } as const
+      const { hostId,monitorIds } = custom as Record<string,unknown>
+      if (typeof hostId === 'string' && hostId.trim()) link(asset, { kind: 'host', id: hostId }, 'inventory')
+      if (Array.isArray(monitorIds)) bindings(asset, {}, monitorIds.map(Number).filter(n => n > 0 && Number.isSafeInteger(n)))
+    }
   }
   if (root.kind === 'host' || root.kind === 'monitor')
     for (const h of catalog.hosts!) bindings({ kind: 'host', id: h.id }, {}, h.monitors)

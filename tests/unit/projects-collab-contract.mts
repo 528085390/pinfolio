@@ -518,5 +518,24 @@ export async function sliceCContract(
   assert.equal(needleSearch.status, 200)
   assert.ok(needleSearch.body.items.some((x: any) => x.id === p1.id))
 
+  // 归档可恢复。服务删除后用相同字符串 ID 重建，旧人工边仍须由所有者手动解除。
+  const archivedNote = await ownerReq('PATCH','/notes/' + noteAllowed.id,{ archived: true })
+  assert.equal(archivedNote.status,200)
+  assert.equal((await related('service',serviceId)).items.find((x: any) => x.edge).archived,true)
+  assert.equal((await ownerReq('PATCH','/notes/' + noteAllowed.id,{ archived: false })).status,200)
+  assert.equal((await related('service',serviceId)).items.find((x: any) => x.edge).archived,false)
+  const temp = { id: 'rel-reuse', name: 'Reuse', kind: 'service', summary: '' }
+  assert.ok((await ownerReq('POST','/services/catalog',temp)).ok)
+  const initial = await add({ ...link,toRef: { kind: 'service',id: temp.id } })
+  assert.equal(initial.status,201)
+  assert.ok((await ownerReq('DELETE','/services/catalog/rel-reuse?confirm=rel-reuse',{})).ok)
+  assert.ok((await ownerReq('POST','/services/catalog',temp)).ok)
+  const staleEdge = (await related('note',noteAllowed.id)).items.find((i: any) => i.edge?.id === initial.body.id)
+  assert.equal(staleEdge.status,'unavailable')
+  assert.equal(staleEdge.edge.version,2)
+  assert.deepEqual((await related('service',temp.id)).items,[])
+  assert.equal((await ownerReq('DELETE','/relations/' + initial.body.id,{ version: 1 })).status,409)
+  assert.equal((await ownerReq('DELETE','/relations/' + initial.body.id,{ version: 2 })).status,200)
+
   return { p1, p2, legacy, restricted, noteAllowed, taskAllowed, propId, tokenSuffix: randomBytes(4).toString('hex') }
 }

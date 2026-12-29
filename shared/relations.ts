@@ -7,9 +7,10 @@ export type Resource = {
   status: string
   archived?: boolean
   ledgerOnly?: boolean
+  context?: string
 }
 export type Projection = 'membership' | 'deployment' | 'monitoring' | 'inventory' | 'dependency' |
-  'source' | 'result' | 'eventTask' | 'eventSource'
+  'source' | 'result' | 'eventTask' | 'eventSource' | 'capture'
 export type Direction = 'in' | 'out' | 'both'
 export const manualTypes = ['related','documents','references'] as const
 export type ManualType = typeof manualTypes[number]

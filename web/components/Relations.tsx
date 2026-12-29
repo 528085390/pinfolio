@@ -16,14 +16,18 @@ function name(kind: Kind) {
 
 function state({ stableRef: { kind }, status, archived }: Resource) {
   if (archived) return t('已归档')
-  if (kind === 'event' || kind === 'inbox') return status
+  if (kind === 'event' || kind === 'inbox') {
+    const names: Record<string,string> = { info: t('信息'), warning: t('警告'), critical: t('严重'),
+      pending: t('待整理'), converted: t('已转换'), dismissed: t('已忽略') }
+    return names[status] ?? status
+  }
   return kind === 'project' ? t('可用') : statusLabel(kind, status)
 }
 
 function groups() {
   return {
     related: t('双向关联'), documents: t('文档说明'), references: t('资源引用'),
-    membership: t('项目归属'), source: t('任务来源'), result: t('任务成果'), dependency: t('任务依赖'),
+    capture: t('收录'), membership: t('项目归属'), source: t('任务来源'), result: t('任务成果'), dependency: t('任务依赖'),
     inventory: t('资产关联'), deployment: t('部署关系'), monitoring: t('观测配置'),
     eventTask: t('事件关联任务'), eventSource: t('事件来源'),
   }
@@ -57,7 +61,8 @@ function Chooser({ root, saving, add }: {
       {kinds.map(k => <option key={k} value={k}>{name(k)}</option>)}
     </select>
     <Picker<Resource> key={kind} path={'/relations/candidates?kind=' + kind} label={t('搜索名称、ID 或片段')}
-      option={r => ({ id: String(r.stableRef.id), label: name(kind) + ' #' + r.stableRef.id + ' · ' + state(r) + ' · ' + r.title, resource: r })}
+      option={r => ({ id: String(r.stableRef.id), label: name(kind) + ' #' + r.stableRef.id + ' · ' + state(r) + ' · ' + r.title +
+        (r.context ? ' · ' + r.context : ''), resource: r })}
       confirm={t('选择对象')} exclude={root.kind === kind ? String(root.id) : undefined}
       link={async (_, option) => select(option.resource)} />
   </>

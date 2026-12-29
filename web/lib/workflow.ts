@@ -24,7 +24,7 @@ export function actionLabel(action: string) {
     attachment_download: t('下载附件'), operation: t('查询回执'), denied: t('拒绝访问'),
     inbox_capture: t('收录'), inbox_get: t('读取收件项'), inbox_list: t('列出收件项'),
     task_list: t('列出任务'), task_get: t('读取任务'), project_list: t('列出项目'),
-    project_get: t('读取项目'), proposal_create: t('提交建议'), event_list: t('列出事件'),
+    relation_list: t('关联与被引用'), project_get: t('读取项目'), proposal_create: t('提交建议'), event_list: t('列出事件'),
     event_get: t('读取事件'), event_convert_task: t('转为待办'), event_sub_create: t('创建事件订阅'),
     event_sub_list: t('列出事件订阅'), event_sub_update: t('更新事件订阅'), event_sub_delete: t('删除事件订阅'),
     event_sub_reset: t('重置事件游标'), event_sub_pull: t('拉取事件'), event_sub_ack: t('确认消费进度'),
