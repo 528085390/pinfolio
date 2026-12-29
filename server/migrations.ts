@@ -10,6 +10,7 @@ import { TASKS_SCHEMA } from './schema/tasks.js'
 import { INBOX_SCHEMA } from './schema/inbox.js'
 import { AUTOMATION_SCHEMA } from './schema/automation-rules.js'
 import { INBOX_ENRICHMENT_SCHEMA } from './schema/inbox-enrichment.js'
+import { SAVED_VIEWS_SCHEMA } from './schema/saved-views.js'
 import { AGENT_ACCESS_SCHEMA } from './schema/agent-access.js'
 import { CORE_SCHEMA } from './schema/core.js'
 import { MAIL_CACHE_SCHEMA, MAIL_SCHEMA } from './schema/mail.js'
@@ -237,6 +238,7 @@ export const MIGRATIONS: Migration[] = [
   { version: 21, up: db => db.exec(RELATIONS_SCHEMA) },
   { version: 22, up: db => db.exec(INBOX_ENRICHMENT_SCHEMA) },
   { version: 23, up: db => db.exec(AUTOMATION_SCHEMA) },
+  { version: 24, up: db => db.exec(SAVED_VIEWS_SCHEMA) },
 ]
 
 export type MigrateOptions = {

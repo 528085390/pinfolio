@@ -76,6 +76,8 @@ export const PG_BACKUP_TABLES = [
   'event_webhook_deliveries',
   'resource_relations', 'relation_receipts',
   'automation_rules', 'automation_runs', 'automation_actions',
+  'saved_views',
+  'dashboard_widgets',
   'heartbeats',
   'mail_accounts',
   'mail_local_read',

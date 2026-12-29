@@ -77,6 +77,8 @@ const additionalTables = [
   { version: 23, table: 'automation_rules', filter: '1=1', columns: 'id, name, enabled, version, spec, start_seq, cursor_seq, created_by, updated_at' },
   { version: 23, table: 'automation_runs', filter: '1=1', columns: 'id, rule_id, event_id, rule_version, snapshot, matched, status, started_at, finished_at, attempt, error' },
   { version: 23, table: 'automation_actions', filter: '1=1', columns: 'run_id, action_id, operation_key, status, attempt, receipt_ref, retry_at, lease_until, started_at, error, history' },
+  { version: 24, table: 'saved_views', filter: '1=1', columns: 'id, name, icon, resource_kind, filter_schema_version, filter_json, sort_key, pinned, favorite, position, version, created_at, updated_at' },
+  { version: 24, table: 'dashboard_widgets', filter: '1=1', columns: 'id, view_id, layout_order, presentation, item_limit, version, created_at, updated_at' },
 ]
 
 const ALL_TRUNCATE_TABLES = [
@@ -760,7 +762,8 @@ export async function migrateSqliteToPg(
           (userVersion >= 20 && (tbl === 'backup_runs' || tbl === 'host_alert_rules' || tbl === 'host_alert_episodes' || tbl === 'event_webhook_subscriptions' || tbl === 'event_webhook_deliveries')) ||
           (userVersion >= 21 && (tbl === 'resource_relations' || tbl === 'assets' || tbl === 'monitors')) ||
           (userVersion >= 22 && (tbl === 'inbox_attachments' || tbl === 'inbox_enrichments')) ||
-          (userVersion >= 23 && (tbl === 'automation_rules' || tbl === 'automation_runs'))
+          (userVersion >= 23 && (tbl === 'automation_rules' || tbl === 'automation_runs')) ||
+          (userVersion >= 24 && (tbl === 'saved_views' || tbl === 'dashboard_widgets'))
         const floor = preserveSeq
           ? sqlite.prepare('SELECT CAST(seq AS TEXT) AS n FROM sqlite_sequence WHERE name=?').get(tbl)?.n ?? '0'
           : '0'
