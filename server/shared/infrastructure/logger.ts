@@ -39,10 +39,10 @@ const LEVEL_WEIGHT: Record<LogLevel, number> = {
 }
 
 const SENSITIVE_KEY_RE =
-  /^(?:password|passwd|pwd|passphrase|token|api[-_]?key|access[-_]?key|secret|authorization|private[-_]?key|ssh[-_]?private[-_]?key|cookie|set[-_]?cookie|session[-_]?token|bearer|credential|credentials|pb_session|sig|auth|key|session|proxy)$/i
+  /^(?:password|passwd|pwd|passphrase|token|api[-_]?key|access[-_]?key|secret|authorization|private[-_]?key|ssh[-_]?private[-_]?key|cookie|set[-_]?cookie|session[-_]?token|bearer|credential|credentials|pb_session|sig|auth|key|session|proxy|lease[-_]?proof|leaseProof)$/i
 
 const SENSITIVE_KEY_SUBSTR_RE =
-  /(?:password|passwd|passphrase|secret|token|authorization|privatekey|private_key|cookie|api[-_]?key|access[-_]?key|credential|signature|proxyUrl|targetUrl)/i
+  /(?:password|passwd|passphrase|secret|token|authorization|privatekey|private_key|cookie|api[-_]?key|access[-_]?key|credential|signature|proxyUrl|targetUrl|lease[-_]?proof|leaseProof)/i
 
 const DATABASE_URL_RE = /\b(?:postgres(?:ql)?|mysql|redis|socks5h?|https?):\/\/[^\s"'<>]+/gi
 

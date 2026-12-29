@@ -90,7 +90,7 @@ export function readSecret(value: string, key: Buffer): string {
 export function redactSecrets(input: unknown): string {
   let s = String(input ?? '')
   if (!s) return ''
-  s = s.replace(/pfa_[\w-]{43}/g, '***').replace(/pb_(?:push_[A-Za-z0-9_-]+|[A-Za-z0-9_-]{43})/g, '***')
+  s = s.replace(/pfa_[\w-]{43}/g, '***').replace(/pfl_[\w-]{43}/g, '***').replace(/pb_(?:push_[A-Za-z0-9_-]+|[A-Za-z0-9_-]{43})/g, '***')
     .replace(/(\/api\/push\/)(?!:token\b)[^\s?#/]+/gi, '$1***')
     .replace(/enc:v\d+:[A-Za-z0-9+/=:-]+/g, 'enc:***')
     .replace(/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|$)/g, '***')
@@ -99,7 +99,7 @@ export function redactSecrets(input: unknown): string {
   s = s.replace(/(authorization["']?\s*[:=]\s*["']?)(?:(?:bearer|basic)\s+)?[^\s"']+/gi, '$1***')
     .replace(/\b(Bearer|Basic)\s+[a-z0-9+/_=.-]+/gi, '$1 ***')
   s = s.replace(
-    /((?:password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?key|token|ssh_private_key|pb_session|signature|credential|sig|auth|cookie|key)["']?\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s"',;}&]+)/gi,
+    /((?:password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?key|token|lease[_-]?proof|leaseProof|ssh_private_key|pb_session|signature|credential|sig|auth|cookie|key)["']?\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s"',;}&]+)/gi,
     '$1***',
   )
   return s

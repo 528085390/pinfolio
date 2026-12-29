@@ -103,6 +103,31 @@ export const tools = new Map([
   ['task_submit', tool('tasks:write', 'POST', '/tasks', 'Submit a summary or saved note for owner review. Does not complete a task.',
     { id: integer, version: integer, key: write.key, summary: { type: 'string', minLength: 1, maxLength: 4000 }, resultNoteId: integer },
     ['id','version','key'])],
+  ['queue_list', tool('queue:claim', 'GET', '/queue/available', 'List unblocked tasks enabled for auto-claim assigned to you.',
+    { cursor: filters.cursor, limit: filters.limit })],
+  ['queue_claim', tool('queue:claim', 'POST', '/queue/claim', 'Atomically claim a queued task and receive a single-use short-lived leaseProof.',
+    { key: write.key, workerId: { type: 'string', minLength: 1, maxLength: 128 }, taskId: integer, version: integer,
+      operationId: { type: 'string', minLength: 1, maxLength: 128 } }, ['workerId', 'key'])],
+  ['queue_get', tool(['queue:claim', 'queue:report'], 'GET', '/queue/attempts', 'Read one queue attempt owned by you (never exposes leaseProof hash).',
+    { id: integer }, ['id'])],
+  ['queue_heartbeat', tool('queue:report', 'POST', '/queue/attempts', 'Renew lease and report redacted progress metadata for an active attempt.',
+    { id: integer, fencingEpoch: integer, leaseProof: { type: 'string', pattern: '^pfl_[A-Za-z0-9_-]{43}$', minLength: 47, maxLength: 47 },
+      version: integer, taskVersion: integer, key: write.key,
+      progress: { type: 'string', maxLength: 2000 },
+      checkpointRef: { type: 'string', minLength: 1, maxLength: 256 },
+      externalRunId: { type: 'string', minLength: 1, maxLength: 128 } }, ['id', 'fencingEpoch', 'leaseProof', 'version', 'key'])],
+  ['queue_fail', tool('queue:report', 'POST', '/queue/attempts', 'Report attempt failure with explicit retryClass. Does not auto-retry side-effectful tasks.',
+    { id: integer, fencingEpoch: integer, leaseProof: { type: 'string', pattern: '^pfl_[A-Za-z0-9_-]{43}$', minLength: 47, maxLength: 47 },
+      version: integer, taskVersion: integer, key: write.key,
+      failureCode: { type: 'string', minLength: 1, maxLength: 120 },
+      reason: { type: 'string', maxLength: 500 },
+      retryClass: { type: 'string', enum: ['none', 'safe_readonly', 'idempotent', 'transient_unknown'] } },
+    ['id', 'fencingEpoch', 'leaseProof', 'version', 'key'])],
+  ['queue_submit', tool('queue:report', 'POST', '/queue/attempts', 'Submit deliverable for owner review with lease fencing and task version.',
+    { id: integer, fencingEpoch: integer, leaseProof: { type: 'string', pattern: '^pfl_[A-Za-z0-9_-]{43}$', minLength: 47, maxLength: 47 },
+      version: integer, taskVersion: integer, key: write.key,
+      summary: { type: 'string', minLength: 1, maxLength: 4000 }, resultNoteId: integer },
+    ['id', 'fencingEpoch', 'leaseProof', 'version', 'taskVersion', 'key'])],
   ['inbox_capture', tool('inbox:write', 'POST', '/inbox', 'Capture text or a URL in your own inbox. Returns a receipt, never executes the input.',
     { ...write, title: { type: 'string', maxLength: 200 }, sourceType, sourceUrl: { type: 'string', maxLength: 4096 },
       tags: { type: 'array', items: tag, maxItems: 30 }, priority: { type: 'string', enum: ['low', 'normal', 'high'] } }, ['content', 'key'])],
@@ -119,7 +144,7 @@ export const tools = new Map([
       key: write.key }, ['name', 'base64', 'key'])],
   ['note_update', tool('notes:write', 'PATCH', '/notes', 'Replace note text at its current version. Review conflicts before retrying.',
     { ...write, id: integer, version: integer }, ['id', 'version', 'content', 'key'])],
-  ['operation_status', tool(['notes:write', 'inbox:write', 'tasks:write'], 'GET', '/operation', 'Look up a write receipt. Unconfirmed means unknown outcome.',
+  ['operation_status', tool(['notes:write', 'inbox:write', 'tasks:write', 'queue:claim', 'queue:report'], 'GET', '/operation', 'Look up a write receipt. Unconfirmed means unknown outcome.',
     { key: write.key }, ['key'])],
   ['asset_expiring', tool('assets:read', 'GET', '/assets/expiring', 'List active assets expiring within days (default 30).',
     { ...filters, days: { ...integer, maximum: 3650 } })],
@@ -158,6 +183,7 @@ export const tools = new Map([
 ])
 
 tools.get('task_submit').inputSchema.anyOf = [{ required: ['summary'] }, { required: ['resultNoteId'] }]
+tools.get('queue_submit').inputSchema.anyOf = [{ required: ['summary'] }, { required: ['resultNoteId'] }]
 tools.get('task_create').inputSchema.not = { required: ['dueDate','dueAt'] }
 
 export function validate(name, args) {
@@ -165,7 +191,7 @@ export function validate(name, args) {
   const invalid = new ClientError('invalid', 'Unknown tool or invalid arguments')
   if (!schema || !args || typeof args !== 'object' || Array.isArray(args) ||
       schema.required.some(k => !Object.hasOwn(args, k))) throw invalid
-  if (name === 'task_submit' && !args.summary && !args.resultNoteId) throw invalid
+  if ((name === 'task_submit' || name === 'queue_submit') && !args.summary && !args.resultNoteId) throw invalid
   if (name === 'task_create' && args.dueAt && args.dueDate) throw invalid
   for (const [key, value] of Object.entries(args)) {
     if (!Object.hasOwn(schema.properties, key)) throw invalid
@@ -215,9 +241,10 @@ export async function available() {
   return Array.from(tools, ([name, spec]) => ({ name, ...spec }))
     .filter(t => !MCP_HIDDEN_TOOLS.has(t.name) && Array.isArray(scopes) && [t.scope].flat().some(scope => scopes.includes(scope) &&
       (!scope.endsWith(':write') || scopes.includes(scope.replace(':write', ':read'))) &&
-      (scope !== 'events:ack' || scopes.includes('events:read'))))
-    .map(({ name, description, inputSchema, scope }) => ({ name, description, inputSchema,
-      annotations: { readOnlyHint: !['notes:write', 'inbox:write', 'tasks:write', 'events:ack'].includes(scope) } }))
+      (scope !== 'events:ack' || scopes.includes('events:read')) &&
+      (!scope.startsWith('queue:') || (scopes.includes('tasks:read') && scopes.includes('tasks:write')))))
+    .map(({ name, description, inputSchema, method }) => ({ name, description, inputSchema,
+      annotations: { readOnlyHint: method === 'GET' || name === 'note_search' } }))
 }
 
 export async function call(name, args) {
@@ -226,11 +253,13 @@ export async function call(name, args) {
   const { id, key, ...input } = args
   const endpoint = id
     ? path + '/' + id + (
-      name === 'task_submit' ? '/submit'
-        : name === 'event_pull' ? '/events'
-          : name === 'event_ack' ? '/ack'
-            : name === 'event_sub_reset' ? '/reset'
-              : ''
+      name === 'task_submit' || name === 'queue_submit' ? '/submit'
+        : name === 'queue_heartbeat' ? '/heartbeat'
+          : name === 'queue_fail' ? '/fail'
+            : name === 'event_pull' ? '/events'
+              : name === 'event_ack' ? '/ack'
+                : name === 'event_sub_reset' ? '/reset'
+                  : ''
     )
     : path
   const max = 8 * 1024 * 1024
@@ -262,6 +291,17 @@ export async function call(name, args) {
       if (lookup && result?.state === 'unconfirmed') return { state: 'unconfirmed' }
       const action = lookup ? result?.action : name
       const validId = value => Number.isSafeInteger(value) && value > 0
+      const isQueueAction = ['queue_claim', 'queue_heartbeat', 'queue_fail', 'queue_submit'].includes(action)
+      if (isQueueAction) {
+        const validQueue = validId(result?.taskId) && validId(result?.attemptId) &&
+          validId(result?.fencingEpoch) && validId(result?.version) &&
+          typeof result?.state === 'string' && (!id || result.attemptId === id) &&
+          (!lookup || result.state === 'committed')
+        if (!validQueue) {
+          throw new ClientError('unconfirmed', 'Incomplete or inconsistent queue receipt. Check operation status.', 5)
+        }
+        return result
+      }
       const valid = action === 'attachment_upload'
         ? validId(result?.bytes) && /^[a-f0-9]{64}$/.test(result.sha256) && result.url === '/api/attachments/' + result.id &&
           (!data || (data.length === result.bytes && createHash('sha256').update(data).digest('hex') === result.sha256))
