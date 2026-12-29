@@ -168,30 +168,31 @@ export function ViewResultsPanel({
         </div>
       ))}
 
+      {/* 各状态用独立 key，避免 loading 结束时 React 复用 .empty 节点导致 padding/margin 瞬态过渡偏移滚动位置 */}
       {loading ? (
-        <div className="empty"><Spinner /></div>
+        <div key="loading" className="empty"><Spinner /></div>
       ) : changed ? (
-        <div className="sv-banner is-warn" role="alert">
+        <div key="changed" className="sv-banner is-warn" role="alert">
           <AlertTriangle size={15} />
           <span style={{ flex: 1 }}>{t('列表、筛选条件或日期范围已变化，请刷新后从头查看。')}</span>
           <button type="button" className="btn btn-sm" onClick={() => load(null, createdId)}>{t('刷新列表')}</button>
         </div>
       ) : error ? (
-        <div className="sv-banner is-error" role="alert">
+        <div key="error" className="sv-banner is-error" role="alert">
           <AlertTriangle size={15} />
           <span style={{ flex: 1 }}>{t('查询失败：{msg}', { msg: error })}</span>
           <button type="button" className="btn btn-sm" onClick={() => load(null, createdId)}>{t('重试')}</button>
         </div>
       ) : meta?.stale ? (
-        <div style={{ padding: '16px 0', color: 'var(--danger)', fontSize: 13 }}>
+        <div key="stale" style={{ padding: '16px 0', color: 'var(--danger)', fontSize: 13 }}>
           {t('当前视图引用的条件已失效，未退化为全量记录。请点击「编辑条件」修复或移除失效引用。')}
         </div>
       ) : items.length === 0 ? (
-        <div style={{ padding: '16px 0', color: 'var(--muted)', fontSize: 13 }}>
+        <div key="empty" style={{ padding: '16px 0', color: 'var(--muted)', fontSize: 13 }}>
           {t('当前筛选条件下暂无匹配记录')}
         </div>
       ) : (
-        <div className="sv-result-list">
+        <div key="list" className="sv-result-list">
           {items.map((item) => {
             const info = viewItemLabel(view.resourceKind, item)
             return (

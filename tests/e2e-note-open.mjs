@@ -136,8 +136,19 @@ try {
   console.log('PASS desktop saved view edit match feedback + locate oldest note without changing filter')
 
   // 4. 保存视图返回保持 .content 滚动位置 + 编辑后不匹配显式反馈
+  // 延迟一次 results 响应，确保 .empty 加载态先完成渲染，再核验结果列表不会复用 .empty 的瞬态布局
+  await page.route((u) => u.pathname === `/api/views/${scrollView.id}/results`, async (route) => {
+    await new Promise((res) => setTimeout(res, 80))
+    await route.continue()
+  }, { times: 1 })
   await page.locator('.sv-chip[title="滚动便签视图"]').click()
   await page.locator('.sv-results-head', { hasText: '共 30 条' }).waitFor()
+  const listStyle = await page.locator('.sv-result-list').evaluate((el) => {
+    const cs = getComputedStyle(el)
+    return { paddingTop: cs.paddingTop, paddingBottom: cs.paddingBottom, marginTop: cs.marginTop }
+  })
+  assert.deepEqual(listStyle, { paddingTop: '0px', paddingBottom: '0px', marginTop: '0px' },
+    'Result list must not reuse .empty padding/margin styles')
   const rowToOpen = page.locator('.sv-result-row').nth(14)
   await rowToOpen.scrollIntoViewIfNeeded()
   const scrollTarget = await page.evaluate(() => document.querySelector('.content').scrollTop)
