@@ -27,7 +27,7 @@ test('SQLite v20->v22 upgrade, smart inbox HTTP contract, 24-item batch queue, o
 
   const { db, withTransaction } = await import('../../server/db.js')
   try {
-    assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 23)
+    assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 24)
     const { createApp } = await import('../../server/app.js')
     await runInboxEnrichmentHttpContract(createApp())
 

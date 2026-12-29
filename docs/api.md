@@ -134,3 +134,18 @@ Paths are relative to `/api`. Owner operations require a same-origin, non-demo s
 A ResourceRef such as `{"kind":"service","id":"api-1"}` uses a string for service and host, a positive integer for note, task, project, asset, monitor, event and inbox. Canonical related edges match either direction. documents points from documentation to its subject and references from the referring resource to its target. Manual edges contain id, fromRef, toRef, relationType, origin=manual, version, createdAt and createdBy=owner. Both mutations accept an optional Idempotency-Key of 1–128 letters, digits or . _ : - characters. Repeating the same normalized input and key as the same owner returns the first receipt. Changed input returns 409.
 
 Reads return {items,nextCursor}. Pass back the visible offset until null and restart after changes. Group by relationship, ordered by type, direction and stable reference. Rows include stableRef, title, status, direction, source endpoint, optional archived, ledgerOnly and manual edge. Missing targets have null titles and unavailable status. Manage capture, membership, deployment, monitoring, inventory, dependency, source, result, eventTask and eventSource in their original modules.
+
+## Saved views and custom dashboard widgets (Issue #30, SQLite v24 / PG 0014)
+
+Owner-only same-origin `pb_session` cookie endpoints (rejects unauthenticated requests with 401 and Bearer/Agent tokens with 403). Writes require `application/json` (<=128 KiB). Unknown keys, prototype-pollution keys, invalid IDs/dates, and mixing relative with fixed date filters return 400. Stale versions return 409.
+
+| Method | Path | Contract |
+| --- | --- | --- |
+| GET/POST | `/views` | List (optional `?resourceKind=`) or create a saved view (`task`, `note`, `inbox`, `asset`, `monitor`) with typed reference IDs, icon allowlist, sort, pin and favorite flags |
+| POST | `/views/preview` | Preview count, dynamic time window, ref issues and top N items (1–20) without persisting |
+| GET/PATCH/DELETE | `/views/:id` | Read, optimistic-locked update (`version`, 409 on conflict), or delete (`version`; cascades dashboard widgets without deleting source records) |
+| POST | `/views/:id/duplicate` | Duplicate an existing saved view (optional `{name}`) |
+| GET | `/views/:id/results` | Execute full server-side query across the whole source table using `limit` (1–50, default 20) and opaque `cursor`. Recomputes relative windows in instance time zone (`Asia/Shanghai` by default). Deleted tag/project refs set `stale: true` and return empty items instead of degrading to all records |
+| GET/PUT | `/dashboard/layout` | Read or replace Home “My Views” widgets (`version` optimistic lock, max 12 widgets, unique `viewId`, `presentation`: `list`/`compact`, `limit`: 1–20). Fully compatible with the default Today dashboard |
+
+Migration note: pre-allocated PG `0014_saved_views.sql` and SQLite `v24` (leaving `0013` / `v23` for parallel session #29).

@@ -66,8 +66,8 @@ test('PG17 F3：隔离试测、Push 实报与断报、重启去重、逻辑备�
   const url = 'http://127.0.0.1:' + address.port
   await withTempPgCluster(config => withTestPgSchema(config, async pool => {
     t.diagnostic('PostgreSQL ' + (await pool.query('SHOW server_version')).rows[0].server_version)
-    assert.deepEqual((await migratePg(pool)).applied, ['0001_initial', '0002_push_watch', '0003_incidents', '0004_notifications', '0005_agent_access', '0006_inbox', '0007_tasks', '0008_projects_collab', '0009_events', '0010_event_webhooks_sources', '0011_relations', '0012_inbox_enrichment', '0013_automation_rules'])
-    assert.deepEqual((await migratePg(pool)).skipped, ['0001_initial', '0002_push_watch', '0003_incidents', '0004_notifications', '0005_agent_access', '0006_inbox', '0007_tasks', '0008_projects_collab', '0009_events', '0010_event_webhooks_sources', '0011_relations', '0012_inbox_enrichment', '0013_automation_rules'])
+    assert.deepEqual((await migratePg(pool)).applied, ['0001_initial', '0002_push_watch', '0003_incidents', '0004_notifications', '0005_agent_access', '0006_inbox', '0007_tasks', '0008_projects_collab', '0009_events', '0010_event_webhooks_sources', '0011_relations', '0012_inbox_enrichment', '0013_automation_rules', '0014_saved_views'])
+    assert.deepEqual((await migratePg(pool)).skipped, ['0001_initial', '0002_push_watch', '0003_incidents', '0004_notifications', '0005_agent_access', '0006_inbox', '0007_tasks', '0008_projects_collab', '0009_events', '0010_event_webhooks_sources', '0011_relations', '0012_inbox_enrichment', '0013_automation_rules', '0014_saved_views'])
     const initial = await pool.query("SELECT checksum FROM schema_migrations WHERE version = '0001_initial'")
     assert.equal(initial.rows[0].checksum, 'ba90036967eb0dad218f0ec41a54138a9327405131768c4166df62d2e82c4ec7')
     const boot = () => createPgAppContainer({ pool, dataDir, testMode: true, ownsPool: false })

@@ -394,3 +394,24 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 ResourceRef 示例为 `{"kind":"service","id":"api-1"}`。service、host 用字符串，note、task、project、asset、monitor、event、inbox 用正整数。related 规范排序，双向均可见。documents 从文档指向被说明对象，references 从引用方指向目标。人工边含 id、fromRef、toRef、relationType、origin=manual、version、createdAt、createdBy=owner。两种写入可传 Idempotency-Key（1–128 位字母数字或 . _ : -），同一所有者同键同规范输入重放成功回执，异输入 409。
 
 列表按 relationship、方向和稳定引用排序，按 relationship 分组显示。每项含 stableRef、title、status、direction、source（源端点）、可选 archived、ledgerOnly 和人工边 edge。源投影类型为 capture、membership、deployment、monitoring、inventory、dependency、source、result、eventTask、eventSource，只能通过原模块修改。失效目标 title 为 null 且 status 为 unavailable。原样传回下一页可见偏移 nextCursor，末页 null，筛选或数据变更后从首页重读。
+
+## 个人保存视图与自定义首页（Issue #30，SQLite v24 / PG 0014）
+
+所有接口仅限同源、非演示的所有者 `pb_session` Cookie 会话，拒绝 Bearer / Agent Token（返回 403）和未登录请求（返回 401）。写请求要求 `application/json` 且体积不超过 128 KiB。未知字段、SQL/原型污染键、无效日期、相对/绝对日期混用返回 400，乐观锁版本冲突返回 409。
+
+| 方法 | 路径 | 行为 |
+| --- | --- | --- |
+| GET | `/views` | 列出保存视图，可选 `?resourceKind=`（`task`/`note`/`inbox`/`asset`/`monitor`），附 `issues` 与 `stale` 状态 |
+| POST | `/views` | 创建视图（`name`、`icon?`、`resourceKind`、`filterSchemaVersion?=1`、`filter`、`sort?`、`pinned?`、`favorite?`、`position?`），201 |
+| POST | `/views/preview` | 实时预览（`resourceKind`、`filter`、`sort?`、`limit?` 1–20），返回匹配总数、前 N 条与动态时间窗口，不落库 |
+| GET | `/views/:id` | 读取单个视图及当前引用校验结果 |
+| PATCH | `/views/:id` | 乐观锁更新（必传 `version`，旧版本 409） |
+| POST | `/views/:id/duplicate` | 复制视图（可选 `{name}`），201 |
+| DELETE | `/views/:id` | 必传 `version`（查询或请求体），删除视图并解除对应首页组件引用，绝不删除源业务记录 |
+| GET | `/views/:id/results` | 按实时时钟和实例时区（默认 `Asia/Shanghai`）在服务端全库执行查询，支持 `limit`（1–50，默认 20）与不透明 `cursor`，返回 `{view,items,total,totalExact,hasMore,nextCursor,asOf,timeZone,resolvedWindow,issues,stale}`。引用标签/项目已删时 `stale=true` 且返回空数组，不静默退化为全库 |
+| GET | `/dashboard/layout` | 返回 `{version,maxWidgets:12,widgets}`（未配置时为空列表且 `version=1`，兼容原「今天」工作台） |
+| PUT | `/dashboard/layout` | 乐观锁整表替换首页组件（必传 `version`，上限 12 个，禁止重复 `viewId`，每卡 `presentation` 为 `list`/`compact`、`limit` 1–20），旧版本返回 409 |
+
+相对日期与固定日期严格互斥：任务 `dueMode`（`relative` 含 `today`/`this_week`/`next7d`/`next30d`/`overdue`/`undated`，`fixed` 含 `dueFrom`/`dueTo`）；资产 `expiryMode`（`relative` 含 `overdue`/`today`/`this_week`/`next7d`/`next30d`/`undated`/`invalid`，`fixed` 含 `expiryFrom`/`expiryTo`）；收件箱 `dateMode`（`relative` 含 `today`/`this_week`/`last7d`/`last30d`，`fixed` 含 `dateFrom`/`dateTo`）。已完成/取消任务永不误列逾期，已退役资产不参与到期筛选。监控支持 `states`（含精确区分 `down` 与 `missing`）、`groups`、`type` 与 `q`。
+
+> 迁移编号说明：本分支预分配 PG `0014_saved_views.sql` / SQLite `v24`（预留 `0013` / `v23` 给并行会话 #29）；在合入 rebase 含 #29 的 `dev` 后统一核对迁移终点与表/序列/高水位计数。

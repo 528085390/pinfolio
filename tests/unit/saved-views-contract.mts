@@ -1,0 +1,278 @@
+import assert from 'node:assert/strict'
+import { SavedViewsService } from '../../server/contexts/saved-views/application/saved-views.js'
+import type { SavedViewsStore, ViewQueryPort } from '../../server/contexts/saved-views/domain/repositories.js'
+import { ConflictError, ValidationError } from '../../server/shared/domain/errors.js'
+import { resolveRelativeDateWindow } from '../../server/contexts/saved-views/domain/clock.js'
+import { parseFilter, parsePutDashboardLayout } from '../../server/contexts/saved-views/domain/saved-view.js'
+
+export type SavedViewsContractEnv = {
+  store: SavedViewsStore
+  queryPort: ViewQueryPort
+  seed: {
+    projectId: number
+    archivedProjectId: number
+    tagId: number
+    secondTagId: number
+    deleteTag: (id: number) => Promise<void>
+    deleteProject: (id: number) => Promise<void>
+    archiveProject: (id: number) => Promise<void>
+    createTask: (t: {
+      title: string
+      status?: string
+      priority?: string
+      dueDate?: string | null
+      dueAt?: string | null
+      projectId?: number | null
+      description?: string
+    }) => Promise<number>
+    createNote: (n: { content: string; tagIds?: number[]; pinned?: boolean; done?: boolean; archived?: boolean }) => Promise<number>
+    createInbox: (i: { title: string; content: string; sourceType?: string; priority?: string; status?: string; tags?: string[]; capturedAt: string }) => Promise<number>
+    createAsset: (a: { name: string; status?: string; kind?: string; expiresAt?: string | null; tagIds?: number[] }) => Promise<number>
+    createMonitor: (m: { name: string; type?: string; group?: string; active?: boolean; lastStatus?: number | null; missing?: boolean; waitingFirst?: boolean }) => Promise<number>
+  }
+}
+
+export async function runSavedViewsContractSuite(env: SavedViewsContractEnv) {
+  let clock = new Date('2026-12-27T15:59:59.000Z') // 上海 2026-12-27 23:59:59 (周日)
+  const svc = new SavedViewsService(env.store, env.queryPort, {
+    now: () => clock,
+    timeZone: 'Asia/Shanghai',
+  })
+
+  // 1. 参数校验与防注入 / 互斥
+  assert.throws(() => parseFilter('task', { duePreset: 'today', dueFrom: '2026-12-27' }), ValidationError)
+  assert.throws(() => parseFilter('task', { dueMode: 'relative', dueFrom: '2026-12-27' }), ValidationError)
+  assert.throws(() => parseFilter('task', { dueMode: 'fixed', duePreset: 'next7d' }), ValidationError)
+  assert.throws(() => parseFilter('task', { dueMode: 'fixed', dueFrom: '2026-12-30', dueTo: '2026-12-20' }), ValidationError)
+  assert.throws(() => parseFilter('task', { sql: "1=1; DROP TABLE tasks;--" } as any), ValidationError)
+  assert.throws(() => parseFilter('note', { tagIds: ['1; DROP TABLE notes'] } as any), ValidationError)
+  assert.throws(() => parseFilter('asset', { expiryPreset: 'next7d', expiryTo: '2026-12-31' }), ValidationError)
+  assert.throws(() => parseFilter('inbox', { datePreset: 'today', dateFrom: '2026-12-01' }), ValidationError)
+  assert.throws(() => parseFilter('monitor', { states: ['invalid_state'] } as any), ValidationError)
+  assert.throws(() => parseFilter('task', JSON.parse('{"__proto__":{"polluted":true}}')), ValidationError)
+  assert.throws(() => parsePutDashboardLayout({
+    version: 1,
+    widgets: Array.from({ length: 13 }, (_, i) => ({ viewId: i + 1, layoutOrder: i })),
+  }), ValidationError)
+
+  // 2. 冻结时钟：上海午夜与 ISO 周界
+  const sunLate = resolveRelativeDateWindow('this_week', new Date('2026-12-27T15:59:59.000Z'), 'Asia/Shanghai')
+  assert.equal(sunLate.today, '2026-12-27')
+  assert.equal(sunLate.dateFrom, '2026-12-21') // 周一
+  assert.equal(sunLate.dateTo, '2026-12-27') // 周日
+
+  const monEarly = resolveRelativeDateWindow('this_week', new Date('2026-12-27T16:00:00.000Z'), 'Asia/Shanghai')
+  assert.equal(monEarly.today, '2026-12-28') // 跨上海午夜即为周一
+  assert.equal(monEarly.dateFrom, '2026-12-28')
+  assert.equal(monEarly.dateTo, '2027-01-03')
+
+  // 3. 合成数据：65 任务 + 505 便签 + 资产 + 收件箱 + 监控
+  const taskIds: number[] = []
+  for (let i = 0; i < 64; i++) {
+    taskIds.push(await env.seed.createTask({
+      title: `Filler Task ${i}`,
+      priority: i % 2 === 0 ? 'normal' : 'low',
+      status: 'todo',
+      dueDate: '2027-03-01',
+    }))
+  }
+  const targetTaskId = await env.seed.createTask({
+    title: 'Holiday High Target 100%_raw',
+    priority: 'high',
+    status: 'todo',
+    dueDate: '2026-12-30',
+    projectId: env.seed.projectId,
+    description: 'special literal %_! token',
+  })
+  // 已完成与已取消任务绝不误列逾期
+  await env.seed.createTask({ title: 'Done past', status: 'done', priority: 'high', dueDate: '2026-12-01' })
+  await env.seed.createTask({ title: 'Cancelled past', status: 'cancelled', priority: 'high', dueDate: '2026-12-01' })
+  await env.seed.createTask({ title: 'Overdue open', status: 'todo', priority: 'normal', dueDate: '2026-12-26' })
+  await env.seed.createTask({ title: 'Due tonight Shanghai', status: 'todo', priority: 'normal', dueAt: '2026-12-27T15:59:59.500Z' })
+  await env.seed.createTask({ title: 'Due after midnight Shanghai', status: 'todo', priority: 'normal', dueAt: '2026-12-27T16:30:00.000Z' })
+  await env.seed.createTask({ title: 'Fixed Jan Task', status: 'todo', priority: 'low', dueDate: '2027-01-15' })
+
+  const next7View = await svc.createView({
+    name: 'Holiday High Next7d',
+    icon: 'flag',
+    resourceKind: 'task',
+    filter: {
+      priorities: ['high'],
+      projectId: env.seed.projectId,
+      dueMode: 'relative',
+      duePreset: 'next7d',
+      q: '%_!',
+    },
+    sort: 'queue',
+    pinned: true,
+    favorite: true,
+  })
+  const next7Res = await svc.queryResults(next7View.id, { limit: '20' })
+  assert.equal(next7Res.total, 1)
+  assert.equal(next7Res.items.length, 1)
+  assert.equal(next7Res.items[0]!.id, targetTaskId)
+
+  // 逾期视图排除 done/cancelled
+  const overdueView = await svc.createView({
+    name: 'Overdue Only',
+    resourceKind: 'task',
+    filter: { dueMode: 'relative', duePreset: 'overdue' },
+  })
+  const overdueRes = await svc.queryResults(overdueView.id, {})
+  assert.deepEqual(overdueRes.items.map((r) => r.title), ['Overdue open'])
+
+  // 跨上海午夜验证 today 窗口动态重算 & 固定日期不漂移
+  const todayView = await svc.createView({
+    name: 'Today Tasks',
+    resourceKind: 'task',
+    filter: { dueMode: 'relative', duePreset: 'today' },
+  })
+  const fixedView = await svc.createView({
+    name: 'Fixed Jan',
+    resourceKind: 'task',
+    filter: { dueMode: 'fixed', dueFrom: '2027-01-10', dueTo: '2027-01-20' },
+  })
+  clock = new Date('2026-12-27T15:59:59.000Z')
+  const todayBefore = await svc.queryResults(todayView.id, {})
+  assert.ok(todayBefore.items.some((r) => r.title === 'Due tonight Shanghai'))
+  assert.ok(!todayBefore.items.some((r) => r.title === 'Due after midnight Shanghai'))
+  const fixedBefore = await svc.queryResults(fixedView.id, {})
+  assert.equal(fixedBefore.total, 1)
+
+  clock = new Date('2026-12-27T16:00:01.000Z')
+  const todayAfter = await svc.queryResults(todayView.id, {})
+  assert.ok(!todayAfter.items.some((r) => r.title === 'Due tonight Shanghai'))
+  assert.ok(todayAfter.items.some((r) => r.title === 'Due after midnight Shanghai'))
+  const fixedAfter = await svc.queryResults(fixedView.id, {})
+  assert.equal(fixedAfter.total, 1)
+  assert.equal(fixedAfter.items[0]!.title, 'Fixed Jan Task')
+
+  // 4. 505 便签：标签命中旧便签（不在前 500 条）+ 翻页不重不漏
+  const oldNoteId = await env.seed.createNote({ content: 'Old tagged knowledge needle', tagIds: [env.seed.tagId] })
+  for (let i = 0; i < 504; i++) {
+    await env.seed.createNote({ content: `Bulk note ${i}`, tagIds: i < 2 ? [env.seed.tagId] : [env.seed.secondTagId] })
+  }
+  const noteView = await svc.createView({
+    name: 'Dev Notes',
+    icon: 'tag',
+    resourceKind: 'note',
+    filter: { tagIds: [env.seed.tagId], archived: '0' },
+    sort: 'newest',
+  })
+  const notePage1 = await svc.queryResults(noteView.id, { limit: '2' })
+  assert.equal(notePage1.total, 3)
+  assert.equal(notePage1.hasMore, true)
+  assert.ok(notePage1.nextCursor)
+  const notePage2 = await svc.queryResults(noteView.id, { limit: '2', cursor: notePage1.nextCursor! })
+  assert.equal(notePage2.total, 3)
+  assert.equal(notePage2.hasMore, false)
+  const seenNoteIds = [...notePage1.items, ...notePage2.items].map((r) => Number(r.id))
+  assert.equal(new Set(seenNoteIds).size, 3)
+  assert.ok(seenNoteIds.includes(oldNoteId))
+
+  // 5. 收件箱视图：来源 + 标签 + 文本
+  await env.seed.createInbox({ title: 'API capture', content: 'body alpha', sourceType: 'agent', tags: ['docs'], capturedAt: '2026-12-27T10:00:00.000Z' })
+  await env.seed.createInbox({ title: 'Web capture', content: 'body beta', sourceType: 'web', tags: ['other'], capturedAt: '2026-12-27T11:00:00.000Z' })
+  const inboxView = await svc.createView({
+    name: 'Agent Docs Inbox',
+    resourceKind: 'inbox',
+    filter: { status: 'pending', sourceType: 'agent', tags: ['docs'], q: 'alpha' },
+  })
+  const inboxRes = await svc.queryResults(inboxView.id, {})
+  assert.equal(inboxRes.total, 1)
+  assert.equal(inboxRes.items[0]!.title, 'API capture')
+
+  // 6. 资产视图：未来 30 日到期（排除 retired）+ 非法日期
+  await env.seed.createAsset({ name: 'Soon Domain', status: 'active', expiresAt: '2027-01-10', tagIds: [env.seed.tagId] })
+  await env.seed.createAsset({ name: 'Retired Soon', status: 'retired', expiresAt: '2027-01-10', tagIds: [env.seed.tagId] })
+  await env.seed.createAsset({ name: 'Far Domain', status: 'active', expiresAt: '2027-06-10' })
+  await env.seed.createAsset({ name: 'Bad Date Asset', status: 'active', expiresAt: '2026-02-30' })
+  const assetView = await svc.createView({
+    name: 'Renewals 30d',
+    resourceKind: 'asset',
+    filter: { expiryMode: 'relative', expiryPreset: 'next30d', tagIds: [env.seed.tagId] },
+    sort: 'expires_asc',
+  })
+  const assetRes = await svc.queryResults(assetView.id, {})
+  assert.equal(assetRes.total, 1)
+  assert.equal(assetRes.items[0]!.name, 'Soon Domain')
+
+  const invalidDateView = await svc.createView({
+    name: 'Invalid Expiry',
+    resourceKind: 'asset',
+    filter: { expiryMode: 'relative', expiryPreset: 'invalid' },
+  })
+  const invalidDateRes = await svc.queryResults(invalidDateView.id, {})
+  assert.equal(invalidDateRes.total, 1)
+  assert.equal(invalidDateRes.items[0]!.name, 'Bad Date Asset')
+
+  // 7. 监控视图：down + missing 精确筛选
+  await env.seed.createMonitor({ name: 'Healthy API', group: 'prod', active: true, lastStatus: 1 })
+  await env.seed.createMonitor({ name: 'Down API', group: 'prod', active: true, lastStatus: 0 })
+  await env.seed.createMonitor({ name: 'Missing Cron', type: 'push', group: 'prod', active: true, lastStatus: 1, missing: true })
+  await env.seed.createMonitor({ name: 'Paused Job', group: 'prod', active: false, lastStatus: 0 })
+  const monView = await svc.createView({
+    name: 'Alerts Down/Missing',
+    resourceKind: 'monitor',
+    filter: { states: ['down', 'missing'], groups: ['prod'] },
+  })
+  const monRes = await svc.queryResults(monView.id, {})
+  assert.equal(monRes.total, 2)
+  assert.deepEqual(monRes.items.map((r) => r.name).sort(), ['Down API', 'Missing Cron'])
+
+  // 8. 首页布局：增改排序、乐观锁 409、删除视图自动解除组件且不删源数据
+  const layout0 = await svc.getDashboardLayout()
+  assert.equal(layout0.version, 1)
+  assert.equal(layout0.widgets.length, 0)
+
+  const layout1 = await svc.putDashboardLayout({
+    version: 1,
+    widgets: [
+      { viewId: next7View.id, layoutOrder: 0, presentation: 'compact', limit: 5 },
+      { viewId: noteView.id, layoutOrder: 1, presentation: 'list', limit: 2 },
+    ],
+  })
+  assert.equal(layout1.version, 2)
+  assert.equal(layout1.widgets.length, 2)
+  assert.equal(layout1.widgets[0]!.presentation, 'compact')
+
+  // 旧版本并发写 layout 返回 409
+  await assert.rejects(() => svc.putDashboardLayout({ version: 1, widgets: [] }), ConflictError)
+
+  // 复制视图 & 旧版本 PATCH 返回 409
+  const copied = await svc.duplicateView(next7View.id, { name: 'Holiday Copy' })
+  assert.equal(copied.resourceKind, 'task')
+  assert.equal(copied.name, 'Holiday Copy')
+  const updated = await svc.updateView(next7View.id, { version: next7View.version, name: 'Holiday Renamed' })
+  assert.equal(updated.version, next7View.version + 1)
+  await assert.rejects(() => svc.updateView(next7View.id, { version: 1, name: 'Stale Write' }), ConflictError)
+
+  // 9. 删除引用标签 → 标失效且不静默退化为全量记录
+  await env.seed.deleteTag(env.seed.tagId)
+  const staleNoteRes = await svc.queryResults(noteView.id, {})
+  assert.equal(staleNoteRes.stale, true)
+  assert.equal(staleNoteRes.total, 0)
+  assert.equal(staleNoteRes.items.length, 0)
+  assert.ok(staleNoteRes.issues.some((i) => i.code === 'missing_tag' && i.refId === env.seed.tagId))
+
+  // 归档项目 → warning 提示但仍可查任务
+  await env.seed.archiveProject(env.seed.projectId)
+  const archivedProjRes = await svc.queryResults(updated.id, {})
+  assert.equal(archivedProjRes.stale, false)
+  assert.ok(archivedProjRes.issues.some((i) => i.code === 'archived_project'))
+  assert.equal(archivedProjRes.total, 1)
+
+  // 删除项目 → error stale
+  await env.seed.deleteProject(env.seed.projectId)
+  const deletedProjRes = await svc.queryResults(updated.id, {})
+  assert.equal(deletedProjRes.stale, true)
+  assert.equal(deletedProjRes.items.length, 0)
+  assert.ok(deletedProjRes.issues.some((i) => i.code === 'missing_project'))
+
+  // 删除视图只解除首页组件，不删源任务/便签
+  await svc.deleteView(updated.id, updated.version)
+  const layoutAfterDel = await svc.getDashboardLayout()
+  assert.equal(layoutAfterDel.widgets.length, 1)
+  assert.equal(layoutAfterDel.widgets[0]!.viewId, noteView.id)
+  assert.ok(layoutAfterDel.version > layout1.version)
+}

@@ -30,6 +30,7 @@ const ALL_CONTEXTS = [
   'backup',
   'search',
   'events',
+  'saved-views',
 ] as const
 
 const FORBIDDEN_PACKAGES = new Set([
