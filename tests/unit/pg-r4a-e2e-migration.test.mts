@@ -98,7 +98,7 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
         assert.equal(cmp.summary.tablesMatched, 21)
         assert.equal(pgDigest.secrets.failedCount, 0)
 
-        // 校验全部 32 张 IDENTITY 表序列已校准（插入新行 id > max_old_id，零 23505）
+        // 校验全部 36 张 IDENTITY 表序列已校准（插入新行 id > max_old_id，零 23505）
         const seqChecks: Array<{ tbl: string; sql: string; params: unknown[] }> = [
           { tbl: 'tags', sql: 'INSERT INTO tags (name, color) VALUES ($1, $2) RETURNING id', params: ['r4a-seq-tag', '#123456'] },
           { tbl: 'field_defs', sql: 'INSERT INTO field_defs (key, label) VALUES ($1, $2) RETURNING id', params: ['r4a_seq_field', 'Seq Field'] },
@@ -128,6 +128,8 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
           { tbl: 'inbox_items', sql: "INSERT INTO inbox_items(title,content,source_type,content_fingerprint,space_key,created_by_kind,captured_at,updated_at) VALUES ('title','body','text','test','owner','owner',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING id", params: [] },
           { tbl: 'inbox_attachments', sql: "INSERT INTO inbox_attachments(item_id,attachment_id,role,state,name,mime,kind,bytes,extract_status,created_at) SELECT (SELECT MAX(id) FROM inbox_items),(SELECT MAX(id) FROM attachments),'document','staging','seq.txt','text/plain','file',1,'none',NOW() RETURNING id", params: [] },
           { tbl: 'inbox_enrichments', sql: "INSERT INTO inbox_enrichments(item_id,input_version,content_hash,mode,provider_fingerprint,status,created_at,updated_at) SELECT MAX(id),1,'seq-hash','rules','local-rules-v1','succeeded',NOW(),NOW() FROM inbox_items RETURNING id", params: [] },
+          { tbl: 'automation_rules', sql: "INSERT INTO automation_rules(name,enabled,version,spec,start_seq,cursor_seq,created_by,updated_at) VALUES ('r4a-seq',0,1,'{}',0,0,'owner','2026-01-01T00:00:00.000Z') RETURNING id", params: [] },
+          { tbl: 'automation_runs', sql: "INSERT INTO automation_runs(rule_id,event_id,rule_version,snapshot,matched,status,started_at) SELECT MAX(id),1,1,'{}',0,'skipped','2026-01-01T00:00:00.000Z' FROM automation_rules RETURNING id", params: [] },
           { tbl: 'agent_audit', sql: "INSERT INTO agent_audit(agent_id,action,occurred_at,status,request_id) SELECT MAX(id),'search',1,200,'test' FROM agent_tokens RETURNING id", params: [] },
           { tbl: 'notification_channels', sql: "INSERT INTO notification_channels(kind,enabled,events,target,gap,retries,timeout) VALUES ('webhook',0,',down,','sealed',30,3,10) RETURNING id", params: [] },
           { tbl: 'notification_deliveries', sql: "INSERT INTO notification_deliveries(channel_id,event,dedup) SELECT MAX(id),'test','seq' FROM notification_channels RETURNING id", params: [] },
