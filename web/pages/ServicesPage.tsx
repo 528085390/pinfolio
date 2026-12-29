@@ -83,7 +83,8 @@ function ServiceCard({ g, ops }: { g: ServiceGroup; ops: OpsCtx }) {
   )
 }
 
-export function ServicesPage({ focusId, onFocusDone }: {
+export function ServicesPage({ ledgerHost, clearHost, focusId, onFocusDone }: {
+  ledgerHost?: string; clearHost?: () => void
   focusId?: string
   onFocusDone?: () => void
   /** 点观测标签 → 观测台定位那一项（保留接口签名以兼容 App 传参） */
@@ -99,11 +100,18 @@ export function ServicesPage({ focusId, onFocusDone }: {
   const [srvEdit, setSrvEdit] = useState<{ open: boolean; rec: ServerRec | null }>({ open: false, rec: null })
   const [svcEdit, setSvcEdit] = useState<{ open: boolean; rec: ServiceRec | null }>({ open: false, rec: null })
   useEffect(() => {
+    if (ledgerHost && (data || error)) {
+      const rec = data?.servers.find(s => s.id === ledgerHost)
+      setSvcEdit({ open: false, rec: null })
+      if (rec) setSrvEdit({ open: true, rec })
+      clearHost?.()
+    }
     if (!focusId || (!data && !error)) return
     const rec = data?.services.find(s => s.id === focusId)
+    setSrvEdit({ open: false, rec: null })
     if (rec) setSvcEdit({ open: true, rec })
     onFocusDone?.()
-  }, [focusId, data, error, onFocusDone])
+  }, [focusId, data, error, onFocusDone, ledgerHost, clearHost])
   const [depEdit, setDepEdit] = useState<{
     open: boolean
     rec: DeployRec | null

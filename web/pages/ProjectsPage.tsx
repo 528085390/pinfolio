@@ -1,3 +1,4 @@
+import { Relations } from '../components/Relations'
 import { useEffect, useRef, useState } from 'react'
 import { FolderKanban, Plus, Sparkles, Unlink } from 'lucide-react'
 import { request } from '../lib/api'
@@ -229,6 +230,7 @@ export default function ProjectsPage({ onJump, target }: ProjectsPageProps) {
                 <button className="btn btn-primary btn-sm" disabled={busy}>{t('保存项目')}</button>
               </form>}
 
+              <Relations kind="project" id={detail.id} />
               {!detail.archived && <ResourcePicker key={detail.id + ':' + detail.links.length} projectId={detail.id}
                 busy={busy} setBusy={setBusy} refresh={async () => {
                   setSuggestions(null)

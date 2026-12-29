@@ -25,6 +25,10 @@ import { sqliteAgentStore } from '../contexts/identity/infrastructure/agent-stor
 import { Tasks } from '../contexts/tasks/application/tasks.js'
 import { createTaskRoute } from '../contexts/tasks/interfaces/http/task-route.js'
 import { sqliteTasks } from '../contexts/tasks/infrastructure/task-store.js'
+import { Relations } from '../contexts/relations/application/relations.js'
+import { createRelationRoute } from '../contexts/relations/interfaces/http/relation-route.js'
+import { workflow, deployments } from '../contexts/relations/infrastructure/sources.js'
+import { sqliteRelations } from '../contexts/relations/infrastructure/relation-store.js'
 import { Projects } from '../contexts/projects/application/projects.js'
 import { sqliteProjects } from '../contexts/projects/infrastructure/project-store.js'
 import { createProjectRoute } from '../contexts/projects/interfaces/http/project-route.js'
@@ -176,6 +180,9 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
     ),
   )
   const eventRoute = createEventRoute(events, ownerHandler(identityUseCases, demoInfo))
+  const relations = new Relations(sqliteRelations((sql, args) => db.prepare(sql).all(...args), withTransaction,
+    [workflow, deployments], { ledger: () => servicesRepo.loadSync(), hosts: () => hostsConfigRepo.getConfig().hosts }))
+  const relationRoute = createRelationRoute(relations, ownerHandler(identityUseCases, demoInfo))
   const agents = createAgentRoute(new AgentAccess(agentStore, inbox, tasks, projects, collab, events), identityUseCases, demoInfo, attachmentsRoute)
   const notesUseCases = new NotesUseCases(notesRepo)
   const notesRoute = createNotesRoute(notesUseCases)
@@ -366,7 +373,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   return {
     searchRoute: createSearchRoute(new Search(new SqlSearchIndex('sqlite',
       async (sql, args) => db.prepare(sql).all(...args), () => servicesRepo.loadSync().services))),
-    identity: { useCases: identityUseCases, authMiddleware, agents, inboxRoute, taskRoute, projectRoute, collabRoute, eventRoute, events, route: authRoute },
+    identity: { useCases: identityUseCases, authMiddleware, agents, inboxRoute, taskRoute, relationRoute, projectRoute, collabRoute, eventRoute, events, route: authRoute },
     services: { useCases: servicesUseCases, route: servicesRoute },
     notes: { useCases: notesUseCases, route: notesRoute },
     assets: {

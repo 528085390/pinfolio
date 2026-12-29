@@ -1,3 +1,4 @@
+import { Relations } from '../components/Relations'
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUpRight, Check, ChevronRight, Inbox, Plus, X } from 'lucide-react'
 import { request } from '../lib/api'
@@ -200,6 +201,7 @@ function Detail({ id, close, refresh, openTask, openNote }: { id: number; close:
   }, [id, epoch])
   return <dialog ref={dialog} className="ib-detail" aria-label={t('收件箱详情')} onCancel={close}>
     <header><strong>{t('收件箱详情')} #{id}</strong><button className="btn btn-ghost" aria-label={t('关闭')} onClick={close}><X size={17} /></button></header>
+    {item && <Relations kind="inbox" id={id} />}
     {item ? <Review item={item} refresh={refresh} reload={reload} openTask={openTask} openNote={openNote} /> : failed
       ? <button className="btn" onClick={reload}>{t('加载失败，重试')}</button> : <Spinner />}
   </dialog>

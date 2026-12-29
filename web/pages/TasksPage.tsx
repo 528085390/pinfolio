@@ -1,3 +1,4 @@
+import { Relations } from '../components/Relations'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, CircleCheck, ListChecks, Plus, X } from 'lucide-react'
 import { request } from '../lib/api'
@@ -129,6 +130,7 @@ function Details({ row, save, openNote, open, refresh }: Props & { refresh: () =
     <div className="ib-meta"><span className="ib-source">{state(row.status)}</span>{assignee(row)} · {priority()[row.priority]}
       <span className={row.overdue ? 'ib-high' : ''}>{deadline(row) || t('无截止时间')}</span></div>
     <h3>{row.title}</h3>
+    <Relations kind="task" id={row.id} />
     {row.blocked && <div className="task-warning" role="status">{t('前置任务尚未完成。取消前置任务后仍需移除依赖。')}</div>}
     <section><h4>{t('要求')}</h4>
       {editing ? <Editor key={row.version} row={row} save={save} /> : <pre>{row.description}</pre>}

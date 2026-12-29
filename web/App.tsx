@@ -1,3 +1,5 @@
+import { OpenResource } from './components/Relations'
+import type { Resource } from '../shared/relations'
 import type { MailTarget, SearchItem } from '../shared/search'
 import { ImpactDrawer, OpenImpact } from './components/ImpactDrawer'
 import type { ImpactQuery } from '../server/contexts/services/domain/impact'
@@ -79,6 +81,24 @@ export function App() {
   const clearIncidentTarget = useCallback(() => setIncidentTarget(undefined), [])
   const [impact, setImpact] = useState<ImpactQuery | null>(null)
   const [focus, setFocus] = useState<ImpactQuery | null>(null)
+  const [ledgerHost, setLedgerHost] = useState<string>()
+  const [relationMonitor, setRelationMonitor] = useState<number>()
+  function openResource({ stableRef: { kind, id }, archived, ledgerOnly }: Resource) {
+    const n = Number(id)
+    switch (kind) {
+      case 'note': setNoteTarget(n); return s.setPage('notes')
+      case 'event': setEventTarget({ id: n }); return s.setPage('events')
+      case 'task': setTaskTarget(n); return s.setPage('tasks')
+      case 'inbox': setInboxTarget({ id: n }); return s.setPage('inbox')
+      case 'project': setProjectTarget({ id: n, archived: !!archived }); return s.setPage('projects')
+      case 'asset': return s.openAsset(n)
+      case 'monitor': setRelationMonitor(n); return s.openMonitor(n)
+      case 'host':
+        if (ledgerOnly) { setLedgerHost(String(id)); return s.setPage('services') }
+        return jump({ kind, id: String(id) })
+      case 'service': return jump({ kind, id: String(id) })
+    }
+  }
   function jump(query: ImpactQuery) {
     setImpact(null)
     if (query.kind === 'monitor') return s.openMonitor(Number(query.id))
@@ -93,6 +113,7 @@ export function App() {
 
   return (
     <ErrorBoundary scope="root">
+    <OpenResource.Provider value={openResource}>
     <OpenImpact.Provider value={setImpact}>
     <div className="app">
       {impact && <ImpactDrawer query={impact} close={() => setImpact(null)} jump={jump} />}
@@ -169,12 +190,12 @@ export function App() {
               setOpenAssetId={s.setOpenAssetId}
             />
           ) : s.page === 'monitors' ? (
-            <MonitorsPage incidentTarget={incidentTarget} onTargetDone={clearIncidentTarget}
+            <MonitorsPage relationMonitor={relationMonitor} clearRelation={() => setRelationMonitor(undefined)} incidentTarget={incidentTarget} onTargetDone={clearIncidentTarget}
               onSummary={s.setMon} focusId={s.focusMonitorId} onFocusDone={() => s.setFocusMonitorId(null)} onOpenAsset={s.openAsset} />
           ) : s.page === 'hosts' ? (
             <HostsPage focusId={focus?.kind === 'host' ? focus.id : undefined} onFocusDone={() => setFocus(null)} onSummary={s.setHost} onOpenAsset={s.openAsset} />
           ) : s.page === 'services' ? (
-            <ServicesPage focusId={focus?.kind === 'service' ? focus.id : undefined} onFocusDone={() => setFocus(null)} onOpenMonitor={s.openMonitor} />
+            <ServicesPage ledgerHost={ledgerHost} clearHost={() => setLedgerHost(undefined)} focusId={focus?.kind === 'service' ? focus.id : undefined} onFocusDone={() => setFocus(null)} onOpenMonitor={s.openMonitor} />
           ) : s.page === 'settings' ? (
             <SettingsPage
               tags={s.tags}
@@ -218,6 +239,7 @@ export function App() {
       />}
     </div>
     </OpenImpact.Provider>
+    </OpenResource.Provider>
     </ErrorBoundary>
   )
 }

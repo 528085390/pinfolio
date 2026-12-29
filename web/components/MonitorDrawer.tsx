@@ -1,3 +1,4 @@
+import { Relations } from '../components/Relations'
 import { PushDeadline } from '../pages/monitors/PushDeadline'
 import { CreateMonitorDrawer } from './monitor-drawer/CreateMonitorDrawer'
 import { RotateToken, WatchSettings } from './monitor-drawer/PushSettings'
@@ -69,6 +70,7 @@ function MonitorDetailDrawer({ id, flavor = 'fork', onClose, onChanged, assets, 
       saveDisabled={!canSave}
     >
       {id !== null && onIncidents && <button className="chip" onClick={() => onIncidents(id)}>{t('故障记录')}</button>}
+      {id !== null && <Relations kind="monitor" id={id} />}
       {id !== null && <ImpactButton kind="monitor" id={String(id)} />}
       {detail && m ? (
         <>

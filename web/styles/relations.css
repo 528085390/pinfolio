@@ -1,0 +1,8 @@
+.rel-panel { margin-block: 10px; min-width: 0; font-size: 13px; text-align: start; overflow-wrap: anywhere; }
+.rel-panel summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.rel-list, .rel-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.rel-list { padding: 8px; border: 1px solid var(--line); border-radius: 10px; }
+.rel-row { padding-block: 6px; gap: 2px; }
+.rel-row button { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; text-align: start; cursor: pointer; overflow-wrap: anywhere; }
+.rel-row button:hover { text-decoration: underline; }
+.rel-row small, .rel-row button:disabled { color: var(--muted); cursor: default; }

@@ -1,6 +1,20 @@
 import type { Dict } from '../core'
 
 export const projects: Dict = {
+  '关联与被引用': 'Links and backlinks',
+  '管理入口': 'Manage in',
+  '已失效': 'Unavailable',
+  '暂无关联': 'No links yet',
+  '项目归属': 'Project membership',
+  '任务来源': 'Task source',
+  '任务成果': 'Task result',
+  '任务依赖': 'Task dependency',
+  '资产关联': 'Asset link',
+  '部署关系': 'Deployment',
+  '观测配置': 'Monitor configuration',
+  '事件关联任务': 'Tasks from events',
+  '事件来源': 'Event source',
+  '事件': 'Event',
   '项目空间': 'Projects',
   '协作面板': 'Collaboration',
   '聚合管理关联资源与协作边界': 'Group linked resources with strict permission boundaries',

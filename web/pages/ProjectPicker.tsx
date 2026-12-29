@@ -14,7 +14,7 @@ export function kindLabel(kind: LinkKind) {
   }[kind]
 }
 
-function statusLabel(kind: LinkKind, status: string) {
+export function statusLabel(kind: LinkKind, status: string) {
   if (kind === 'task') return taskState(status)
   if (kind === 'asset') return STATUS_META[status]?.label ?? status
   if (kind === 'note') return status === 'done' ? t('已完成') : t('未完成')

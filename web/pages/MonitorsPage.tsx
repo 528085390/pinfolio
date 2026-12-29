@@ -17,7 +17,7 @@ import { t } from '../lib/i18n'
 export function MonitorsPage({
   incidentTarget, onTargetDone,
   onSummary,
-  focusId = null,
+  relationMonitor, clearRelation, focusId = null,
   onFocusDone,
   onOpenAsset,
 }: {
@@ -25,6 +25,7 @@ export function MonitorsPage({
   onTargetDone?: () => void
   onSummary?: (s: MonitorSummary) => void
   /** 要从异常通知跳过来的观测项 id */
+  relationMonitor?: number; clearRelation?: () => void
   focusId?: number | null
   /** 定位+高亮做完后回调，让上层把 focusId 清掉 */
   onFocusDone?: () => void
@@ -35,6 +36,9 @@ export function MonitorsPage({
   const [creating, setCreating] = useState(false)
   // undefined 显示观测项，null 显示所有故障，数字限定到单项。
   const [scope, setScope] = useState<number | null>()
+  useEffect(() => {
+    if (relationMonitor) { M.setOpenId(relationMonitor); clearRelation?.() }
+  }, [relationMonitor, clearRelation, M.setOpenId])
   const showIncidents = scope !== undefined && focusId === null
   useEffect(() => {
     if (focusId !== null) setScope(undefined)

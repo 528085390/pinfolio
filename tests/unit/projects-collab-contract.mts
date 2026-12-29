@@ -127,6 +127,22 @@ export async function sliceCContract(
   assert.deepEqual((await json(await candidates('task', 'ALpha'))).body.items, [])
   assert.deepEqual((await json(await candidates('note', 'ALpha'))).body.items, [])
 
+  // 项目归属直接双向读取，任务外键和链接只能显示一次。
+  const related = async (kind: string, id: string | number, extra = '') => {
+    const result = await json(await ownerReq('GET', '/relations?kind=' + kind + '&id=' + id + extra))
+    assert.equal(result.status, 200, JSON.stringify(result.body))
+    return result.body
+  }
+  const firstLinks = await related('project', p1.id, '&limit=2')
+  assert.equal(firstLinks.nextCursor, '2')
+  assert.equal((await related('project', p1.id, '&cursor=2')).items.length, 7)
+  for (const [kind, id] of [['note',noteAllowed.id],['service',serviceId],['task',taskAllowed.id]] as const) {
+    const reverse = await related(kind,id,'&direction=in')
+    assert.equal(reverse.items.length, 1)
+    assert.deepEqual(reverse.items[0].stableRef, { kind: 'project', id: p1.id })
+    assert.equal(reverse.items[0].relationship, 'membership')
+  }
+
   // Duplicate link is idempotent (created: false)
   const dup = await json(await ownerReq('POST', `/projects/${p1.id}/links`, { kind: 'note', id: noteAllowed.id }))
   assert.equal(dup.status, 201)

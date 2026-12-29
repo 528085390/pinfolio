@@ -1,3 +1,4 @@
+import { Relations } from '../../components/Relations'
 import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { Pin, PinOff, Pencil, Trash2, Check, X, Link2, Circle, CheckCircle2, Archive, RotateCcw, Paperclip, Copy } from 'lucide-react'
@@ -189,6 +190,7 @@ export function NoteCard(p: NoteCardProps) {
         </div>
       )}
 
+      {!editing && <Relations kind="note" id={n.id} />}
       {(n.asset || n.tags.length > 0) && (
         <div className="note-foot">
           {n.asset ? (

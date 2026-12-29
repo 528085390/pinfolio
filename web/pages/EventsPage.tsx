@@ -1,3 +1,4 @@
+import { Relations } from '../components/Relations'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, BellRing, CheckCircle2, ChevronRight, KeyRound, ListPlus, Plus, RefreshCw, RotateCcw, Send, Trash2, Webhook, X } from 'lucide-react'
 import { request } from '../lib/api'
@@ -704,6 +705,7 @@ export default function EventsPage({
               {detail && (
                 <>
                   <h3>{eventSummary(detail)}</h3>
+                  <Relations kind="event" id={detail.id} />
                   <details><summary>{t('审计字段')}</summary><code>{detail.type} · {detail.summary}</code></details>
                   <div className="ev-kv">
                     <span>{t('类型')}</span><span>{eventTypes()[detail.type] ?? detail.type}</span>

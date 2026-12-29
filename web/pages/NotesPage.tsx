@@ -1,3 +1,4 @@
+import { Relations } from '../components/Relations'
 import { useEffect, useState, useRef, type MouseEvent } from 'react'
 import { Archive, Inbox, Pin } from 'lucide-react'
 import { api, type Note, type Tag } from '../lib/api'
@@ -23,6 +24,7 @@ function NotePreview({ id, close }: { id: number; close: () => void }) {
   return <Modal open title={t('便签') + ' #' + id} onClose={close}>
     {error ? <div role="alert">{error}</div> : note
       ? <div className="note-body"><Markdown text={note.content} attachments={note.attachments} /></div> : <Spinner />}
+  {note && <Relations kind="note" id={note.id} />}
   </Modal>
 }
 

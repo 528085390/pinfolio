@@ -1,3 +1,4 @@
+import { Relations } from '../../components/Relations'
 import { useEffect, useState } from 'react'
 import { FormDrawer } from '../../components/FormDrawer'
 import { Field } from '../../components/ui'
@@ -58,6 +59,7 @@ export function EditHostDrawer({ host, onClose, onSaved }: {
       saving={saving}
       size="sm"
     >
+      {host && <Relations kind="host" id={host.id} />}
       <div className="form-grid">
         <Field label={t('显示名')} span={2} hint={t('留空就用主机 id')}>
           <input className="input" value={label} placeholder={host?.id || ''} onChange={(e) => setLabel(e.target.value)} />

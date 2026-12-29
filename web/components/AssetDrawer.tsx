@@ -1,3 +1,4 @@
+import { Relations } from '../components/Relations'
 import { ImpactButton } from './ImpactDrawer'
 import { useEffect, useState } from 'react'
 import { Trash2 } from 'lucide-react'
@@ -163,6 +164,7 @@ export function AssetDrawer({ open, assetId, fields, tags, onClose, onSaved }: {
       />
 
       {open && currentId !== null && <RenewalHistory key={currentId} id={currentId} />}
+      {currentId !== null && <Relations kind="asset" id={currentId} />}
       {currentId !== null && <ImpactButton kind="asset" id={String(currentId)} />}
 
       <LinkedTelemetry

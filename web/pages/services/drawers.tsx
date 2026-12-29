@@ -1,3 +1,4 @@
+import { Relations } from '../../components/Relations'
 import { ImpactButton } from '../../components/ImpactDrawer'
 import { useEffect, useMemo, useState } from 'react'
 import { Trash2 } from 'lucide-react'
@@ -203,6 +204,7 @@ export function ServerDrawer({ open, editing, monitors, onClose, onSaved }: {
       saveDisabled={!id.trim() || !name.trim()}
       size="md"
     >
+      {editing && <Relations kind="host" id={editing.id} />}
       <div className="svc-drawer-section">
         <div className="svc-drawer-heading">{t('基础标识')}</div>
         <div className="form-grid">
@@ -285,6 +287,7 @@ export function ServiceDrawer({ open, editing, onClose, onSaved }: {
       saveDisabled={!id.trim() || !name.trim()}
       size="md"
     >
+      {editing && <Relations kind="service" id={editing.id} />}
       {editing && <ImpactButton kind="service" id={editing.id} />}
       <div className="svc-drawer-section">
         <div className="svc-drawer-heading">{t('基础标识')}</div>
