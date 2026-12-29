@@ -167,4 +167,4 @@ Task `status` remains `todo`/`doing`/`in_review`/`done`/`cancelled` with derived
 
 Tasks with an active lease or `queueState="unknown"` reject legacy `/api/agent/tasks/:id` mutations with `409 lease_required`; ordinary manual tasks are unchanged. Replays and `GET /api/agent/operation` return redacted receipts (`state="committed"` with `attemptState`, never plaintext `leaseProof`) without renewing expired leases or resurrecting revoked scopes. The scheduler sweeps expired leases every 15 seconds (defaulting to `unknown` awaiting owner recovery) and publishes `task.queue.claimed`, `task.queue.expired`, `task.queue.submitted`, and `task.queue.failed` domain events.
 
-Current merged endpoint: PG `0015_queue_attempts.sql` (15 migrations, 63 tables, 39 sequences, 27 high-water tables) and SQLite `v25` (following `0013_automation_rules` / `v23` and `0014_saved_views` / `v24`).
+Version 0.10.0 endpoint: PG `0015_queue_attempts.sql` (15 migrations, 63 tables, 39 sequences, 27 high-water tables) and SQLite `v25` (following `0013_automation_rules` / `v23` and `0014_saved_views` / `v24`).

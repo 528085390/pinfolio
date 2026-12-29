@@ -388,8 +388,13 @@ BEGIN
     'public.agent_tokens',
     'public.agent_audit',
     'public.inbox_items',
+    'public.inbox_attachments',
+    'public.inbox_enrichments',
+    'public.automation_rules',
+    'public.automation_runs',
     'public.tasks',
     'public.task_activities',
+    'public.queue_attempts',
     'public.projects',
     'public.project_links',
     'public.task_progress_notes',
@@ -401,7 +406,10 @@ BEGIN
     'public.host_alert_rules',
     'public.host_alert_episodes',
     'public.event_webhook_subscriptions',
-    'public.event_webhook_deliveries'
+    'public.event_webhook_deliveries',
+    'public.resource_relations',
+    'public.saved_views',
+    'public.dashboard_widgets'
   ]
   LOOP
     EXECUTE format(
@@ -439,7 +447,7 @@ SELECT 'mail_local_read' AS tbl, COUNT(*) AS orphans FROM mail_local_read WHERE 
 
 ## R4-A 落地工具与验证清单（阶段 21）
 
-- **离线迁库引擎与 CLI**：[migrate-from-sqlite.ts](../server/db/pg/migrate-from-sqlite.ts) + [tools/migrate-sqlite-to-pg.ts](../tools/migrate-sqlite-to-pg.ts)（从环境变量 `DATABASE_URL` 读取目标连接串，严格只读打开源 SQLite，兼容 v10 至 v21，跳过外键孤儿行并输出诊断，批量拓扑迁入 21 表 + `services.json`/`metrics.json` + 增量表 + 32 条 `IDENTITY` 序列 `current_schema()` 动态校准）。
+- **离线迁库引擎与 CLI**：[migrate-from-sqlite.ts](../server/db/pg/migrate-from-sqlite.ts) + [tools/migrate-sqlite-to-pg.ts](../tools/migrate-sqlite-to-pg.ts)（从环境变量 `DATABASE_URL` 读取目标连接串，严格只读打开源 SQLite，兼容 v10 至 v25，跳过外键孤儿行并输出诊断，批量拓扑迁入 21 表 + `services.json`/`metrics.json` + 增量表 + 39 条 `IDENTITY` 序列 `current_schema()` 动态校准）。
 - **统一跨引擎零差异对账**：[verify-migration.ts](../server/db/pg/verify-migration.ts)（唯一真源，`tests/helpers/migration-verifier.mts` 直接复用导出）实现 `extractPgDigest` 与 `compareMigrationDigests`。
 - **PG17 备份恢复与 WAL 归档模板**：[pg-backup-collect.ts](../server/contexts/backup/infrastructure/pg-backup-collect.ts)、[pg-backup-restore.ts](../server/contexts/backup/infrastructure/pg-backup-restore.ts) 与 `deploy/pg17/`。
 - **PG17 全栈组合根与端到端闭环**：[pg-container.ts](../server/bootstrap/pg-container.ts)（含只读 `GET /api/ready` 探针与优雅排空停机）、[server/app.ts](../server/app.ts) 按 `DATABASE_URL` 选择 PG17 启动（无配置时默认保持 SQLite 零回退），以及端到端黄金实测 [pg-r4a-e2e-migration.test.mts](../tests/unit/pg-r4a-e2e-migration.test.mts)。
@@ -508,4 +516,4 @@ agent_audit 的空 agent_id 专指所有者，部分唯一索引保证所有者�
 
 ## 0015 Agent 持久工作队列
 
-追加 `0015_queue_attempts.sql` 与 SQLite v25。为 `tasks` 追加默认关闭的队列配置列（`queue_enabled`、`queue_policy`、`queue_max_attempts`、`queue_lease_ttl_s`、`queue_fencing_epoch`、`queue_state`、`queue_auto_retry`），新增 `queue_attempts`（部分唯一索引保证单任务至多一个活跃租约、历史只追加）与 `queue_receipts`（脱敏回执表）。当前 PG 逻辑包与离线迁库（`migrate-from-sqlite.ts`）合计 **63 张业务表、39 条自增序列**，`queue_attempts` 纳入 `PG_HIGH_WATER_IDENTITY_TABLES`（合计 **27 张**），迁库与恢复均保留序列高水位上界。
+追加 `0015_queue_attempts.sql` 与 SQLite v25。为 `tasks` 追加默认关闭的队列配置列（`queue_enabled`、`queue_policy`、`queue_max_attempts`、`queue_lease_ttl_s`、`queue_fencing_epoch`、`queue_state`、`queue_auto_retry`），新增 `queue_attempts`（部分唯一索引保证单任务至多一个活跃租约、历史只追加）与 `queue_receipts`（脱敏回执表）。**0.10.0** PG 逻辑包与离线迁库（`migrate-from-sqlite.ts`）合计 **63 张业务表、39 条自增序列**，`queue_attempts` 纳入 `PG_HIGH_WATER_IDENTITY_TABLES`（合计 **27 张**），迁库与恢复均保留序列高水位上界。

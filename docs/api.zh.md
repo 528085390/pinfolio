@@ -433,4 +433,4 @@ ResourceRef 示例为 `{"kind":"service","id":"api-1"}`。service、host 用字�
 
 有活跃租约或处于 `unknown` 待恢复状态的任务，旧普通 `/api/agent/tasks/:id` 修改/交付/备注接口返回 `409 lease_required`，普通手动任务不受影响。`claim` 幂等重放与 `GET /api/agent/operation` 返回脱敏回执（`state="committed"` 与 `attemptState`，无明文 `leaseProof`），不续签过期租约、不复活旧权限。调度器每 15 秒扫描到期租约，默认标为 `unknown` 等待人工恢复；事件中心同步发布 `task.queue.claimed`、`task.queue.expired`、`task.queue.submitted`、`task.queue.failed`。
 
-> 迁移状态：当前分支已合并 #29（`0013_automation_rules` / `v23`）、#30（`0014_saved_views` / `v24`）与 #31（`0015_queue_attempts` / `v25`），双库终点为 PG `0015_queue_attempts`（15 项迁移、63 张业务表、39 条 `IDENTITY` 序列、27 张高水位表）与 SQLite `v25`。
+> 迁移状态：0.10.0 已合并 #27–#31，双库终点为 PG `0015_queue_attempts`（0001–0015 共 15 项迁移、63 张业务表、39 条 `IDENTITY` 序列、27 张高水位表）与 SQLite `v25`。

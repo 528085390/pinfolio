@@ -10,7 +10,7 @@
 pinfolio 是自托管的单用户应用。便签、信息收件箱、事务中心、项目空间、Agent 协作面板、事件中心、资产、观测、只读邮件、主机、服务、备份和设置共用一个 Web 服务。`0.6.0` 起支持 **PostgreSQL 17** 生产运行时（结构化 JSON 日志、`/api/ready`、`/api/system/status`、`/api/system/jobs`、容器内置 `dist/migrate-sqlite-to-pg.js` 离线迁库与对账 CLI），同时保留过渡期 SQLite 兼容模式供本地开发与测试使用；台账、附件与部分设置还涉及独立文件或对象存储。
 
 - **开始使用**。先选 [部署方式](docs/deploy.zh.md)，再看 [功能说明](docs/features.zh.md) 和 [录入示例](docs/adding-assets.md)。Windows [桌面客户端](docs/desktop.zh.md) 和 [Rust 预览版](docs/desktop.zh.md#rust-桌面预览)连接已有服务。
-- **升级到 0.9.0**。先备份并验证恢复。从 0.8.0 升级无新增迁移。新版补齐便签会话草稿与冲突恢复、任务优先级筛选与候选选择器、所有者专属的任务/收件箱/项目全局搜索，以及协作验收二次确认与清空刷新。`POST /api/search/query` 改为拒绝 Bearer 凭据，旧的纯 ID 任务队列游标需从首页重新获取。[恢复 SQLite](docs/backup-restore.zh.md#恢复) 时默认仅校验解包，加 `--data-dir` 才生成可运行目录。从 0.6.6 或更早版本升级时，在隔离副本上演练 [PG17 0006–0010 或 SQLite v16–v20 迁移](docs/upgrade.zh.md)。
+- **升级到 0.10.0**。先备份并验证恢复。从 0.9.0 升级需应用 PG17 `0011–0015`（终点 `0015_queue_attempts`，共 15 项）或 SQLite `v21–v25`，核对 63 张业务表、39 条 `IDENTITY` 序列与 27 张高水位表。新版包含跨模块资源关联（#27）、智能收件箱附件与本地规则建议（#28）、受控事件规则引擎（#29）、保存视图与首页「我的视图」（#30）及 Agent 持久工作队列（#31）。新增权限（`relations:read`、`queue:claim`、`queue:report`）、自动化规则、可选网页正文提取、任务自动领取/重试、通知渠道与 `event.v1` Webhook 均默认关闭。回滚须将镜像与升级前数据一并恢复。详情及更早版本路径见[升级手册](docs/upgrade.zh.md)。
 - **管理数据**。迁移前核对 [备份范围](docs/backup-restore.zh.md) 和 [升级步骤](docs/upgrade.zh.md)。遇到故障查 [常见问题](docs/faq.zh.md)。
 - **参与开发**。从 [开发与测试](tests/README.md)、[API](docs/api.zh.md)、[贡献约定](CONTRIBUTING.md) 和 [安全报告渠道](SECURITY.md) 开始。
 - [在线演示](https://pinfolio.raylx.xyz) 仅用于体验，请勿输入个人数据。
