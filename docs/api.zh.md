@@ -30,7 +30,7 @@ console.log(await response.json())
 | POST | `/auth/sessions/revoke-others` | 撤销其他会话 |
 | GET | `/bootstrap` | tags 和 fields |
 | GET | `/search` | 兼容接口，按 q 返回 notes 和 assets，契约不变 |
-| POST | `/search/query` | 登录后[跨模块分组搜索](#跨模块分组搜索)，只读 |
+| POST | `/search/query` | 所有者会话[跨模块分组搜索](#跨模块分组搜索)，只读 |
 | GET | `/stats` | 便签、资产与到期统计 |
 | GET | `/export` | 导出便签、资产、标签和字段 JSON，完整恢复用 [备份](backup-restore.zh.md) |
 | POST | `/seed` | 空库写示例数据，仅用于独立演示或测试实例 |
@@ -165,7 +165,7 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 
 ## 跨模块分组搜索
 
-`POST /api/search/query` 沿用实例鉴权。发送 `application/json`，请求体上限 32 KiB。首屏示例为 `{"q":"东京","limit":5}`。响应为 `{ groups: [{ scope, items, nextCursor }] }`，顺序同请求，禁止缓存。每项返回 `kind` 和经脱敏、合并空白、截取至 96 个字符的 `label`，定位键见下表。
+`POST /api/search/query` 只接受非演示环境的所有者 Cookie 会话，拒绝 Bearer 和 Agent 令牌。发送 `application/json`，请求体上限 32 KiB。首屏示例为 `{"q":"东京","limit":5}`。响应为 `{ groups: [{ scope, items, nextCursor }] }`，顺序同请求，禁止缓存。每项返回 `kind` 和经脱敏、合并空白、截取至 96 个字符的 `label`，定位键见下表。
 
 | scope | 匹配字段 | kind 与定位键，组内降序 |
 | --- | --- | --- |
@@ -173,10 +173,13 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | assets | name、vendor、location、serial | asset · id |
 | services | id、name、summary | service · 字符串 id |
 | monitoring | 观测项名称、组名，故障按观测项名称、故障类型或故障编号匹配 | 先 monitor · id，再 incident · id，故障另带 monitorId |
+| tasks | 任务标题、说明 | task · id，含 status，有项目时附 project（id、name） |
+| inbox | 收件项标题、内容 | inbox · id，含 status |
+| projects | 项目名称、描述，含归档 | project · id，含 archived |
 | mail | 仅启用账号已同步的 subject、from_name、from_addr、snippet | mail · accountId、folder、uid 依次降序，仅以主题作标题 |
 
 - 必填字符串 `q` 最多 200 个 UTF-16 代码单元，拒绝 NUL 和孤立代理项。去除首尾空白后为空时各组返回空列表，不查询数据。按字面量子串匹配，ASCII 字母忽略大小写，中文及 `%`、`_`、`!`、反斜杠按原字符匹配。
-- `scopes` 默认为表中前四组。指定时须为非空、不重复的合法组名数组。只有显式包含 `mail` 才查本地邮件。搜索不访问 IMAP、正文、密码、自定义字段或原始日志，不改本地或远端已读状态。
+- `scopes` 默认为表中前七组。指定时须为非空、不重复的合法组名数组。只有显式包含 `mail` 才查本地邮件。搜索不访问 IMAP、邮件正文、密码、自定义字段或原始日志，不改本地或远端已读状态。
 - `limit` 为每组 1–50 的整数，默认 5。`nextCursor` 为 null 表示本组结束。续页时保持查询词不变，只传该组，例如 `{"q":"东京","scopes":["mail"],"cursor":"<该组上次返回的 nextCursor>"}`。游标不透明，排序键按字节比较文本，翻页不冻结数据快照。
 - 非法 JSON、未知字段、类型或范围错误、游标与查询或组不匹配返回 400。未登录返回 401，超出体积限制返回 413，媒体类型不符返回 415。见[类型定义](../shared/search.ts)。
 
@@ -255,6 +258,7 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | 方法 | 路径 | 行为 |
 |---|---|---|
 | GET/POST | `/tasks` | 列表或创建。标题 title 必填，description 可选，priority 为 low、normal 或 high。assigneeKind 默认 owner，指派 agent 时传 assigneeId |
+| GET | `/tasks/candidates` | 仅所有者。kind=task 搜标题，kind=note 搜未归档便签正文。可传 q、status、cursor，每页 20 条，返回 items（id、title、status）与 nextCursor |
 | GET/PATCH | `/tasks/:id` | 详情含 dependencies、dependents、activities 和成果状态。未提交时可带 version 修改要求、期限、负责人或开始 doing，所有者自办可直接 done |
 | POST | `/tasks/:id/submit` | 从 todo 或 doing 提交，需 summary 或可读、已保存、未归档的 resultNoteId |
 | POST | `/tasks/:id/approve` | 验收 in_review 或直接完成所有者自办任务 |
@@ -267,7 +271,9 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | GET/PATCH | `/agent/tasks/:id` | 读取获准任务，写仅可带 version 开始 doing |
 | POST | `/agent/tasks/:id/submit` | 按同一交付规则进入 in_review，不能验收 |
 
-列表支持 view（all、today、overdue、in_review、done）、status、assignee（owner 或 Agent ID）、cursor 和 limit，默认 20、最大 50。今日和逾期视图以及 `view=all`（可省略）下的 `status=todo` 返回 `{items,nextCursor,total}`，total 只统计当前授权和筛选范围内的任务。先按高、普通、低优先级，再按截止时间升序（仅日期按上海当天最后一毫秒，无截止在同级最后），最后按 ID 倒序。其他列表仍按 ID 倒序返回 `{items,nextCursor}`。翻页时保持筛选条件不变并原样传回 nextCursor，旧的纯 ID 队列游标需从首页重新获取。dueDate 是上海自然日，dueAt 须带 Z 或偏移，存 UTC，二者互斥。任一前置未完成都派生 blocked，包括已取消。sourceKind 可用 note 并传已授权 sourceId。成果不可读时仅返回 `resultNote: {status:"unavailable"}`。
+列表支持 view（all、today、overdue、in_review、done）、status、assignee（owner 或 Agent ID）、priority（high、normal、low）、q、cursor 和 limit，默认 20、最大 50。q 最多 200 个 UTF-16 代码单元，去首尾空白，在标题或说明中按字面子串匹配，ASCII 忽略大小写，% _ ! 不作通配符。所有条件取交集，先按授权与条件过滤，再计数、分页。返回 `{items,nextCursor,total}`，total 不随翻页递减。仅所有者列表附所属项目 projectId、projectName。今日和逾期视图以及 `view=all`（可省略）下的 `status=todo` 先按高、普通、低优先级，再按截止时间升序（仅日期按上海当天最后一毫秒，无截止在同级最后），最后按 ID 倒序。其他列表仍按 ID 倒序。翻页时保持筛选条件不变并原样传回 nextCursor，旧的纯 ID 队列游标需从首页重新获取。dueDate 是上海自然日，dueAt 须带 Z 或偏移，存 UTC，二者互斥。任一前置未完成都派生 blocked，包括已取消。sourceKind 可用 note 并传已授权 sourceId。成果不可读时仅返回 `resultNote: {status:"unavailable"}`。
+
+候选接口沿用 q 的字面匹配规则。前置候选可按任务状态筛选，传 taskId 时仅列同项目任务，排除自身与已有前置。省略时只列未分组任务。便签状态为 active 或 done，title 展示正文前 200 个字符。所有者创建任务可传 dependsOnTaskId，依赖与任务在同一事务写入，失败一并回滚。提交时重新检查成果便签可见性。
 
 变更传 version，依赖编辑可选版本。Agent 写必带 Idempotency-Key，所有者可选。返回 id、version、status、updatedAt，交付引用可用时另有 resultNoteId。重放使用相同身份、原键、原请求。详见[受限令牌](agent.zh.md#任务权限与交付)。
 

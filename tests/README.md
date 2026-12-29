@@ -78,4 +78,6 @@ node --import tsx tests/with-pg17.mjs node --import tsx --test --test-concurrenc
 
 先执行 `pnpm build`。SQLite 在 `node tests/run.mjs --only=ci` 中运行 [e2e-tasks](e2e-tasks.mjs) 和 [e2e-task-queues](e2e-task-queues.mjs)，覆盖验收确认、队列顺序、计数、筛选跳转、协作面板清空筛选与迟到响应及手机布局。设置 PG_BIN_DIR 指向 PG17 后执行 `node --import tsx tests/pg-tasks-browser.mjs`，会新建临时集群和随机 schema，由同一 runner 检查隔离标记和测试身份后复用浏览器脚本。
 
+[任务搜索](e2e-task-search.mjs) 排在队列测试之后，避免 65 条历史任务影响首页夹具。SQLite 单跑可设置 `E2E_ONLY=e2e-task-search` 再执行 `node tests/run.mjs --only=ci`，PG17 使用上面的浏览器入口。覆盖组合筛选、暂扣真实响应、Ctrl+K 多组续页与定位、快捷命令、显式选择、依赖环 409、成果验收与 390px 布局。双库 [搜索契约](unit/f5-search.test.mts) 同时验证所有者鉴权、字面匹配与游标隔离。
+
 打包后将 TEST_BUNDLED_CLIENTS 设为 1，运行 `node --import tsx --test tests/unit/tasks-slice-b.test.mts tests/unit/pg-tasks-slice-b.test.mts`。这两个套件共用 [任务契约](unit/tasks-contract.mts)，子进程使用 dist 内 CLI 与 stdio MCP。未设置该变量时使用源码入口。
