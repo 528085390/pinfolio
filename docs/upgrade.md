@@ -33,7 +33,7 @@ Versions 0.6.2 and 0.6.3 require PG17 0003 or SQLite v13. Versions 0.6.4 and 0.6
 | [v20](../server/schema/event-webhooks.ts) | [`0010_event_webhooks_sources`](../server/db/pg/migrations/0010_event_webhooks_sources.sql) | Backup runs, asset deadline revisions, host alert rules and webhook deliveries |
 | [v21](../server/schema/relations.ts) | [`0011_relations`](../server/db/pg/migrations/0011_relations.sql) | Owner links and receipts |
 | [v22](../server/schema/inbox-enrichment.ts) | [`0012_inbox_enrichment`](../server/db/pg/migrations/0012_inbox_enrichment.sql) | Smart Inbox staging/committed attachments and suggestion jobs |
-| [v23](../server/schema/automation.ts) | [`0013_automation_rules`](../server/db/pg/migrations/0013_automation_rules.sql) | Constrained internal event automation rules, runs and actions |
+| [v23](../server/schema/automation-rules.ts) | [`0013_automation_rules`](../server/db/pg/migrations/0013_automation_rules.sql) | Constrained internal event automation rules, runs and actions |
 | [v24](../server/schema/saved-views.ts) | [`0014_saved_views`](../server/db/pg/migrations/0014_saved_views.sql) | Saved personal views and Home “My Views” dashboard widgets |
 
 ## Earlier upgrades through 0.6.6

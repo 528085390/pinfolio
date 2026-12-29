@@ -91,6 +91,8 @@ container_map = {
     "bundle.identity.collabRoute": ("server/contexts/collab/interfaces/http/collab-route.ts", "app"),
     "bundle.identity.automationRoute": ("server/contexts/events/interfaces/http/automation-route.ts", "route"),
     "bundle.identity.eventRoute": ("server/contexts/events/interfaces/http/event-route.ts", "route"),
+    "bundle.viewsRoute": ("server/contexts/saved-views/interfaces/http/saved-views-route.ts", "app", "createSavedViewsRoute"),
+    "bundle.dashboardRoute": ("server/contexts/saved-views/interfaces/http/saved-views-route.ts", "app", "createDashboardLayoutRoute"),
     "bundle.identity.route": ("server/contexts/identity/interfaces/http/auth-route.ts", "authRoute"),
     "bundle.searchRoute": ("server/contexts/search/interfaces/http/search-route.ts", "app"),
     "bundle.metaRoute": ("server/routes/meta.ts", "metaRoute"),
@@ -114,8 +116,11 @@ container_map = {
 }
 for prefix, expr in re.findall(r"api\.route\('([^']+)', ([A-Za-z0-9_.]+)", app):
     if expr in container_map:
-        path, owner = container_map[expr]
+        path, owner, *fn = container_map[expr]
         src = read(path)
+        if fn:
+            m = re.search(r"export function " + fn[0] + r"\b.*?(?=\nexport function |\Z)", src, re.S)
+            src = m[0] if m else ""
     else:
         imp = re.search(r"import \{[^}]*\b" + expr + r"\b[^}]*\} from '\./([^']+)\.js'", app)
         if not imp:

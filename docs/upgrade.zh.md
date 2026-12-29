@@ -82,7 +82,7 @@
 | v20 | [备份运行记录、资产到期版本、主机告警规则与 Webhook 投递](../server/schema/event-webhooks.ts)，PG17 追加 [`0010_event_webhooks_sources`](../server/db/pg/migrations/0010_event_webhooks_sources.sql) |
 | v21 | [人工关联与回执](../server/schema/relations.ts)，PG17 追加 [`0011_relations`](../server/db/pg/migrations/0011_relations.sql) |
 | v22 | [智能收件箱暂存/归档附件与整理建议](../server/schema/inbox-enrichment.ts)，PG17 追加 [`0012_inbox_enrichment`](../server/db/pg/migrations/0012_inbox_enrichment.sql) |
-| v23 | [轻量事件规则引擎（规则、运行与动作）](../server/schema/automation.ts)，PG17 追加 [`0013_automation_rules`](../server/db/pg/migrations/0013_automation_rules.sql) |
+| v23 | [轻量事件规则引擎（规则、运行与动作）](../server/schema/automation-rules.ts)，PG17 追加 [`0013_automation_rules`](../server/db/pg/migrations/0013_automation_rules.sql) |
 | v24 | [个人保存视图与首页自定义组件](../server/schema/saved-views.ts)，PG17 追加 [`0014_saved_views`](../server/db/pg/migrations/0014_saved_views.sql) |
 
 有待执行步骤且传入数据目录时，[迁移前快照](../server/backup/premigrate.ts) 对旧版本号大于零的库执行 VACUUM INTO。文件在数据目录 backups 下，匹配 `pre-migrate-v<版本>-<时间戳>.db`，默认留 5 份。版本号为零会跳过。快照抛错时中止升级。
