@@ -6,6 +6,7 @@ import { ImpactDrawer, OpenImpact } from './components/ImpactDrawer'
 import type { ImpactQuery } from '../server/contexts/services/domain/impact'
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import type { Attempt } from './pages/InboxPage'
+import { InboxUploadStore } from './pages/inbox/useInboxUpload'
 import { NotesPage } from './pages/NotesPage'
 import { AssetsPage } from './pages/AssetsPage'
 import { MonitorsPage } from './pages/MonitorsPage'
@@ -35,8 +36,9 @@ const BackupPage = lazy(() => import('./pages/BackupPage').then((m) => ({ defaul
 // 组合层：外壳状态在 useShell，侧栏与顶栏是纯展示，页面按 URL 选。
 export function App() {
   const s = useShell()
-  // 仅当前登录界面持有，切页和关闭详情不会丢失尚未确认的请求。
+  // 仅当前登录界面持有，切页和关闭详情不会丢失尚未确认的请求与进行中的收件箱上传。
   const [inboxAttempts] = useState(() => new Map<string, Attempt>())
+  const [inboxUploads] = useState(() => new InboxUploadStore())
   const [taskView, setTaskView] = useState<string>()
   const [eventTarget, setEventTarget] = useState<{ id?: number }>()
   const [taskTarget, setTaskTarget] = useState<number>()
@@ -176,7 +178,7 @@ export function App() {
             <ErrorBoundary scope="page" resetKey={s.page}>
             <Suspense fallback={<div className="empty"><Spinner /></div>}>
               {s.page === 'today' ? (
-            <TodayPage attempts={inboxAttempts} refreshMeta={s.refreshMeta} openAsset={s.openAsset}
+            <TodayPage attempts={inboxAttempts} uploads={inboxUploads} refreshMeta={s.refreshMeta} openAsset={s.openAsset}
               openTask={(id, view) => { setTaskTarget(id); setTaskView(view); s.setPage('tasks') }}
               openEvent={id => { setEventTarget({ id }); s.setPage('events') }}
               openNote={id => { setNoteTarget(id); s.setPage('notes') }}
@@ -187,7 +189,7 @@ export function App() {
             <InboxPage target={inboxTarget}
               initialView={savedViewTarget?.resourceKind === 'inbox' ? savedViewTarget : null}
               onClearInitialView={() => setSavedViewTarget(null)}
-              openTask={id => { setTaskTarget(id); s.setPage('tasks') }} attempts={inboxAttempts} refreshMeta={s.refreshMeta} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
+              openTask={id => { setTaskTarget(id); s.setPage('tasks') }} attempts={inboxAttempts} uploads={inboxUploads} refreshMeta={s.refreshMeta} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
           ) : s.page === 'tasks' ? (
             <TasksPage clearTarget={() => setTaskTarget(undefined)} initialView={taskView}
               initialSavedView={savedViewTarget?.resourceKind === 'task' ? savedViewTarget : null}

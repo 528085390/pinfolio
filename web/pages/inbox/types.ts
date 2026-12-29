@@ -39,6 +39,23 @@ export type InboxAttachment = {
   committedAt: string | null
 }
 
+export type InboxUploadIntentState = 'pending' | 'completed' | 'failed' | 'cancelled'
+
+export type InboxUploadIntent = {
+  id: number
+  itemId: number
+  key: string
+  fileName: string
+  expectedBytes: number
+  mime: string
+  state: InboxUploadIntentState
+  attachmentId: number | null
+  errorCode: string | null
+  createdAt: string
+  updatedAt: string
+  finishedAt: string | null
+}
+
 export type EnrichmentStatus =
   | 'not_requested'
   | 'queued'
@@ -96,6 +113,30 @@ export type DuplicateCandidate = {
   status: string
   reasons: Array<'fingerprint' | 'attachment_sha256' | 'similar_text'>
   similarity: number
+}
+
+export type LinkedTask = {
+  id: number
+  title: string
+  status: string
+  priority: string
+  assigneeKind: string
+  assigneeName: string
+  sourceKind: string
+  sourceId: number
+  createdAt: string
+  updatedAt: string
+}
+
+export type LinkedTasksPage = {
+  items: LinkedTask[]
+  total: number
+  nextCursor: string | null
+  defaultTaskId: number | null
+}
+
+export function defaultFollowUpKey(itemId: number, noteId: number): string {
+  return `inbox-${itemId}-note-${noteId}-followup`
 }
 
 export const INBOX_ACCEPT =

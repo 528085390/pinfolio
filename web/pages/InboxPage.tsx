@@ -8,16 +8,18 @@ import { ArrowUpRight, Check, ChevronRight, Inbox, Paperclip, Plus, Sparkles, Tr
 import { request } from '../lib/api'
 import { humanBytes, uploadPercent } from '../lib/images'
 import { t } from '../lib/i18n'
+import { taskState } from '../lib/workflow'
 import { Spinner } from '../components/ui'
 import { EnrichmentPanel, EnrichmentStatusBadge } from './inbox/EnrichmentPanel'
-import { INBOX_ACCEPT, INBOX_BATCH_LIMIT, type Attempt, type InboxAttachment, type InboxEnrichment, type Item, type Page, type Receipt } from './inbox/types'
-import { useInboxFiles } from './inbox/useInboxUpload'
+import { defaultFollowUpKey, INBOX_ACCEPT, INBOX_BATCH_LIMIT, type Attempt, type InboxAttachment, type InboxEnrichment, type InboxUploadIntent, type Item, type LinkedTask, type LinkedTasksPage, type Page, type Receipt } from './inbox/types'
+import { InboxUploadStore, summarizeItemQueue, useInboxUploadSnapshot, type StagedUploadItem } from './inbox/useInboxUpload'
 import '../styles/inbox.css'
 
 export type { Attempt }
 type Props = { openTask: (id: number) => void; openNote: (id: number) => void; refreshMeta: () => void }
 
 const Attempts = createContext<Map<string, Attempt> | null>(null)
+const Uploads = createContext<InboxUploadStore | null>(null)
 const states = () => ({ pending: t('待整理'), converted: t('已转换'), dismissed: t('已忽略'), all: t('全部') })
 const sources = () => ({ link: t('链接'), text: t('文字'), web: t('网页'), agent: 'Agent', api: 'API' })
 const priorities = () => ({ normal: t('普通优先级'), high: t('高优先级'), low: t('低优先级') })
@@ -30,12 +32,14 @@ const intent = (path: string, payload: object, method = 'POST'): Attempt =>
 // 超时和无效回执都保留同一份序列化请求，核对时不重新读取编辑框。
 function useWrite(slot: string, done: (result: Receipt, attempt: Attempt) => void) {
   const [busy, setBusy] = useState(false)
+  const inFlightRef = useRef(false)
   const attempts = useContext(Attempts)!
   const [pending, setPending] = useState(() => attempts.get(slot))
   const [error, setError] = useState('')
   const [conflict, setConflict] = useState(false)
   async function submit(a: Attempt) {
-    if (busy) return
+    if (inFlightRef.current || busy) return
+    inFlightRef.current = true
     attempts.set(slot, a)
     setBusy(true)
     setError('')
@@ -48,15 +52,18 @@ function useWrite(slot: string, done: (result: Receipt, attempt: Attempt) => voi
       setPending(undefined)
       done(r, a)
     } catch (e) {
-      const status = (e as { status?: number }).status
+      const err = e as { status?: number; code?: string }
+      const status = err.status
       if (!status || status === 408 || status >= 500) setPending(a)
       else {
         attempts.delete(slot)
         setPending(undefined)
         setConflict(status === 409)
-        setError(status === 409 ? t('记录已变更，请刷新后核对。') : t('未能保存，请检查输入和权限。'))
+        setError(err.code === 'uploads_pending'
+          ? t('尚有未完成的附件上传，请等待完成或取消上传后再操作。')
+          : status === 409 ? t('记录已变更，请刷新后核对。') : t('未能保存，请检查输入和权限。'))
       }
-    } finally { setBusy(false) }
+    } finally { inFlightRef.current = false; setBusy(false) }
   }
   const notice = pending ? <div className="ib-feedback" role="status">
     {t('待核对，已保留本次请求。')}
@@ -80,44 +87,116 @@ function Meta({ item, enrichStatus, enrichMode }: { item: Item; enrichStatus?: s
   </span>
 }
 
+function UploadQueueTray({
+  files,
+  uploads,
+  onAfterChange,
+  itemFallback,
+}: {
+  files: StagedUploadItem[]
+  uploads: InboxUploadStore
+  onAfterChange?: () => void
+  itemFallback?: { id: number; targetKind: string | null; targetId: number | null }
+}) {
+  const [confirmRecoverKey, setConfirmRecoverKey] = useState<number | null>(null)
+  const [recoverBusyKey, setRecoverBusyKey] = useState<number | null>(null)
+  if (!files.length) return null
+  return (
+    <div className="ib-upload-tray" role="list" aria-label={t('收件箱附件队列')}>
+      {files.map(f => {
+        const pct = f.status === 'done' ? 100 : uploadPercent(f.loaded, f.size)
+        const targetKind = f.targetKind ?? (itemFallback && f.errorCode === 'item_converted' ? itemFallback.targetKind : null)
+        const targetId = f.targetId ?? (itemFallback && f.errorCode === 'item_converted' ? itemFallback.targetId : null)
+        const canRecoverToNote = f.status === 'error' && f.errorCode === 'item_converted' && f.itemId != null && targetKind === 'note' && targetId != null
+        const convertedToTask = f.status === 'error' && f.errorCode === 'item_converted' && targetKind === 'task' && targetId != null
+        return (
+          <div key={f.key} className={`ib-upload-row is-${f.status}`} role="listitem">
+            <span className="ib-upload-name">{f.name}</span>
+            <span className="ib-upload-size">{humanBytes(f.size)}</span>
+            <span className="ib-upload-state">
+              {f.status === 'uploading' ? `${pct}%` : f.status === 'done' ? t('已上传') : f.status === 'error' ? t('失败') : f.status === 'cancelled' ? t('已取消') : t('待上传')}
+            </span>
+            {f.status === 'error' && f.itemId != null && !canRecoverToNote && !convertedToTask && (
+              <button type="button" className="btn btn-sm" onClick={() => void uploads.uploadForItem(f.itemId!, f.key).then(r => { if (r.ok) onAfterChange?.() })}>
+                {t('重试')}
+              </button>
+            )}
+            <button type="button" className="btn btn-ghost btn-sm" aria-label={t('移除')} onClick={() => void uploads.remove(f.key).then(() => onAfterChange?.())}>
+              <X size={13} />
+            </button>
+            {canRecoverToNote && (
+              <div className="ib-upload-recover" role="alert">
+                <span>{t('文件还未入库（该记录已转为便签 #{id}）', { id: targetId! })}</span>
+                {confirmRecoverKey === f.key ? <>
+                  <span>{t('确认将 {name} 附加到便签 #{id}？', { name: f.name, id: targetId! })}</span>
+                  <button type="button" className="btn btn-primary btn-sm" disabled={recoverBusyKey === f.key} onClick={() => {
+                    setRecoverBusyKey(f.key)
+                    void uploads.recoverFileToNote(f.itemId!, f.key, targetId!).then(r => {
+                      setRecoverBusyKey(null)
+                      if (r.ok) { setConfirmRecoverKey(null); onAfterChange?.() }
+                    })
+                  }}>{t('确认附加')}</button>
+                  <button type="button" className="btn btn-sm" onClick={() => setConfirmRecoverKey(null)}>{t('取消')}</button>
+                </> : (
+                  <button type="button" className="btn btn-sm" onClick={() => setConfirmRecoverKey(f.key)}>
+                    {t('附加到目标便签 #{id}', { id: targetId! })}
+                  </button>
+                )}
+              </div>
+            )}
+            {convertedToTask && (
+              <div className="ib-upload-recover" role="alert">
+                <span>{t('文件还未入库（该记录已转为任务 #{id}）', { id: targetId! })}</span>
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 function Capture({ select, refresh }: { select: (id: number) => void; refresh: (createdId?: number) => void }) {
+  const uploads = useContext(Uploads)!
+  const snap = useInboxUploadSnapshot(uploads)
+  const draft = summarizeItemQueue(snap.items, null)
+  const activeCapture = snap.capture
+  const activeQueue = activeCapture ? summarizeItemQueue(snap.items, activeCapture.itemId) : null
   const [content, setContent] = useState('')
   const [title, setTitle] = useState('')
   const [labels, setLabels] = useState('')
   const [priority, setPriority] = useState('normal')
-  const [saved, setSaved] = useState<{ receipt: Receipt; body: string }>()
+  const [lastBody, setLastBody] = useState('')
   const [original, setOriginal] = useState<Item>()
   const [dragging, setDragging] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
-  const [dupNotice, setDupNotice] = useState(false)
-  const uploader = useInboxFiles()
+  const pendingDraftKeysRef = useRef<number[]>([])
 
   useEffect(() => {
     setOriginal(undefined)
-    if (!saved?.receipt.deduplicated) return
+    if (!activeCapture?.deduplicated) return
     let active = true
-    request<Item>('/inbox/' + saved.receipt.id).then(row => { if (active) setOriginal(row) }).catch(() => {})
+    request<Item>('/inbox/' + activeCapture.itemId).then(row => { if (active) setOriginal(row) }).catch(() => {})
     return () => { active = false }
-  }, [saved])
+  }, [activeCapture?.itemId, activeCapture?.deduplicated])
 
-  const write = useWrite('capture', async (receipt, a) => {
-    setSaved({ receipt, body: a.body })
-    setDupNotice(false)
-    if (uploader.files.length > 0) {
+  const write = useWrite('capture', (receipt, a) => {
+    setLastBody(a.body)
+    const keys = pendingDraftKeysRef.current
+    pendingDraftKeysRef.current = []
+    if (keys.length > 0) {
       if (receipt.deduplicated) {
-        // Explicit notice when deduplication skips auto-attaching queued files.
-        setDupNotice(true)
+        uploads.bindDraftToItem(receipt.id, keys, { deduplicated: true })
         refresh()
         return
       }
-      const up = await uploader.uploadAll(receipt.id)
-      if (!up.ok) {
-        // Keep failed files & draft state visible so owner can retry without silently dropping attachments!
-        refresh(receipt.id)
-        return
-      }
-      uploader.clear()
+      uploads.bindDraftToItem(receipt.id, keys, { deduplicated: false })
+      setContent(''); setTitle(''); setLabels(''); setPriority('normal')
+      refresh(receipt.id)
+      void uploads.uploadForItem(receipt.id).then(() => { refresh(receipt.id) })
+      return
     }
+    uploads.setCaptureResult(receipt.id, !!receipt.deduplicated)
     setContent(''); setTitle(''); setLabels(''); setPriority('normal')
     refresh(receipt.deduplicated ? undefined : receipt.id)
   })
@@ -126,16 +205,29 @@ function Capture({ select, refresh }: { select: (id: number) => void; refresh: (
     const pasted = Array.from(e.clipboardData?.files ?? [])
     if (!pasted.length) return
     e.preventDefault()
-    uploader.add(pasted)
+    uploads.addDraft(pasted)
   }
   function onDrop(e: DragEvent<HTMLElement>) {
     const dropped = Array.from(e.dataTransfer?.files ?? [])
     if (!dropped.length) return
     e.preventDefault()
     setDragging(false)
-    uploader.add(dropped)
+    uploads.addDraft(dropped)
   }
-  const canSubmit = !write.locked && !uploader.busy && !uploader.hasFailed && (!!content.trim() || uploader.files.length > 0)
+
+  const canSubmit = !write.locked && !draft.busy && !draft.hasFailed && (!!content.trim() || draft.total > 0)
+  const visibleCaptureFiles = activeCapture && !activeCapture.deduplicated
+    ? (activeQueue?.list ?? []).filter(f => f.status !== 'done')
+    : []
+  const captureHasFiles = !!activeQueue && activeQueue.total > 0
+  const captureStatus: 'none' | 'dedup' | 'uploading' | 'partial_failed' | 'cancelled' | 'all_done' | 'text_done' =
+    !activeCapture ? 'none'
+      : activeCapture.deduplicated ? 'dedup'
+      : activeQueue?.hasFailed ? 'partial_failed'
+      : activeQueue?.hasPending ? 'uploading'
+      : activeCapture.cancelled ? 'cancelled'
+      : captureHasFiles ? 'all_done'
+      : 'text_done'
 
   return <section
     className={'card ib-capture' + (dragging ? ' is-dragging' : '')}
@@ -146,13 +238,19 @@ function Capture({ select, refresh }: { select: (id: number) => void; refresh: (
     <form onSubmit={e => {
       e.preventDefault()
       if (!canSubmit) return
-      setSaved(undefined)
-      const fallbackText = content.trim() || uploader.files.map(f => f.name).join(', ')
-      void write.submit(intent('/inbox', { content: fallbackText, title, tags: tags(labels), priority }))
+      uploads.clearCaptureBanner()
+      const draftFiles = draft.list.filter(f => f.status !== 'cancelled')
+      pendingDraftKeysRef.current = draftFiles.map(f => f.key)
+      const fallbackText = content.trim() || draftFiles.map(f => f.name).join(', ')
+      const payload: Record<string, unknown> = { content: fallbackText, title, tags: tags(labels), priority }
+      if (draftFiles.length > 0) {
+        payload.uploadIntents = draftFiles.map(f => ({ key: f.intentKey, name: f.name, bytes: f.size, mime: f.mime }))
+      }
+      void write.submit(intent('/inbox', payload))
     }}>
-      <fieldset disabled={write.locked || uploader.busy}>
+      <fieldset disabled={write.locked || draft.busy}>
         <textarea rows={3} maxLength={16000} aria-label={t('粘贴链接或文字')} placeholder={t('粘贴链接或文字')}
-          value={content} onChange={e => { setContent(e.target.value); setSaved(undefined) }} onPaste={onPaste} />
+          value={content} onChange={e => { setContent(e.target.value) }} onPaste={onPaste} />
         <div className="ib-fields">
           <input className="input" maxLength={200} aria-label={t('标题（可选）')} placeholder={t('标题（可选）')}
             value={title} onChange={e => setTitle(e.target.value)} />
@@ -160,7 +258,7 @@ function Capture({ select, refresh }: { select: (id: number) => void; refresh: (
             value={labels} onChange={e => setLabels(e.target.value)} />
           <select className="input" aria-label={t('优先级')} value={priority} onChange={e => setPriority(e.target.value)}>{options(priorities())}</select>
           <input ref={fileRef} type="file" hidden multiple accept={INBOX_ACCEPT}
-            onChange={e => { const list = Array.from(e.target.files ?? []); e.target.value = ''; uploader.add(list) }} />
+            onChange={e => { const list = Array.from(e.target.files ?? []); e.target.value = ''; uploads.addDraft(list) }} />
           <button type="button" className="btn btn-sm" aria-label={t('添加附件')} onClick={() => fileRef.current?.click()}>
             <Paperclip size={15} /> {t('附件')}
           </button>
@@ -168,57 +266,227 @@ function Capture({ select, refresh }: { select: (id: number) => void; refresh: (
         </div>
       </fieldset>
     </form>
-    {uploader.error && <div className="alert" role="alert">{uploader.error}</div>}
-    {dupNotice && <div className="alert" role="status">
+    {snap.draftError && <div className="alert" role="alert">{snap.draftError}</div>}
+    {activeCapture?.deduplicated && draft.total > 0 && <div className="alert" role="status">
       {t('已命中同空间去重，所选附件未自动附加。请打开原记录上传附件，或移除队列。')}
     </div>}
-    {uploader.files.length > 0 && (
-      <div className="ib-upload-tray" role="list" aria-label={t('收件箱附件队列')}>
-        {uploader.files.map(f => {
-          const pct = f.status === 'done' ? 100 : uploadPercent(f.loaded, f.size)
-          return (
-            <div key={f.key} className={`ib-upload-row is-${f.status}`} role="listitem">
-              <span className="ib-upload-name">{f.name}</span>
-              <span className="ib-upload-size">{humanBytes(f.size)}</span>
-              <span className="ib-upload-state">
-                {f.status === 'uploading' ? `${pct}%` : f.status === 'done' ? t('已上传') : f.status === 'error' ? t('失败') : t('待上传')}
-              </span>
-              {f.status === 'error' && saved?.receipt.id && (
-                <button type="button" className="btn btn-sm" onClick={() => void uploader.uploadAll(saved.receipt.id, f.key).then(r => { if (r.ok) refresh() })}>
-                  {t('重试')}
-                </button>
-              )}
-              <button type="button" className="btn btn-ghost btn-sm" aria-label={t('移除')} onClick={() => uploader.remove(f.key)}>
-                <X size={13} />
-              </button>
-            </div>
-          )
-        })}
+    <UploadQueueTray files={draft.list} uploads={uploads} />
+    {write.notice}
+    {captureStatus === 'uploading' && activeCapture && activeQueue && (
+      <div className="ib-feedback is-uploading" role="status">
+        <Spinner />
+        <span>{t('文字已保存，正在上传 {done}/{total}', { done: activeQueue.done, total: activeQueue.total })}</span>
+        <button className="ib-result" onClick={() => select(activeCapture.itemId)}>
+          {t('查看记录')} #{activeCapture.itemId}
+        </button>
+        <button type="button" className="btn btn-sm" onClick={() => void uploads.cancelAllForItem(activeCapture.itemId).then(refresh)}>
+          {t('取消上传')}
+        </button>
       </div>
     )}
-    {write.notice}
-    {saved && !write.locked && <div className="ib-feedback" role="status">
-      <Check size={16} />
-      <button className="ib-result" onClick={() => select(saved.receipt.id)}>
-        {saved.receipt.deduplicated ? t('已存在，查看原记录') : t('已收录，查看记录')} #{saved.receipt.id}{original && ' · ' + original.title}
-      </button>
-      {saved.receipt.deduplicated && <button className="btn btn-sm" onClick={() => write.submit(intent('/inbox',
-        { ...JSON.parse(saved.body), allowDuplicate: true, originItemId: saved.receipt.id }))}>{t('仍另存一份并关联来源')}</button>}
-    </div>}
+    {captureStatus === 'partial_failed' && activeCapture && activeQueue && (
+      <div className="alert" role="alert">
+        <span>{t('部分文件失败（已上传 {done}/{total}，失败 {failed}）', { done: activeQueue.done, total: activeQueue.total, failed: activeQueue.failed })}</span>
+        {' '}
+        <button className="ib-result" onClick={() => select(activeCapture.itemId)}>
+          {t('查看记录')} #{activeCapture.itemId}
+        </button>
+      </div>
+    )}
+    {captureStatus === 'cancelled' && activeCapture && (
+      <div className="ib-feedback is-neutral" role="status">
+        <span>{t('仅保留文字，已取消上传')}</span>
+        <button className="ib-result" onClick={() => select(activeCapture.itemId)}>
+          {t('查看记录')} #{activeCapture.itemId}
+        </button>
+      </div>
+    )}
+    {(captureStatus === 'all_done' || captureStatus === 'text_done' || captureStatus === 'dedup') && activeCapture && !write.locked && (
+      <div className="ib-feedback" role="status">
+        <Check size={16} />
+        <button className="ib-result" onClick={() => select(activeCapture.itemId)}>
+          {captureStatus === 'dedup' ? t('已存在，查看原记录')
+            : captureStatus === 'all_done' ? t('全部收录') + ' · ' + t('查看记录')
+            : t('已收录，查看记录')} #{activeCapture.itemId}{original && ' · ' + original.title}
+        </button>
+        {captureStatus === 'dedup' && lastBody && <button className="btn btn-sm" onClick={() => {
+          const parsed = JSON.parse(lastBody) as Record<string, unknown>
+          delete parsed.uploadIntents
+          const draftFiles = draft.list.filter(f => f.status !== 'cancelled')
+          pendingDraftKeysRef.current = draftFiles.map(f => f.key)
+          if (draftFiles.length > 0) {
+            parsed.uploadIntents = draftFiles.map(f => ({ key: f.intentKey, name: f.name, bytes: f.size, mime: f.mime }))
+          }
+          void write.submit(intent('/inbox', { ...parsed, allowDuplicate: true, originItemId: activeCapture.itemId }))
+        }}>{t('仍另存一份并关联来源')}</button>}
+      </div>
+    )}
+    {visibleCaptureFiles.length > 0 && (
+      <UploadQueueTray files={visibleCaptureFiles} uploads={uploads} onAfterChange={refresh} />
+    )}
   </section>
 }
 
+function LinkedTasksSection({ item, noteId, openTask, openNote }: {
+  item: Item
+  noteId: number
+  openTask: Props['openTask']
+  openNote: Props['openNote']
+}) {
+  const [tasks, setTasks] = useState<LinkedTask[]>([])
+  const [total, setTotal] = useState(0)
+  const [nextCursor, setNextCursor] = useState<string | null>(null)
+  const [defaultTaskId, setDefaultTaskId] = useState<number | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [showCustom, setShowCustom] = useState(false)
+  const [customTitle, setCustomTitle] = useState('')
+  const [customDesc, setCustomDesc] = useState('')
+  const seqRef = useRef(0)
+
+  async function loadTasks(cursor?: string) {
+    const seq = ++seqRef.current
+    if (!cursor) { setLoading(true); setLoadFailed(false) }
+    try {
+      const qs = new URLSearchParams({ limit: '5', ...(cursor ? { cursor } : {}) }).toString()
+      const page = await request<LinkedTasksPage>(`/inbox/${item.id}/linked-tasks?${qs}`)
+      if (seq !== seqRef.current) return
+      setTotal(page.total)
+      setDefaultTaskId(page.defaultTaskId)
+      setNextCursor(page.nextCursor)
+      setTasks(prev => cursor ? [...prev, ...page.items] : page.items)
+    } catch {
+      if (seq === seqRef.current) setLoadFailed(true)
+    } finally {
+      if (seq === seqRef.current) setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void loadTasks()
+    return () => { seqRef.current++ }
+  }, [item.id, noteId])
+
+  const defaultWrite = useWrite(`followup:${item.id}:${noteId}`, () => {
+    void loadTasks()
+  })
+  const customWrite = useWrite(`custom-task:${item.id}:${noteId}`, () => {
+    setCustomTitle('')
+    setCustomDesc('')
+    setShowCustom(false)
+    void loadTasks()
+  })
+
+  function createDefaultFollowUp() {
+    const key = defaultFollowUpKey(item.id, noteId)
+    void defaultWrite.submit({
+      path: '/tasks',
+      method: 'POST',
+      key,
+      body: JSON.stringify({
+        title: item.title,
+        description: item.sourceUrl ? item.sourceUrl : '',
+        sourceKind: 'note',
+        sourceId: noteId,
+      }),
+    })
+  }
+
+  const primaryTaskId = defaultTaskId ?? (tasks[0]?.id ?? null)
+
+  return (
+    <section className="ib-linked-tasks" aria-label={t('关联任务')}>
+      <div className="ib-enrich-head">
+        <strong>{t('关联任务')} ({total})</strong>
+        <button type="button" className="btn btn-sm" onClick={() => void loadTasks()}>{t('刷新')}</button>
+      </div>
+      {loadFailed && (
+        <button type="button" className="btn btn-sm" onClick={() => void loadTasks()}>{t('加载失败，重试')}</button>
+      )}
+      {loading && <Spinner />}
+      {!loading && tasks.length > 0 && (
+        <div className="ib-linked-list" role="list">
+          {tasks.map(tk => (
+            <button key={tk.id} type="button" className="ib-linked-row" role="listitem" onClick={() => openTask(tk.id)}>
+              <span className="ib-linked-title">#{tk.id} {tk.title}</span>
+              <span className="ib-mode-chip">{taskState(tk.status)}</span>
+              {tk.id === defaultTaskId && <span className="ib-mode-chip">{t('默认跟进')}</span>}
+              <ArrowUpRight size={13} />
+            </button>
+          ))}
+          {nextCursor && (
+            <button type="button" className="btn btn-sm" onClick={() => void loadTasks(nextCursor)}>{t('加载更多')}</button>
+          )}
+        </div>
+      )}
+      {!loading && !loadFailed && total === 0 && (
+        <p className="ib-enrich-note">{t('暂无关联跟进任务。')}</p>
+      )}
+      {defaultWrite.notice}
+      {customWrite.notice}
+      <div className="ib-actions">
+        <button className="btn btn-primary" onClick={() => openNote(noteId)}>
+          {t('打开便签')} #{noteId}<ArrowUpRight size={15} />
+        </button>
+        {!loading && primaryTaskId != null ? (
+          <button type="button" className="btn" onClick={() => openTask(primaryTaskId)}>
+            {t('打开任务')} #{primaryTaskId} <ArrowUpRight size={14} />
+          </button>
+        ) : (
+          <button type="button" className="btn" disabled={loading || defaultWrite.locked} onClick={createDefaultFollowUp}>
+            {defaultWrite.busy ? <Spinner /> : <Plus size={14} />} {t('创建关联任务')}
+          </button>
+        )}
+        <button type="button" className="btn" onClick={() => setShowCustom(v => !v)}>
+          <Plus size={14} /> {t('新建其他关联任务')}
+        </button>
+      </div>
+      {showCustom && (
+        <form className="ib-custom-task-form" onSubmit={e => {
+          e.preventDefault()
+          const trimmed = customTitle.trim()
+          if (!trimmed || customWrite.locked) return
+          void customWrite.submit(intent('/tasks', {
+            title: trimmed,
+            description: customDesc.trim(),
+            sourceKind: 'note',
+            sourceId: noteId,
+          }))
+        }}>
+          <p className="ib-enrich-note">{t('将创建另一项独立任务，不会覆盖或合并已有任务。')}</p>
+          <label>{t('任务标题')}
+            <input className="input" maxLength={200} required value={customTitle} onChange={e => setCustomTitle(e.target.value)} placeholder={t('例如：核对附件清单')} />
+          </label>
+          <label>{t('任务说明（可选）')}
+            <textarea className="input" rows={2} maxLength={4000} value={customDesc} onChange={e => setCustomDesc(e.target.value)} />
+          </label>
+          <div className="ib-actions">
+            <button type="submit" className="btn btn-primary btn-sm" disabled={customWrite.locked || !customTitle.trim()}>
+              {customWrite.busy ? <Spinner /> : <Plus size={13} />} {t('确认创建')}
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => setShowCustom(false)}>{t('取消')}</button>
+          </div>
+        </form>
+      )}
+    </section>
+  )
+}
+
 function Review({ item, openTask, openNote, refresh, reload }: { item: Item; openTask: Props['openTask']; openNote: Props['openNote']; refresh: () => void; reload: () => void }) {
+  const uploads = useContext(Uploads)!
+  const uploadSnap = useInboxUploadSnapshot(uploads)
+  const localQueue = summarizeItemQueue(uploadSnap.items, item.id)
+
   const [converting, setConverting] = useState(false)
+  const [confirmCancelUploads, setConfirmCancelUploads] = useState(false)
   const [content, setContent] = useState(item.content)
   const [title, setTitle] = useState(item.title)
   const [labels, setLabels] = useState(item.tags.join(', '))
   const [priority, setPriority] = useState(item.priority)
   const [atts, setAtts] = useState<InboxAttachment[]>([])
-  const [taskCreated, setTaskCreated] = useState<number | null>(null)
-  const [taskBusy, setTaskBusy] = useState(false)
+  const [uploadIntents, setUploadIntents] = useState<InboxUploadIntent[]>([])
+  const [uploadErr, setUploadErr] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
-  const uploader = useInboxFiles()
   const path = '/inbox/' + item.id
 
   useEffect(() => {
@@ -230,52 +498,46 @@ function Review({ item, openTask, openNote, refresh, reload }: { item: Item; ope
 
   async function loadAtts() {
     try {
-      const res = await request<{ items: InboxAttachment[] }>(`/inbox/${item.id}/attachments`)
+      const res = await request<{ items: InboxAttachment[]; uploadIntents?: InboxUploadIntent[] }>(`/inbox/${item.id}/attachments`)
       setAtts(res.items)
+      setUploadIntents(res.uploadIntents ?? [])
     } catch {}
   }
   useEffect(() => { void loadAtts() }, [item.id, item.version])
+  useEffect(() => {
+    return uploads.onItemChange(changedId => {
+      if (changedId === item.id) void loadAtts()
+    })
+  }, [uploads, item.id])
 
   const write = useWrite(path, () => { refresh(); reload() })
   const patch = (fields: object) => write.submit(intent(path, { version: item.version, ...fields }, 'PATCH'))
   const dirty = title !== item.title || labels !== item.tags.join(', ') || priority !== item.priority
 
-  async function handleUploadMore(list: File[]) {
+  function handleUploadMore(list: File[]) {
     if (!list.length) return
-    uploader.add(list)
+    const err = uploads.addForItem(item.id, list)
+    setUploadErr(err)
+    if (!err) {
+      void uploads.uploadForItem(item.id).then(r => {
+        void loadAtts()
+        if (r.ok) { refresh(); reload() }
+      })
+    }
   }
 
-  const queuedSig = uploader.files.filter(f => f.status === 'queued').map(f => f.key).join(',')
-  useEffect(() => {
-    if (!queuedSig || uploader.busy || item.status !== 'pending') return
-    void uploader.uploadAll(item.id).then(r => {
-      if (r.ok) { uploader.clear(); refresh(); reload() }
-      else { void loadAtts() }
-    })
-  }, [queuedSig, uploader.busy, item.id, item.status])
+  const serverPendingIntents = uploadIntents.filter(ui => ui.state === 'pending')
+  const orphanServerPending = serverPendingIntents.filter(
+    ui => !localQueue.list.some(l => l.intentKey === ui.key && (l.status === 'queued' || l.status === 'uploading')),
+  )
+  const visibleLocalFiles = localQueue.list.filter(f => f.status !== 'done')
+  const uploadBlocked = item.status === 'pending' && (localQueue.hasBlocking || serverPendingIntents.length > 0)
 
   async function detach(attachmentId: number) {
     try {
       await request(`/inbox/${item.id}/attachments/${attachmentId}`, { method: 'DELETE' })
       refresh(); reload()
     } catch {}
-  }
-
-  async function createLinkedTask(noteId: number) {
-    setTaskBusy(true)
-    try {
-      const created = await request<{ id: number }>('/tasks', {
-        method: 'POST',
-        body: JSON.stringify({
-          title: item.title,
-          description: item.sourceUrl ? `${t('来源')}：${item.sourceUrl}` : '',
-          sourceKind: 'note',
-          sourceId: noteId,
-        }),
-        headers: { 'Idempotency-Key': crypto.randomUUID() },
-      })
-      setTaskCreated(created.id)
-    } finally { setTaskBusy(false) }
   }
 
   return <>
@@ -291,35 +553,29 @@ function Review({ item, openTask, openNote, refresh, reload }: { item: Item; ope
         <strong><Paperclip size={14} /> {t('附件')} ({atts.length})</strong>
         {item.status === 'pending' && <>
           <input ref={fileRef} type="file" hidden multiple accept={INBOX_ACCEPT}
-            onChange={e => { const list = Array.from(e.target.files ?? []); e.target.value = ''; void handleUploadMore(list) }} />
-          <button type="button" className="btn btn-sm" disabled={uploader.busy} onClick={() => fileRef.current?.click()}>
+            onChange={e => { const list = Array.from(e.target.files ?? []); e.target.value = ''; handleUploadMore(list) }} />
+          <button type="button" className="btn btn-sm" disabled={localQueue.busy} onClick={() => fileRef.current?.click()}>
             <Paperclip size={13} /> {t('上传附件')}
           </button>
         </>}
       </div>
-      {uploader.error && <div className="alert" role="alert">{uploader.error}</div>}
-      {uploader.files.length > 0 && (
+      {uploadErr && <div className="alert" role="alert">{uploadErr}</div>}
+      <UploadQueueTray
+        files={visibleLocalFiles}
+        uploads={uploads}
+        itemFallback={{ id: item.id, targetKind: item.targetKind, targetId: item.targetId }}
+        onAfterChange={() => { void loadAtts(); refresh(); reload() }}
+      />
+      {orphanServerPending.length > 0 && (
         <div className="ib-upload-tray" role="list" aria-label={t('收件箱附件队列')}>
-          {uploader.files.map(f => {
-            const pct = f.status === 'done' ? 100 : uploadPercent(f.loaded, f.size)
-            return (
-              <div key={f.key} className={`ib-upload-row is-${f.status}`} role="listitem">
-                <span className="ib-upload-name">{f.name}</span>
-                <span className="ib-upload-size">{humanBytes(f.size)}</span>
-                <span className="ib-upload-state">
-                  {f.status === 'uploading' ? `${pct}%` : f.status === 'done' ? t('已上传') : f.status === 'error' ? t('失败') : t('待上传')}
-                </span>
-                {f.status === 'error' && (
-                  <button type="button" className="btn btn-sm" onClick={() => void uploader.uploadAll(item.id, f.key).then(r => { if (r.ok) { uploader.remove(f.key); refresh(); reload() } })}>
-                    {t('重试')}
-                  </button>
-                )}
-                <button type="button" className="btn btn-ghost btn-sm" aria-label={t('移除')} onClick={() => uploader.remove(f.key)}>
-                  <X size={13} />
-                </button>
-              </div>
-            )
-          })}
+          {orphanServerPending.map(ui => (
+            <div key={ui.key} className="ib-upload-row is-uploading" role="listitem">
+              <Spinner />
+              <span className="ib-upload-name">{ui.fileName || ui.key}</span>
+              <span className="ib-upload-size">{humanBytes(ui.expectedBytes)}</span>
+              <span className="ib-upload-state">{t('其他窗口上传中')}</span>
+            </div>
+          ))}
         </div>
       )}
       {atts.map(a => (
@@ -347,23 +603,39 @@ function Review({ item, openTask, openNote, refresh, reload }: { item: Item; ope
 
     {write.notice}
     {write.conflict && <button className="btn" onClick={reload}>{t('刷新记录')}</button>}
-    {item.targetId ? (
-      <div className="ib-actions">
-        <button className="btn btn-primary" onClick={() => (item.targetKind === 'task' ? openTask : openNote)(item.targetId!)}>
-          {item.targetKind === 'task' ? t('打开任务') : t('打开便签')} #{item.targetId}<ArrowUpRight size={15} /></button>
-        {item.targetKind === 'note' && !taskCreated && (
-          <button className="btn" disabled={taskBusy} onClick={() => void createLinkedTask(item.targetId!)}>
-            {taskBusy ? <Spinner /> : <Plus size={14} />} {t('创建关联任务')}
-          </button>
-        )}
-        {taskCreated && (
-          <button className="btn" onClick={() => openTask(taskCreated)}>
-            {t('打开任务')} #{taskCreated} <ArrowUpRight size={14} />
-          </button>
-        )}
+    {uploadBlocked && (
+      <div className={'ib-upload-block-bar' + (localQueue.hasFailed ? ' is-error' : '')} role="status">
+        {localQueue.hasPending && <Spinner />}
+        <span>
+          {localQueue.hasFailed
+            ? t('部分文件上传失败，请重试、移除或仅保留文字后再转换或忽略。')
+            : localQueue.hasPending
+              ? t('附件上传中（{done}/{total}），完成后才能转换或忽略。', { done: localQueue.done, total: localQueue.total })
+              : t('检测到 {n} 个未完成的附件上传，完成后才能转换或忽略。', { n: serverPendingIntents.length })}
+        </span>
+        {confirmCancelUploads ? <>
+          <button type="button" className="btn btn-sm" onClick={() => {
+            setConfirmCancelUploads(false)
+            void uploads.cancelAllForItem(item.id).then(() => { void loadAtts(); refresh() })
+          }}>{t('确认取消上传')}</button>
+          <button type="button" className="btn btn-sm" onClick={() => setConfirmCancelUploads(false)}>{t('继续等待')}</button>
+        </> : <>
+          <button type="button" className="btn btn-sm" onClick={() => void loadAtts()}>{t('刷新')}</button>
+          <button type="button" className="btn btn-sm" onClick={() => setConfirmCancelUploads(true)}>{t('仅保留文字，取消上传')}</button>
+        </>}
       </div>
+    )}
+    {item.targetId ? (
+      item.targetKind === 'note' ? (
+        <LinkedTasksSection item={item} noteId={item.targetId} openTask={openTask} openNote={openNote} />
+      ) : (
+        <div className="ib-actions">
+          <button className="btn btn-primary" onClick={() => openTask(item.targetId!)}>
+            {t('打开任务')} #{item.targetId}<ArrowUpRight size={15} /></button>
+        </div>
+      )
     ) : (
-      <fieldset disabled={write.locked || write.conflict || uploader.busy}>
+      <fieldset disabled={write.locked || write.conflict}>
         {converting ? <>
           <label>{t('便签正文')}<textarea className="input" rows={6} maxLength={16000} autoFocus value={content} onChange={e => setContent(e.target.value)} /></label>
           <p>{t('标题、来源链接、暂存附件和标签会一同保留。')}</p>
@@ -372,15 +644,15 @@ function Review({ item, openTask, openNote, refresh, reload }: { item: Item; ope
         {!converting && <label>{t('优先级')}<select className="input" value={priority} onChange={e => setPriority(e.target.value)}>{options(priorities())}</select></label>}
         <div className="ib-actions">
           {converting ? <>
-            <button className="btn btn-primary" onClick={() => write.submit(intent(path + '/convert',
+            <button className="btn btn-primary" disabled={uploadBlocked} onClick={() => write.submit(intent(path + '/convert',
               { version: item.version, content, tags: tags(labels) }))}>{t('确认转为便签')}</button>
             <button className="btn" onClick={() => setConverting(false)}>{t('取消')}</button>
           </> : <>
             {dirty && <button className="btn btn-primary" disabled={!title.trim()} onClick={() => patch({ title, tags: tags(labels), priority })}>{t('保存分类')}</button>}
-            {item.status === 'pending' && <button className="btn btn-primary" disabled={dirty} onClick={() => setConverting(true)}>{t('保留为便签')}</button>}
-            {item.status === 'pending' && <button className="btn" disabled={dirty} onClick={() =>
+            {item.status === 'pending' && <button className="btn btn-primary" disabled={dirty || uploadBlocked} onClick={() => setConverting(true)}>{t('保留为便签')}</button>}
+            {item.status === 'pending' && <button className="btn" disabled={dirty || uploadBlocked} onClick={() =>
               write.submit(intent(path + '/convert', { version: item.version, targetKind: 'task' }))}>{t('转待办')}</button>}
-            <button className="btn" disabled={dirty} onClick={() => patch({ status: item.status === 'pending' ? 'dismissed' : 'pending' })}>
+            <button className="btn" disabled={dirty || (item.status === 'pending' && uploadBlocked)} onClick={() => patch({ status: item.status === 'pending' ? 'dismissed' : 'pending' })}>
               {item.status === 'pending' ? t('忽略') : t('恢复待整理')}</button>
           </>}
         </div>
@@ -420,15 +692,15 @@ function Detail({ id, close, refresh, openTask, openNote }: { id: number; close:
   </dialog>
 }
 
-export function QuickCapture({ attempts, openTask, openNote, refreshMeta }: Props & { attempts: Map<string, Attempt> }) {
+export function QuickCapture({ attempts, uploads, openTask, openNote, refreshMeta }: Props & { attempts: Map<string, Attempt>; uploads: InboxUploadStore }) {
   const [selected, select] = useState<number>()
-  return <Attempts.Provider value={attempts}>
+  return <Attempts.Provider value={attempts}><Uploads.Provider value={uploads}>
     <Capture select={select} refresh={refreshMeta} />
     {selected && <Detail id={selected} close={() => select(undefined)} openTask={openTask} openNote={openNote} refresh={refreshMeta} />}
-  </Attempts.Provider>
+  </Uploads.Provider></Attempts.Provider>
 }
 
-export default function InboxPage({ openTask, openNote, refreshMeta, attempts, target, initialView, onClearInitialView }: Props & { target?: { id?: number }; attempts: Map<string, Attempt>; initialView?: SavedViewDto | null; onClearInitialView?: () => void }) {
+export default function InboxPage({ openTask, openNote, refreshMeta, attempts, uploads, target, initialView, onClearInitialView }: Props & { target?: { id?: number }; attempts: Map<string, Attempt>; uploads: InboxUploadStore; initialView?: SavedViewDto | null; onClearInitialView?: () => void }) {
   const [status, setStatus] = useState('pending')
   const [source, setSource] = useState('')
   const [tag, setTag] = useState('')
@@ -529,7 +801,7 @@ export default function InboxPage({ openTask, openNote, refreshMeta, attempts, t
   }
 
   const refresh = (id?: number) => { setEpoch(n => n + 1); refreshView(id) }
-  return <Attempts.Provider value={attempts}><div className="page ib-page">
+  return <Attempts.Provider value={attempts}><Uploads.Provider value={uploads}><div className="page ib-page">
     <SavedViewsBar
       resourceKind="inbox"
       activeViewId={savedView?.id ?? null}
@@ -596,5 +868,5 @@ export default function InboxPage({ openTask, openNote, refreshMeta, attempts, t
       : list.nextCursor && <button className="btn" onClick={() => load(list.nextCursor!)}>{t('加载更多')}</button>}
     </>}
     {selected && <Detail id={selected} close={() => select(undefined)} openTask={openTask} openNote={openNote} refresh={() => { refresh(); refreshMeta() }} />}
-  </div></Attempts.Provider>
+  </div></Uploads.Provider></Attempts.Provider>
 }

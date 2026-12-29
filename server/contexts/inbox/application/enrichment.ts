@@ -11,6 +11,7 @@ import {
   buildRuleEnrichment,
   classifyInboxAttachment,
   contentHashForEnrichment,
+  defaultFollowUpKey,
   ENRICHMENT_HISTORY_LIMIT,
   ENRICHMENT_MODES,
   MAX_INBOX_ATTACHMENT_BYTES,
@@ -19,6 +20,8 @@ import {
   validateApplyInput,
   validateBatchEnrichmentInput,
   validateEnrichmentResult,
+  validateIntentKey,
+  validateRegisterUploadIntents,
   type AppliedRecord,
   type ApplyField,
   type EnrichmentMode,
@@ -27,6 +30,8 @@ import {
   type InboxAttachmentRole,
   type InboxAttachmentView,
   type InboxEnrichmentView,
+  type InboxUploadIntentView,
+  type LinkedTasksPage,
 } from '../domain/enrichment.js'
 
 export type ItemSnapshot = {
@@ -103,6 +108,7 @@ export type UrlExtractorPort = (url: string, signal: AbortSignal) => Promise<{
 
 export interface EnrichmentStore {
   getItem(itemId: number): Promise<ItemSnapshot | undefined>
+  getItemTarget(itemId: number): Promise<{ targetKind: string | null; targetId: number | null; status: string } | undefined>
   listExistingTags(): Promise<string[]>
   listActiveProjects(): Promise<Array<{ id: number; name: string }>>
   listSameSpaceItems(spaceKey: string, excludeId: number, limit: number): Promise<Array<{
@@ -111,6 +117,25 @@ export interface EnrichmentStore {
 
   listAttachments(itemId: number): Promise<StoredAttachmentRow[]>
   findAttachmentMeta(attachmentId: number): Promise<AttachmentMeta | undefined>
+  listLinkedTasks(params: {
+    noteId: number
+    limit: number
+    cursor?: number
+    defaultKeyHash?: string
+  }): Promise<LinkedTasksPage>
+  listUploadIntents(itemId: number): Promise<InboxUploadIntentView[]>
+  findUploadIntent(itemId: number, key: string): Promise<InboxUploadIntentView | undefined>
+  upsertPendingUploadIntentInTx(params: {
+    itemId: number
+    key: string
+    fileName: string
+    expectedBytes: number
+    mime: string
+    now: string
+  }): Promise<{ intent: InboxUploadIntentView; alreadyCompleted: boolean; existingAttachment?: StoredAttachmentRow }>
+  markUploadIntentFailedInTx(itemId: number, key: string, errorCode: string, now: string): Promise<InboxUploadIntentView | undefined>
+  cancelUploadIntentInTx(itemId: number, key: string, now: string): Promise<InboxUploadIntentView>
+  cancelAllUploadIntentsInTx(itemId: number, includeFailed: boolean, now: string): Promise<{ cancelled: number }>
   attachInTx(params: {
     itemId: number
     attachmentId: number
@@ -122,8 +147,24 @@ export interface EnrichmentStore {
     sha256: string | null
     extractedText: string | null
     extractStatus: ExtractStatus
+    intentKey?: string
     now: string
-  }): Promise<{ attachment: StoredAttachmentRow; itemVersion: number }>
+  }): Promise<{ attachment: StoredAttachmentRow; itemVersion: number; replayed?: boolean }>
+  recoverAttachmentToNoteInTx(params: {
+    itemId: number
+    targetNoteId: number
+    attachmentId: number
+    role: InboxAttachmentRole
+    name: string
+    mime: string
+    kind: string
+    bytes: number
+    sha256: string | null
+    extractedText: string | null
+    extractStatus: ExtractStatus
+    intentKey?: string
+    now: string
+  }): Promise<{ attachment: StoredAttachmentRow; noteId: number; noteVersion: number; replayed: boolean }>
   detachInTx(itemId: number, attachmentId: number, now: string): Promise<{ itemVersion: number }>
 
   findJobById(jobId: number): Promise<InboxEnrichmentView | undefined>
@@ -279,13 +320,212 @@ export class InboxEnrichmentService {
     return rows.filter(r => r.state !== 'removed').map(toAttachmentView)
   }
 
-  async attach(rawItemId: string, body: Input): Promise<{ attachment: InboxAttachmentView; itemVersion: number }> {
+  async listLinkedTasks(rawItemId: string, rawQuery: Input): Promise<LinkedTasksPage> {
+    const itemId = id(rawItemId)
+    if (Object.keys(rawQuery).some(k => k !== 'limit' && k !== 'cursor')) invalid()
+    const limit = rawQuery.limit === undefined ? 10 : id(rawQuery.limit)
+    if (limit > 50) invalid()
+    const cursor = rawQuery.cursor === undefined ? undefined : id(rawQuery.cursor)
+    const target = await this.store.getItemTarget(itemId)
+    if (!target) throw new NotFoundError('Inbox item unavailable')
+    if (target.status !== 'converted' || target.targetKind !== 'note' || !target.targetId) {
+      return { items: [], total: 0, nextCursor: null, defaultTaskId: null }
+    }
+    const defaultKeyHash = this.opts.hash(this.opts.ownerKey(), 'key', defaultFollowUpKey(itemId, target.targetId))
+    return this.store.listLinkedTasks({
+      noteId: target.targetId,
+      limit,
+      cursor,
+      defaultKeyHash,
+    })
+  }
+
+  async listAttachmentsWithIntents(rawItemId: string): Promise<{
+    items: InboxAttachmentView[]
+    uploadIntents: InboxUploadIntentView[]
+  }> {
+    const itemId = id(rawItemId)
+    const item = await this.store.getItem(itemId)
+    if (!item) throw new NotFoundError('Inbox item unavailable')
+    const [rows, uploadIntents] = await Promise.all([
+      this.store.listAttachments(itemId),
+      this.store.listUploadIntents(itemId),
+    ])
+    return {
+      items: rows.filter(r => r.state !== 'removed').map(toAttachmentView),
+      uploadIntents,
+    }
+  }
+
+  async registerUploadIntents(rawItemId: string, body: Input): Promise<{ items: InboxUploadIntentView[] }> {
+    const itemId = id(rawItemId)
+    const parsed = validateRegisterUploadIntents(body)
+    const now = new Date().toISOString()
+    const items: InboxUploadIntentView[] = []
+    for (const entry of parsed) {
+      const saved = await this.store.upsertPendingUploadIntentInTx({
+        itemId,
+        key: entry.key,
+        fileName: entry.name,
+        expectedBytes: entry.bytes,
+        mime: entry.mime,
+        now,
+      })
+      items.push(saved.intent)
+    }
+    return { items }
+  }
+
+  async beginUploadIntent(rawItemId: string, params: {
+    key: string
+    name: string
+    bytes: number
+    mime: string
+  }): Promise<{
+    intent: InboxUploadIntentView
+    alreadyCompleted: boolean
+    existingAttachment?: InboxAttachmentView
+    itemVersion?: number
+  }> {
+    const itemId = id(rawItemId)
+    const key = validateIntentKey(params.key)
+    const saved = await this.store.upsertPendingUploadIntentInTx({
+      itemId,
+      key,
+      fileName: params.name.slice(0, 255),
+      expectedBytes: Math.max(0, Math.min(this.maxAttachmentBytes, Math.floor(params.bytes || 0))),
+      mime: params.mime.slice(0, 128).toLowerCase(),
+      now: new Date().toISOString(),
+    })
+    if (saved.alreadyCompleted && saved.existingAttachment) {
+      const item = await this.store.getItem(itemId)
+      return {
+        intent: saved.intent,
+        alreadyCompleted: true,
+        existingAttachment: toAttachmentView(saved.existingAttachment),
+        itemVersion: item?.version ?? 1,
+      }
+    }
+    return { intent: saved.intent, alreadyCompleted: false }
+  }
+
+  async failUploadIntent(rawItemId: string, rawKey: string, errorCode: string): Promise<void> {
+    try {
+      const itemId = id(rawItemId)
+      const key = validateIntentKey(rawKey)
+      await this.store.markUploadIntentFailedInTx(itemId, key, errorCode.slice(0, 64), new Date().toISOString())
+    } catch {
+      // Best-effort intent state recording; never mask the underlying upload error.
+    }
+  }
+
+  async cancelUploadIntent(rawItemId: string, rawKey: string): Promise<InboxUploadIntentView> {
+    const itemId = id(rawItemId)
+    const key = validateIntentKey(rawKey)
+    return this.store.cancelUploadIntentInTx(itemId, key, new Date().toISOString())
+  }
+
+  async cancelAllUploadIntents(rawItemId: string, body: Input = {}): Promise<{ ok: true; cancelled: number }> {
+    const itemId = id(rawItemId)
+    const includeFailed = body.includeFailed !== false
+    const res = await this.store.cancelAllUploadIntentsInTx(itemId, includeFailed, new Date().toISOString())
+    return { ok: true, cancelled: res.cancelled }
+  }
+
+  async assertRecoverableTarget(rawItemId: string, rawTargetNoteId: string | undefined, rawConfirm: string | undefined, rawIntentKey?: string): Promise<{
+    itemId: number
+    targetNoteId: number
+    intentKey?: string
+    alreadyCompleted?: { attachment: InboxAttachmentView; noteId: number; replayed: true }
+  }> {
+    const itemId = id(rawItemId)
+    if (rawConfirm !== '1' && rawConfirm !== 'true') {
+      throw new ValidationError('Explicit confirmation is required to recover attachment to note')
+    }
+    const targetNoteId = id(rawTargetNoteId)
+    const item = await this.store.getItem(itemId)
+    if (!item) throw new NotFoundError('Inbox item unavailable')
+    const itemRow = await this.store.getItemTarget(itemId)
+    if (!itemRow || item.status !== 'converted' || itemRow.targetKind !== 'note' || itemRow.targetId !== targetNoteId) {
+      throw new ConflictError('Inbox item is not converted to the specified target note', { code: 'target_mismatch' })
+    }
+    const intentKey = rawIntentKey ? validateIntentKey(rawIntentKey) : undefined
+    if (intentKey) {
+      const existing = await this.store.findUploadIntent(itemId, intentKey)
+      if (existing && existing.state === 'completed' && existing.attachmentId) {
+        const atts = await this.store.listAttachments(itemId)
+        const found = atts.find(a => a.attachmentId === existing.attachmentId && a.state === 'committed')
+        if (found) {
+          return {
+            itemId,
+            targetNoteId,
+            intentKey,
+            alreadyCompleted: { attachment: toAttachmentView(found), noteId: targetNoteId, replayed: true },
+          }
+        }
+      }
+    }
+    return { itemId, targetNoteId, intentKey }
+  }
+
+  async recoverAttachToNote(params: {
+    itemId: number
+    targetNoteId: number
+    attachmentId: number
+    intentKey?: string
+  }): Promise<{ attachment: InboxAttachmentView; noteId: number; noteVersion: number; recovered: true; replayed: boolean }> {
+    const meta = await this.store.findAttachmentMeta(params.attachmentId)
+    if (!meta) throw new NotFoundError('Attachment unavailable')
+    if (meta.state && meta.state !== 'ready') {
+      throw new ConflictError('Attachment upload is not complete')
+    }
+    if (meta.bytes > this.maxAttachmentBytes) {
+      throw new DomainError('Inbox attachment exceeds size limit', { code: 'attachment_too_large', status: 413 })
+    }
+    const classified = classifyInboxAttachment({
+      sniffedMime: meta.mime,
+      declaredMime: meta.mime,
+      name: meta.name,
+    })
+    if (!classified.allowed) {
+      throw new ValidationError('Unsupported inbox attachment type')
+    }
+    const bytes = await this.opts.readAttachmentBytes(params.attachmentId)
+    const extracted = this.opts.extractAttachment(meta, bytes)
+    const saved = await this.store.recoverAttachmentToNoteInTx({
+      itemId: params.itemId,
+      targetNoteId: params.targetNoteId,
+      attachmentId: params.attachmentId,
+      role: classified.role,
+      name: meta.name,
+      mime: classified.normalizedMime,
+      kind: classified.kind,
+      bytes: meta.bytes,
+      sha256: meta.sha256,
+      extractedText: extracted.text || null,
+      extractStatus: extracted.status,
+      intentKey: params.intentKey,
+      now: new Date().toISOString(),
+    })
+    return {
+      attachment: toAttachmentView(saved.attachment),
+      noteId: saved.noteId,
+      noteVersion: saved.noteVersion,
+      recovered: true,
+      replayed: saved.replayed,
+    }
+  }
+
+  async attach(rawItemId: string, body: Input, opts?: { intentKey?: string }): Promise<{ attachment: InboxAttachmentView; itemVersion: number; replayed?: boolean }> {
     const itemId = id(rawItemId)
     if (Object.keys(body).some(k => k !== 'attachmentId' && k !== 'role')) invalid()
     const attachmentId = id(body.attachmentId)
+    const intentKey = opts?.intentKey ? validateIntentKey(opts.intentKey) : undefined
     const item = await this.store.getItem(itemId)
     if (!item) throw new NotFoundError('Inbox item unavailable')
-    if (item.status !== 'pending') throw new ConflictError('Only pending inbox items can accept attachments')
+    if (item.status !== 'pending') {
+      throw new ConflictError('Only pending inbox items can accept attachments', { code: 'item_converted' })
+    }
 
     const meta = await this.store.findAttachmentMeta(attachmentId)
     if (!meta) throw new NotFoundError('Attachment unavailable')
@@ -321,9 +561,10 @@ export class InboxEnrichmentService {
       sha256: meta.sha256,
       extractedText: extracted.text || null,
       extractStatus: extracted.status,
+      intentKey,
       now: new Date().toISOString(),
     })
-    return { attachment: toAttachmentView(saved.attachment), itemVersion: saved.itemVersion }
+    return { attachment: toAttachmentView(saved.attachment), itemVersion: saved.itemVersion, ...(saved.replayed ? { replayed: true } : {}) }
   }
 
   async detach(rawItemId: string, rawAttachmentId: string): Promise<{ ok: true; itemVersion: number }> {

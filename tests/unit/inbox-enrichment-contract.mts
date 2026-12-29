@@ -336,6 +336,214 @@ export async function runInboxEnrichmentHttpContract(app: Hono) {
     headers: { authorization: `Bearer ${agentA.token}` },
   })
   assert.equal(revRes.status, 401)
+
+  // 9. Issue #32: Upload intent guards conversion/dismiss, idempotent upload replay, and explicit recovery to converted note
+  const intentKey1 = 'intent-file-1'
+  const intentKey2 = 'intent-file-2'
+  const guardCap = await req('/inbox', {
+    method: 'POST',
+    body: JSON.stringify({
+      content: 'Holiday docs with pending uploads',
+      uploadIntents: [
+        { key: intentKey1, name: 'doc1.txt', bytes: 36, mime: 'text/plain' },
+        { key: intentKey2, name: 'doc2.txt', bytes: 24, mime: 'text/plain' },
+      ],
+    }),
+  })
+  assert.equal(guardCap.status, 201)
+  const guardItem = await guardCap.json() as { id: number; version: number }
+
+  // Pending intents block both convert (note/task) and dismiss with 409 uploads_pending
+  for (const [m, p, payload] of [
+    ['POST', `/inbox/${guardItem.id}/convert`, { version: guardItem.version, targetKind: 'note' }],
+    ['POST', `/inbox/${guardItem.id}/convert`, { version: guardItem.version, targetKind: 'task' }],
+    ['PATCH', `/inbox/${guardItem.id}`, { version: guardItem.version, status: 'dismissed' }],
+  ] as const) {
+    const blocked = await req(p, { method: m, body: JSON.stringify(payload) })
+    assert.equal(blocked.status, 409, `Expected 409 for ${m} ${p} with pending upload intents`)
+    assert.equal((await blocked.json() as { code?: string }).code, 'uploads_pending')
+  }
+
+  // Upload first file with intentKey1; replaying same intentKey1 must NOT duplicate attachment
+  const doc1Bytes = Buffer.from('Holiday packing list 2026 - verified')
+  const up1 = await req(`/inbox/${guardItem.id}/attachments/upload?name=doc1.txt&intentKey=${intentKey1}`, {
+    method: 'POST',
+    headers: { 'x-pinfolio-upload': '1', 'content-type': 'text/plain' },
+    body: doc1Bytes,
+  })
+  assert.equal(up1.status, 201)
+  const up1Data = await up1.json() as { attachment: { attachmentId: number }; itemVersion: number }
+
+  const up1Replay = await req(`/inbox/${guardItem.id}/attachments/upload?name=doc1.txt&intentKey=${intentKey1}`, {
+    method: 'POST',
+    headers: { 'x-pinfolio-upload': '1', 'content-type': 'text/plain' },
+    body: doc1Bytes,
+  })
+  assert.equal(up1Replay.status, 201)
+  const up1ReplayData = await up1Replay.json() as { attachment: { attachmentId: number }; replayed?: boolean }
+  assert.equal(up1ReplayData.attachment.attachmentId, up1Data.attachment.attachmentId)
+  assert.equal(up1ReplayData.replayed, true)
+
+  // Still blocked because intentKey2 is pending
+  const stillBlocked = await req(`/inbox/${guardItem.id}/convert`, {
+    method: 'POST',
+    body: JSON.stringify({ version: up1Data.itemVersion, targetKind: 'note' }),
+  })
+  assert.equal(stillBlocked.status, 409)
+  assert.equal((await stillBlocked.json() as { code?: string }).code, 'uploads_pending')
+
+  // Cancel intentKey2 explicitly (text-only for remaining file)
+  const cancelRes = await req(`/inbox/${guardItem.id}/upload-intents/${intentKey2}/cancel`, {
+    method: 'POST',
+    body: '{}',
+  })
+  assert.equal(cancelRes.status, 200)
+  assert.equal((await cancelRes.json() as { state: string }).state, 'cancelled')
+
+  // Uploading with a cancelled intentKey must be rejected with 409 upload_cancelled
+  const cancelledUp = await req(`/inbox/${guardItem.id}/attachments/upload?name=doc2.txt&intentKey=${intentKey2}`, {
+    method: 'POST',
+    headers: { 'x-pinfolio-upload': '1', 'content-type': 'text/plain' },
+    body: Buffer.from('Should not attach'),
+  })
+  assert.equal(cancelledUp.status, 409)
+  assert.equal((await cancelledUp.json() as { code?: string }).code, 'upload_cancelled')
+
+  // Now convert succeeds atomically with doc1.txt committed
+  const guardConv = await req(`/inbox/${guardItem.id}/convert`, {
+    method: 'POST',
+    body: JSON.stringify({ version: up1Data.itemVersion, targetKind: 'note' }),
+  })
+  assert.equal(guardConv.status, 200)
+  const guardNoteId = (await guardConv.json() as { noteId: number }).noteId
+
+  // Late normal upload to already-converted item must fail with 409 item_converted
+  const lateKey = 'intent-late-recover'
+  const lateBytes = Buffer.from('Recovered attachment exact payload 2026!')
+  const lateUp = await req(`/inbox/${guardItem.id}/attachments/upload?name=late.txt&intentKey=${lateKey}`, {
+    method: 'POST',
+    headers: { 'x-pinfolio-upload': '1', 'content-type': 'text/plain' },
+    body: lateBytes,
+  })
+  assert.equal(lateUp.status, 409)
+  assert.equal((await lateUp.json() as { code?: string }).code, 'item_converted')
+
+  // Recovery requires explicit confirm=1 and matching targetNoteId
+  const badConfirm = await req(`/inbox/${guardItem.id}/attachments/recover-upload?name=late.txt&targetNoteId=${guardNoteId}&intentKey=${lateKey}`, {
+    method: 'POST',
+    headers: { 'x-pinfolio-upload': '1', 'content-type': 'text/plain' },
+    body: lateBytes,
+  })
+  assert.equal(badConfirm.status, 400)
+
+  const badTarget = await req(`/inbox/${guardItem.id}/attachments/recover-upload?name=late.txt&targetNoteId=${guardNoteId + 999}&confirm=1&intentKey=${lateKey}`, {
+    method: 'POST',
+    headers: { 'x-pinfolio-upload': '1', 'content-type': 'text/plain' },
+    body: lateBytes,
+  })
+  assert.equal(badTarget.status, 409)
+  assert.equal((await badTarget.json() as { code?: string }).code, 'target_mismatch')
+
+  const recovered = await req(`/inbox/${guardItem.id}/attachments/recover-upload?name=late.txt&targetNoteId=${guardNoteId}&confirm=1&intentKey=${lateKey}`, {
+    method: 'POST',
+    headers: { 'x-pinfolio-upload': '1', 'content-type': 'text/plain' },
+    body: lateBytes,
+  })
+  assert.equal(recovered.status, 201)
+  const recData = await recovered.json() as { attachment: { attachmentId: number; state: string }; noteId: number; recovered: boolean }
+  assert.equal(recData.recovered, true)
+  assert.equal(recData.noteId, guardNoteId)
+  assert.equal(recData.attachment.state, 'committed')
+
+  // Replaying recovery with same intentKey does NOT duplicate attachment on note
+  const recoveredReplay = await req(`/inbox/${guardItem.id}/attachments/recover-upload?name=late.txt&targetNoteId=${guardNoteId}&confirm=1&intentKey=${lateKey}`, {
+    method: 'POST',
+    headers: { 'x-pinfolio-upload': '1', 'content-type': 'text/plain' },
+    body: lateBytes,
+  })
+  assert.equal(recoveredReplay.status, 201)
+  const recReplayData = await recoveredReplay.json() as { attachment: { attachmentId: number }; replayed: boolean }
+  assert.equal(recReplayData.replayed, true)
+  assert.equal(recReplayData.attachment.attachmentId, recData.attachment.attachmentId)
+
+  // Read back recovered bytes from target note attachment endpoint — must match byte-for-byte
+  const noteAfterRec = await (await req(`/notes/${guardNoteId}`)).json() as { attachments: Array<{ id: number }> }
+  assert.ok(noteAfterRec.attachments.some(a => a.id === up1Data.attachment.attachmentId))
+  assert.ok(noteAfterRec.attachments.some(a => a.id === recData.attachment.attachmentId))
+  const readBackLate = await req(`/attachments/${recData.attachment.attachmentId}`)
+  assert.equal(readBackLate.status, 200)
+  assert.deepEqual(Buffer.from(await readBackLate.arrayBuffer()), lateBytes)
+  const readBackDoc1 = await req(`/attachments/${up1Data.attachment.attachmentId}`)
+  assert.equal(readBackDoc1.status, 200)
+  assert.deepEqual(Buffer.from(await readBackDoc1.arrayBuffer()), doc1Bytes)
+
+  // Agent cannot access upload-intents or recover-upload endpoints
+  for (const [m, p] of [
+    ['POST', `/api/inbox/${guardItem.id}/upload-intents`],
+    ['POST', `/api/inbox/${guardItem.id}/upload-intents/cancel-all`],
+    ['POST', `/api/inbox/${guardItem.id}/attachments/recover-upload?name=a.txt&targetNoteId=${guardNoteId}&confirm=1`],
+    ['GET', `/api/inbox/${guardItem.id}/linked-tasks`],
+  ] as const) {
+    const r = await app.request(p, {
+      method: m,
+      headers: { authorization: `Bearer ${agentB.token}`, ...(m === 'POST' ? { 'content-type': 'application/json' } : {}) },
+      ...(m === 'POST' ? { body: '{}' } : {}),
+    })
+    assert.equal(r.status, 403, `Expected 403 for ${m} ${p}`)
+  }
+
+  // 10. Issue #34: Persistent linked-tasks echo, stable default follow-up key, pagination, and custom separate tasks
+  const initialLinked = await (await req(`/inbox/${guardItem.id}/linked-tasks`)).json() as {
+    items: unknown[]; total: number; nextCursor: string | null; defaultTaskId: number | null
+  }
+  assert.equal(initialLinked.total, 0)
+  assert.equal(initialLinked.defaultTaskId, null)
+  assert.equal(initialLinked.items.length, 0)
+
+  const followKey = `inbox-${guardItem.id}-note-${guardNoteId}-followup`
+  const followPayload = {
+    title: 'Holiday docs with pending uploads',
+    description: '',
+    sourceKind: 'note',
+    sourceId: guardNoteId,
+  }
+  const f1 = await req('/tasks', { method: 'POST', headers: { 'idempotency-key': followKey }, body: JSON.stringify(followPayload) })
+  assert.equal(f1.status, 201)
+  const f1Data = await f1.json() as { id: number }
+  // Replay / cross-device retry with same stable business key returns the exact same task ID
+  const f2 = await req('/tasks', { method: 'POST', headers: { 'idempotency-key': followKey }, body: JSON.stringify(followPayload) })
+  assert.equal(f2.status, 201)
+  const f2Data = await f2.json() as { id: number }
+  assert.equal(f2Data.id, f1Data.id)
+
+  // Add 2 separate/legacy linked tasks with random keys — all 3 must be returned honestly with pagination
+  const c1 = await req('/tasks', {
+    method: 'POST',
+    headers: { 'idempotency-key': 'custom-task-1' },
+    body: JSON.stringify({ title: 'Separate task A', description: 'Check A', sourceKind: 'note', sourceId: guardNoteId }),
+  })
+  assert.equal(c1.status, 201)
+  const c2 = await req('/tasks', {
+    method: 'POST',
+    headers: { 'idempotency-key': 'custom-task-2' },
+    body: JSON.stringify({ title: 'Separate task B', description: 'Check B', sourceKind: 'note', sourceId: guardNoteId }),
+  })
+  assert.equal(c2.status, 201)
+
+  const page1 = await (await req(`/inbox/${guardItem.id}/linked-tasks?limit=2`)).json() as {
+    items: Array<{ id: number; title: string }>; total: number; nextCursor: string | null; defaultTaskId: number | null
+  }
+  assert.equal(page1.total, 3)
+  assert.equal(page1.defaultTaskId, f1Data.id)
+  assert.equal(page1.items.length, 2)
+  assert.ok(page1.nextCursor)
+  const page2 = await (await req(`/inbox/${guardItem.id}/linked-tasks?limit=2&cursor=${page1.nextCursor}`)).json() as {
+    items: Array<{ id: number; title: string }>; total: number; nextCursor: string | null; defaultTaskId: number | null
+  }
+  assert.equal(page2.total, 3)
+  assert.equal(page2.items.length, 1)
+  assert.equal(page2.nextCursor, null)
+  assert.equal(page2.items[0].id, f1Data.id)
 }
 
 /**

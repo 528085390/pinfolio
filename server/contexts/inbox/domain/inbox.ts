@@ -47,7 +47,7 @@ export function normalizeUrl(raw: string) {
 export function capture(input: Input, agent: boolean) {
   if (agent && /pfa_[\w-]{43}/.test(JSON.stringify(input))) invalid()
   const common = ['title', 'content', 'sourceType', 'sourceUrl', 'priority', 'tags']
-  fields(input, agent ? common : [...common, 'allowDuplicate', 'originItemId'])
+  fields(input, agent ? common : [...common, 'allowDuplicate', 'originItemId', 'uploadIntents'])
   const content = str(input.content === undefined ? '' : input.content, 16000)
   const text = content.replace(/\r\n?/g, '\n').trim()
   const url = input.sourceUrl == null ? (/^https?:\/\/\S+$/i.test(text) ? text : null) : str(input.sourceUrl, 4096)
@@ -61,9 +61,28 @@ export function capture(input: Input, agent: boolean) {
   if (input.allowDuplicate !== undefined && typeof input.allowDuplicate !== 'boolean') invalid()
   const origin = input.originItemId === undefined ? null : id(input.originItemId)
   if (origin && !duplicate) invalid()
+  let uploadIntents: Array<{ key: string; name: string; bytes: number; mime: string }> | undefined
+  if (!agent && input.uploadIntents !== undefined) {
+    if (!Array.isArray(input.uploadIntents) || input.uploadIntents.length > 20) invalid()
+    const seen = new Set<string>()
+    uploadIntents = input.uploadIntents.map(entry => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) invalid()
+      const obj = entry as Input
+      fields(obj, ['key', 'name', 'bytes', 'mime'])
+      const key = str(obj.key, 128).trim()
+      if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(key) || seen.has(key)) invalid()
+      seen.add(key)
+      const name = str(obj.name ?? '', 255).trim()
+      const bytes = obj.bytes === undefined ? 0 : Number(obj.bytes)
+      if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > 25 * 1024 * 1024) invalid()
+      const mime = str(obj.mime ?? '', 128).trim().toLowerCase()
+      return { key, name, bytes, mime }
+    })
+  }
   return { title, content, url, normalized, fingerprint, duplicate, origin,
     source: choice(input.sourceType ?? (agent ? 'agent' : url ? 'link' : 'text'), sources),
-    priority: choice(input.priority ?? 'normal', priorities), tags: tags(input.tags ?? []) }
+    priority: choice(input.priority ?? 'normal', priorities), tags: tags(input.tags ?? []),
+    ...(uploadIntents !== undefined ? { uploadIntents } : {}) }
 }
 
 export function change(input: Input, convert: boolean) {

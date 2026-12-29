@@ -12,6 +12,8 @@ import {
   type AppliedRecord,
   type EnrichmentResult,
   type InboxEnrichmentView,
+  type InboxUploadIntentView,
+  type LinkedTaskView,
 } from '../domain/enrichment.js'
 import type {
   AttachmentExtractFn,
@@ -111,11 +113,58 @@ export const defaultExtractAttachment: AttachmentExtractFn = (meta, bytes) => {
 type Step = Statement
 type Steps<T> = Generator<Step, T, Rows>
 
-function* attachSteps(pg: boolean, p: Parameters<EnrichmentStore['attachInTx']>[0]): Steps<{ attachment: StoredAttachmentRow; itemVersion: number }> {
+function mapIntent(row: Input): InboxUploadIntentView {
+  return {
+    id: id(row.id),
+    itemId: id(row.item_id),
+    key: String(row.client_intent_key),
+    fileName: String(row.file_name ?? ''),
+    expectedBytes: Number(row.expected_bytes ?? 0),
+    mime: String(row.mime ?? ''),
+    state: row.state as InboxUploadIntentView['state'],
+    attachmentId: row.attachment_id === null || row.attachment_id === undefined ? null : id(row.attachment_id),
+    errorCode: row.error_code ? String(row.error_code) : null,
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
+    finishedAt: row.finished_at ? iso(row.finished_at) : null,
+  }
+}
+
+function imageMd(aid: number, name: string) {
+  return '![' + name.replace(/[[\]\r\n]/g, '') + '](/api/attachments/' + aid + ')'
+}
+function fileMd(aid: number, name: string) {
+  const label = name.replace(/[[\]\r\n]/g, '').trim() || ('attachment-' + aid)
+  return '[' + label + '](/api/attachments/' + aid + ')'
+}
+
+function* attachSteps(pg: boolean, p: Parameters<EnrichmentStore['attachInTx']>[0]): Steps<{ attachment: StoredAttachmentRow; itemVersion: number; replayed?: boolean }> {
   const lock = pg ? ' FOR UPDATE' : ''
   const [item] = yield query('SELECT id, status, version FROM inbox_items WHERE id=?' + lock, p.itemId)
   if (!item) throw new NotFoundError('Inbox item unavailable')
-  if (item.status !== 'pending') throw new ConflictError('Only pending inbox items can accept attachments')
+  if (p.intentKey) {
+    const [intentRow] = yield query(
+      'SELECT * FROM inbox_upload_intents WHERE item_id=? AND client_intent_key=?' + lock,
+      p.itemId, p.intentKey,
+    )
+    if (intentRow) {
+      if (intentRow.state === 'cancelled') {
+        throw new ConflictError('Upload was cancelled', { code: 'upload_cancelled' })
+      }
+      if (intentRow.state === 'completed' && intentRow.attachment_id != null) {
+        const [priorAtt] = yield query(
+          'SELECT * FROM inbox_attachments WHERE item_id=? AND attachment_id=?',
+          p.itemId, id(intentRow.attachment_id),
+        )
+        if (priorAtt) {
+          return { attachment: mapAttachment(priorAtt), itemVersion: id(item.version), replayed: true }
+        }
+      }
+    }
+  }
+  if (item.status !== 'pending') {
+    throw new ConflictError('Only pending inbox items can accept attachments', { code: 'item_converted' })
+  }
   const [existing] = yield query(
     'SELECT * FROM inbox_attachments WHERE item_id=? AND attachment_id=?' + lock,
     p.itemId, p.attachmentId,
@@ -139,6 +188,26 @@ function* attachSteps(pg: boolean, p: Parameters<EnrichmentStore['attachInTx']>[
     )
     row = inserted
   }
+  if (p.intentKey) {
+    const [existingIntent] = yield query(
+      'SELECT id FROM inbox_upload_intents WHERE item_id=? AND client_intent_key=?' + lock,
+      p.itemId, p.intentKey,
+    )
+    if (existingIntent) {
+      yield query(
+        `UPDATE inbox_upload_intents SET state='completed', attachment_id=?, error_code=NULL,
+         file_name=?, expected_bytes=?, mime=?, updated_at=?, finished_at=? WHERE id=?`,
+        p.attachmentId, p.name.slice(0, 255), p.bytes, p.mime.slice(0, 128), p.now, p.now, id(existingIntent.id),
+      )
+    } else {
+      yield query(
+        `INSERT INTO inbox_upload_intents(item_id,client_intent_key,file_name,expected_bytes,mime,state,
+         attachment_id,error_code,created_at,updated_at,finished_at)
+         VALUES(?,?,?,?,?,'completed',?,NULL,?,?,?)`,
+        p.itemId, p.intentKey, p.name.slice(0, 255), p.bytes, p.mime.slice(0, 128), p.attachmentId, p.now, p.now, p.now,
+      )
+    }
+  }
   const [bumped] = yield query(
     'UPDATE inbox_items SET version=version+1, updated_at=? WHERE id=? RETURNING version',
     p.now, p.itemId,
@@ -149,6 +218,202 @@ function* attachSteps(pg: boolean, p: Parameters<EnrichmentStore['attachInTx']>[
     p.now, p.itemId,
   )
   return { attachment: mapAttachment(row), itemVersion: id(bumped.version) }
+}
+
+function* upsertPendingIntentSteps(
+  pg: boolean,
+  p: Parameters<EnrichmentStore['upsertPendingUploadIntentInTx']>[0],
+): Steps<{ intent: InboxUploadIntentView; alreadyCompleted: boolean; existingAttachment?: StoredAttachmentRow }> {
+  const lock = pg ? ' FOR UPDATE' : ''
+  const [item] = yield query('SELECT id, status FROM inbox_items WHERE id=?' + lock, p.itemId)
+  if (!item) throw new NotFoundError('Inbox item unavailable')
+  const [existing] = yield query(
+    'SELECT * FROM inbox_upload_intents WHERE item_id=? AND client_intent_key=?' + lock,
+    p.itemId, p.key,
+  )
+  if (existing && existing.state === 'completed' && existing.attachment_id != null) {
+    const [att] = yield query(
+      'SELECT * FROM inbox_attachments WHERE item_id=? AND attachment_id=?',
+      p.itemId, id(existing.attachment_id),
+    )
+    return {
+      intent: mapIntent(existing),
+      alreadyCompleted: true,
+      existingAttachment: att ? mapAttachment(att) : undefined,
+    }
+  }
+  if (existing && existing.state === 'cancelled') {
+    throw new ConflictError('Upload was cancelled', { code: 'upload_cancelled' })
+  }
+  if (item.status !== 'pending') {
+    throw new ConflictError('Only pending inbox items can accept attachments', { code: 'item_converted' })
+  }
+  if (existing) {
+    const [updated] = yield query(
+      `UPDATE inbox_upload_intents SET state='pending', file_name=?, expected_bytes=?, mime=?,
+       error_code=NULL, finished_at=NULL, updated_at=? WHERE id=? RETURNING *`,
+      p.fileName, p.expectedBytes, p.mime, p.now, id(existing.id),
+    )
+    return { intent: mapIntent(updated), alreadyCompleted: false }
+  }
+  const [inserted] = yield query(
+    `INSERT INTO inbox_upload_intents(item_id,client_intent_key,file_name,expected_bytes,mime,state,
+     attachment_id,error_code,created_at,updated_at,finished_at)
+     VALUES(?,?,?,?,?,'pending',NULL,NULL,?,?,NULL) RETURNING *`,
+    p.itemId, p.key, p.fileName, p.expectedBytes, p.mime, p.now, p.now,
+  )
+  return { intent: mapIntent(inserted), alreadyCompleted: false }
+}
+
+function* markIntentFailedSteps(
+  pg: boolean,
+  itemId: number,
+  key: string,
+  errorCode: string,
+  now: string,
+): Steps<InboxUploadIntentView | undefined> {
+  const lock = pg ? ' FOR UPDATE' : ''
+  const [existing] = yield query(
+    "SELECT id, state FROM inbox_upload_intents WHERE item_id=? AND client_intent_key=?" + lock,
+    itemId, key,
+  )
+  if (!existing || existing.state !== 'pending') return undefined
+  const [updated] = yield query(
+    `UPDATE inbox_upload_intents SET state='failed', error_code=?, updated_at=?, finished_at=?
+     WHERE id=? AND state='pending' RETURNING *`,
+    errorCode, now, now, id(existing.id),
+  )
+  return updated && mapIntent(updated)
+}
+
+function* cancelIntentSteps(pg: boolean, itemId: number, key: string, now: string): Steps<InboxUploadIntentView> {
+  const lock = pg ? ' FOR UPDATE' : ''
+  const [item] = yield query('SELECT id FROM inbox_items WHERE id=?' + lock, itemId)
+  if (!item) throw new NotFoundError('Inbox item unavailable')
+  const [existing] = yield query(
+    'SELECT * FROM inbox_upload_intents WHERE item_id=? AND client_intent_key=?' + lock,
+    itemId, key,
+  )
+  if (!existing) throw new NotFoundError('Upload intent unavailable')
+  if (existing.state === 'completed' || existing.state === 'cancelled') {
+    return mapIntent(existing)
+  }
+  const [updated] = yield query(
+    `UPDATE inbox_upload_intents SET state='cancelled', updated_at=?, finished_at=?
+     WHERE id=? RETURNING *`,
+    now, now, id(existing.id),
+  )
+  return mapIntent(updated)
+}
+
+function* cancelAllIntentsSteps(pg: boolean, itemId: number, includeFailed: boolean, now: string): Steps<{ cancelled: number }> {
+  const lock = pg ? ' FOR UPDATE' : ''
+  const [item] = yield query('SELECT id FROM inbox_items WHERE id=?' + lock, itemId)
+  if (!item) throw new NotFoundError('Inbox item unavailable')
+  const states = includeFailed ? "('pending','failed')" : "('pending')"
+  const rows = yield query(
+    `UPDATE inbox_upload_intents SET state='cancelled', updated_at=?, finished_at=?
+     WHERE item_id=? AND state IN ${states} RETURNING id`,
+    now, now, itemId,
+  )
+  return { cancelled: rows.length }
+}
+
+function* recoverToNoteSteps(
+  pg: boolean,
+  p: Parameters<EnrichmentStore['recoverAttachmentToNoteInTx']>[0],
+): Steps<{ attachment: StoredAttachmentRow; noteId: number; noteVersion: number; replayed: boolean }> {
+  const lock = pg ? ' FOR UPDATE' : ''
+  const [item] = yield query('SELECT id, status, target_kind, target_id FROM inbox_items WHERE id=?' + lock, p.itemId)
+  if (!item) throw new NotFoundError('Inbox item unavailable')
+  if (item.status !== 'converted' || item.target_kind !== 'note' || id(item.target_id) !== p.targetNoteId) {
+    throw new ConflictError('Inbox item is not converted to the specified target note', { code: 'target_mismatch' })
+  }
+  if (p.intentKey) {
+    const [existingIntent] = yield query(
+      'SELECT * FROM inbox_upload_intents WHERE item_id=? AND client_intent_key=?' + lock,
+      p.itemId, p.intentKey,
+    )
+    if (existingIntent && existingIntent.state === 'completed' && existingIntent.attachment_id != null) {
+      const [priorAtt] = yield query(
+        "SELECT * FROM inbox_attachments WHERE item_id=? AND attachment_id=? AND state='committed'",
+        p.itemId, id(existingIntent.attachment_id),
+      )
+      const [noteRow] = yield query('SELECT version FROM notes WHERE id=?', p.targetNoteId)
+      if (priorAtt && noteRow) {
+        return { attachment: mapAttachment(priorAtt), noteId: p.targetNoteId, noteVersion: id(noteRow.version), replayed: true }
+      }
+    }
+  }
+  const [note] = yield query('SELECT id, content, version FROM notes WHERE id=?' + lock, p.targetNoteId)
+  if (!note) throw new NotFoundError('Target note unavailable')
+  const [att] = yield query('SELECT id' + (pg ? ', state' : '') + ' FROM attachments WHERE id=?' + lock, p.attachmentId)
+  if (!att || (pg && att.state !== 'ready')) {
+    throw new ConflictError('Attachment upload is not complete')
+  }
+  const needle = '/api/attachments/' + p.attachmentId
+  const curContent = String(note.content ?? '')
+  let noteVersion = id(note.version)
+  if (!curContent.includes(needle)) {
+    const refLine = p.kind === 'image' ? imageMd(p.attachmentId, p.name) : fileMd(p.attachmentId, p.name)
+    const nextContent = [curContent, refLine].filter(Boolean).join('\n\n')
+    // notes 表已有版本触发器（SQLite AFTER UPDATE / PG BEFORE UPDATE），不要手动 version+1。
+    const [updatedNote] = yield query(
+      'UPDATE notes SET content=?, updated_at=? WHERE id=? RETURNING version',
+      nextContent, p.now, p.targetNoteId,
+    )
+    noteVersion = id(updatedNote.version)
+  }
+  yield query(
+    pg
+      ? 'INSERT INTO note_attachments(note_id,attachment_id,created_at) VALUES(?,?,?) ON CONFLICT(note_id,attachment_id) DO NOTHING'
+      : 'INSERT OR IGNORE INTO note_attachments(note_id,attachment_id,created_at) VALUES(?,?,?)',
+    p.targetNoteId, p.attachmentId, p.now,
+  )
+  yield query('UPDATE attachments SET note_id=COALESCE(note_id,?), orphaned_at=NULL WHERE id=?', p.targetNoteId, p.attachmentId)
+  const [existingIa] = yield query(
+    'SELECT * FROM inbox_attachments WHERE item_id=? AND attachment_id=?' + lock,
+    p.itemId, p.attachmentId,
+  )
+  let iaRow: Input
+  if (existingIa) {
+    const [updatedIa] = yield query(
+      `UPDATE inbox_attachments SET role=?, state='committed', name=?, mime=?, kind=?, bytes=?, sha256=?,
+       extracted_text=?, extract_status=?, committed_at=? WHERE id=? RETURNING *`,
+      p.role, p.name, p.mime, p.kind, p.bytes, p.sha256, p.extractedText, p.extractStatus, p.now, id(existingIa.id),
+    )
+    iaRow = updatedIa
+  } else {
+    const [insertedIa] = yield query(
+      `INSERT INTO inbox_attachments(item_id,attachment_id,role,state,name,mime,kind,bytes,sha256,
+       extracted_text,extract_status,created_at,committed_at)
+       VALUES(?,?,?,'committed',?,?,?,?,?,?,?,?,?) RETURNING *`,
+      p.itemId, p.attachmentId, p.role, p.name, p.mime, p.kind, p.bytes, p.sha256,
+      p.extractedText, p.extractStatus, p.now, p.now,
+    )
+    iaRow = insertedIa
+  }
+  if (p.intentKey) {
+    const [existingIntent] = yield query(
+      'SELECT id FROM inbox_upload_intents WHERE item_id=? AND client_intent_key=?' + lock,
+      p.itemId, p.intentKey,
+    )
+    if (existingIntent) {
+      yield query(
+        `UPDATE inbox_upload_intents SET state='completed', attachment_id=?, error_code=NULL,
+         file_name=?, expected_bytes=?, mime=?, updated_at=?, finished_at=? WHERE id=?`,
+        p.attachmentId, p.name.slice(0, 255), p.bytes, p.mime.slice(0, 128), p.now, p.now, id(existingIntent.id),
+      )
+    } else {
+      yield query(
+        `INSERT INTO inbox_upload_intents(item_id,client_intent_key,file_name,expected_bytes,mime,state,
+         attachment_id,error_code,created_at,updated_at,finished_at)
+         VALUES(?,?,?,?,?,'completed',?,NULL,?,?,?)`,
+        p.itemId, p.intentKey, p.name.slice(0, 255), p.bytes, p.mime.slice(0, 128), p.attachmentId, p.now, p.now, p.now,
+      )
+    }
+  }
+  return { attachment: mapAttachment(iaRow), noteId: p.targetNoteId, noteVersion, replayed: false }
 }
 
 function* detachSteps(pg: boolean, itemId: number, attachmentId: number, now: string): Steps<{ itemVersion: number }> {
@@ -304,6 +569,15 @@ function buildStore(
       const [row] = await run(query('SELECT * FROM inbox_items WHERE id=?', itemId))
       return row && mapItem(row)
     },
+    async getItemTarget(itemId) {
+      const [row] = await run(query('SELECT status, target_kind, target_id FROM inbox_items WHERE id=?', itemId))
+      if (!row) return undefined
+      return {
+        status: String(row.status),
+        targetKind: row.target_kind ? String(row.target_kind) : null,
+        targetId: row.target_id === null || row.target_id === undefined ? null : id(row.target_id),
+      }
+    },
     async listExistingTags() {
       const rows = await run(query('SELECT name FROM tags ORDER BY id ASC LIMIT 200'))
       return rows.map(r => String(r.name))
@@ -341,6 +615,45 @@ function buildStore(
       const rows = await run(query('SELECT * FROM inbox_attachments WHERE item_id=? ORDER BY id ASC', itemId))
       return rows.map(mapAttachment)
     },
+    async listLinkedTasks({ noteId, limit, cursor, defaultKeyHash }) {
+      const [countRow] = await run(query(
+        "SELECT COUNT(*) AS n FROM tasks WHERE source_kind='note' AND source_id=?",
+        noteId,
+      ))
+      const total = Number(countRow?.n ?? 0)
+      const where = "source_kind='note' AND source_id=?" + (cursor ? ' AND id<?' : '')
+      const args: Value[] = cursor ? [noteId, cursor, limit + 1] : [noteId, limit + 1]
+      const rows = await run(query(
+        `SELECT id, title, status, priority, assignee_kind, assignee_name, source_kind, source_id, created_at, updated_at
+         FROM tasks WHERE ${where} ORDER BY id DESC LIMIT ?`,
+        ...args,
+      ))
+      const slice = rows.slice(0, limit)
+      const items: LinkedTaskView[] = slice.map(r => ({
+        id: id(r.id),
+        title: String(r.title),
+        status: String(r.status),
+        priority: String(r.priority),
+        assigneeKind: String(r.assignee_kind),
+        assigneeName: String(r.assignee_name ?? ''),
+        sourceKind: String(r.source_kind ?? 'note'),
+        sourceId: id(r.source_id),
+        createdAt: iso(r.created_at),
+        updatedAt: iso(r.updated_at),
+      }))
+      let defaultTaskId: number | null = null
+      if (defaultKeyHash) {
+        const [auditRow] = await run(query(
+          `SELECT t.id FROM agent_audit a JOIN tasks t ON t.id = a.resource_id
+           WHERE a.agent_id IS NULL AND a.action = 'task_create' AND a.key_hash = ?
+             AND t.source_kind = 'note' AND t.source_id = ? LIMIT 1`,
+          defaultKeyHash, noteId,
+        ))
+        if (auditRow?.id != null) defaultTaskId = id(auditRow.id)
+      }
+      const nextCursor = rows.length > limit ? String(items.at(-1)!.id) : null
+      return { items, total, nextCursor, defaultTaskId }
+    },
     async findAttachmentMeta(attachmentId): Promise<AttachmentMeta | undefined> {
       const [row] = await run(query(
         'SELECT id, kind, mime, ext, bytes, name, sha256' + (pg ? ', state' : '') + ' FROM attachments WHERE id=?',
@@ -359,6 +672,25 @@ function buildStore(
       }
     },
     attachInTx: p => runSteps(() => attachSteps(pg, p)),
+    recoverAttachmentToNoteInTx: p => runSteps(() => recoverToNoteSteps(pg, p)),
+    async listUploadIntents(itemId) {
+      const rows = await run(query('SELECT * FROM inbox_upload_intents WHERE item_id=? ORDER BY id ASC', itemId))
+      return rows.map(mapIntent)
+    },
+    async findUploadIntent(itemId, key) {
+      const [row] = await run(query(
+        'SELECT * FROM inbox_upload_intents WHERE item_id=? AND client_intent_key=?',
+        itemId, key,
+      ))
+      return row && mapIntent(row)
+    },
+    upsertPendingUploadIntentInTx: p => runSteps(() => upsertPendingIntentSteps(pg, p)),
+    markUploadIntentFailedInTx: (itemId, key, errorCode, now) =>
+      runSteps(() => markIntentFailedSteps(pg, itemId, key, errorCode, now)),
+    cancelUploadIntentInTx: (itemId, key, now) =>
+      runSteps(() => cancelIntentSteps(pg, itemId, key, now)),
+    cancelAllUploadIntentsInTx: (itemId, includeFailed, now) =>
+      runSteps(() => cancelAllIntentsSteps(pg, itemId, includeFailed, now)),
     detachInTx: (itemId, attachmentId, now) => runSteps(() => detachSteps(pg, itemId, attachmentId, now)),
     async findJobById(jobId) {
       const [row] = await run(query('SELECT * FROM inbox_enrichments WHERE id=?', jobId))

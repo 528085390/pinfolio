@@ -21,11 +21,13 @@ async function fetchApiResponse(path: string, init?: RequestInit): Promise<Respo
     // 会话过期 / 被踢下线：通知外壳切回登录页
     if (res.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
     let msg = res.status + ' ' + res.statusText
+    let code: string | undefined
     try {
       const j: any = await res.json()
       if (j && j.error) msg = j.error
+      if (j && typeof j.code === 'string') code = j.code
     } catch {}
-    throw Object.assign(new Error(msg), { status: res.status })
+    throw Object.assign(new Error(msg), { status: res.status, ...(code ? { code } : {}) })
   }
   return res
 }

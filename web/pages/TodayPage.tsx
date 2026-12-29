@@ -5,12 +5,14 @@ import { t } from '../lib/i18n'
 import { HOME_KEY, readHome, type Page } from '../lib/paths'
 import { eventSummary, taskPriorities, taskQuery, taskState } from '../lib/workflow'
 import { QuickCapture, type Attempt } from './InboxPage'
+import type { InboxUploadStore } from './inbox/useInboxUpload'
 import { MyViewsSection } from '../components/MyViewsSection'
 import type { SavedViewDto } from '../../shared/views'
 import '../styles/today.css'
 
 type Props = {
   attempts: Map<string, Attempt>
+  uploads: InboxUploadStore
   refreshMeta: () => void
   navigate: (page: Page) => void
   openTask: (id?: number, view?: string) => void

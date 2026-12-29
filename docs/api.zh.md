@@ -257,9 +257,14 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 
 | 方法 | 路径 | 参数与结果 |
 |---|---|---|
-| GET | `/inbox/:id/attachments` | 列出该箱项关联的附件（含 `state`: `staging`/`committed`、`extractStatus`、`extractedPreview`、`sha256`） |
+| GET | `/inbox/:id/attachments` | 列出该箱项关联的附件（含 `state`: `staging`/`committed`、`extractStatus`、`extractedPreview`、`sha256`）及 `uploadIntents`（上传意图状态） |
 | POST | `/inbox/:id/attachments` | 绑定已上传附件（`{attachmentId, role?}`），严格校验魔数白名单（PNG/JPEG/WebP、TXT/MD、PDF），单个上限 25 MiB；递增箱项 `version` 并将旧建议标 `stale` |
-| POST | `/inbox/:id/attachments/upload` | 带 `x-pinfolio-upload: 1` 与 `?name=` 的二进制上传，复用附件存储/配额/SHA-256 并以 `staging` 挂接到箱项 |
+| POST | `/inbox/:id/attachments/upload` | 带 `x-pinfolio-upload: 1`、`?name=` 与可选 `?intentKey=`（或 `x-upload-intent-key`）的二进制上传，开始前登记 `pending` 上传意图，复用附件存储/配额/SHA-256 并以 `staging` 原子挂接到箱项；同 `intentKey` 重放返回既有附件且不重复挂接；若箱项已转换则返回 409（`code: "item_converted"`） |
+| POST | `/inbox/:id/upload-intents` | 登记/重开 `pending` 上传意图（`{key, name, bytes, mime}` 或 `{intents: [...]}`，上限 20 项）；同键已完成返回既有记录，已取消返回 409 |
+| POST | `/inbox/:id/upload-intents/:key/cancel` | 显式取消单条 `pending`/`failed` 上传意图（已完成的保持不变） |
+| POST | `/inbox/:id/upload-intents/cancel-all` | 显式取消全部未完成上传意图（`{includeFailed?: boolean}`，默认 `true`），用于用户确认「仅保留文字，取消上传」 |
+| POST | `/inbox/:id/attachments/recover-upload` | 误转换后显式恢复入口（`x-pinfolio-upload: 1`、`?name=&targetNoteId=&confirm=1&intentKey=`）：严格校验目标箱项已转为该 `targetNoteId` 便签（不匹配返回 409 `target_mismatch`）且显式确认，原子附加至目标便签并置 `committed`；同 `intentKey` 重放幂等 |
+| GET | `/inbox/:id/linked-tasks` | 查询已转为便签的箱项实际关联的任务（基于 `tasks.source_kind='note'` 与 `source_id`，支持 `?cursor=&limit=` 键集分页，默认 10、上限 50），返回 `{items, total, nextCursor, defaultTaskId}`；`defaultTaskId` 由稳定业务键 `inbox-{itemId}-note-{noteId}-followup` 对应回执读出，旧数据多条任务如实返回不自动删除合并 |
 | GET | `/inbox/:id/attachments/:attachmentId` | 所有者回读箱项附件（校验归属关系，沿用 `inline`/`attachment` 与 `nosniff` 响应头，支持 Range） |
 | DELETE | `/inbox/:id/attachments/:attachmentId` | 移除 `staging` 附件（已归档 `committed` 返回 409），递增箱项 `version` 并将旧建议标 `stale` |
 | GET | `/inbox/:id/duplicates` | 同空间候选重复提示（精确指纹、同附件 `sha256`、近似文本 Jaccard），不跨 Agent 空间泄露存在性 |
@@ -272,7 +277,7 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | POST | `/inbox/:id/enrichment/:jobId/apply` | 传 `{version, jobVersion?, selectedFields, editedValues}`。校验当前版本与建议版本（旧建议或编辑冲突返回 409，绝不覆盖人工分类），仅写入确认字段并记录 `applied` 审计，之后再显式走 `POST /inbox/:id/convert` |
 | POST | `/inbox/:id/extract-url` | 可选网页正文提取，默认关闭（返回 403）。仅在 `INBOX_URL_EXTRACT=1` 时启用，强制 HTTP(S)、无 Cookie、复用 `withProbeResponse` 逐跳防 SSRF/私网/云元数据 |
 
-转换语义：当箱项存在 `staging` 附件且 `POST /inbox/:id/convert` 转为 `note` 时，在同一事务内原子写入 `note_attachments`、清除 `orphaned_at`、追加附件 Markdown 引用并保留来源 URL，同时将 `inbox_attachments.state` 置为 `committed`；无 `inbox_attachments` 的旧箱项仍保持禁用自动正文附件绑定。转为 `task` 时不会把未归档暂存附件挂为任务成果。暂存附件在 7 天孤儿清扫中受保护，不会被误删。
+转换语义：当箱项存在 `pending` 上传意图（`inbox_upload_intents`，SQLite v26 / PG 0016）时，转换（`note`/`task`）与忽略（`dismissed`）事务均返回 409（`code: "uploads_pending"`），阻止跨客户端提前结束箱项；所有者可通过 `POST /inbox` 传入可选 `uploadIntents` 与箱项同事务落库。当箱项存在 `staging` 附件且 `POST /inbox/:id/convert` 转为 `note` 时，在同一事务内原子写入 `note_attachments`、清除 `orphaned_at`、追加附件 Markdown 引用并保留来源 URL，同时将 `inbox_attachments.state` 置为 `committed`；无 `inbox_attachments` 的旧箱项仍保持禁用自动正文附件绑定。转为 `task` 时不会把未归档暂存附件挂为任务成果。暂存附件在 7 天孤儿清扫中受保护，不会被误删。
 
 ## 事务中心
 

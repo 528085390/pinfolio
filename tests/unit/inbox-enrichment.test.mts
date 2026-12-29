@@ -27,7 +27,7 @@ test('SQLite v20->v22 upgrade, smart inbox HTTP contract, 24-item batch queue, o
 
   const { db, withTransaction } = await import('../../server/db.js')
   try {
-    assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 25)
+    assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 26)
     const { createApp } = await import('../../server/app.js')
     await runInboxEnrichmentHttpContract(createApp())
 
@@ -75,7 +75,7 @@ test('SQLite v20->v22 upgrade, smart inbox HTTP contract, 24-item batch queue, o
     await backup(db, copy)
     const restored = new DatabaseSync(copy)
     try {
-      for (const table of ['inbox_items', 'inbox_attachments', 'inbox_enrichments']) {
+      for (const table of ['inbox_items', 'inbox_attachments', 'inbox_enrichments', 'inbox_upload_intents']) {
         const q = `SELECT * FROM ${table} ORDER BY id`
         assert.deepEqual(restored.prepare(q).all(), db.prepare(q).all())
       }

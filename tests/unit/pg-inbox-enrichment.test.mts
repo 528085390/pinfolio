@@ -69,7 +69,8 @@ test('PG 0012 inbox enrichment contract, 24-item batch queue and backup/restore'
         assert.ok(report.ok, report.errors.join('; '))
         assert.ok(report.sequencesCalibrated.includes('inbox_attachments'))
         assert.ok(report.sequencesCalibrated.includes('inbox_enrichments'))
-        for (const table of ['inbox_items', 'inbox_attachments', 'inbox_enrichments']) {
+        assert.ok(report.sequencesCalibrated.includes('inbox_upload_intents'))
+        for (const table of ['inbox_items', 'inbox_attachments', 'inbox_enrichments', 'inbox_upload_intents']) {
           const q = `SELECT * FROM ${table} ORDER BY id`
           assert.deepEqual((await dest.query(q)).rows, (await pool.query(q)).rows)
         }

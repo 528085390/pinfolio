@@ -4,7 +4,47 @@ import { id, type Input } from './inbox.js'
 
 export type InboxAttachmentRole = 'source' | 'image' | 'document'
 export type InboxAttachmentState = 'staging' | 'committed' | 'removed'
+export type InboxUploadIntentState = 'pending' | 'completed' | 'failed' | 'cancelled'
 export type ExtractStatus = 'none' | 'succeeded' | 'needs_review' | 'unsupported' | 'failed'
+
+export type InboxUploadIntentView = {
+  id: number
+  itemId: number
+  key: string
+  fileName: string
+  expectedBytes: number
+  mime: string
+  state: InboxUploadIntentState
+  attachmentId: number | null
+  errorCode: string | null
+  createdAt: string
+  updatedAt: string
+  finishedAt: string | null
+}
+
+export type LinkedTaskView = {
+  id: number
+  title: string
+  status: string
+  priority: string
+  assigneeKind: string
+  assigneeName: string
+  sourceKind: string
+  sourceId: number
+  createdAt: string
+  updatedAt: string
+}
+
+export type LinkedTasksPage = {
+  items: LinkedTaskView[]
+  total: number
+  nextCursor: string | null
+  defaultTaskId: number | null
+}
+
+export function defaultFollowUpKey(itemId: number, noteId: number): string {
+  return `inbox-${itemId}-note-${noteId}-followup`
+}
 
 export type InboxAttachmentView = {
   id: number
@@ -102,6 +142,43 @@ export const MAX_EXTRACTED_TEXT = 8000
 export const MAX_PDF_SCAN_BYTES = 4 * 1024 * 1024
 export const MAX_PDF_PAGES = 20
 export const MAX_INBOX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+export const MAX_UPLOAD_INTENTS_PER_REQUEST = 20
+
+export function validateIntentKey(raw: unknown): string {
+  if (typeof raw !== 'string') badInput('Invalid upload intent key')
+  const key = raw.trim()
+  if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(key)) badInput('Invalid upload intent key')
+  return key
+}
+
+export function validateRegisterUploadIntents(raw: Input): Array<{
+  key: string
+  name: string
+  bytes: number
+  mime: string
+}> {
+  const list = raw.intents !== undefined ? raw.intents : [raw]
+  if (!Array.isArray(list) || list.length === 0 || list.length > MAX_UPLOAD_INTENTS_PER_REQUEST) {
+    badInput('Invalid upload intents list')
+  }
+  const seen = new Set<string>()
+  return list.map(entry => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) badInput('Invalid upload intent entry')
+    const obj = entry as Input
+    const allowed = ['key', 'name', 'bytes', 'mime']
+    if (Object.keys(obj).some(k => !allowed.includes(k))) badInput('Unexpected upload intent field')
+    const key = validateIntentKey(obj.key)
+    if (seen.has(key)) badInput('Duplicate upload intent key')
+    seen.add(key)
+    const name = cleanStr(obj.name ?? '', 255).trim()
+    const bytes = obj.bytes === undefined ? 0 : Number(obj.bytes)
+    if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > MAX_INBOX_ATTACHMENT_BYTES) {
+      badInput('Invalid upload intent bytes')
+    }
+    const mime = cleanStr(obj.mime ?? '', 128).trim().toLowerCase()
+    return { key, name, bytes, mime }
+  })
+}
 
 export const INBOX_ALLOWED_BINARY_MIMES = new Set([
   'image/png',

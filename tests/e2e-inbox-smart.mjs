@@ -47,7 +47,7 @@ try {
   await page.locator('.ib-upload-tray').getByText('shot.png').waitFor()
   await page.locator('.ib-upload-tray').getByText('notes.md').waitFor()
   await btn('收录').click()
-  await page.getByText('已收录，查看记录').waitFor()
+  await page.getByText('全部收录').waitFor()
 
   // Capture item 2 for batch enrichment
   const t2 = 'SmartBatch-' + Date.now()
@@ -85,16 +85,172 @@ try {
     }
   }
 
-  // Convert to note (atomically committing staging attachments) then create linked task
+  // Convert to note (atomically committing staging attachments) then test Issue #34 persistent linked tasks
   await dialog.getByRole('button', { name: '保留为便签', exact: true }).click()
   await dialog.getByRole('button', { name: '确认转为便签', exact: true }).click()
   await dialog.getByRole('button', { name: /打开便签/ }).waitFor()
   await dialog.locator('.ib-atts').getByText('已入库').first().waitFor()
+  // Simulate lost response on default linked task creation -> retry uses exact same stable business key
+  const followKeys = []
+  await page.route('**/api/tasks', async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    const body = route.request().postDataJSON()
+    if (body?.sourceKind === 'note') {
+      followKeys.push(route.request().headers()['idempotency-key'])
+      if (followKeys.length === 1) {
+        assert.equal((await route.fetch()).status(), 201)
+        await route.abort()
+        return
+      }
+    }
+    return route.continue()
+  })
   await dialog.getByRole('button', { name: /创建关联任务/ }).click()
-  await dialog.getByRole('button', { name: /打开任务/ }).waitFor()
+  await dialog.getByRole('button', { name: '用原键重试' }).waitFor()
+  await dialog.getByRole('button', { name: '用原键重试' }).click()
+  await dialog.locator('.ib-linked-tasks').getByRole('button', { name: /打开任务/ }).waitFor()
+  await dialog.locator('.ib-linked-tasks').getByText('默认跟进').waitFor()
+  assert.ok(followKeys.length >= 2 && followKeys[0] === followKeys[1], 'Follow-up retry must reuse stable key')
+  await page.unroute('**/api/tasks')
+
+  // Close & reopen detail: persistent echo MUST survive (no duplicate creation button)
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  await page.locator('.nav-item[data-page="notes"]').click()
+  await page.locator('.nav-item[data-page="inbox"]').click()
+  await page.getByLabel('整理状态').selectOption('converted')
+  await page.locator('.ib-row', { hasText: /Approved|SmartAttach|github/i }).first().click()
+  await dialog.locator('.ib-linked-tasks').getByRole('button', { name: /打开任务/ }).waitFor()
+  await dialog.locator('.ib-linked-tasks').getByText('关联任务 (1)').waitFor()
+  assert.equal(await dialog.getByRole('button', { name: /创建关联任务/ }).count(), 0)
+
+  // Explicit "新建其他关联任务" succeeds and shows both tasks (total=2)
+  await dialog.getByRole('button', { name: /新建其他关联任务/ }).click()
+  await dialog.getByLabel('任务标题').fill('Follow-up extra check')
+  await dialog.getByLabel('任务说明（可选）').fill('Verify converted note attachments')
+  await dialog.getByRole('button', { name: /确认创建/ }).click()
+  await dialog.locator('.ib-linked-tasks').getByText('关联任务 (2)').waitFor()
+  await dialog.locator('.ib-linked-tasks').getByText('Follow-up extra check').waitFor()
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+
+  // Issue #32 regression: delay first and last upload, switch modules, open detail, verify disabled actions & byte-exact readback
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.getByLabel('整理状态').selectOption('pending')
+  const f1Bytes = Buffer.from('First delayed inbox attachment 2026!')
+  const f2Bytes = Buffer.from('Last delayed inbox attachment 2026!!')
+  const f1Path = join(dir, 'first-delayed.txt')
+  const f2Path = join(dir, 'last-delayed.txt')
+  writeFileSync(f1Path, f1Bytes)
+  writeFileSync(f2Path, f2Bytes)
+
+  let releaseFirst, releaseLast
+  const firstHeld = new Promise(r => { releaseFirst = r })
+  const lastHeld = new Promise(r => { releaseLast = r })
+  let uploadHit = 0
+  let failedOnce = false
+  await page.route('**/api/inbox/*/attachments/upload*', async route => {
+    uploadHit++
+    const url = route.request().url()
+    if (url.includes('first-delayed.txt') && !failedOnce) {
+      await firstHeld
+      failedOnce = true
+      await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Simulated failure' }) })
+      return
+    }
+    if (url.includes('last-delayed.txt')) {
+      await lastHeld
+    }
+    await route.continue()
+  })
+
+  const slowTitle = 'SlowUpload-' + Date.now()
+  await box.fill('Slow upload guard test body')
+  await titleInput.fill(slowTitle)
+  await fileInput.setInputFiles([f1Path, f2Path])
+  await btn('收录').click()
+
+  // Must show "文字已保存，正在上传 0/2" (NOT "全部收录"!)
+  await page.locator('.ib-capture').getByText(/文字已保存，正在上传 0\/2/).waitFor()
+  const capIdText = await page.locator('.ib-capture .ib-result').textContent()
+  const slowItemId = Number(/#(\d+)/.exec(capIdText || '')?.[1])
+  assert.ok(slowItemId > 0)
+
+  // Open detail while upload is 0%: actions MUST be disabled
+  await page.locator('.ib-capture .ib-result').click()
+  await dialog.getByText(slowTitle, { exact: true }).waitFor()
+  assert.ok(await dialog.getByRole('button', { name: '保留为便签', exact: true }).isDisabled())
+  assert.ok(await dialog.getByRole('button', { name: '转待办', exact: true }).isDisabled())
+  assert.ok(await dialog.getByRole('button', { name: '忽略', exact: true }).isDisabled())
+  await dialog.getByText(/附件上传中/).waitFor()
+
+  // Verify backend also rejects both convert modes (note/task) with 409 uploads_pending
+  for (const kind of ['note', 'task']) {
+    const status = await page.evaluate(async ({ id, targetKind }) => {
+      const r = await fetch(`/api/inbox/${id}/convert`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ version: 1, targetKind }),
+      })
+      return { status: r.status, body: await r.json() }
+    }, { id: slowItemId, targetKind: kind })
+    assert.equal(status.status, 409)
+    assert.equal(status.body.code, 'uploads_pending')
+  }
+
+  // Close detail, switch to Notes, then Home (TodayPage QuickCapture): shared queue state MUST remain visible!
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  await page.locator('.nav-item[data-page="notes"]').click()
+  await page.locator('.nav-item[data-page="today"]').click()
+  await page.locator('.ib-capture').getByText(/文字已保存，正在上传 0\/2/).waitFor()
+
+  // Release first upload as simulated 500 failure -> banner shows "部分文件失败" while second is held
+  releaseFirst()
+  await page.locator('.ib-capture').getByText(/部分文件失败/).waitFor()
+  // Release last upload
+  releaseLast()
+  await page.locator('.ib-capture .ib-upload-row.is-done').first().waitFor().catch(() => {})
+  // Wait until second finishes (tray keeps failed first file visible!)
+  await page.waitForFunction(() => document.body.innerText.includes('first-delayed.txt') && document.body.innerText.includes('1/2'))
+  // Retry first failed file -> should succeed and banner becomes "全部收录"!
+  await page.locator('.ib-capture').getByRole('button', { name: '重试', exact: true }).click()
+  await page.locator('.ib-capture').getByText(/全部收录/).waitFor()
+  await page.unroute('**/api/inbox/*/attachments/upload*')
+
+  // Open detail from Inbox, convert to note, and verify exact bytes of BOTH attachments from target note
+  await page.locator('.nav-item[data-page="inbox"]').click()
+  await page.locator('.ib-row', { hasText: slowTitle }).click()
+  await dialog.locator('.ib-atts').getByText('first-delayed.txt').waitFor()
+  await dialog.locator('.ib-atts').getByText('last-delayed.txt').waitFor()
+  assert.equal(await dialog.getByRole('button', { name: '保留为便签', exact: true }).isDisabled(), false)
+  await dialog.getByRole('button', { name: '保留为便签', exact: true }).click()
+  await dialog.getByRole('button', { name: '确认转为便签', exact: true }).click()
+  const openNoteBtn = dialog.getByRole('button', { name: /打开便签/ })
+  await openNoteBtn.waitFor()
+  const targetNoteId = Number(/#(\d+)/.exec((await openNoteBtn.textContent()) || '')?.[1])
+  assert.ok(targetNoteId > 0)
+
+  const verified = await page.evaluate(async noteId => {
+    const note = await (await fetch(`/api/notes/${noteId}`)).json()
+    const files = []
+    for (const a of note.attachments) {
+      const text = await (await fetch(`/api/attachments/${a.id}`)).text()
+      files.push({ name: a.name, text })
+    }
+    return files
+  }, targetNoteId)
+  assert.equal(verified.length, 2)
+  assert.equal(verified.find(f => f.name === 'first-delayed.txt')?.text, f1Bytes.toString())
+  assert.equal(verified.find(f => f.name === 'last-delayed.txt')?.text, f2Bytes.toString())
+
+  // Narrow screen (390px) check for linked tasks panel
+  await page.setViewportSize({ width: 390, height: 844 })
+  assert.ok(await dialog.evaluate(n => n.scrollWidth <= n.clientWidth + 1), 'Overflow on 390px detail with linked tasks')
+  assert.ok(uploadHit >= 2)
 
   assert.equal(consoleErrors.length, 0, 'Unexpected page errors: ' + consoleErrors.join('; '))
-  console.log('PASS e2e-inbox-smart: desktop + 390px capture, attachments, batch rule suggestions, apply, atomic convert & linked task')
+  console.log('PASS e2e-inbox-smart: #28 smart inbox + #32 slow/failed upload guard & byte-exact recovery + #34 persistent linked tasks')
 } finally {
   await browser.close()
   rmSync(dir, { recursive: true, force: true })

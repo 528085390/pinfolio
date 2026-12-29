@@ -117,6 +117,16 @@ function* mutate(cmd: Mutation, pg: boolean): Generator<Step, { result: Receipt;
         space(agentId), agentId ? 'agent' : 'owner', String(agentId ?? 'owner'), name,
         existing ? id(existing.id) : null, now, now)
       row = inserted
+      if (c.uploadIntents?.length) {
+        const newId = id(row.id)
+        for (const ui of c.uploadIntents) {
+          yield query(
+            `INSERT INTO inbox_upload_intents(item_id,client_intent_key,file_name,expected_bytes,mime,state,created_at,updated_at,finished_at)
+             VALUES(?,?,?,?,?,'pending',?,?,NULL)`,
+            newId, ui.key, ui.name, ui.bytes, ui.mime, now, now,
+          )
+        }
+      }
     }
   } else {
     const [current] = yield query('SELECT * FROM inbox_items WHERE id=?' + lock, cmd.id)
@@ -125,6 +135,18 @@ function* mutate(cmd: Mutation, pg: boolean): Generator<Step, { result: Receipt;
     const convert = cmd.action === 'inbox_convert'
     checkVersion(current, edit, convert)
     const status = convert ? 'converted' : edit.status ?? String(current.status)
+    // 转换或忽略前校验不存在 pending 上传意图，防止跨客户端在附件尚未入库前抢先结束箱项。
+    if (convert || (!convert && status === 'dismissed')) {
+      const pendingIntents = yield query(
+        "SELECT id, client_intent_key, file_name FROM inbox_upload_intents WHERE item_id=? AND state='pending' ORDER BY id ASC" + lock,
+        cmd.id,
+      )
+      if (pendingIntents.length > 0) {
+        throw new ConflictError('Pending attachment uploads must finish or be cancelled before continuing', {
+          code: 'uploads_pending',
+        })
+      }
+    }
     const kind = edit.targetKind ?? 'note'
     let target: number | null = null
     if (convert) {

@@ -13,6 +13,18 @@
 .ib-fields > .input, .ib-fields > label, .ib-filters .input { flex: 1 1 140px; min-width: 0; }
 .ib-fields select.input, .ib-filters select.input { flex: 0 1 150px; }
 .ib-feedback { background: var(--accent-soft); color: var(--accent-strong); padding: 12px; border-radius: 10px; margin-top: 12px; }
+.ib-feedback.is-uploading { background: var(--surface-2); color: var(--ink); border: 1px solid var(--accent); }
+.ib-feedback.is-neutral { background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line); }
+.ib-upload-block-bar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  padding: 10px 12px; border-radius: 8px; font-size: 13px;
+  background: var(--surface-2); border: 1px solid var(--accent); color: var(--ink);
+}
+.ib-upload-block-bar.is-error { border-color: var(--danger); color: var(--danger); }
+.ib-upload-recover {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%;
+  padding-top: 4px; font-size: 12px; color: var(--danger);
+}
 .ib-result { overflow-wrap: anywhere; text-align: left; border: 0; background: transparent; color: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .ib-list:not(:empty) { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
 .ib-row {
@@ -65,7 +77,20 @@
 .ib-row-wrap + .ib-row-wrap { border-top: 1px solid var(--line); }
 .ib-row-wrap .ib-row { flex: 1 1 auto; min-width: 0; border-top: 0; }
 .ib-row-check { margin-left: 14px; flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
-.ib-atts, .ib-enrich { display: grid; gap: 10px; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); }
+.ib-atts, .ib-enrich, .ib-linked-tasks { display: grid; gap: 10px; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); }
+.ib-linked-list { display: grid; gap: 6px; }
+.ib-linked-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%;
+  padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink); font: inherit; font-size: 13px;
+  text-align: left; cursor: pointer;
+}
+.ib-linked-row:is(:hover,:focus-visible) { background: var(--surface-2); border-color: var(--accent); }
+.ib-linked-title { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+.ib-custom-task-form {
+  display: grid; gap: 8px; padding: 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--surface);
+}
 .ib-enrich-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .ib-enrich-head strong { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; font-size: 14px; }
 .ib-enrich-btns { display: flex; gap: 6px; flex-wrap: wrap; }
