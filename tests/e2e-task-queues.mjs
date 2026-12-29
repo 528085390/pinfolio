@@ -60,6 +60,51 @@ try {
   assert.equal((await api('tasks/' + conflict.id)).status, 'doing')
   assert.deepEqual(errors, [])
   console.log('PASS collab approval cancellation, override, live note, summary and stale version')
+
+  // 同一 runner 中工作流回归可能已留下逾期项，补齐到七条，最先创建高优先级。
+  const previous = await api('tasks?view=overdue')
+  assert.ok(previous.items.length <= 1)
+  const highTitle = prefix + '-high-' + 'A'.repeat(75)
+  await api('tasks', { title: highTitle, priority: 'high', dueDate: '2023-01-01' })
+  for (let i = previous.items.length + 1; i < 7; i++) {
+    await api('tasks', { title: prefix + '-' + i, dueDate: '2020-01-0' + i })
+  }
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
+  await api('tasks', { title: prefix + '-today', dueDate: today })
+  const button = name => page.getByRole('button', { name, exact: true })
+  const queue = name => page.locator('.today-queue').filter({ has: button(name) })
+  const fits = async selector => {
+    const widths = await page.locator(selector).evaluateAll(nodes => nodes.filter(n =>
+      n.scrollWidth > n.clientWidth + 1 || n.getBoundingClientRect().right > innerWidth + 1 ||
+      n.getBoundingClientRect().left < -1 || !n.clientWidth).map(n => n.className))
+    assert.deepEqual(widths, [])
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  }
+  await page.goto(BASE + '/today')
+  const overdue = queue('逾期')
+  await overdue.getByText('还有 2 条 · 查看更多').waitFor()
+  assert.equal(await overdue.locator('.today-count').innerText(), '7')
+  assert.equal(await overdue.locator('.today-entry').count(), 5)
+  assert.equal(await overdue.locator('.today-entry > span').first().innerText(), highTitle)
+  assert.equal(await overdue.locator('.today-priority').first().innerText(), '高优先级')
+  await page.setViewportSize({ width: 390, height: 844 })
+  for (const [name, filter, label] of [['逾期','view=overdue','逾期'], ['待办','status=todo','待办'], ['今日截止','view=today','今天']]) {
+    if (name !== '逾期') await page.goto(BASE + '/today')
+    const expected = await api('tasks?' + filter)
+    assert.equal(await queue(name).locator('.today-count').innerText(), String(expected.items.length))
+    assert.equal(await queue(name).locator('.today-priority').count(), Math.min(expected.items.length,5))
+    await fits('.today-page, .today-queue, .today-entry, .today-priority, .today-count, .today-more, .today-queue h3 button')
+    const get = page.waitForResponse(r => r.url() === BASE + '/api/tasks?' + filter)
+    await (name === '逾期' ? queue(name).locator('.today-more') : button(name)).click()
+    assert.equal((await get).status(), 200)
+    await page.locator('.tasks-page .ib-row').first().waitFor()
+    assert.equal(await page.locator('.task-toolbar').getByRole('button', { name: label, exact: true }).getAttribute('aria-pressed'), 'true')
+    assert.deepEqual(await page.locator('.tasks-page .ib-row strong').allTextContents(),
+      expected.items.map(t => '#' + t.id + ' · ' + t.title))
+    await fits('.tasks-page, .task-toolbar, .task-toolbar .btn')
+  }
+  assert.deepEqual(errors, [])
+  console.log('PASS 7 overdue, 5 shown, 2 more, priority, matching queue links and 390px layout')
 } finally {
   await browser.close()
 }

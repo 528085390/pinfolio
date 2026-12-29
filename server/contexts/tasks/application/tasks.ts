@@ -7,10 +7,7 @@ export class Tasks {
     private ownerKey: () => string) {}
 
   async list(input: Row, agentId?: number) {
-    const query = filters(input, agentId)
-    const rows = await this.store.list(query)
-    const items = rows.slice(0, query.limit)
-    return { items, nextCursor: rows.length > items.length ? String(items.at(-1)!.id) : null }
+    return this.store.list(filters(input, agentId))
   }
 
   get(target: string, agentId?: number) {

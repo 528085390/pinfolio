@@ -140,6 +140,43 @@ await send(401, 'tasks')
   assert.equal((await send(200,'tasks?view=today')).items[0].id,dated.id)
   await post(dated.id,'approve',1)
   assert.equal((await send(200,'tasks?view=today')).items.length,0)
+  // 以独立授权集合验证两库的同一分页契约，已取消和已完成的任务不计入逾期。
+  const high = await create('older high',{priority:'high',dueDate:'2021-01-01'})
+  const first = await create('first',{dueAt:'2020-05-02T23:59:59.998+08:00'})
+  const day = await create('day',{dueDate:'2020-05-02'})
+  const same = await create('same',{dueAt:'2020-05-02T15:59:59.999Z'})
+  const later = await create('later',{dueAt:'2020-05-03T00:00:00+08:00'})
+  const low = await create('low',{priority:'low',dueDate:'2019-01-01'})
+  const last = await create('last',{priority:'low',dueDate:'2019-01-02'})
+  const undated = await create('no deadline')
+  const ordered = [high,first,same,day,later,low,last]
+  const reader = await grant('queue',['tasks:read'],{taskIds:[...ordered,undated].map(r=>r.id)})
+  const pages = async (path: string, expected: typeof ordered, token = '') => {
+    const ids: number[] = []
+    let cursor = ''
+    do {
+      const page = await send(200,path+'&limit=2'+(cursor ? '&cursor='+cursor : ''),token)
+      assert.equal(page.total,expected.length)
+      assert.equal(page.items.length,Math.min(2,expected.length-ids.length))
+      ids.push(...page.items.map((r:any)=>r.id))
+      cursor = page.nextCursor
+      assert.equal(!!cursor, ids.length < expected.length)
+    } while (cursor)
+    assert.deepEqual(ids,expected.map(r=>r.id))
+  }
+  await pages('tasks?view=overdue',ordered)
+  await pages('agent/tasks?status=todo',[high,first,same,day,later,undated,low,last],reader.token)
+  await pages('agent/tasks?view=overdue',[],a.token)
+  await send(400,'tasks?view=overdue&cursor=invalid')
+  const head = await send(200,'tasks?view=overdue&limit=1')
+  await post(high.id,'approve',1)
+  const tail = await send(200,'tasks?view=overdue&cursor='+head.nextCursor)
+  assert.equal(tail.total,6)
+  assert.deepEqual(tail.items.map((r:any)=>r.id),ordered.slice(1).map(r=>r.id))
+  const early = await create('early',{dueAt:today+'T01:00:00+08:00'})
+  const late = await create('late',{dueDate:today})
+  const urgent = await create('urgent',{priority:'high',dueDate:today})
+  await pages('tasks?view=today',[urgent,early,late])
   const item = await send(201,'inbox','',{content:'task-convert'})
   const convert = 'inbox/'+item.id+'/convert'
   const race = await Promise.all(['task','note'].map(targetKind=>request(convert,'',{version:1,targetKind},targetKind)))

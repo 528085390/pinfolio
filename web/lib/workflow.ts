@@ -1,5 +1,8 @@
 import { t } from './i18n'
 
+export const taskQuery = (view: string) => view === 'todo' ? 'status=todo' : 'view=' + view
+export const taskPriorities = (): Record<string,string> => ({ normal: t('普通优先级'), high: t('高优先级'), low: t('低优先级') })
+
 export function confirmTaskApproval(resultNote?: { status: string }) {
   return resultNote?.status !== 'unavailable' || window.confirm(t('成果便签不可用，仍然验收？'))
 }

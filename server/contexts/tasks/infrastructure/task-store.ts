@@ -11,8 +11,9 @@ type Steps<T> = Generator<Statement,T,Rows>
 const query = (sql: string, ...args: Value[]): Statement => ({ sql, args })
 const iso = (v: unknown) => new Date(v as string).toISOString()
 const unavailable = () => new NotFoundError('Task unavailable')
-const select = `SELECT tasks.*, EXISTS(SELECT 1 FROM task_dependencies d JOIN tasks p ON p.id=d.depends_on_task_id
-  WHERE d.task_id=tasks.id AND p.status<>'done') AS blocked FROM tasks`
+const columns = `tasks.*, EXISTS(SELECT 1 FROM task_dependencies d JOIN tasks p ON p.id=d.depends_on_task_id
+  WHERE d.task_id=tasks.id AND p.status<>'done') AS blocked`
+const select = 'SELECT ' + columns + ' FROM tasks'
 
 function present(row: Row, now: ReturnType<typeof calendar>, detail = false) {
   const dueAt = row.due_at ? iso(row.due_at) : null
@@ -43,13 +44,13 @@ function* noteAvailable(noteId: number, agent?: Agent, lock = ''): Steps<boolean
   return !!(yield query('SELECT id FROM notes WHERE id=? AND NOT archived AND ' + range.sql + lock, noteId, ...range.args)).length
 }
 
-function* list(filter: Parameters<TaskStore['list']>[0]): Steps<Row[]> {
+function* list(filter: Parameters<TaskStore['list']>[0], pg: boolean): Steps<Awaited<ReturnType<TaskStore['list']>>> {
   const range = taskRange(yield* reader(filter.agentId))
   const where = [range.sql]
   const args: Value[] = [...range.args]
   const add = (sql: string, ...values: Value[]) => { where.push(sql); args.push(...values) }
   const now = calendar(new Date())
-  if (filter.cursor) add('id<?', filter.cursor)
+  if (typeof filter.cursor === 'number') add('id<?', filter.cursor)
   if (filter.status) add('status=?', filter.status)
   if (filter.assignee) add('assignee_id=?', filter.assignee)
   if (filter.view === 'today' || filter.view === 'overdue') {
@@ -57,8 +58,36 @@ function* list(filter: Parameters<TaskStore['list']>[0]): Steps<Row[]> {
     if (filter.view === 'today') add('(due_date=? OR (due_at>=? AND due_at<?))', now.today, now.start, now.end)
     else add('(due_date<? OR due_at<?)', now.today, now.now)
   } else if (filter.view !== 'all') add('status=?', filter.view)
-  const rows = yield query(select + ' WHERE ' + where.join(' AND ') + ' ORDER BY id DESC LIMIT ?', ...args, filter.limit + 1)
-  return rows.map(r => present(r, now))
+  const { limit, cursor } = filter
+  if (!filter.queue) {
+    const rows = yield query(select + ' WHERE ' + where.join(' AND ') + ' ORDER BY id DESC LIMIT ?', ...args, limit + 1)
+    return { items: rows.slice(0, limit).map(r => present(r, now)), nextCursor: rows.length > limit ? String(rows[limit-1].id) : null }
+  }
+
+  // 上海自然日按当日最后一毫秒排序。两个驱动统一为 UTC 毫秒，无截止排在同级最后。
+  const deadline = pg
+    ? `CAST(EXTRACT(EPOCH FROM COALESCE(due_at, (due_date || 'T15:59:59.999Z')::timestamptz)) * 1000 AS BIGINT)`
+    : `CAST(ROUND(unixepoch(COALESCE(due_at, due_date || 'T15:59:59.999Z'), 'subsec') * 1000) AS INTEGER)`
+  const after = typeof cursor === 'object' ? 'WHERE (urgency, deadline, -id) > (?, ?, ?)' : ''
+  if (typeof cursor === 'object') args.push(cursor.rank, cursor.deadline, -cursor.id)
+  // 同一语句内先限定可见集合，再计数和按完整排序键翻页。即使游标对应任务已完成也能续读。
+  const rows = yield query(`WITH eligible AS (
+    SELECT id, CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END AS urgency,
+      COALESCE(${deadline}, 8640000000000000) AS deadline
+    FROM tasks WHERE ${where.join(' AND ')}
+  ), page AS (
+    SELECT * FROM eligible ${after} ORDER BY urgency, deadline, id DESC LIMIT ?
+  )
+  SELECT ${columns}, page.urgency, page.deadline, totals.total
+  FROM (SELECT COUNT(*) AS total FROM eligible) totals
+  LEFT JOIN page ON TRUE LEFT JOIN tasks ON tasks.id=page.id
+  ORDER BY page.urgency, page.deadline, page.id DESC`, ...args, limit + 1)
+  const last = rows[limit-1]
+  return {
+    total: Number(rows[0].total),
+    items: rows[0].id == null ? [] : rows.slice(0, limit).map(r => present(r, now)),
+    nextCursor: rows.length > limit ? [last.urgency, last.deadline, last.id].join('_') : null,
+  }
 }
 
 function* get(target: number, agentId?: number): Steps<Row> {
@@ -362,7 +391,7 @@ function* mutateNote(cmd: Command, pg: boolean): Steps<{ result: Receipt; replay
 function store(run: <T>(steps: Steps<T>, write: boolean) => Promise<T>, pg: boolean): TaskStore {
   return {
     get: (target, agent) => run(get(target, agent), false),
-    list: f => run(list(f), false),
+    list: f => run(list(f, pg), false),
     write: cmd => run(mutate(cmd, pg), true),
     addNote: cmd => run(mutateNote(cmd, pg), true),
     undoNote: cmd => run(mutateNote(cmd, pg), true),

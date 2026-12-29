@@ -41,13 +41,20 @@ export function calendar(now: Date) {
   const start = Date.parse(today + 'T00:00:00+08:00')
   return { today, now: now.toISOString(), start: new Date(start).toISOString(), end: new Date(start + 86400000).toISOString() }
 }
+function queueCursor(value: unknown) {
+  const parts = /^([012])_(-?\d{1,16})_(\d+)$/.exec(text(value, 48, true))
+  if (!parts || !Number.isSafeInteger(Number(parts[2]))) return invalid()
+  return { rank: Number(parts[1]), deadline: Number(parts[2]), id: id(parts[3]) }
+}
 export function filters(input: Row, agentId?: number) {
   fields(input, ['view','status','assignee','limit','cursor'])
   const limit = id(input.limit ?? 20)
   if (limit > 50) invalid()
-  return { agentId, limit, view: one(input.view ?? 'all', ['today','overdue','in_review','done','all']),
-    status: input.status === undefined ? undefined : one(input.status, statuses),
-    cursor: input.cursor === undefined ? undefined : id(input.cursor),
+  const view = one(input.view ?? 'all', ['today','overdue','in_review','done','all'])
+  const status = input.status === undefined ? undefined : one(input.status, statuses)
+  const queue = view === 'today' || view === 'overdue' || (view === 'all' && status === 'todo')
+  return { agentId, limit, view, status, queue,
+    cursor: input.cursor === undefined ? undefined : queue ? queueCursor(input.cursor) : id(input.cursor),
     assignee: input.assignee === undefined || input.assignee === 'owner' ? input.assignee
       : String(id(text(input.assignee, 40).replace(/^agent:/,''))) }
 }
@@ -155,7 +162,7 @@ export function transition(cmd: Command, row: Row, now: string) {
 }
 
 export interface TaskStore {
-  list(filter: ReturnType<typeof filters>): Promise<Row[]>
+  list(filter: ReturnType<typeof filters>): Promise<{ items: Row[]; nextCursor: string | null; total?: number }>
   get(id: number, agentId?: number): Promise<Row>
   write(cmd: Command): Promise<{ result: Receipt; replayed: boolean }>
   addNote?(cmd: Command): Promise<{ result: Receipt; replayed: boolean }>

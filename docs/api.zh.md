@@ -267,7 +267,7 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | GET/PATCH | `/agent/tasks/:id` | 读取获准任务，写仅可带 version 开始 doing |
 | POST | `/agent/tasks/:id/submit` | 按同一交付规则进入 in_review，不能验收 |
 
-列表支持 view（all、today、overdue、in_review、done）、status、assignee（owner 或 Agent ID）、cursor 和 limit，按 ID 倒序返回 `{items,nextCursor}`，默认 20、最大 50。dueDate 是上海自然日，dueAt 须带 Z 或偏移，存 UTC，二者互斥。任一前置未完成都派生 blocked，包括已取消。sourceKind 可用 note 并传已授权 sourceId。成果不可读时仅返回 `resultNote: {status:"unavailable"}`。
+列表支持 view（all、today、overdue、in_review、done）、status、assignee（owner 或 Agent ID）、cursor 和 limit，默认 20、最大 50。今日和逾期视图以及 `view=all`（可省略）下的 `status=todo` 返回 `{items,nextCursor,total}`，total 只统计当前授权和筛选范围内的任务。先按高、普通、低优先级，再按截止时间升序（仅日期按上海当天最后一毫秒，无截止在同级最后），最后按 ID 倒序。其他列表仍按 ID 倒序返回 `{items,nextCursor}`。翻页时保持筛选条件不变并原样传回 nextCursor，旧的纯 ID 队列游标需从首页重新获取。dueDate 是上海自然日，dueAt 须带 Z 或偏移，存 UTC，二者互斥。任一前置未完成都派生 blocked，包括已取消。sourceKind 可用 note 并传已授权 sourceId。成果不可读时仅返回 `resultNote: {status:"unavailable"}`。
 
 变更传 version，依赖编辑可选版本。Agent 写必带 Idempotency-Key，所有者可选。返回 id、version、status、updatedAt，交付引用可用时另有 resultNoteId。重放使用相同身份、原键、原请求。详见[受限令牌](agent.zh.md#任务权限与交付)。
 

@@ -3,7 +3,7 @@ import { ChevronRight, CircleCheck, ListChecks, Plus, X } from 'lucide-react'
 import { request } from '../lib/api'
 import { t } from '../lib/i18n'
 import { Spinner } from '../components/ui'
-import { confirmTaskApproval, eventSummary, taskState as state, taskActivity as activity } from '../lib/workflow'
+import { confirmTaskApproval, eventSummary, taskPriorities as priority, taskQuery, taskState as state, taskActivity as activity } from '../lib/workflow'
 import { ProjectPicker } from './ProjectPicker'
 import '../styles/inbox.css'
 import '../styles/tasks.css'
@@ -23,8 +23,7 @@ type Page<T> = { items: T[]; nextCursor: string | null }
 type Props = { initialView?: string; target?: number; openNote: (id: number) => void }
 type Save = (path: string, data: object, method?: string) => void
 
-const views = () => ({ today: t('今天'), overdue: t('逾期'), in_review: t('待我验收'), done: t('已完成'), all: t('全部') })
-const priority = (): Record<string,string> => ({ normal: t('普通优先级'), high: t('高优先级'), low: t('低优先级') })
+const views = () => ({ today: t('今天'), overdue: t('逾期'), todo: t('待办'), in_review: t('待我验收'), done: t('已完成'), all: t('全部') })
 const local = (iso: string) => {
   const value = new Date(iso)
   return new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0,23)
@@ -240,7 +239,7 @@ export default function TasksPage({ target, openNote, initialView }: Props) {
     const n = ++serial.current
     fail(false)
     try {
-      const result = await request<Page<Task>>('/tasks?view=' + view + (cursor ? '&cursor=' + cursor : ''))
+      const result = await request<Page<Task>>('/tasks?' + taskQuery(view) + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''))
       if (n === serial.current) setPage(old => cursor && old ? { ...result, items: old.items.concat(result.items) } : result)
     } catch { if (n === serial.current) fail(true) }
   }

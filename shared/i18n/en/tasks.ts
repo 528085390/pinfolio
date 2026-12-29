@@ -5,6 +5,7 @@ export const tasks: Dict = {
   '交付': 'Delivery',
   '交付说明': 'Delivery summary',
   '今天': 'Today',
+  '还有 {n} 条 · 查看更多': '{n} more · View all',
   '任务已变更或依赖冲突，请刷新核对。': 'Task or dependency conflict. Refresh and check the latest version.',
   '任务标题': 'Task title',
   '任务详情': 'Task details',

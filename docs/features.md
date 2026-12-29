@@ -32,4 +32,4 @@ Paste text or a link, review its source and author, filter by status, source or 
 
 ## Tasks
 
-Convert an inbox item to a task, or create and assign work in Tasks. Switch between Today, Overdue, Awaiting my review, Done and All. Dates follow Shanghai days and precise times use local input. Remove or replace cancelled prerequisites to unblock work. Check the requirements, references, progress and delivery before approving. Missing result notes show a warning. Requesting changes and reopening require a reason.
+Convert an inbox item to a task, or create and assign work in Tasks. Switch between Today, Overdue, To do, Awaiting my review, Done and All. Dates follow Shanghai days and precise times use local input. Remove or replace cancelled prerequisites to unblock work. Check the requirements, references, progress and delivery before approving. If the result note is unavailable, both Tasks and Collaboration ask you to confirm before approval. The Today, Overdue and To do cards show the five highest-ranked tasks and the total. Open the heading or remaining count to see the same filtered list. Requesting changes and reopening require a reason.

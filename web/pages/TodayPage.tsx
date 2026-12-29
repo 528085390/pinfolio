@@ -3,7 +3,7 @@ import { ArrowUpRight, BellRing, CalendarClock, CalendarDays, CircleCheck, Clock
 import { request } from '../lib/api'
 import { t } from '../lib/i18n'
 import { HOME_KEY, readHome, type Page } from '../lib/paths'
-import { eventSummary, taskState } from '../lib/workflow'
+import { eventSummary, taskPriorities, taskQuery, taskState } from '../lib/workflow'
 import { QuickCapture, type Attempt } from './InboxPage'
 import '../styles/today.css'
 
@@ -16,39 +16,46 @@ type Props = {
   openAsset: (id: number) => void
   openNote: (id: number) => void
 }
-type Task = { id: number; title: string; status: string; dueAt?: string; dueDate?: string }
+type Task = { id: number; title: string; status: string; priority: string; dueAt?: string; dueDate?: string }
 type Incident = { id: number; type: string; summary: string }
 type Renewal = { id: number; name: string; due: string }
-type Row = { id: number; label: string; meta?: string; open: () => void }
+type Row = { id: number; label: string; meta?: string; priority?: string; open: () => void }
+type Preview<T> = { items: T[]; total?: number }
 type Feed<T> = {
-  title: string; icon: typeof Clock; load: () => Promise<T[]>; row: (item: T) => Row
+  title: string; icon: typeof Clock; load: () => Promise<Preview<T>>; row: (item: T) => Row
   more: () => void; revision: number
 }
 
 // 分栏独立加载，接口失败时不把错误显示成空队列。
 function Queue<T>({ title, icon: Icon, load, row, more, revision }: Feed<T>) {
-  const [items, setItems] = useState<T[]>()
+  const [page, setPage] = useState<Preview<T>>()
   const [failed, setFailed] = useState(false)
   const [retry, refresh] = useState(0)
   useEffect(() => {
     let active = true
     setFailed(false)
-    setItems(undefined)
-    load().then(result => { if (active) setItems(result) }).catch(() => { if (active) setFailed(true) })
+    setPage(undefined)
+    load().then(result => { if (active) setPage(result) }).catch(() => { if (active) setFailed(true) })
     return () => { active = false }
   }, [revision, retry])
+  const items = page?.items.slice(0, 5)
+  const remaining = (page?.total ?? 0) - (items?.length ?? 0)
   return <section className="card today-queue">
-    <h3><button onClick={more}><Icon size={17} />{title}<ArrowUpRight size={15} /></button></h3>
+    <h3><button onClick={more}><Icon size={17} />{title}<ArrowUpRight size={15} /></button>
+      {page?.total != null && <span className="today-count">{page.total}</span>}</h3>
     {failed ? <button className="btn btn-sm" onClick={() => refresh(n => n+1)}>{t('加载失败，重试')}</button>
       : !items ? <span role="status">{t('加载中…')}</span>
       : !items.length ? <span className="muted">{t('暂无事项')}</span>
-      : items.slice(0, 5).map(row).map(item => <button key={item.id} className="today-entry" onClick={item.open}>
-        <span>{item.label}</span><small>#{item.id} {item.meta}</small>
+      : items.map(row).map(item => <button key={item.id} className="today-entry" onClick={item.open}>
+        <span>{item.label}</span><small>
+          {item.priority && <span className="today-priority" data-priority={item.priority}>{taskPriorities()[item.priority]}</span>}
+          #{item.id} {item.meta}</small>
       </button>)}
+    {remaining > 0 && <button className="btn btn-ghost today-more" onClick={more}>{t('还有 {n} 条 · 查看更多', { n: remaining })}</button>}
   </section>
 }
 
-const list = async <T,>(path: string) => (await request<{ items: T[] }>(path + '&limit=5')).items
+const list = <T,>(path: string) => request<Preview<T>>(path + '&limit=5')
 const guideKey = 'pinboard-workflow-guide'
 function guideVisible() {
   try { return localStorage.getItem(guideKey) !== 'skip' } catch { return true }
@@ -60,8 +67,11 @@ export default function TodayPage(props: Props) {
   const [guide, showGuide] = useState(guideVisible)
   const [home, setHome] = useState(readHome)
   const taskRow = (task: Task) => ({
-    id: task.id, label: task.title, open: () => openTask(task.id),
+    id: task.id, label: task.title, priority: task.priority, open: () => openTask(task.id),
     meta: taskState(task.status) + ' · ' + (task.dueAt ? new Date(task.dueAt).toLocaleString() : task.dueDate || t('无截止时间')),
+  })
+  const queue = (view: 'today' | 'overdue' | 'todo') => ({
+    load: () => list<Task>('/tasks?' + taskQuery(view)), more: () => openTask(undefined, view), row: taskRow, revision,
   })
   return <div className="page page-wide ib-page today-page">
     <div className="ib-actions">
@@ -84,19 +94,16 @@ export default function TodayPage(props: Props) {
     </section>}
     <QuickCapture {...props} refreshMeta={() => { props.refreshMeta(); refresh(n => n+1) }} />
     <div className="today-grid">
-      <Queue title={t('今日截止')} icon={CalendarDays} revision={revision} row={taskRow}
-        load={() => list<Task>('/tasks?view=today')} more={() => openTask(undefined, 'today')} />
+      <Queue title={t('今日截止')} icon={CalendarDays} {...queue('today')} />
       <Queue title={t('待我验收')} icon={CircleCheck} revision={revision} row={taskRow}
         load={() => list<Task>('/tasks?view=in_review')} more={() => navigate('collab')} />
       <Queue title={t('未处理的严重事件')} icon={BellRing} revision={revision}
         load={() => list<Incident>('/events?severity=critical&handlingStatus=new')} more={() => openEvent()}
         row={ev => ({ id: ev.id, label: eventSummary(ev), open: () => openEvent(ev.id) })} />
-      <Queue title={t('逾期')} icon={Clock} revision={revision} row={taskRow}
-        load={() => list<Task>('/tasks?view=overdue')} more={() => openTask(undefined, 'overdue')} />
-      <Queue title={t('待办')} icon={ListChecks} revision={revision} row={taskRow}
-        load={() => list<Task>('/tasks?status=todo')} more={() => navigate('tasks')} />
+      <Queue title={t('逾期')} icon={Clock} {...queue('overdue')} />
+      <Queue title={t('待办')} icon={ListChecks} {...queue('todo')} />
       <Queue title={t('近期续费（30 天内）')} icon={CalendarClock} revision={revision}
-        load={async () => (await Promise.all(['week', 'month'].map(b => list<Renewal>('/renewals?bucket=' + b)))).flat()}
+        load={async () => ({ items: (await Promise.all(['week', 'month'].map(b => list<Renewal>('/renewals?bucket=' + b)))).flatMap(p => p.items) })}
         more={() => navigate('assets')} row={r => ({ id: r.id, label: r.name, meta: r.due, open: () => openAsset(r.id) })} />
     </div>
   </div>
