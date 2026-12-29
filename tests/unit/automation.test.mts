@@ -1,10 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { evaluate, fixture, parseSpec } from '../../server/contexts/events/domain/automation.js'
 import { MIGRATIONS, migrate } from '../../server/migrations.js'
 import { PG_IDENTITY_TABLES, PG_HIGH_WATER_IDENTITY_TABLES } from '../../server/db/pg/verify-migration.js'
 import { PG_BACKUP_TABLES } from '../../server/contexts/backup/infrastructure/pg-backup-collect.js'
+import { runAutomationContract } from './automation-contract.mts'
 
 test('v22 upgrades once, PG backup includes automation and protects both ID sequences', () => {
   const db = new DatabaseSync(':memory:')
@@ -36,4 +40,104 @@ test('rules use literal AND, half-open local overnight windows, fixed placeholde
   for (const action of [{ id: 'task', title: '{secret}' }, { id: 'task', title: 'x', assigneeId: 1 },
     { id: 'task', title: 'a'.repeat(201) }, { id: 'notify', channelId: 1, url: 'x' }, { id: 'http' }, { id: 'delete' }])
     assert.throws(() => parseSpec({ ...spec, actionSpecs: [action] }))
+})
+
+test('SQLite v23 automation end-to-end contract, crash recovery, loop & rate limits', async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'auto-sqlite-'))
+  const prevData = process.env.PINBOARD_DATA
+  const prevWorker = process.env.AUTOMATION_WORKER
+  process.env.PINBOARD_DATA = dataDir
+  process.env.AUTOMATION_WORKER = '0'
+  t.after(() => {
+    if (prevData === undefined) delete process.env.PINBOARD_DATA
+    else process.env.PINBOARD_DATA = prevData
+    if (prevWorker === undefined) delete process.env.AUTOMATION_WORKER
+    else process.env.AUTOMATION_WORKER = prevWorker
+  })
+
+  const { db } = await import('../../server/db.js')
+  const { createApp, container } = await import('../../server/app.js')
+  t.after(() => {
+    try { db.close() } catch { /* ignore */ }
+    try { rmSync(dataDir, { recursive: true, force: true }) } catch { /* ignore */ }
+  })
+  const app = createApp()
+
+  // AUTOMATION_WORKER=0 must skip scheduler registration
+  assert.ok(!container.monitoring.scheduler.getSnapshots().some(j => j.name === 'automation_rules_worker'))
+
+  const setup = await app.request('/api/auth/setup', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:7788' },
+    body: JSON.stringify({ password: 'test-password-1234' }),
+  })
+  assert.equal(setup.status, 200)
+  const ownerCookie = setup.headers.get('set-cookie')?.split(';')[0] ?? ''
+  assert.ok(ownerCookie)
+
+  const agentRes = await app.request('/api/auth/agents', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:7788', cookie: ownerCookie },
+    body: JSON.stringify({
+      name: 'restricted',
+      description: 'no automation',
+      noteIds: [],
+      scopes: ['events:read', 'monitors:read', 'tasks:read'],
+      expiresAt: '2035-01-01T00:00:00Z',
+    }),
+  })
+  assert.equal(agentRes.status, 201)
+  const { token: agentBearer } = await agentRes.json() as { token: string }
+
+  await runAutomationContract({
+    app,
+    automation: container.identity.automation,
+    ownerCookie,
+    agentBearer,
+    count: async (sql, args = []) => Number((db.prepare(sql).get(...args) as { c: number }).c),
+    exec: async (sql, args = []) => { db.prepare(sql).run(...args) },
+    seedMonitor: async (name, group) => {
+      const now = new Date().toISOString()
+      const r = db.prepare(
+        `INSERT INTO monitors(name,type,url,interval,retry_interval,active,group_name,created_at,updated_at)
+         VALUES(?,'http','https://example.test',60,5,1,?,?,?)`,
+      ).run(name, group ?? '', now, now)
+      return Number(r.lastInsertRowid)
+    },
+    seedChannel: async (kind, enabled, events) => {
+      const r = db.prepare(
+        `INSERT INTO notification_channels(kind,enabled,events,target,gap,retries,timeout)
+         VALUES(?,?,?,'enc:v1:secret-placeholder',30,3,10)`,
+      ).run(kind, enabled ? 1 : 0, ',' + events.join(',') + ',')
+      return Number(r.lastInsertRowid)
+    },
+    publishMonitorEvent: async ({ monitorId, incidentId, type, kind, endReason, summary }) => {
+      const res = await container.identity.events.publish({
+        type,
+        source: 'monitor',
+        sourceKey: `monitor:incident:${incidentId}:${type.endsWith('opened') ? 'opened' : 'closed'}`,
+        resourceKind: 'monitor',
+        resourceId: String(monitorId),
+        occurredAt: new Date().toISOString(),
+        severity: type.endsWith('opened') ? 'critical' : 'info',
+        summary: summary ?? `${type} ${incidentId}`,
+        payload: { incidentId, monitorId, kind, ...(endReason ? { endReason } : {}) },
+      })
+      return { id: res.id, publishSeq: res.publishSeq }
+    },
+    publishTaskEvent: async (taskId, summary) => {
+      const res = await container.identity.events.publish({
+        type: 'task.overdue',
+        source: 'task',
+        sourceKey: `task:${taskId}:overdue:test`,
+        resourceKind: 'task',
+        resourceId: String(taskId),
+        occurredAt: new Date().toISOString(),
+        severity: 'warning',
+        summary: summary ?? `Task ${taskId} overdue`,
+        payload: { taskId },
+      })
+      return { id: res.id, publishSeq: res.publishSeq }
+    },
+  })
 })

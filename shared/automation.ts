@@ -40,13 +40,67 @@ export type Preview = {
   event: Fact; matched: boolean; reasons: string[]
   actions: (ActionSpec & { operationKey: string })[]
 }
+export type RunStatus = typeof statuses[number]
+export type ActionStatus = Exclude<RunStatus, 'skipped'>
+export type ActionHistoryEntry = { at: string; reason: string }
+export type ActionRun = {
+  actionId: 'task' | 'suggest' | 'notify'
+  operationKey: string
+  status: ActionStatus
+  attempt: number
+  receiptRef: string | null
+  retryAt: string | null
+  leaseUntil: string | null
+  error: string | null
+  history: ActionHistoryEntry[]
+}
+export type RecentRun = {
+  id: number
+  eventId: number
+  ruleVersion: number
+  matched: boolean
+  status: RunStatus
+  startedAt: string
+  finishedAt: string | null
+  error: string | null
+}
+export type RuleListItem = Rule & {
+  lastRun: string | null
+  lastError: string | null
+  recentRuns: RecentRun[]
+}
 export type Run = {
   id: number; ruleId: number; eventId: number; ruleVersion: number; matched: boolean
-  status: typeof statuses[number]; attempt: number; error: string | null
+  status: RunStatus; attempt: number; error: string | null
   startedAt: string; finishedAt: string | null
   snapshot: { rule: Rule; preview: Preview; replay: boolean }
-  actions: {
-    actionId: string; operationKey: string; status: string; attempt: number; receiptRef: string | null
-    retryAt: string | null; leaseUntil: string | null; error: string | null; history: { at: string; reason: string }[]
-  }[]
+  actions: ActionRun[]
+}
+export type RunPage = { items: Run[]; nextCursor: string | null }
+export type AutomationOptions = {
+  timeZone: string
+  workerEnabled: boolean
+  monitors: { id: number; name: string; group: string | null }[]
+  assets: { id: number; name: string; tags: string[] }[]
+  channels: { id: number; kind: 'webhook' | 'email'; enabled: boolean; events: string[] }[]
+  events: { id: number; type: string; summary: string; resourceId: string; occurredAt: string }[]
+}
+export type ReplayPreview = {
+  previews: Preview[]
+  alreadyPlanned: number[]
+}
+export type ReplayResult = {
+  planned: number
+  skipped: number
+  existing: number
+  runs: Run[]
+}
+export type TickResult = {
+  planned: number
+  skipped: number
+  executed: number
+  succeeded: number
+  retrying: number
+  failed: number
+  budgetExhausted: boolean
 }

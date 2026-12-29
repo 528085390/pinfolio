@@ -1,9 +1,20 @@
 import { ValidationError } from '../../../shared/domain/errors.js'
 import { deriveDedupKey, positive, sanitizeSummary, type Row } from './event.js'
 import {
-  triggers, priorities, severities, handling, incidents,
-  type ActionSpec, type Spec, type Rule, type Fact, type Preview,
+  triggers, priorities, severities, handling, incidents, statuses,
+  type ActionSpec, type ActionStatus, type Spec, type Rule, type Fact, type Preview, type RunStatus,
 } from '../../../../shared/automation.js'
+
+export const RULE_BATCH = 50
+export const WORKER_BATCH = 10
+export const WORKER_CONCURRENCY = 2
+export const RULE_RATE_LIMIT = 20
+export const GLOBAL_BUDGET = 60
+export const MAX_ATTEMPTS = 3
+export const LEASE_MS = 30_000
+export const BACKOFF_BASE_MS = 30_000
+export const REPLAY_LIMIT = 20
+export const WINDOW_MS = 60_000
 
 export function invalid(): never { throw new ValidationError('Invalid automation input') }
 export function fields(input: unknown, keys: string[]): Row {
@@ -97,4 +108,47 @@ export function fixture(rule: Rule): Fact {
     occurredAt: new Date().toISOString(), tags: ['demo'], priority: type === 'task.overdue' ? 'high' : undefined,
     ...(type.startsWith('monitor.') ? { incidentId: 1, incident: type.endsWith('opened') ? 'down' : 'recovered' } : {}),
   }
+}
+
+export function sanitizeAutomationError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? 'execution_failed')
+  return sanitizeSummary(raw.split(/[\r\n]/, 1)[0], 200) || 'execution_failed'
+}
+
+export function recomputeRunStatus(actions: readonly { status: ActionStatus; error: string | null }[]): {
+  status: RunStatus
+  terminal: boolean
+  error: string | null
+} {
+  if (!actions.length) return { status: 'skipped', terminal: true, error: null }
+  const firstError = actions.find(a => a.status === 'failed' && a.error)?.error ?? null
+  if (actions.some(a => a.status === 'running')) return { status: 'running', terminal: false, error: firstError }
+  if (actions.some(a => a.status === 'retrying')) return { status: 'retrying', terminal: false, error: firstError }
+  if (actions.some(a => a.status === 'pending')) return { status: 'pending', terminal: false, error: firstError }
+  if (actions.some(a => a.status === 'failed')) return { status: 'failed', terminal: true, error: firstError }
+  if (actions.every(a => a.status === 'cancelled')) return { status: 'cancelled', terminal: true, error: null }
+  return { status: 'succeeded', terminal: true, error: null }
+}
+
+export type RunFilter = { status?: RunStatus; cursor?: number; limit: number }
+
+export function parseRunFilter(query: Record<string, string | undefined>): RunFilter {
+  const allowed = ['status', 'cursor', 'limit']
+  if (Object.keys(query).some(k => !allowed.includes(k))) invalid()
+  const out: RunFilter = { limit: query.limit ? positive(query.limit) : 20 }
+  if (out.limit > 50) invalid()
+  if (query.status !== undefined && query.status !== '') out.status = choice(query.status, statuses)
+  if (query.cursor !== undefined && query.cursor !== '') out.cursor = positive(query.cursor)
+  return out
+}
+
+export function parseReplayInput(input: Row): { eventIds: number[]; confirm: boolean; version?: number } {
+  fields(input, ['eventIds', 'confirm', 'version'])
+  if (!Array.isArray(input.eventIds) || !input.eventIds.length || input.eventIds.length > REPLAY_LIMIT) invalid()
+  const ids = [...new Set(input.eventIds.map(v => positive(v)))]
+  const confirm = input.confirm === true
+  if (input.confirm !== undefined && typeof input.confirm !== 'boolean') invalid()
+  if (confirm) return { eventIds: ids, confirm: true, version: positive(input.version) }
+  if (input.version !== undefined) return { eventIds: ids, confirm: false, version: positive(input.version) }
+  return { eventIds: ids, confirm: false }
 }

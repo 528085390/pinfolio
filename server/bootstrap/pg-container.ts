@@ -373,9 +373,11 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     () => (opts.secretKey ?? loadKey(dataDir)).toString('hex'),
     pgEventWebhooks(uow, { getKey: () => opts.secretKey ?? loadKey(dataDir) }),
   )
+  const automationWorkerEnabled = process.env.AUTOMATION_WORKER !== '0'
   const automation = new Automation(
     automationStore(pgRunner(uow), true),
     (kind, value) => receiptHash((opts.secretKey ?? loadKey(dataDir)).toString('hex'), kind, value),
+    { workerEnabled: automationWorkerEnabled },
   )
   const automationRoute = createAutomationRoute(automation, ownerHandler(identityUseCases, demoInfo))
   const eventRoute = createEventRoute(events, ownerHandler(identityUseCases, demoInfo))
@@ -870,6 +872,19 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
           await events.dispatchWebhooksOnce()
         } catch (err) {
           console.warn('[events] webhook dispatch failed: ' + redactLogText((err as Error)?.message || String(err)))
+        }
+      },
+    })
+  }
+  if (automationWorkerEnabled) {
+    scheduler.register({
+      name: 'automation_rules_worker',
+      intervalMs: 5_000,
+      run: async (signal) => {
+        try {
+          await automation.tick(signal)
+        } catch (err) {
+          console.warn('[automation] tick failed: ' + redactLogText((err as Error)?.message || String(err)))
         }
       },
     })
