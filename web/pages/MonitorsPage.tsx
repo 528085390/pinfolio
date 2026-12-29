@@ -1,4 +1,7 @@
 import { IncidentDesk } from './monitors/IncidentDesk'
+import { SavedViewsBar } from '../components/SavedViewsBar'
+import { ViewResultsPanel } from '../components/ViewResultsPanel'
+import type { MonitorViewFilter, SavedViewDto } from '../../shared/views'
 import { useEffect, useState } from 'react'
 import { Activity, AlertTriangle } from 'lucide-react'
 import type { MonitorSummary } from '../lib/api'
@@ -20,6 +23,8 @@ export function MonitorsPage({
   relationMonitor, clearRelation, focusId = null,
   onFocusDone,
   onOpenAsset,
+  initialView,
+  onClearInitialView,
 }: {
   incidentTarget?: { monitorId: number; id?: number }
   onTargetDone?: () => void
@@ -30,8 +35,19 @@ export function MonitorsPage({
   /** 定位+高亮做完后回调，让上层把 focusId 清掉 */
   onFocusDone?: () => void
   onOpenAsset?: (id: number) => void
+  initialView?: SavedViewDto | null
+  onClearInitialView?: () => void
 }) {
   const M = useMonitors({ onSummary, focusId, onFocusDone })
+  const [savedView, setSavedView] = useState<SavedViewDto | null>(null)
+  const [editView, setEditView] = useState<SavedViewDto | null>(null)
+  const [svRev, setSvRev] = useState(0)
+  useEffect(() => {
+    if (initialView) {
+      setSavedView(initialView)
+      onClearInitialView?.()
+    }
+  }, [initialView, onClearInitialView])
 
   const [creating, setCreating] = useState(false)
   // undefined 显示观测项，null 显示所有故障，数字限定到单项。
@@ -72,6 +88,33 @@ export function MonitorsPage({
       {showIncidents ? <IncidentDesk targetId={incidentTarget?.monitorId === scope ? incidentTarget?.id : undefined}
         onTargetDone={onTargetDone} key={scope ?? 'all'} monitorId={scope ?? undefined}
         names={new Map(M.all.map(m => [m.id, m.name]))} clear={() => setScope(null)} /> : <>
+      <SavedViewsBar
+        resourceKind="monitor"
+        activeViewId={savedView?.id ?? null}
+        onSelectView={(v) => setSavedView(v)}
+        externalEditView={editView}
+        onClearExternalEdit={() => setEditView(null)}
+        onChanged={() => setSvRev((n) => n + 1)}
+        getCurrentFilter={(): MonitorViewFilter => {
+          const f: MonitorViewFilter = {}
+          if (M.status === 'down') f.states = ['down', 'missing']
+          else if (M.status) f.states = [M.status as NonNullable<MonitorViewFilter['states']>[number]]
+          if (M.group !== '') {
+            const g = M.groups.find((gr) => gr.id === M.group)
+            if (g?.name) f.groups = [g.name]
+          }
+          if (M.searchInput.trim()) f.q = M.searchInput.trim()
+          return f
+        }}
+      />
+      {savedView ? (
+        <ViewResultsPanel
+          view={savedView}
+          revision={svRev}
+          onEdit={() => setEditView(savedView)}
+          onOpenItem={(item) => M.setOpenId(Number(item.id))}
+        />
+      ) : <>
       <MonitorStats
         summary={M.summary}
         status={M.status}
@@ -132,13 +175,14 @@ export function MonitorsPage({
       ) : (
         <MonitorTable shown={M.shown} onOpen={M.setOpenId} />
       )}
+      </>}
 
       <MonitorDrawer
         creating={creating}
         id={M.openId}
         flavor={M.meta?.flavor ?? 'fork'}
         onClose={() => { setCreating(false); M.setOpenId(null) }}
-        onChanged={() => { if (creating) M.clearFilters(); void M.load(true) }}
+        onChanged={() => { if (creating) M.clearFilters(); void M.load(true); setSvRev((n) => n + 1) }}
         onIncidents={id => { M.setOpenId(null); setScope(id) }}
         onOpenAsset={onOpenAsset}
       />

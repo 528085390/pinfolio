@@ -5,6 +5,8 @@ import { t } from '../lib/i18n'
 import { HOME_KEY, readHome, type Page } from '../lib/paths'
 import { eventSummary, taskPriorities, taskQuery, taskState } from '../lib/workflow'
 import { QuickCapture, type Attempt } from './InboxPage'
+import { MyViewsSection } from '../components/MyViewsSection'
+import type { SavedViewDto } from '../../shared/views'
 import '../styles/today.css'
 
 type Props = {
@@ -15,6 +17,8 @@ type Props = {
   openEvent: (id?: number) => void
   openAsset: (id: number) => void
   openNote: (id: number) => void
+  openView: (view: SavedViewDto) => void
+  openViewItem: (view: SavedViewDto, item: Record<string, unknown>) => void
 }
 type Task = { id: number; title: string; status: string; priority: string; dueAt?: string; dueDate?: string }
 type Incident = { id: number; type: string; summary: string }
@@ -106,5 +110,6 @@ export default function TodayPage(props: Props) {
         load={async () => ({ items: (await Promise.all(['week', 'month'].map(b => list<Renewal>('/renewals?bucket=' + b)))).flatMap(p => p.items) })}
         more={() => navigate('assets')} row={r => ({ id: r.id, label: r.name, meta: r.due, open: () => openAsset(r.id) })} />
     </div>
+    <MyViewsSection revision={revision} onOpenView={props.openView} onOpenItem={props.openViewItem} />
   </div>
 }

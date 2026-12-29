@@ -1,4 +1,8 @@
+import { useEffect, useState } from 'react'
 import { RenewalDesk } from './assets/RenewalDesk'
+import { SavedViewsBar } from '../components/SavedViewsBar'
+import { ViewResultsPanel } from '../components/ViewResultsPanel'
+import type { AssetViewFilter, SavedViewDto } from '../../shared/views'
 import { Plus, Package } from 'lucide-react'
 import type { FieldDef, Stats, Tag } from '../lib/api'
 import { Button, Empty, Spinner } from '../components/ui'
@@ -11,18 +15,59 @@ import { AssetCard } from './assets/AssetCard'
 import { AssetTable } from './assets/AssetTable'
 import { t } from '../lib/i18n'
 
-export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setOpenAssetId }: {
+export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setOpenAssetId, initialView, onClearInitialView }: {
   tags: Tag[]
   fields: FieldDef[]
   stats: Stats | null
   refreshMeta: () => void
   openAssetId: number | 'new' | null
   setOpenAssetId: (v: number | 'new' | null) => void
+  initialView?: SavedViewDto | null
+  onClearInitialView?: () => void
 }) {
   const A = useAssets({ tags, refreshMeta })
+  const [savedView, setSavedView] = useState<SavedViewDto | null>(null)
+  const [editView, setEditView] = useState<SavedViewDto | null>(null)
+  const [svRev, setSvRev] = useState(0)
+  useEffect(() => {
+    if (initialView) {
+      setSavedView(initialView)
+      onClearInitialView?.()
+    }
+  }, [initialView, onClearInitialView])
 
   return (
     <div className="page page-wide">
+      <SavedViewsBar
+        resourceKind="asset"
+        activeViewId={savedView?.id ?? null}
+        onSelectView={(v) => setSavedView(v)}
+        externalEditView={editView}
+        onClearExternalEdit={() => setEditView(null)}
+        onChanged={() => setSvRev((n) => n + 1)}
+        tags={tags}
+        getCurrentFilter={(): AssetViewFilter => {
+          const f: AssetViewFilter = {}
+          if (A.status) f.statuses = [A.status as NonNullable<AssetViewFilter['statuses']>[number]]
+          if (A.kind) f.kind = A.kind
+          if (A.tag) {
+            const match = tags.find((tg) => tg.name === A.tag)
+            if (match) f.tagIds = [match.id]
+          }
+          if (A.expiryFilter === 'soon') { f.expiryMode = 'relative'; f.expiryPreset = 'next30d' }
+          else if (A.expiryFilter === 'expired') { f.expiryMode = 'relative'; f.expiryPreset = 'overdue' }
+          if (A.searchInput.trim()) f.q = A.searchInput.trim()
+          return f
+        }}
+      />
+      {savedView ? (
+        <ViewResultsPanel
+          view={savedView}
+          revision={svRev}
+          onEdit={() => setEditView(savedView)}
+          onOpenItem={(item) => setOpenAssetId(Number(item.id))}
+        />
+      ) : <>
       <AssetStats
         stats={stats}
         status={A.status}
@@ -78,6 +123,7 @@ export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setO
           </Button>
         </div>
       ) : null}
+      </>}
 
       <AssetDrawer
         open={openAssetId !== null}
@@ -85,7 +131,7 @@ export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setO
         fields={fields}
         tags={tags}
         onClose={() => setOpenAssetId(null)}
-        onSaved={A.onSaved}
+        onSaved={() => { A.onSaved(); setSvRev((n) => n + 1) }}
       />
     </div>
   )

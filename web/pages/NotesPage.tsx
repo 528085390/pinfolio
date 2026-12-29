@@ -1,4 +1,7 @@
 import { Relations } from '../components/Relations'
+import { SavedViewsBar } from '../components/SavedViewsBar'
+import { ViewResultsPanel } from '../components/ViewResultsPanel'
+import type { NoteViewFilter, SavedViewDto } from '../../shared/views'
 import { useEffect, useState, useRef, type MouseEvent } from 'react'
 import { Archive, Inbox, Pin } from 'lucide-react'
 import { api, type Note, type Tag } from '../lib/api'
@@ -29,10 +32,12 @@ function NotePreview({ id, close }: { id: number; close: () => void }) {
   </Modal>
 }
 
-export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCount, focusId, onFocusDone }: {
+export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCount, focusId, onFocusDone, initialView, onClearInitialView }: {
   active: boolean
   focusId?: number
   onFocusDone?: () => void
+  initialView?: SavedViewDto | null
+  onClearInitialView?: () => void
   tags: Tag[]
   refreshMeta: () => void
   onOpenAsset: (id: number) => void
@@ -40,6 +45,16 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
 }) {
   const N = useNotes(refreshMeta, active)
   const C = useComposer({ visible: active && !N.archivedMode, reload: N.reload, refreshMeta, onError: N.setError })
+  const [savedView, setSavedView] = useState<SavedViewDto | null>(null)
+  const [editView, setEditView] = useState<SavedViewDto | null>(null)
+  const [previewNoteId, setPreviewNoteId] = useState<number>()
+  const [svRev, setSvRev] = useState(0)
+  useEffect(() => {
+    if (initialView) {
+      setSavedView(initialView)
+      onClearInitialView?.()
+    }
+  }, [initialView, onClearInitialView])
 
   const dirty = C.dirty || N.edit.dirty
   useEffect(() => {
@@ -97,7 +112,35 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
 
   return (
     <div className="page page-notes">
-      {focusId && onFocusDone && <NotePreview key={focusId} id={focusId} close={onFocusDone} />}
+      {(focusId && onFocusDone) ? <NotePreview key={focusId} id={focusId} close={onFocusDone} /> : previewNoteId ? <NotePreview key={previewNoteId} id={previewNoteId} close={() => setPreviewNoteId(undefined)} /> : null}
+      <SavedViewsBar
+        resourceKind="note"
+        activeViewId={savedView?.id ?? null}
+        onSelectView={(v) => setSavedView(v)}
+        externalEditView={editView}
+        onClearExternalEdit={() => setEditView(null)}
+        onChanged={() => setSvRev((n) => n + 1)}
+        tags={tags}
+        getCurrentFilter={(): NoteViewFilter => {
+          const f: NoteViewFilter = { archived: N.archivedMode ? '1' : '0' }
+          if (N.tag) {
+            const match = tags.find((tg) => tg.name === N.tag)
+            if (match) f.tagIds = [match.id]
+          }
+          if (N.pinnedOnly) f.pinned = true
+          if (N.doneFilter === '0' || N.doneFilter === '1') f.done = N.doneFilter
+          if (N.searchInput.trim()) f.q = N.searchInput.trim()
+          return f
+        }}
+      />
+      {savedView ? (
+        <ViewResultsPanel
+          view={savedView}
+          revision={svRev}
+          onEdit={() => setEditView(savedView)}
+          onOpenItem={(item) => setPreviewNoteId(Number(item.id))}
+        />
+      ) : <>
       {N.archivedMode ? null : <Composer c={C} tags={tags} />}
 
       <FilterBar
@@ -186,6 +229,7 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
           </Button>
         </div>
       ) : null}
+      </>}
 
       <Modal
         open={C.newTagOpen}

@@ -1,6 +1,7 @@
 import { OpenResource } from './components/Relations'
 import type { Resource } from '../shared/relations'
 import type { MailTarget, SearchItem } from '../shared/search'
+import type { SavedViewDto } from '../shared/views'
 import { ImpactDrawer, OpenImpact } from './components/ImpactDrawer'
 import type { ImpactQuery } from '../server/contexts/services/domain/impact'
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
@@ -83,6 +84,23 @@ export function App() {
   const [focus, setFocus] = useState<ImpactQuery | null>(null)
   const [ledgerHost, setLedgerHost] = useState<string>()
   const [relationMonitor, setRelationMonitor] = useState<number>()
+  const [savedViewTarget, setSavedViewTarget] = useState<SavedViewDto | null>(null)
+  function openSavedView(view: SavedViewDto) {
+    setSavedViewTarget(view)
+    if (view.resourceKind === 'task') s.setPage('tasks')
+    else if (view.resourceKind === 'note') s.setPage('notes')
+    else if (view.resourceKind === 'inbox') s.setPage('inbox')
+    else if (view.resourceKind === 'asset') s.setPage('assets')
+    else if (view.resourceKind === 'monitor') s.setPage('monitors')
+  }
+  function openSavedViewItem(view: SavedViewDto, item: Record<string, unknown>) {
+    const id = Number(item.id)
+    if (view.resourceKind === 'task') { setTaskTarget(id); s.setPage('tasks') }
+    else if (view.resourceKind === 'note') { setNoteTarget(id); s.setPage('notes') }
+    else if (view.resourceKind === 'inbox') { setInboxTarget({ id }); s.setPage('inbox') }
+    else if (view.resourceKind === 'asset') { s.openAsset(id) }
+    else if (view.resourceKind === 'monitor') { s.openMonitor(id) }
+  }
   function openResource({ stableRef: { kind, id }, archived, ledgerOnly }: Resource) {
     const n = Number(id)
     switch (kind) {
@@ -148,6 +166,8 @@ export function App() {
           {/* 让草稿随登录会话存活。切页卸下便签 DOM，上传及离开保护继续工作。 */}
           {s.ready && <ErrorBoundary scope="page" resetKey={s.page}>
             <NotesPage active={s.page === 'notes'} focusId={noteTarget} onFocusDone={() => setNoteTarget(undefined)}
+              initialView={savedViewTarget?.resourceKind === 'note' ? savedViewTarget : null}
+              onClearInitialView={() => setSavedViewTarget(null)}
               tags={s.tags} refreshMeta={s.refreshMeta} onOpenAsset={s.openAsset} archivedCount={s.stats?.archived ?? 0} />
           </ErrorBoundary>}
           {!s.ready ? (
@@ -160,11 +180,19 @@ export function App() {
               openTask={(id, view) => { setTaskTarget(id); setTaskView(view); s.setPage('tasks') }}
               openEvent={id => { setEventTarget({ id }); s.setPage('events') }}
               openNote={id => { setNoteTarget(id); s.setPage('notes') }}
+              openView={openSavedView}
+              openViewItem={openSavedViewItem}
               navigate={s.setPage} />
           ) : s.page === 'notes' ? null : s.page === 'inbox' ? (
-            <InboxPage target={inboxTarget} openTask={id => { setTaskTarget(id); s.setPage('tasks') }} attempts={inboxAttempts} refreshMeta={s.refreshMeta} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
+            <InboxPage target={inboxTarget}
+              initialView={savedViewTarget?.resourceKind === 'inbox' ? savedViewTarget : null}
+              onClearInitialView={() => setSavedViewTarget(null)}
+              openTask={id => { setTaskTarget(id); s.setPage('tasks') }} attempts={inboxAttempts} refreshMeta={s.refreshMeta} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
           ) : s.page === 'tasks' ? (
-            <TasksPage clearTarget={() => setTaskTarget(undefined)} initialView={taskView} target={taskTarget} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
+            <TasksPage clearTarget={() => setTaskTarget(undefined)} initialView={taskView}
+              initialSavedView={savedViewTarget?.resourceKind === 'task' ? savedViewTarget : null}
+              onClearInitialSavedView={() => setSavedViewTarget(null)}
+              target={taskTarget} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
           ) : s.page === 'projects' ? (
             <ProjectsPage target={projectTarget} onJump={(kind, resourceId) => {
               if (kind === 'note') { setNoteTarget(Number(resourceId)); s.setPage('notes') }
@@ -188,9 +216,13 @@ export function App() {
               refreshMeta={s.refreshMeta}
               openAssetId={s.openAssetId}
               setOpenAssetId={s.setOpenAssetId}
+              initialView={savedViewTarget?.resourceKind === 'asset' ? savedViewTarget : null}
+              onClearInitialView={() => setSavedViewTarget(null)}
             />
           ) : s.page === 'monitors' ? (
             <MonitorsPage relationMonitor={relationMonitor} clearRelation={() => setRelationMonitor(undefined)} incidentTarget={incidentTarget} onTargetDone={clearIncidentTarget}
+              initialView={savedViewTarget?.resourceKind === 'monitor' ? savedViewTarget : null}
+              onClearInitialView={() => setSavedViewTarget(null)}
               onSummary={s.setMon} focusId={s.focusMonitorId} onFocusDone={() => s.setFocusMonitorId(null)} onOpenAsset={s.openAsset} />
           ) : s.page === 'hosts' ? (
             <HostsPage focusId={focus?.kind === 'host' ? focus.id : undefined} onFocusDone={() => setFocus(null)} onSummary={s.setHost} onOpenAsset={s.openAsset} />

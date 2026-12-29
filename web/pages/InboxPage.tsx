@@ -1,4 +1,7 @@
 import { Relations } from '../components/Relations'
+import { SavedViewsBar } from '../components/SavedViewsBar'
+import { ViewResultsPanel } from '../components/ViewResultsPanel'
+import type { InboxViewFilter, SavedViewDto } from '../../shared/views'
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ClipboardEvent, DragEvent } from 'react'
 import { ArrowUpRight, Check, ChevronRight, Inbox, Paperclip, Plus, Sparkles, Trash2, X } from 'lucide-react'
@@ -425,11 +428,20 @@ export function QuickCapture({ attempts, openTask, openNote, refreshMeta }: Prop
   </Attempts.Provider>
 }
 
-export default function InboxPage({ openTask, openNote, refreshMeta, attempts, target }: Props & { target?: { id?: number }; attempts: Map<string, Attempt> }) {
+export default function InboxPage({ openTask, openNote, refreshMeta, attempts, target, initialView, onClearInitialView }: Props & { target?: { id?: number }; attempts: Map<string, Attempt>; initialView?: SavedViewDto | null; onClearInitialView?: () => void }) {
   const [status, setStatus] = useState('pending')
   const [source, setSource] = useState('')
   const [tag, setTag] = useState('')
   const [selected, select] = useState<number>()
+  const [savedView, setSavedView] = useState<SavedViewDto | null>(null)
+  const [editView, setEditView] = useState<SavedViewDto | null>(null)
+  const [svRev, setSvRev] = useState(0)
+  useEffect(() => {
+    if (initialView) {
+      setSavedView(initialView)
+      onClearInitialView?.()
+    }
+  }, [initialView, onClearInitialView])
   const [checkedIds, setCheckedIds] = useState<number[]>([])
   const [batchJobs, setBatchJobs] = useState<Record<number, { id: number; status: string; mode: string }>>({})
   const [batchBusy, setBatchBusy] = useState(false)
@@ -519,6 +531,28 @@ export default function InboxPage({ openTask, openNote, refreshMeta, attempts, t
 
   const refresh = () => setEpoch(n => n + 1)
   return <Attempts.Provider value={attempts}><div className="page ib-page">
+    <SavedViewsBar
+      resourceKind="inbox"
+      activeViewId={savedView?.id ?? null}
+      onSelectView={(v) => setSavedView(v)}
+      externalEditView={editView}
+      onClearExternalEdit={() => setEditView(null)}
+      onChanged={() => setSvRev((n) => n + 1)}
+      getCurrentFilter={(): InboxViewFilter => {
+        const f: InboxViewFilter = { status: status as InboxViewFilter['status'] }
+        if (source) f.sourceType = source as InboxViewFilter['sourceType']
+        if (tag.trim()) f.tags = [tag.trim().replace(/^#/, '')]
+        return f
+      }}
+    />
+    {savedView ? (
+      <ViewResultsPanel
+        view={savedView}
+        revision={epoch + svRev}
+        onEdit={() => setEditView(savedView)}
+        onOpenItem={(item) => select(Number(item.id))}
+      />
+    ) : <>
     <Capture select={select} refresh={refresh} />
     <div className="ib-filters">
       <select className="input" aria-label={t('整理状态')} value={status} onChange={e => setStatus(e.target.value)}>{options(states())}</select>
@@ -560,6 +594,7 @@ export default function InboxPage({ openTask, openNote, refreshMeta, attempts, t
     {busy ? <Spinner /> : failed ? <button className="btn" onClick={() => load(list.nextCursor ?? undefined)}>{t('加载失败，重试')}</button>
       : !list.items.length ? <div className="empty"><Inbox size={24} />{t('暂无记录，粘贴链接或文字即可收录。')}</div>
       : list.nextCursor && <button className="btn" onClick={() => load(list.nextCursor!)}>{t('加载更多')}</button>}
+    </>}
     {selected && <Detail id={selected} close={() => select(undefined)} openTask={openTask} openNote={openNote} refresh={() => { refresh(); refreshMeta() }} />}
   </div></Attempts.Provider>
 }

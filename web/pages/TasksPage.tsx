@@ -1,4 +1,7 @@
 import { Relations } from '../components/Relations'
+import { SavedViewsBar } from '../components/SavedViewsBar'
+import { ViewResultsPanel } from '../components/ViewResultsPanel'
+import type { SavedViewDto, TaskViewFilter } from '../../shared/views'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, CircleCheck, ListChecks, Plus, X } from 'lucide-react'
 import { request } from '../lib/api'
@@ -22,7 +25,14 @@ type Task = Link & {
 }
 type Agent = { id: number; name: string; scopes: string[]; revokedAt: number | null; expiresAt: number }
 type Page<T> = { items: T[]; nextCursor: string | null }
-type Props = { clearTarget?: () => void; initialView?: string; target?: number; openNote: (id: number) => void }
+type Props = {
+  clearTarget?: () => void
+  initialView?: string
+  initialSavedView?: SavedViewDto | null
+  onClearInitialSavedView?: () => void
+  target?: number
+  openNote: (id: number) => void
+}
 type Save = (path: string, data: object, method?: string) => void
 
 const views = () => ({ today: t('今天'), overdue: t('逾期'), todo: t('待办'), in_review: t('待我验收'), done: t('已完成'), all: t('全部') })
@@ -260,9 +270,18 @@ function Panel({ target, open, close, changed, openNote }: Props & {
 const defaults = { q: '', assignee: '', priority: '', status: '' }
 const fixedStatus = (view: string) => ['todo','in_review','done'].includes(view) ? view : ''
 
-export default function TasksPage({ target, openNote, initialView, clearTarget }: Props) {
+export default function TasksPage({ target, openNote, initialView, initialSavedView, onClearInitialSavedView, clearTarget }: Props) {
   const [selected, select] = useState(target)
   const [view, setView] = useState(initialView ?? 'all')
+  const [savedView, setSavedView] = useState<SavedViewDto | null>(null)
+  const [editView, setEditView] = useState<SavedViewDto | null>(null)
+  const [svRev, setSvRev] = useState(0)
+  useEffect(() => {
+    if (initialSavedView) {
+      setSavedView(initialSavedView)
+      onClearInitialSavedView?.()
+    }
+  }, [initialSavedView, onClearInitialSavedView])
   useEffect(() => { if (target !== undefined) select(target) }, [target])
   const [filters, setFilters] = useState(defaults)
   const { agents, failed: agentsFailed } = useAssignees(false)
@@ -297,6 +316,33 @@ export default function TasksPage({ target, openNote, initialView, clearTarget }
     setFilters({ ...filters, status })
   }
   return <div className="page page-wide ib-page tasks-page">
+    <SavedViewsBar
+      resourceKind="task"
+      activeViewId={savedView?.id ?? null}
+      onSelectView={(v) => setSavedView(v)}
+      externalEditView={editView}
+      onClearExternalEdit={() => setEditView(null)}
+      onChanged={() => setSvRev((n) => n + 1)}
+      getCurrentFilter={(): TaskViewFilter => {
+        const f: TaskViewFilter = {}
+        const st = fixedStatus(view) || filters.status
+        if (st) f.statuses = [st as NonNullable<TaskViewFilter['statuses']>[number]]
+        if (filters.priority) f.priorities = [filters.priority as NonNullable<TaskViewFilter['priorities']>[number]]
+        if (filters.assignee === 'owner') f.assignee = { kind: 'owner' }
+        else if (filters.assignee) f.assignee = { kind: 'agent', id: Number(filters.assignee) }
+        if (view === 'today' || view === 'overdue') { f.dueMode = 'relative'; f.duePreset = view }
+        if (filters.q.trim()) f.q = filters.q.trim()
+        return f
+      }}
+    />
+    {savedView ? (
+      <ViewResultsPanel
+        view={savedView}
+        revision={epoch + svRev}
+        onEdit={() => setEditView(savedView)}
+        onOpenItem={(item) => select(Number(item.id))}
+      />
+    ) : <>
     <div className="task-toolbar"><div className="ib-actions">
       {Object.entries(views()).map(([key,label]) => <button key={key} className="btn btn-sm" aria-pressed={key === view}
         onClick={() => chooseView(key)}>{label}</button>)}
@@ -334,6 +380,7 @@ export default function TasksPage({ target, openNote, initialView, clearTarget }
           <span className={item.overdue ? 'ib-high' : ''}>{item.overdue && t('逾期')} {deadline(item)}</span>
         </span></span><ChevronRight size={16}/></button>)}</div>}
     {page?.nextCursor && <button className="btn" onClick={() => load(page.nextCursor!)}>{t('加载更多')}</button>}
+    </>}
     {selected !== undefined && <Panel key={selected} target={selected} open={select} openNote={openNote}
       changed={() => refresh(n => n+1)} close={() => { select(undefined); clearTarget?.() }} />}
   </div>
