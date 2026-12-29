@@ -191,7 +191,9 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
     urlExtractor: createSafeUrlExtractor(),
     urlExtractEnabled: () => process.env.INBOX_URL_EXTRACT === '1',
   })
-  void inboxEnrichment.recoverOnStart().catch(() => {})
+  void inboxEnrichment.recoverOnStart().catch(err => {
+    console.warn('[inbox] enrichment recovery failed: ' + redactLogText((err as Error)?.message || String(err)))
+  })
   const tasks = new Tasks(sqliteTasks((sql, args) => db.prepare(sql).all(...args), withTransaction), receiptHash, () => loadKey(dataDir).toString('hex'))
   const taskRoute = createTaskRoute(tasks, ownerHandler(identityUseCases, demoInfo))
   const inboxRoute = createInboxRoute(inbox, ownerHandler(identityUseCases, demoInfo), inboxEnrichment, attachmentsRoute)
@@ -408,7 +410,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   return {
     searchRoute: createSearchRoute(new Search(new SqlSearchIndex('sqlite',
       async (sql, args) => db.prepare(sql).all(...args), () => servicesRepo.loadSync().services))),
-    identity: { useCases: identityUseCases, authMiddleware, agents, inboxRoute, taskRoute, relationRoute, projectRoute, collabRoute, eventRoute, events, route: authRoute },
+    identity: { useCases: identityUseCases, authMiddleware, agents, inboxRoute, inboxEnrichment, taskRoute, relationRoute, projectRoute, collabRoute, eventRoute, events, route: authRoute },
     services: { useCases: servicesUseCases, route: servicesRoute },
     notes: { useCases: notesUseCases, route: notesRoute },
     assets: {

@@ -86,6 +86,7 @@ function Capture({ select, refresh }: { select: (id: number) => void; refresh: (
   const [original, setOriginal] = useState<Item>()
   const [dragging, setDragging] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+  const [dupNotice, setDupNotice] = useState(false)
   const uploader = useInboxFiles()
 
   useEffect(() => {
@@ -98,7 +99,14 @@ function Capture({ select, refresh }: { select: (id: number) => void; refresh: (
 
   const write = useWrite('capture', async (receipt, a) => {
     setSaved({ receipt, body: a.body })
-    if (uploader.files.length > 0 && !receipt.deduplicated) {
+    setDupNotice(false)
+    if (uploader.files.length > 0) {
+      if (receipt.deduplicated) {
+        // Explicit notice when deduplication skips auto-attaching queued files.
+        setDupNotice(true)
+        refresh()
+        return
+      }
       const up = await uploader.uploadAll(receipt.id)
       if (!up.ok) {
         // Keep failed files & draft state visible so owner can retry without silently dropping attachments!
@@ -158,6 +166,9 @@ function Capture({ select, refresh }: { select: (id: number) => void; refresh: (
       </fieldset>
     </form>
     {uploader.error && <div className="alert" role="alert">{uploader.error}</div>}
+    {dupNotice && <div className="alert" role="status">
+      {t('已命中同空间去重，所选附件未自动附加。请打开原记录上传附件，或移除队列。')}
+    </div>}
     {uploader.files.length > 0 && (
       <div className="ib-upload-tray" role="list" aria-label={t('收件箱附件队列')}>
         {uploader.files.map(f => {
@@ -231,13 +242,14 @@ function Review({ item, openTask, openNote, refresh, reload }: { item: Item; ope
     uploader.add(list)
   }
 
+  const queuedSig = uploader.files.filter(f => f.status === 'queued').map(f => f.key).join(',')
   useEffect(() => {
-    if (uploader.files.some(f => f.status === 'queued') && !uploader.busy && item.status === 'pending') {
-      void uploader.uploadAll(item.id).then(r => {
-        if (r.ok) { uploader.clear(); refresh(); reload() }
-      })
-    }
-  }, [uploader.files.length])
+    if (!queuedSig || uploader.busy || item.status !== 'pending') return
+    void uploader.uploadAll(item.id).then(r => {
+      if (r.ok) { uploader.clear(); refresh(); reload() }
+      else { void loadAtts() }
+    })
+  }, [queuedSig, uploader.busy, item.id, item.status])
 
   async function detach(attachmentId: number) {
     try {
@@ -283,6 +295,30 @@ function Review({ item, openTask, openNote, refresh, reload }: { item: Item; ope
         </>}
       </div>
       {uploader.error && <div className="alert" role="alert">{uploader.error}</div>}
+      {uploader.files.length > 0 && (
+        <div className="ib-upload-tray" role="list" aria-label={t('收件箱附件队列')}>
+          {uploader.files.map(f => {
+            const pct = f.status === 'done' ? 100 : uploadPercent(f.loaded, f.size)
+            return (
+              <div key={f.key} className={`ib-upload-row is-${f.status}`} role="listitem">
+                <span className="ib-upload-name">{f.name}</span>
+                <span className="ib-upload-size">{humanBytes(f.size)}</span>
+                <span className="ib-upload-state">
+                  {f.status === 'uploading' ? `${pct}%` : f.status === 'done' ? t('已上传') : f.status === 'error' ? t('失败') : t('待上传')}
+                </span>
+                {f.status === 'error' && (
+                  <button type="button" className="btn btn-sm" onClick={() => void uploader.uploadAll(item.id, f.key).then(r => { if (r.ok) { uploader.remove(f.key); refresh(); reload() } })}>
+                    {t('重试')}
+                  </button>
+                )}
+                <button type="button" className="btn btn-ghost btn-sm" aria-label={t('移除')} onClick={() => uploader.remove(f.key)}>
+                  <X size={13} />
+                </button>
+              </div>
+            )
+          })}
+        </div>
+      )}
       {atts.map(a => (
         <div key={a.id} className="ib-att-row">
           <a href={`/api/inbox/${item.id}/attachments/${a.attachmentId}`} target="_blank" rel="noopener noreferrer">
@@ -428,17 +464,31 @@ export default function InboxPage({ openTask, openNote, refreshMeta, attempts, t
   }, [query, epoch])
 
   const activeJobs = Object.entries(batchJobs).filter(([, j]) => j.status === 'queued' || j.status === 'running')
+  const activeJobKey = activeJobs.map(([iid, j]) => `${iid}:${j.id}`).sort().join(',')
   useEffect(() => {
-    if (!activeJobs.length) return
+    if (!activeJobKey) return
+    const snapshot = activeJobKey.split(',').map(pair => pair.split(':'))
     const timer = setInterval(() => {
-      for (const [iid, j] of activeJobs) {
-        void request<InboxEnrichment>(`/inbox/${iid}/enrichment/jobs/${j.id}`).then(next => {
+      for (const [iid, jid] of snapshot) {
+        void request<InboxEnrichment>(`/inbox/${iid}/enrichment/jobs/${jid}`).then(next => {
           setBatchJobs(prev => ({ ...prev, [Number(iid)]: { id: next.id, status: next.status, mode: next.mode } }))
         }).catch(() => {})
       }
     }, 800)
     return () => clearInterval(timer)
-  }, [activeJobs.length])
+  }, [activeJobKey])
+
+  async function cancelBatchActive() {
+    if (!activeJobs.length) return
+    setBatchBusy(true)
+    try {
+      await Promise.all(activeJobs.map(([iid, j]) =>
+        request<InboxEnrichment>(`/inbox/${iid}/enrichment/${j.id}/cancel`, { method: 'POST', body: '{}' })
+          .then(next => setBatchJobs(prev => ({ ...prev, [Number(iid)]: { id: next.id, status: next.status, mode: next.mode } })))
+          .catch(() => {})))
+      setBatchMsg(t('已取消运行中的批量任务'))
+    } finally { setBatchBusy(false) }
+  }
 
   function toggleCheck(id: number) {
     setCheckedIds(prev => prev.includes(id)
@@ -476,7 +526,7 @@ export default function InboxPage({ openTask, openNote, refreshMeta, attempts, t
         <option value="">{t('全部来源')}</option>{options(sources())}</select>
       <input className="input" placeholder={t('按标签筛选')} aria-label={t('按标签筛选')} value={tag} onChange={e => setTag(e.target.value)} />
     </div>
-    {(checkedIds.length > 0 || batchMsg) && (
+    {(checkedIds.length > 0 || activeJobs.length > 0 || batchMsg) && (
       <div className="ib-batch-bar" role="status">
         {checkedIds.length > 0 && <>
           <span>{t('已选 {n}/{max} 条', { n: checkedIds.length, max: INBOX_BATCH_LIMIT })}</span>
@@ -485,6 +535,11 @@ export default function InboxPage({ openTask, openNote, refreshMeta, attempts, t
           </button>
           <button type="button" className="btn btn-sm" onClick={() => setCheckedIds([])}>{t('清空选择')}</button>
         </>}
+        {activeJobs.length > 0 && (
+          <button type="button" className="btn btn-sm" disabled={batchBusy} onClick={() => void cancelBatchActive()}>
+            <X size={13} /> {t('取消全部')} ({activeJobs.length})
+          </button>
+        )}
         {batchMsg && <span>{batchMsg}</span>}
       </div>
     )}

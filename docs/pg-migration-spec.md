@@ -361,7 +361,7 @@
 
 ## 序列校准 SQL（迁库后核对）
 
-迁库工具已按 `current_schema()` 自动校准。应用 `0011_relations` 后，PG17 逻辑恢复需核对 54 张业务表和 32 条 `IDENTITY` 序列。以 [`PG_IDENTITY_TABLES` 与 `PG_HIGH_WATER_IDENTITY_TABLES`](../server/db/pg/verify-migration.ts) 为准，其中 20 张表必须保留源库历史已用 ID 上界。
+迁库工具已按 `current_schema()` 自动校准。应用 `0012_inbox_enrichment`（含 `0011_relations`）后，PG 逻辑恢复需核对 **56 张业务表和 34 条 `IDENTITY` 序列**，以 [`PG_IDENTITY_TABLES` 与 `PG_HIGH_WATER_IDENTITY_TABLES`](../server/db/pg/verify-migration.ts) 为准，其中 **22 张表**必须保留源库历史已用 ID 上界。
 
 下方模板仅适用于 `public`，在停写且已将源库高水位带入目标序列后才可用于手工校准。它只读取目标表和目标序列，无法从剩余行推断源库已删除的 ID。
 
@@ -500,4 +500,8 @@ agent_audit 的空 agent_id 专指所有者，部分唯一索引保证所有者�
 
 ## 0011 人工关联与回执
 
-[PG17](../server/db/pg/migrations/0011_relations.sql) 和 [SQLite v21](../server/schema/relations.ts) 添加 resource_relations、relation_receipts。按类型和文本 ID 的 UTF-8 字节序规范化 related，两端各有索引。历史项目、部署和任务等源记录不回填。迁库与恢复为 resource_relations、assets、monitors 保留历史 ID 上界，避免重用已删除对象的键。
+[PG17](../server/db/pg/migrations/0011_relations.sql) 和 [SQLite v21](../server/schema/relations.ts) 添加 `resource_relations`、`relation_receipts`。按类型和文本 ID 的 UTF-8 字节序规范化 related，两端各有索引。历史项目、部署和任务等源记录不回填。迁库与恢复为 `resource_relations`、`assets`、`monitors` 保留历史 ID 上界（0011 基线合计 54 表 / 32 序列 / 20 张高水位表），避免重用已删除对象的键。
+
+## 0012 智能收件箱附件与整理建议
+
+追加 `0012_inbox_enrichment.sql` 与 SQLite v22。新增 `inbox_attachments`（staging/committed 语义）与 `inbox_enrichments`（独立建议生命周期与幂等键），不修改 `inbox_items` 既有约束。合并 `0011_relations` 与 `0012_inbox_enrichment` 后，PG 逻辑包与离线迁库（`migrate-from-sqlite.ts`）合计 **56 张业务表、34 条自增序列**，两张新表均纳入 `PG_HIGH_WATER_IDENTITY_TABLES`（合计 **22 张**），迁库与恢复均保留序列高水位上界。

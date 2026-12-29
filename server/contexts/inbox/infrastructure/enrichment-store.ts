@@ -5,6 +5,7 @@ import { ProbeBlocked } from '../../monitoring/infrastructure/probe-target.js'
 import { id, parseTags, type Input } from '../domain/inbox.js'
 import {
   APPLY_FIELDS,
+  contentHashForEnrichment,
   extractPdfTextBounded,
   extractPlainTextBounded,
   stripHtmlToText,
@@ -231,10 +232,26 @@ function* applySteps(pg: boolean, p: Parameters<EnrichmentStore['applyEnrichment
   }
   appliedHistory.push(record)
 
+  const attRows = yield query("SELECT attachment_id, sha256, state FROM inbox_attachments WHERE item_id=? AND state<>'removed'", p.itemId)
+  const newContentHash = contentHashForEnrichment(
+    {
+      title: String(updatedItem.title),
+      content: String(updatedItem.content),
+      sourceUrl: updatedItem.source_url ? String(updatedItem.source_url) : null,
+      tags: parseTags(updatedItem.tags),
+      priority: String(updatedItem.priority),
+    },
+    attRows.map(a => ({
+      attachmentId: id(a.attachment_id),
+      sha256: a.sha256 ? String(a.sha256) : null,
+      state: String(a.state),
+    })),
+  )
+
   const [updatedJob] = yield query(
-    `UPDATE inbox_enrichments SET input_version=?, applied_json=?, updated_at=?, version=version+1
+    `UPDATE inbox_enrichments SET input_version=?, content_hash=?, applied_json=?, updated_at=?, version=version+1
      WHERE id=? RETURNING *`,
-    id(updatedItem.version), JSON.stringify(appliedHistory), p.now, p.jobId,
+    id(updatedItem.version), newContentHash, JSON.stringify(appliedHistory), p.now, p.jobId,
   )
   yield query(
     `UPDATE inbox_enrichments SET status='stale', version=version+1, updated_at=?

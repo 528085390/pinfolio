@@ -110,8 +110,8 @@ test('PG17 events Slice E contract, backup restore and sequence high-water', loc
   }))
 })
 
-test('SQLite v21 deleted tail rows preserve sequence high-water marks on PG migration', localPgOnly, async t => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'events-mig-v21-'))
+test('SQLite v22 deleted tail rows preserve sequence high-water marks on PG migration', localPgOnly, async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'events-mig-v22-'))
   t.after(() => rmSync(dataDir, { recursive: true, force: true }))
   const sqlitePath = join(dataDir, 'pinboard.db')
   const { migrate } = await import('../../server/migrations.js')
@@ -120,7 +120,7 @@ test('SQLite v21 deleted tail rows preserve sequence high-water marks on PG migr
 
   const db = new DatabaseSync(sqlitePath)
   migrate(db)
-  assert.equal(Number(db.prepare('PRAGMA user_version').get()?.user_version), 21)
+  assert.equal(Number(db.prepare('PRAGMA user_version').get()?.user_version), 22)
   db.exec(`INSERT INTO resource_relations(id,from_kind,from_id,to_kind,to_id,relation_type,created_at)
     VALUES (80,'note','1','service','abc','related','2026-12-28T00:00:00Z'),
            (90,'note','1','service','xyz','related','2026-12-28T00:00:00Z');
@@ -131,6 +131,13 @@ test('SQLite v21 deleted tail rows preserve sequence high-water marks on PG migr
   db.prepare('DELETE FROM host_alert_rules WHERE id=60').run()
   db.prepare("INSERT INTO event_webhook_subscriptions(id,name,url,secret_enc,secret_fingerprint,created_at,updated_at) VALUES (70,'old','https://example.com/h','enc:v1:x','fp-x','2026-12-28T00:00:00Z','2026-12-28T00:00:00Z')").run()
   db.prepare('DELETE FROM event_webhook_subscriptions WHERE id=70').run()
+  // Also verify v22 inbox_attachments & inbox_enrichments migrate cleanly with high-water marks
+  db.prepare("INSERT INTO inbox_items(id,title,content,source_type,content_fingerprint,space_key,created_by_kind,created_by_id,created_by_name,captured_at,updated_at) VALUES (80,'t','c','text','fp-hw','owner','owner','owner','owner','2026-12-28T00:00:00Z','2026-12-28T00:00:00Z')").run()
+  db.prepare("INSERT INTO attachments(id,kind,mime,ext,bytes,name,storage,created_at) VALUES (81,'file','text/plain','txt',4,'a.txt','local','2026-12-28T00:00:00Z')").run()
+  db.prepare("INSERT INTO inbox_attachments(id,item_id,attachment_id,role,state,name,mime,kind,bytes,extract_status,created_at) VALUES (82,80,81,'document','staging','a.txt','text/plain','file',4,'none','2026-12-28T00:00:00Z')").run()
+  db.prepare('DELETE FROM inbox_attachments WHERE id=82').run()
+  db.prepare("INSERT INTO inbox_enrichments(id,item_id,input_version,content_hash,mode,provider_fingerprint,status,created_at,updated_at) VALUES (83,80,1,'hash','rules','local-rules-v1','succeeded','2026-12-28T00:00:00Z','2026-12-28T00:00:00Z')").run()
+  db.prepare('DELETE FROM inbox_enrichments WHERE id=83').run()
   db.close()
 
   await withTempPgCluster(config => withTestPgSchema(config, async pool => {
@@ -140,11 +147,17 @@ test('SQLite v21 deleted tail rows preserve sequence high-water marks on PG migr
     assert.ok(res.sequencesCalibrated.includes('backup_runs'))
     assert.ok(res.sequencesCalibrated.includes('host_alert_rules'))
     assert.ok(res.sequencesCalibrated.includes('event_webhook_subscriptions'))
+    assert.ok(res.sequencesCalibrated.includes('inbox_attachments'))
+    assert.ok(res.sequencesCalibrated.includes('inbox_enrichments'))
     const rRun = await pool.query<{ id: string }>("INSERT INTO backup_runs(run_key,trigger,status,started_at) VALUES ('new-run','manual','succeeded',NOW()) RETURNING id")
     assert.ok(Number(rRun.rows[0]!.id) > 50)
     const rRule = await pool.query<{ id: string }>("INSERT INTO host_alert_rules(host_id,metric,threshold,recover_threshold,created_at,updated_at) VALUES ('h2','cpu_pct',90,80,NOW(),NOW()) RETURNING id")
     assert.ok(Number(rRule.rows[0]!.id) > 60)
     const rSub = await pool.query<{ id: string }>("INSERT INTO event_webhook_subscriptions(name,url,secret_enc,secret_fingerprint,created_at,updated_at) VALUES ('new','https://example.com/n','enc:v1:y','fp-y',NOW(),NOW()) RETURNING id")
     assert.ok(Number(rSub.rows[0]!.id) > 70)
+    const rAtt = await pool.query<{ id: string }>("INSERT INTO inbox_attachments(item_id,attachment_id,role,state,name,mime,kind,bytes,extract_status,created_at) VALUES (80,81,'document','staging','b.txt','text/plain','file',4,'none',NOW()) RETURNING id")
+    assert.ok(Number(rAtt.rows[0]!.id) > 82)
+    const rEnr = await pool.query<{ id: string }>("INSERT INTO inbox_enrichments(item_id,input_version,content_hash,mode,provider_fingerprint,status,created_at,updated_at) VALUES (80,1,'hash2','rules','local-rules-v1','succeeded',NOW(),NOW()) RETURNING id")
+    assert.ok(Number(rEnr.rows[0]!.id) > 83)
   }))
 })

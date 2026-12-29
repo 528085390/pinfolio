@@ -98,10 +98,28 @@ export async function runInboxEnrichmentHttpContract(app: Hono) {
   assert.equal(pngData.attachment.state, 'staging')
   assert.equal(pngData.attachment.extractStatus, 'needs_review')
 
-  // Read back exact PNG bytes via owner-only inbox attachment endpoint
+  // Read back exact PNG bytes via owner-only inbox attachment endpoint (must be no-store)
   const pngRead = await req(`/inbox/${item1.id}/attachments/${pngData.attachment.attachmentId}`)
   assert.equal(pngRead.status, 200)
+  assert.equal(pngRead.headers.get('cache-control'), 'no-store')
   assert.deepEqual(Buffer.from(await pngRead.arrayBuffer()), PNG_BYTES)
+
+  // Chunked upload without Content-Length exceeding 25 MiB must be rejected with 413
+  const bigStream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const chunk = new Uint8Array(1024 * 1024)
+      for (let i = 0; i < 26; i++) controller.enqueue(chunk)
+      controller.close()
+    },
+  })
+  const bigRes = await req(`/inbox/${item1.id}/attachments/upload?name=big.txt`, {
+    method: 'POST',
+    headers: { 'x-pinfolio-upload': '1', 'content-type': 'text/plain' },
+    body: bigStream,
+    // @ts-expect-error Node fetch duplex option
+    duplex: 'half',
+  })
+  assert.equal(bigRes.status, 413)
 
   const mdUp = await req(`/inbox/${item1.id}/attachments/upload?name=check.md`, {
     method: 'POST',
@@ -190,7 +208,7 @@ export async function runInboxEnrichmentHttpContract(app: Hono) {
     body: JSON.stringify({ version: afterPatch.version, mode: 'rules', sync: true }),
   })
   assert.equal(enr2Res.status, 201)
-  const job2 = await enr2Res.json() as { id: number; version: number; status: string }
+  const job2 = await enr2Res.json() as { id: number; version: number; status: string; contentHash: string }
   assert.equal(job2.status, 'succeeded')
 
   const applyRes = await req(`/inbox/${item1.id}/enrichment/${job2.id}/apply`, {
@@ -198,15 +216,20 @@ export async function runInboxEnrichmentHttpContract(app: Hono) {
     body: JSON.stringify({
       version: afterPatch.version,
       jobVersion: job2.version,
-      selectedFields: ['title', 'tags'],
-      editedValues: { title: 'Approved Smart Title', tags: ['manual', 'kept', 'dev'] },
+      selectedFields: ['title', 'tags', 'reason'],
+      editedValues: { title: 'Approved Smart Title', tags: ['manual', 'kept', 'dev'], reason: 'Edited review reason' },
     }),
   })
   assert.equal(applyRes.status, 200)
-  const applied = await applyRes.json() as { item: { version: number; title: string; tags: string[] }; enrichment: { applied: unknown[] } }
+  const applied = await applyRes.json() as {
+    item: { version: number; title: string; tags: string[] }
+    enrichment: { contentHash: string; applied: Array<{ editedValues: Record<string, unknown> }> }
+  }
   assert.equal(applied.item.title, 'Approved Smart Title')
   assert.deepEqual(applied.item.tags, ['manual', 'kept', 'dev'])
   assert.equal(applied.enrichment.applied.length, 1)
+  assert.notEqual(applied.enrichment.contentHash, job2.contentHash)
+  assert.equal(applied.enrichment.applied[0].editedValues.reason, 'Edited review reason')
 
   // Double convert: first succeeds, second returns 409 (single target created!)
   const conv1 = await req(`/inbox/${item1.id}/convert`, {

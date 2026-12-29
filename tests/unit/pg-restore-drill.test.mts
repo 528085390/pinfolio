@@ -186,7 +186,7 @@ test('PG17 临时集群演练检查归档、迁移和实际回读，成功或失
   assert.equal(result.archiveSha256, archiveSha256)
   assert.equal(result.restored, true)
   assert.match(result.postgres, /^17\./)
-  assert.deepEqual(result.migrations, ['0001_initial', '0002_push_watch', '0003_incidents', '0004_notifications', '0005_agent_access', '0006_inbox', '0007_tasks', '0008_projects_collab', '0009_events', '0010_event_webhooks_sources', '0011_relations'])
+  assert.deepEqual(result.migrations, ['0001_initial', '0002_push_watch', '0003_incidents', '0004_notifications', '0005_agent_access', '0006_inbox', '0007_tasks', '0008_projects_collab', '0009_events', '0010_event_webhooks_sources', '0011_relations', '0012_inbox_enrichment'])
   assert.equal(result.sequences, PG_IDENTITY_TABLES.length)
   assert.deepEqual(result.counts, dry.counts)
   assert.equal(Object.keys(result.checksums).length, PG_BACKUP_TABLES.length)

@@ -170,6 +170,10 @@ export function EnrichmentPanel({
       selectedFields.push('tags')
       editedValues.tags = parsedTags
     }
+    if (editReason.trim() !== (latest.result.reason ?? '').trim()) {
+      editedValues.reason = editReason.trim()
+      if (!selectedFields.includes('reason')) selectedFields.push('reason')
+    }
     if (!selectedFields.length) {
       setError(t('请至少勾选一项要采用的建议字段'))
       return

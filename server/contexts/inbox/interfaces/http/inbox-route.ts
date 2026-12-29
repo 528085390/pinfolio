@@ -54,17 +54,51 @@ export function createInboxRoute(
           })
           if (!hint.allowed) throw new ValidationError('Unsupported inbox attachment type')
         }
-        const res = await attachments.request('/?name=' + encodeURIComponent(name), {
-          method: 'POST',
-          body: c.req.raw.body,
-          headers: {
-            'x-pinfolio-upload': '1',
-            ...(c.req.header('content-length') ? { 'content-length': c.req.header('content-length')! } : {}),
-            ...(c.req.header('content-type') ? { 'content-type': c.req.header('content-type')! } : {}),
-          },
-          // @ts-expect-error Node fetch requires duplex when streaming Request body
-          duplex: 'half',
-        })
+        // Enforce byte limit even for chunked uploads without Content-Length so we never spill into 1 GiB / orphan blobs.
+        let boundedBody: ReadableStream<Uint8Array> | null = c.req.raw.body
+        let tooLarge = false
+        if (boundedBody) {
+          const src = boundedBody.getReader()
+          let seen = 0
+          boundedBody = new ReadableStream<Uint8Array>({
+            async pull(controller) {
+              const part = await src.read()
+              if (part.done) { controller.close(); return }
+              seen += part.value.byteLength
+              if (seen > MAX_INBOX_ATTACHMENT_BYTES) {
+                tooLarge = true
+                void src.cancel().catch(() => {})
+                controller.error(new DomainError('Inbox attachment exceeds size limit', { code: 'attachment_too_large', status: 413 }))
+                return
+              }
+              controller.enqueue(part.value)
+            },
+            cancel(reason) { return src.cancel(reason) },
+          })
+        }
+        let res: Response
+        try {
+          res = await attachments.request('/?name=' + encodeURIComponent(name), {
+            method: 'POST',
+            body: boundedBody,
+            headers: {
+              'x-pinfolio-upload': '1',
+              ...(c.req.header('content-length') ? { 'content-length': c.req.header('content-length')! } : {}),
+              ...(c.req.header('content-type') ? { 'content-type': c.req.header('content-type')! } : {}),
+            },
+            // @ts-expect-error Node fetch requires duplex when streaming Request body
+            duplex: 'half',
+          })
+        } catch (err) {
+          if (tooLarge) {
+            throw new DomainError('Inbox attachment exceeds size limit', { code: 'attachment_too_large', status: 413 })
+          }
+          if (err instanceof DomainError) throw err
+          throw new DomainError('Upload failed', { code: 'upload_failed', status: 500 })
+        }
+        if (tooLarge) {
+          throw new DomainError('Inbox attachment exceeds size limit', { code: 'attachment_too_large', status: 413 })
+        }
         if (res.status !== 201) {
           const err = await res.json().catch(() => ({})) as { error?: string }
           throw new DomainError(err.error || 'Upload failed', { code: 'upload_failed', status: res.status })
@@ -77,7 +111,9 @@ export function createInboxRoute(
         const range = c.req.header('range')
         const res = await attachments.request('/' + meta.attachmentId, { headers: range ? { range } : {} })
         if (!res.ok) throw new DomainError('Attachment unavailable', { code: 'download_failed', status: res.status })
-        return res
+        const headers = new Headers(res.headers)
+        headers.set('Cache-Control', 'no-store')
+        return new Response(res.body, { status: res.status, headers })
       }))
     }
     app.delete('/:id/attachments/:attachmentId', owner(c =>

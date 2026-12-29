@@ -28,7 +28,7 @@ export type EnrichmentMode = 'rules' | 'external' | 'llm'
 export type EnrichmentStatus = 'not_requested' | 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'stale'
 export type SuggestedAction = 'note' | 'task' | 'dismiss'
 export type EnrichmentConfidence = 'low' | 'medium' | 'high'
-export type ApplyField = 'title' | 'summary' | 'tags' | 'priority' | 'action'
+export type ApplyField = 'title' | 'summary' | 'tags' | 'priority' | 'action' | 'reason'
 
 export type EnrichmentExcerpt = {
   text: string
@@ -87,7 +87,7 @@ export const ENRICHMENT_STATUSES: readonly EnrichmentStatus[] = [
   'not_requested', 'queued', 'running', 'succeeded', 'failed', 'cancelled', 'stale',
 ]
 export const SUGGESTED_ACTIONS: readonly SuggestedAction[] = ['note', 'task', 'dismiss']
-export const APPLY_FIELDS: readonly ApplyField[] = ['title', 'summary', 'tags', 'priority', 'action']
+export const APPLY_FIELDS: readonly ApplyField[] = ['title', 'summary', 'tags', 'priority', 'action', 'reason']
 export const MAX_BATCH_ENRICHMENT = 24
 export const ENRICHMENT_HISTORY_LIMIT = 10
 export const MAX_EXCERPTS = 5
@@ -666,6 +666,8 @@ export function validateApplyInput(raw: Input): {
     } else if (k === 'action') {
       if (typeof v !== 'string' || !(SUGGESTED_ACTIONS as readonly string[]).includes(v)) badInput('Invalid action')
       editedValues.action = v
+    } else if (k === 'reason') {
+      editedValues.reason = cleanStr(v, MAX_REASON_LEN).trim()
     }
   }
   return { version, jobVersion, selectedFields, editedValues }

@@ -115,4 +115,7 @@ export const inbox: Dict = {
   '选择': 'Select',
   '已提交 {n} 条规则建议任务': 'Queued {n} rule-based suggestion job(s)',
   '批量生成失败，请重试': 'Batch generation failed. Retry.',
+  '已命中同空间去重，所选附件未自动附加。请打开原记录上传附件，或移除队列。': 'Matched an existing item in this space. Selected attachments were not attached automatically; open the original item to upload or clear the queue.',
+  '已取消运行中的批量任务': 'Cancelled active batch jobs',
+  '取消全部': 'Cancel all',
 }

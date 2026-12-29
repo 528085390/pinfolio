@@ -310,6 +310,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     closed = true
     cancelSnapshot()
     try { container.mail.shutdown() } catch { /* ignore */ }
+    try { await container.identity.inboxEnrichment.stop() } catch { /* ignore */ }
     for (const stop of stops.splice(0)) {
       try { await stop() } catch { /* ignore */ }
     }
