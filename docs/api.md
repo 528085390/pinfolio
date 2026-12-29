@@ -20,6 +20,19 @@ Authenticated clients can page through `GET /api/incidents?state=open` using the
 
 Authenticated clients manage instance-wide channels under `/api/notifications`. POST an empty JSON object to `/:id/test` to enqueue a test and page through `/deliveries` for its outcome. Responses omit destinations and credentials. Webhooks use direct POST without redirects. Private destinations require an explicit `PINFOLIO_PROBE_ALLOWLIST` entry. SMTP uses public IPv4 and implicit TLS on port 465. See the [channel contract](api.zh.md#通知渠道).
 
+## Note Scope (Issue #39)
+
+Notes add a reversible display dimension `scope` (`normal` | `project_only`, SQLite `v27` / PG `0017_note_scope`) completely separate from `archived` and Agent ACL:
+
+- `GET /api/notes` accepts optional `scope` (`normal`, `project_only`, `all`). Unarchived lists default to `scope=normal`; `archived=1` and `archived=all` default to `scope=all`. Note responses include `scope` and read-only `projects` refs.
+- `PATCH /api/notes/:id` accepts `scope` with optional `version` optimistic locking (409 on conflict). Moving to `project_only` requires an unarchived note linked to at least one active (unarchived) project (`400 no_active_project` / `note_archived`). Restoring to `normal` is always allowed.
+- `POST /api/notes/scope-batch` accepts `{ scope, items: [{ id, version? }] }` (1–100 unique IDs, owner-only) and returns per-item results and summary counts without hiding partial failures.
+- `GET /api/stats` adds `notesNormal`, `notesProjectOnly` and `notesProjectOnlyOrphan` while preserving existing fields. `GET /api/export` exports all notes (`archived=all&scope=all`).
+- `POST /api/search/query` and legacy `GET /api/search` continue to search all unarchived notes (including `project_only`) and return `noteScope` and `projects` on note hits.
+- Saved views (`filterSchemaVersion = 1`) accept optional `note.scope` (`normal` | `project_only` | `all`); existing views omitting `scope` continue to match all scopes.
+- `GET /api/projects/:id` (owner-only) distinguishes archived notes (`status: "unavailable"`, `meta.reason: "archived"`, title kept for read-only preview) from deleted notes (`meta.reason: "deleted"`). Unlinking the last active project or archiving a project returns optional warnings (`noteScopeWarning` / `orphanedProjectOnlyNotes`) without silently deleting or auto-mutating notes.
+- Agent ACL is unchanged: `project_only` never grants visibility or write access, and Agents cannot call `/api/notes/scope-batch` or modify `scope`.
+
 ## Agent API
 
 See [Agent access](agent.md) for scopes, management and examples. Send `Authorization: Bearer pfa_…` under `/api/agent`. GET /capabilities returns scopes and noteIds. Supply up to 200 existing unarchived IDs when issuing a token. By default only the agent's own creations are visible. Explicit `"noteIds":"*"` enables all unarchived notes. Use GET /notes or POST /search for authorized notes, GET /notes/:id for one note and its attachment metadata, GET /assets/expiring, GET /monitors/status and GET /services for summaries. Send optional q (up to 200 characters), cursor and limit (1–50, default 20) in JSON for search or query parameters for GET. Pages contain items in descending ID order and nextCursor, null at the end. Expiry covers today through days ahead in Shanghai, inclusive (1–3650, default 30).
@@ -175,4 +188,4 @@ Task `status` remains `todo`/`doing`/`in_review`/`done`/`cancelled` with derived
 
 Tasks with an active lease or `queueState="unknown"` reject legacy `/api/agent/tasks/:id` mutations with `409 lease_required`; ordinary manual tasks are unchanged. Replays and `GET /api/agent/operation` return redacted receipts (`state="committed"` with `attemptState`, never plaintext `leaseProof`) without renewing expired leases or resurrecting revoked scopes. The scheduler sweeps expired leases every 15 seconds (defaulting to `unknown` awaiting owner recovery) and publishes `task.queue.claimed`, `task.queue.expired`, `task.queue.submitted`, and `task.queue.failed` domain events.
 
-Version 0.10.1–0.10.3 release baseline (no new migrations in 0.10.2 / 0.10.3): PG `0016_inbox_upload_intents.sql` (16 migrations, 64 tables, 40 sequences, 28 high-water tables) and SQLite `v26` (Issue #32). Historical 0.10.0 release baseline stays at PG `0015_queue_attempts.sql` (15 migrations, 63 tables, 39 sequences, 27 high-water tables) and SQLite `v25` (following `0013_automation_rules` / `v23` and `0014_saved_views` / `v24`).
+Version 0.10.1–0.10.3 release baseline was PG `0016_inbox_upload_intents.sql` (16 migrations, 64 tables, 40 sequences, 28 high-water tables) and SQLite `v26` (Issue #32). Current branch appends PG `0017_note_scope.sql` / SQLite `v27` (Issue #39: adds `notes.scope` column and index only; 17 migrations, 64 tables, 40 sequences, 28 high-water tables). Historical 0.10.0 release baseline stays at PG `0015_queue_attempts.sql` (15 migrations, 63 tables, 39 sequences, 27 high-water tables) and SQLite `v25` (following `0013_automation_rules` / `v23` and `0014_saved_views` / `v24`).

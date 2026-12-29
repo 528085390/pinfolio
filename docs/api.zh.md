@@ -41,8 +41,9 @@ console.log(await response.json())
 
 | 方法 | 路径 | 行为 |
 | --- | --- | --- |
-| GET/POST | `/notes` | 按 q、tag、pinned、archived、done、assetId 筛选，支持 limit（1–500，默认 500）/ offset（默认 0）分页并稳定按 `id DESC` 兜底排序；响应保持数组结构，附带 `X-Total-Count` 与 `X-Has-More` 响应头 |
-| GET/PATCH/DELETE | `/notes/:id` | 详情、部分更新、删除 |
+| GET/POST | `/notes` | 按 q、tag、pinned、archived、done、scope（`normal` / `project_only` / `all`）、assetId 筛选；未归档默认 `scope=normal`，归档与 `archived=all` 默认 `scope=all`。支持 limit（1–500，默认 500）/ offset（默认 0）分页并稳定按 `id DESC` 兜底排序；响应保持数组结构并附带 `scope` 与只读 `projects` 列表，附带 `X-Total-Count` 与 `X-Has-More` 响应头。新建便签不能直接设为 `project_only`（需先关联活跃项目） |
+| POST | `/notes/scope-batch` | 仅所有者可用。批量切换 `scope`（`normal` / `project_only`），请求体 `{scope, items: [{id, version?}]}`（1–100 项，禁止重复 ID）；逐项校验版本（409 含 `currentVersion`）、归档状态（已归档禁设为 `project_only`）与活跃项目关联（至少 1 个未归档项目才可隐藏），返回逐项 `{id, ok, ...}` 与汇总 |
+| GET/PATCH/DELETE | `/notes/:id` | 详情、部分更新（含可选 `scope` 切换与 `version` 乐观锁保护）、删除 |
 | GET/POST | `/assets` | 按 q、kind、status、tag 筛选，支持 limit（1–500，默认 500）/ offset（默认 0）分页并稳定按 `id DESC` 兜底排序；响应保持数组结构，附带 `X-Total-Count` 与 `X-Has-More` 响应头 |
 | GET | `/renewals` | bucket 可为 all（默认，含待修）、next30（未来 0–30 天，不含逾期与待修）、overdue、week、month、invalid。limit 默认 50，offset 默认 0。返回 today、全局 counts 与 next30、当前筛选跨页 subtotals / missingPrice / pending / total、按到期日和 id 排序的 items（含 remind、shownAt、snoozeUntil）。读取不标记 |
 | GET | `/assets/:id/renewals` | 流水数组，按 paidAt、id 降序 |
@@ -445,4 +446,4 @@ ResourceRef 示例为 `{"kind":"service","id":"api-1"}`。service、host 用字�
 
 有活跃租约或处于 `unknown` 待恢复状态的任务，旧普通 `/api/agent/tasks/:id` 修改/交付/备注接口返回 `409 lease_required`，普通手动任务不受影响。`claim` 幂等重放与 `GET /api/agent/operation` 返回脱敏回执（`state="committed"` 与 `attemptState`，无明文 `leaseProof`），不续签过期租约、不复活旧权限。调度器每 15 秒扫描到期租约，默认标为 `unknown` 等待人工恢复；事件中心同步发布 `task.queue.claimed`、`task.queue.expired`、`task.queue.submitted`、`task.queue.failed`。
 
-> 迁移状态：0.10.1–0.10.3 发布基线相同（0.10.2 / 0.10.3 无新增迁移），均为 PG `0016_inbox_upload_intents`（0001–0016 共 16 项迁移、64 张业务表、40 条 `IDENTITY` 序列、28 张高水位表）与 SQLite `v26`（Issue #32）。历史 0.10.0 基线保持 PG `0015_queue_attempts`（15 项 / 63 表 / 39 序列 / 27 高水位）与 SQLite `v25`。
+> 迁移状态：当前分支在 0.10.1–0.10.3 基线（PG `0016_inbox_upload_intents` / SQLite `v26`）上追加 PG `0017_note_scope`（0001–0017 共 17 项迁移、64 张业务表、40 条 `IDENTITY` 序列、28 张高水位表）与 SQLite `v27`（Issue #39，仅给 `notes` 追加 `scope` 列与索引）。历史 0.10.0 基线保持 PG `0015_queue_attempts`（15 项 / 63 表 / 39 序列 / 27 高水位）与 SQLite `v25`。

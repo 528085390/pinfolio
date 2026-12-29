@@ -186,3 +186,7 @@ PINFOLIO_LEASE_PROOF="pfl_..." node dist/pinfolio.mjs queue submit 1 --epoch 1 -
 可选的[拉取桥接示例](../tools/queue-bridge-example.mjs)默认持续轮询。队列为空时默认等 1 秒再查，连续出错时从 1 秒开始逐次加倍，最长等 30 秒，成功后重置退避。空闲或退避等待期间收到 `SIGINT` 或 `SIGTERM` 会清理定时器并以退出码 0 结束。
 
 `--once` 只运行一轮，失败时返回非零退出码并跳过重试。`--dry-run` 只显示候选任务，不领取。示例不执行任意 shell 命令，也不依赖特定客户端或云服务。
+
+## 项目资料作用域与权限边界（Issue #39）
+
+便签的 `scope`（`normal` / `project_only`）仅控制默认便签首页的展示，**不扩大也不缩减 Agent ACL**。Agent 仍只能读取显式授权且未归档的便签（不因加入项目或变为 `project_only` 而获得权限），也不能调用 `/api/notes/scope-batch` 或通过 `/api/agent/notes/:id` 修改 `scope`。

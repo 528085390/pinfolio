@@ -37,6 +37,7 @@ Versions 0.6.2 and 0.6.3 require PG17 0003 or SQLite v13. Versions 0.6.4 and 0.6
 | [v24](../server/schema/saved-views.ts) | [`0014_saved_views`](../server/db/pg/migrations/0014_saved_views.sql) | Saved personal views and Home “My Views” dashboard widgets |
 | [v25](../server/schema/queue-attempts.ts) | [`0015_queue_attempts`](../server/db/pg/migrations/0015_queue_attempts.sql) | Durable Agent work queue (`queue_attempts`, `queue_receipts`, task queue settings) |
 | [v26](../server/schema/inbox-upload-intents.ts) | [`0016_inbox_upload_intents`](../server/db/pg/migrations/0016_inbox_upload_intents.sql) | Inbox attachment upload intents (`inbox_upload_intents`, Issue #32) |
+| [v27](../server/schema/note-scope.ts) | [`0017_note_scope`](../server/db/pg/migrations/0017_note_scope.sql) | Note project-doc display scope (`notes.scope` column and index, Issue #39; table/sequence/high-water counts unchanged) |
 
 ## Earlier upgrades through 0.6.6
 

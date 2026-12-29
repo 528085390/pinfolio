@@ -86,6 +86,7 @@
 | v24 | [个人保存视图与首页自定义组件](../server/schema/saved-views.ts)，PG17 追加 [`0014_saved_views`](../server/db/pg/migrations/0014_saved_views.sql) |
 | v25 | [Agent 持久工作队列与租约尝试](../server/schema/queue-attempts.ts)（新增 `queue_attempts`、`queue_receipts` 与 `tasks` 队列列），PG17 追加 [`0015_queue_attempts`](../server/db/pg/migrations/0015_queue_attempts.sql) |
 | v26 | [收件箱附件上传意图](../server/schema/inbox-upload-intents.ts)（新增 `inbox_upload_intents`，Issue #32），PG17 追加 [`0016_inbox_upload_intents`](../server/db/pg/migrations/0016_inbox_upload_intents.sql) |
+| v27 | [便签项目资料作用域](../server/schema/note-scope.ts)（`notes` 追加 `scope` 列与索引，Issue #39；业务表/序列/高水位数量不变），PG17 追加 [`0017_note_scope`](../server/db/pg/migrations/0017_note_scope.sql) |
 
 有待执行步骤且传入数据目录时，[迁移前快照](../server/backup/premigrate.ts) 对旧版本号大于零的库执行 VACUUM INTO。文件在数据目录 backups 下，匹配 `pre-migrate-v<版本>-<时间戳>.db`，默认留 5 份。版本号为零会跳过。快照抛错时中止升级。
 

@@ -522,3 +522,7 @@ agent_audit 的空 agent_id 专指所有者，部分唯一索引保证所有者�
 ## 0016 收件箱附件上传意图
 
 追加 `0016_inbox_upload_intents.sql` 与 SQLite v26（Issue #32）。新增 `inbox_upload_intents` 表记录未完成/已完成/失败/取消的附件上传意图，转换与忽略事务校验不存在 `pending` 意图（否则返回 `409 uploads_pending`）；超时未活跃更新（默认 30 分钟）的遗留 `pending` 意图在启动恢复与读取附件列表时安全标为 `failed`（`upload_intent_expired`）。**0.10.1–0.10.3** 发布基线（0.10.2 / 0.10.3 无新增迁移）合计 **64 张业务表、40 条自增序列、28 张高水位表**。
+
+## 0017 便签项目资料作用域
+
+追加 `0017_note_scope.sql` 与 SQLite v27（Issue #39）。仅向 `notes` 表追加 `scope TEXT NOT NULL DEFAULT 'normal' CHECK (scope IN ('normal', 'project_only'))` 列与复合索引 `idx_notes_scope_archived`，不修改 0001–0016 既有表结构与约束。业务表数量保持 **64 张**、自增序列保持 **40 条**、高水位表保持 **28 张**。离线迁库仅在源 SQLite `user_version >= 27` 时迁入 `notes.scope`（旧库保持默认 `'normal'`，不破坏 v11 摘要契约）；PG 逻辑包恢复校验 `0017_note_scope` 快照的 `notes.scope` 合法值。

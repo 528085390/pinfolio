@@ -190,6 +190,8 @@ test('notes: 纯内存仓储覆盖正文校验、空补丁跳过、A1 删除委�
         pinned: Boolean(cmd.pinned),
         archived: Boolean(cmd.archived),
         done: Boolean(cmd.done),
+        scope: cmd.scope ?? 'normal',
+        projects: [],
         assetId: cmd.assetId,
         createdAt: '2026-01-01T00:00:00.000Z',
         updatedAt: '2026-01-01T00:00:00.000Z',

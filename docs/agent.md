@@ -186,3 +186,7 @@ PINFOLIO_LEASE_PROOF="pfl_..." node dist/pinfolio.mjs queue submit 1 --epoch 1 -
 The optional [pull bridge example](../tools/queue-bridge-example.mjs) polls continuously by default. It waits one second between empty polls. After an error, the delay starts at one second and doubles on consecutive failures up to 30 seconds. A successful cycle resets the delay. During an idle or backoff wait, `SIGINT` or `SIGTERM` clears the timers and exits with code 0.
 
 Use `--once` to run one cycle and exit with a nonzero code on failure without retrying. Use `--dry-run` to show candidates without claiming them. The example runs no arbitrary shell commands and requires no specific client or cloud service.
+
+## Note Scope and Permission Boundaries (Issue #39)
+
+Note `scope` (`normal` / `project_only`) only controls visibility on the default Notes home view. It **never expands or alters Agent ACL**: Agents remain restricted to explicitly authorized, unarchived notes, never gain access through project membership or `project_only`, and cannot call `/api/notes/scope-batch` or modify `scope` via `/api/agent/notes/:id`.
