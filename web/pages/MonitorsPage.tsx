@@ -40,7 +40,7 @@ export function MonitorsPage({
 }) {
   const M = useMonitors({ onSummary, focusId, onFocusDone })
   const [editView, setEditView] = useState<SavedViewDto | null>(null)
-  const { savedView, setSavedView, revision, createdId, refreshView } = useSavedView()
+  const { savedView, setSavedView, syncView, revision, createdId, refreshView } = useSavedView()
   useEffect(() => {
     if (initialView) {
       setSavedView(initialView)
@@ -89,7 +89,7 @@ export function MonitorsPage({
         names={new Map(M.all.map(m => [m.id, m.name]))} clear={() => setScope(null)} /> : <>
       <SavedViewsBar
         resourceKind="monitor"
-        activeViewId={savedView?.id ?? null}
+        activeView={savedView}
         onSelectView={setSavedView}
         externalEditView={editView}
         onClearExternalEdit={() => setEditView(null)}
@@ -113,6 +113,7 @@ export function MonitorsPage({
       {savedView ? (
         <ViewResultsPanel
           view={savedView}
+          onViewUpdated={syncView}
           revision={revision}
           createdId={createdId}
           onEdit={() => setEditView(savedView)}

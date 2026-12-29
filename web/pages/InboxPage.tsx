@@ -711,7 +711,7 @@ export default function InboxPage({ openTask, openNote, refreshMeta, attempts, u
   const [tag, setTag] = useState('')
   const [selected, select] = useState<number>()
   const [editView, setEditView] = useState<SavedViewDto | null>(null)
-  const { savedView, setSavedView, revision, createdId, refreshView } = useSavedView()
+  const { savedView, setSavedView, syncView, revision, createdId, refreshView } = useSavedView()
   useEffect(() => {
     if (initialView) {
       setSavedView(initialView)
@@ -809,7 +809,7 @@ export default function InboxPage({ openTask, openNote, refreshMeta, attempts, u
   return <Attempts.Provider value={attempts}><Uploads.Provider value={uploads}><div className="page ib-page">
     <SavedViewsBar
       resourceKind="inbox"
-      activeViewId={savedView?.id ?? null}
+      activeView={savedView}
       onSelectView={setSavedView}
       externalEditView={editView}
       onClearExternalEdit={() => setEditView(null)}
@@ -825,6 +825,7 @@ export default function InboxPage({ openTask, openNote, refreshMeta, attempts, u
     {savedView ? (
       <ViewResultsPanel
         view={savedView}
+        onViewUpdated={syncView}
         revision={revision}
         createdId={createdId}
         onEdit={() => setEditView(savedView)}

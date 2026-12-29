@@ -43,7 +43,7 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
   onOpenAsset: (id: number) => void
   archivedCount: number
 }) {
-  const { savedView, setSavedView, revision, createdId, refreshView } = useSavedView()
+  const { savedView, setSavedView, syncView, revision, createdId, refreshView } = useSavedView()
   const refreshAll = useCallback((id?: number) => {
     refreshMeta()
     refreshView(id)
@@ -119,7 +119,7 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
       {(focusId && onFocusDone) ? <NotePreview key={focusId} id={focusId} close={onFocusDone} /> : previewNoteId ? <NotePreview key={previewNoteId} id={previewNoteId} close={() => setPreviewNoteId(undefined)} /> : null}
       <SavedViewsBar
         resourceKind="note"
-        activeViewId={savedView?.id ?? null}
+        activeView={savedView}
         onSelectView={setSavedView}
         externalEditView={editView}
         onClearExternalEdit={() => setEditView(null)}
@@ -142,6 +142,7 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
       {savedView ? (
         <ViewResultsPanel
           view={savedView}
+          onViewUpdated={syncView}
           revision={revision}
           createdId={createdId}
           onEdit={() => setEditView(savedView)}

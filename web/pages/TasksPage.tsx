@@ -396,7 +396,7 @@ export default function TasksPage({ target, openNote, initialView, initialSavedV
   const [selected, select] = useState(target)
   const [view, setView] = useState(initialView ?? 'all')
   const [editView, setEditView] = useState<SavedViewDto | null>(null)
-  const { savedView, setSavedView, revision, createdId, refreshView } = useSavedView()
+  const { savedView, setSavedView, syncView, revision, createdId, refreshView } = useSavedView()
   useEffect(() => {
     if (initialSavedView) {
       setSavedView(initialSavedView)
@@ -439,7 +439,7 @@ export default function TasksPage({ target, openNote, initialView, initialSavedV
   return <div className="page page-wide ib-page tasks-page">
     <SavedViewsBar
       resourceKind="task"
-      activeViewId={savedView?.id ?? null}
+      activeView={savedView}
       onSelectView={setSavedView}
       externalEditView={editView}
       onClearExternalEdit={() => setEditView(null)}
@@ -465,6 +465,7 @@ export default function TasksPage({ target, openNote, initialView, initialSavedV
     {savedView ? (
       <ViewResultsPanel
         view={savedView}
+        onViewUpdated={syncView}
         revision={revision}
         createdId={createdId}
         onEdit={() => setEditView(savedView)}

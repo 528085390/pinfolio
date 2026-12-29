@@ -1,6 +1,8 @@
 import type { Dict } from '../core'
 
 export const views: Dict = {
+  '列表、筛选条件或日期范围已变化，请刷新后从头查看。': 'The list, filters or date range changed. Refresh to start from the first page.',
+  '刷新列表': 'Refresh list',
   '已创建，符合当前视图筛选条件': 'Created. This record matches the current view.',
   '已创建但不在当前视图': 'Created, but outside the current view.',
   '查看记录': 'View record',

@@ -29,7 +29,7 @@ export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setO
 }) {
   const A = useAssets({ tags, refreshMeta })
   const [editView, setEditView] = useState<SavedViewDto | null>(null)
-  const { savedView, setSavedView, revision, createdId, refreshView } = useSavedView()
+  const { savedView, setSavedView, syncView, revision, createdId, refreshView } = useSavedView()
   useEffect(() => {
     if (initialView) {
       setSavedView(initialView)
@@ -46,7 +46,7 @@ export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setO
     <div className="page page-wide">
       <SavedViewsBar
         resourceKind="asset"
-        activeViewId={savedView?.id ?? null}
+        activeView={savedView}
         onSelectView={setSavedView}
         externalEditView={editView}
         onClearExternalEdit={() => setEditView(null)}
@@ -73,6 +73,7 @@ export function AssetsPage({ tags, fields, stats, refreshMeta, openAssetId, setO
       {savedView ? (
         <ViewResultsPanel
           view={savedView}
+          onViewUpdated={syncView}
           revision={revision}
           createdId={createdId}
           onEdit={() => setEditView(savedView)}

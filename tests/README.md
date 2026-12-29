@@ -32,7 +32,9 @@
 
 ## 保存视图
 
-构建后设置 `E2E_ONLY=e2e-saved-views` 并运行 `node tests/run.mjs --only=ci`。[浏览器用例](e2e-saved-views.mjs) 创建 505 条便签和 65 条任务，在 1280px 与 390px 下回读五类视图的筛选和排序，检查新增记录提示、组内移动、并发冲突、重新登录、首页布局和源记录保留。设置 `PG_BIN_DIR` 后运行 `node --import tsx --test tests/unit/saved-views.test.mts tests/unit/pg-saved-views.test.mts`，双库共用[契约](unit/saved-views-contract.mts)，另测并发移动和跨页命中。
+构建后设置 `E2E_ONLY=e2e-saved-views,e2e-view-paging` 并运行 `node tests/run.mjs --only=ci`。[浏览器用例](e2e-saved-views.mjs) 创建 505 条便签和 65 条任务，在 1280px 与 390px 下回读五类视图的筛选和排序，检查新增记录提示、组内移动、并发冲突、重新登录、首页布局和源记录保留。设置 `PG_BIN_DIR` 后运行 `node --import tsx --test tests/unit/saved-views.test.mts tests/unit/pg-saved-views.test.mts`，双库共用[契约](unit/saved-views-contract.mts)，另测并发移动和跨页命中。
+
+[并发分页用例](e2e-view-paging.mjs) 在 1280px、390px 用独立 HTTP 请求改动前 20 / 共 25 条的列表，检查新增、删除、优先级、移出筛选、远端编辑、双击与暂扣响应后的刷新和切换。设置 PG_BIN_DIR 后执行 `node --import tsx tests/pg-tasks-browser.mjs`，同一组保存视图脚本也在临时 PG17 集群运行。
 
 ## 便签草稿与上传
 

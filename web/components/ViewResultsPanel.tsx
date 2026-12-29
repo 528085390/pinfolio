@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { AlertTriangle, RefreshCw } from 'lucide-react'
 import type { SavedViewDto, ViewResultResponse } from '../../shared/views'
 import { t } from '../lib/i18n'
@@ -11,29 +11,38 @@ export function useSavedView() {
     savedView: SavedViewDto | null; revision: number; createdId?: number
   }>({ savedView: null, revision: 0 })
   const setSavedView = useCallback((view: SavedViewDto | null) => {
-    setState(prev => ({ savedView: view, revision: prev.revision }))
+    setState(prev => ({ savedView: view, revision: prev.revision + 1 }))
+  }, [])
+  // 首屏已按服务端的最新版本执行。同步条件时保留新增回执，不再触发第二次请求。
+  const syncView = useCallback((view: SavedViewDto) => {
+    setState(prev => prev.savedView?.id === view.id && view.version > prev.savedView.version
+      ? { ...prev, savedView: view }
+      : prev)
   }, [])
   const refreshView = useCallback((id?: number) => {
     setState(prev => ({ savedView: prev.savedView, revision: prev.revision + 1, createdId: prev.savedView ? id : undefined }))
   }, [])
-  return { savedView, setSavedView, revision, createdId, refreshView }
+  return { savedView, setSavedView, syncView, revision, createdId, refreshView }
 }
 
 export function ViewResultsPanel({
   view,
   revision,
   createdId,
+  onViewUpdated,
   onEdit,
   onOpenItem,
 }: {
   view: SavedViewDto
   revision: number
   createdId?: number
+  onViewUpdated: (view: SavedViewDto) => void
   onEdit: () => void
   onOpenItem: (item: Record<string, unknown>) => void
 }) {
-  const [items, setItems] = useState<Record<string, unknown>[]>([])
-  const [meta, setMeta] = useState<(Omit<ViewResultResponse, 'items'> & { checkId?: number }) | null>(null)
+  const [meta, setMeta] = useState<(ViewResultResponse & { checkId?: number }) | null>(null)
+  const items = meta?.items ?? []
+  const [changed, setChanged] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
@@ -41,39 +50,60 @@ export function ViewResultsPanel({
   const abortRef = useRef<AbortController | null>(null)
   const scrollKey = `${view.resourceKind}:${view.id}`
 
-  const load = useCallback(async (cursor?: string | null, checkId?: number) => {
+  const load = useCallback(async (previous?: ViewResultResponse | null, checkId?: number) => {
+    const cursor = previous?.nextCursor
+    if (cursor && abortRef.current) return
     abortRef.current?.abort()
     const ctrl = new AbortController()
     abortRef.current = ctrl
     const seq = ++seqRef.current
     if (cursor) setLoadingMore(true)
-    else { setLoading(true); setError('') }
+    else {
+      setLoading(true)
+      setLoadingMore(false)
+      setMeta(null)
+      setChanged(false)
+      setError('')
+    }
     try {
       const res = await viewsApi.results(view.id, { limit: 20, cursor, checkId, signal: ctrl.signal })
-      if (seq !== seqRef.current) return
-      const { items: pageItems, ...rest } = res
-      setMeta({ ...rest, checkId })
-      setItems((prev) => (cursor ? [...prev, ...pageItems] : pageItems))
+      if (ctrl.signal.aborted || seq !== seqRef.current) return
+      const merged = previous ? previous.items.concat(res.items) : res.items
+      if (previous && (res.view.id !== previous.view.id || res.view.version !== previous.view.version ||
+          !res.items.length || res.nextCursor === cursor ||
+          res.asOf !== previous.asOf || res.total !== previous.total ||
+          new Set(merged.map(item => item.id)).size !== merged.length ||
+          (res.hasMore ? merged.length >= res.total || !res.nextCursor : merged.length !== res.total))) {
+        setChanged(true)
+        setMeta(null)
+        return
+      }
+      if (!cursor) onViewUpdated(res.view)
+      setMeta({ ...res, items: merged, checkId })
       setError('')
       if (!cursor) restoreScrollPos(scrollKey)
     } catch (err) {
       if (ctrl.signal.aborted || seq !== seqRef.current) return
-      setError((err as Error)?.message || t('加载失败'))
+      setMeta(null)
+      if ((err as { status?: number }).status === 409) setChanged(true)
+      else setError((err as Error)?.message || t('加载失败'))
     } finally {
       if (seq === seqRef.current) {
+        abortRef.current = null
         setLoading(false)
         setLoadingMore(false)
       }
     }
-  }, [view.id, scrollKey])
+  }, [view.id, scrollKey, onViewUpdated])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     void load(null, createdId)
     return () => {
+      seqRef.current++
       saveScrollPos(scrollKey)
       abortRef.current?.abort()
     }
-  }, [load, revision, view.version, scrollKey, createdId])
+  }, [load, revision, scrollKey, createdId])
 
   return (
     <section className="sv-results" aria-label={view.name}>
@@ -124,6 +154,12 @@ export function ViewResultsPanel({
 
       {loading ? (
         <div className="empty"><Spinner /></div>
+      ) : changed ? (
+        <div className="sv-banner is-warn" role="alert">
+          <AlertTriangle size={15} />
+          <span style={{ flex: 1 }}>{t('列表、筛选条件或日期范围已变化，请刷新后从头查看。')}</span>
+          <button type="button" className="btn btn-sm" onClick={() => load(null, createdId)}>{t('刷新列表')}</button>
+        </div>
       ) : error ? (
         <div className="sv-banner is-error" role="alert">
           <AlertTriangle size={15} />
@@ -165,7 +201,7 @@ export function ViewResultsPanel({
 
       {!loading && meta?.hasMore && meta.nextCursor && (
         <div style={{ display: 'flex', justifyContent: 'center', marginTop: 12 }}>
-          <button type="button" className="btn btn-ghost btn-sm" disabled={loadingMore} onClick={() => load(meta.nextCursor)}>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={loadingMore} onClick={() => load(meta, meta.checkId)}>
             {loadingMore ? t('加载中…') : t('加载更多（已显示 {shown} / 共 {total}）', { shown: items.length, total: meta.total })}
           </button>
         </div>

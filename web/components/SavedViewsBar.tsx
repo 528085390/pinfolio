@@ -20,7 +20,7 @@ import '../styles/views.css'
 
 export function SavedViewsBar({
   resourceKind,
-  activeViewId,
+  activeView,
   onSelectView,
   getCurrentFilter,
   getCurrentSort,
@@ -30,7 +30,7 @@ export function SavedViewsBar({
   onClearExternalEdit,
 }: {
   resourceKind: ViewResourceKind
-  activeViewId: number | null
+  activeView: SavedViewDto | null
   onSelectView: (view: SavedViewDto | null) => void
   getCurrentFilter: () => ViewFilter
   getCurrentSort?: () => string
@@ -47,6 +47,7 @@ export function SavedViewsBar({
   const [moving, setMoving] = useState(false)
   const [notice, setNotice] = useState('')
   const [layoutViewIds, setLayoutViewIds] = useState<Set<number>>(new Set())
+  const activeViewId = activeView?.id ?? null
   const selectedId = useRef(activeViewId)
   selectedId.current = activeViewId
   const loadSeqRef = useRef(0)
@@ -90,7 +91,12 @@ export function SavedViewsBar({
     }
   }, [externalEditView, onClearExternalEdit])
 
-  const activeView = activeViewId ? views.find((v) => v.id === activeViewId) ?? null : null
+  // 另一客户端可能已修改视图，刷新结果后同步标签、排序及编辑器的版本。
+  useEffect(() => {
+    if (activeView && views.some(v => v.id === activeView.id && v.version < activeView.version)) {
+      setViews(views.map(v => v.id === activeView.id ? activeView : v))
+    }
+  }, [activeView, views])
 
   async function mutateView(v: SavedViewDto, patch: Parameters<typeof viewsApi.update>[1]) {
     try {

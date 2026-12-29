@@ -50,11 +50,12 @@ function WidgetCard({
 
   const load = useCallback((signal?: AbortSignal) => {
     const seq = ++seqRef.current
+    setData(null)
     setLoading(true)
     setError('')
     viewsApi.results(widget.viewId, { limit: widget.limit, signal })
       .then((res) => {
-        if (seq !== seqRef.current) return
+        if (signal?.aborted || seq !== seqRef.current) return
         setData(res)
         setError('')
       })
@@ -73,22 +74,23 @@ function WidgetCard({
     return () => ctrl.abort()
   }, [load, revision, widget.view.version])
 
-  const Icon = widget.view.icon ? VIEW_ICON_COMPONENTS[widget.view.icon] : null
+  const view = data?.view ?? widget.view
+  const Icon = view.icon ? VIEW_ICON_COMPONENTS[view.icon] : null
   const remaining = data ? Math.max(0, data.total - data.items.length) : 0
 
   return (
     <section
       className={'card my-view-card' + (widget.presentation === 'compact' ? ' is-compact' : '')}
-      aria-label={widget.view.name}
+      aria-label={view.name}
     >
       <div className="my-view-card-head">
-        <button type="button" className="my-view-title" onClick={() => onOpenView(widget.view)}>
+        <button type="button" className="my-view-title" onClick={() => onOpenView(view)}>
           {Icon && <Icon size={15} />}
-          <span>{widget.view.name}</span>
+          <span>{view.name}</span>
           <ArrowUpRight size={14} />
         </button>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span className="sv-badge">{resourceKindLabel(widget.view.resourceKind)}</span>
+          <span className="sv-badge">{resourceKindLabel(view.resourceKind)}</span>
           {data && (
             <span className="today-count">
               {data.totalExact ? data.total : `≥${data.total}`}
@@ -113,7 +115,7 @@ function WidgetCard({
         </div>
       ) : data?.stale ? (
         <div style={{ fontSize: 13, color: 'var(--danger)', padding: '6px 0' }}>
-          <button type="button" className="btn btn-sm" onClick={() => onOpenView(widget.view)}>
+          <button type="button" className="btn btn-sm" onClick={() => onOpenView(view)}>
             {t('打开视图并修复失效条件')}
           </button>
         </div>
@@ -122,13 +124,13 @@ function WidgetCard({
       ) : (
         <div className="sv-result-list">
           {data.items.map((item) => {
-            const info = viewItemLabel(widget.view.resourceKind, item)
+            const info = viewItemLabel(view.resourceKind, item)
             return (
               <button
                 key={String(item.id)}
                 type="button"
                 className="sv-result-row"
-                onClick={() => onOpenItem(widget.view, item)}
+                onClick={() => onOpenItem(view, item)}
               >
                 <div className="sv-result-main">
                   <span className="sv-result-title">{info.title}</span>
@@ -146,11 +148,11 @@ function WidgetCard({
           {data?.asOf ? t('刷新于 {time}', { time: new Date(data.asOf).toLocaleTimeString() }) : ''}
         </span>
         {remaining > 0 ? (
-          <button type="button" className="btn btn-ghost btn-sm" style={{ color: 'var(--accent-strong)' }} onClick={() => onOpenView(widget.view)}>
+          <button type="button" className="btn btn-ghost btn-sm" style={{ color: 'var(--accent-strong)' }} onClick={() => onOpenView(view)}>
             {t('还有 {n} 条 · 查看更多', { n: remaining })}
           </button>
         ) : data && !data.stale ? (
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenView(widget.view)}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenView(view)}>
             {t('打开完整列表')}
           </button>
         ) : null}
@@ -180,13 +182,16 @@ export function MyViewsSection({
   const [saveError, setSaveError] = useState('')
   const [conflict, setConflict] = useState(false)
 
+  const layoutSeq = useRef(0)
   const loadLayout = useCallback(async (signal?: AbortSignal) => {
+    const seq = ++layoutSeq.current
     try {
       const res = await viewsApi.getLayout(signal)
+      if (signal?.aborted || seq !== layoutSeq.current) return
       setLayout(res)
       setLayoutError('')
     } catch (err) {
-      if (signal?.aborted) return
+      if (signal?.aborted || seq !== layoutSeq.current) return
       setLayoutError((err as Error)?.message || t('无法加载首页视图布局'))
     }
   }, [])
@@ -265,6 +270,7 @@ export function MyViewsSection({
           limit: Math.min(MAX_WIDGET_LIMIT, Math.max(1, d.limit)),
         })),
       })
+      layoutSeq.current++
       setLayout(saved)
       setEditorOpen(false)
       setWidgetTick((n) => n + 1)
