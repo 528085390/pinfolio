@@ -195,8 +195,15 @@ export const viewsApi = {
   }) => request<DashboardLayoutDto>('/dashboard/layout', { method: 'PUT', body: JSON.stringify(input) }),
 }
 
+function scrollContainer(): HTMLElement | null {
+  return typeof document === 'undefined' ? null : document.querySelector('.content')
+}
+
 export function saveScrollPos(key: string) {
-  try { sessionStorage.setItem('pb-view-scroll:' + key, String(window.scrollY || 0)) } catch { /* ignore */ }
+  try {
+    const el = scrollContainer()
+    sessionStorage.setItem('pb-view-scroll:' + key, String(el ? el.scrollTop : (window.scrollY || 0)))
+  } catch { /* ignore */ }
 }
 
 export function restoreScrollPos(key: string) {
@@ -205,7 +212,11 @@ export function restoreScrollPos(key: string) {
     if (!raw) return
     const y = Number(raw)
     if (Number.isFinite(y) && y >= 0) {
-      requestAnimationFrame(() => window.scrollTo({ top: y, behavior: 'auto' }))
+      requestAnimationFrame(() => {
+        const el = scrollContainer()
+        if (el) el.scrollTop = y
+        else window.scrollTo({ top: y, behavior: 'auto' })
+      })
     }
   } catch { /* ignore */ }
 }

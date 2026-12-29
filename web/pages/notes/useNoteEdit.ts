@@ -4,7 +4,7 @@ import { t } from '../../lib/i18n'
 import { useAttachmentUpload } from './useAttachmentUpload'
 
 /** 同一时刻仅有一份行内草稿。列表重排或刷新不能改变编辑起点。 */
-export function useNoteEdit(reload: () => Promise<void>, refreshMeta: () => void, onError: (msg: string) => void) {
+export function useNoteEdit(reload: () => Promise<void>, refreshMeta: (saved?: Note) => void, onError: (msg: string) => void) {
   const [base, setBase] = useState<Note | null>(null)
   const [text, setText] = useState('')
   const [saving, setSaving] = useState(false)
@@ -68,11 +68,11 @@ export function useNoteEdit(reload: () => Promise<void>, refreshMeta: () => void
     if (latest && !confirm(t('确认用当前草稿替换服务端 v{version} 的正文？草稿中未保留的内容和附件引用将被移除。', { version: latest.version }))) return
     setSaving(true)
     try {
-      await api.notes.update(base.id, { content, version: latest?.version ?? base.version })
+      const saved = await api.notes.update(base.id, { content, version: latest?.version ?? base.version })
       att.clear()
       close()
       await reload()
-      refreshMeta()
+      refreshMeta(saved)
     } catch (error) {
       // 每次冲突都作废上次对比，必须重新读取并确认，不能直接改用列表里的版本。
       if ((error as { status?: number }).status === 409) setConflict({})

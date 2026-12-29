@@ -1,36 +1,18 @@
-import { Relations } from '../components/Relations'
 import { SavedViewsBar } from '../components/SavedViewsBar'
 import { useSavedView, ViewResultsPanel } from '../components/ViewResultsPanel'
 import type { NoteViewFilter, SavedViewDto } from '../../shared/views'
 import { useCallback, useEffect, useState, useRef, type MouseEvent } from 'react'
-import { Archive, Inbox, Pin } from 'lucide-react'
-import { api, type Note, type Tag } from '../lib/api'
+import { Archive, Inbox, LocateFixed, Pin } from 'lucide-react'
+import { type Note, type Tag } from '../lib/api'
 import { Button, Empty, Spinner, Modal } from '../components/ui'
 import { useNotes } from './notes/useNotes'
 import { useComposer } from './notes/useComposer'
-import { Markdown } from '../components/Markdown'
 import { NoteCard } from './notes/NoteCard'
+import { NoteDetailModal } from './notes/NoteDetailModal'
 import { Composer } from './notes/Composer'
 import { FilterBar } from './notes/FilterBar'
 import { useMasonry } from './notes/useMasonry'
 import { t } from '../lib/i18n'
-
-function NotePreview({ id, close }: { id: number; close: () => void }) {
-  const [note, setNote] = useState<Note>()
-  const [error, setError] = useState('')
-  useEffect(() => {
-    let alive = true
-    api.notes.get(id).then(n => { if (alive) setNote(n) })
-      .catch(e => { if (alive) setError(e.message) })
-    return () => { alive = false }
-  }, [id])
-  return <Modal open title={t('便签') + ' #' + id} onClose={close}>
-    {error ? <div role="alert">{error}</div> : note
-      ? <div className="note-body"><Markdown text={note.content} attachments={note.attachments} /></div> : <Spinner />}
-  {note?.archived && <span>{t('已归档')}</span>}
-  {note && <Relations kind="note" id={note.id} />}
-  </Modal>
-}
 
 export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCount, focusId, onFocusDone, initialView, onClearInitialView }: {
   active: boolean
@@ -43,22 +25,55 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
   onOpenAsset: (id: number) => void
   archivedCount: number
 }) {
-  const { savedView, setSavedView, syncView, revision, createdId, refreshView } = useSavedView()
-  const refreshAll = useCallback((id?: number) => {
+  const { savedView, setSavedView, syncView, revision, createdId, checkReason, refreshView } = useSavedView()
+  const savedViewRef = useRef<SavedViewDto | null>(savedView)
+  savedViewRef.current = savedView
+  const [dataEpoch, setDataEpoch] = useState(0)
+  const [focusedNote, setFocusedNote] = useState<Note | null>(null)
+  const [scrollToId, setScrollToId] = useState<number | null>(null)
+  const [highlightedId, setHighlightedId] = useState<number | null>(null)
+  const [viewNotice, setViewNotice] = useState<{ id: number; matches: boolean } | null>(null)
+  const refreshAll = useCallback((id?: number, reason?: 'created' | 'saved') => {
     refreshMeta()
-    refreshView(id)
+    refreshView(id, reason)
   }, [refreshMeta, refreshView])
-  const N = useNotes(refreshAll, active)
+  const onNoteMutated = useCallback((saved: Note) => {
+    setDataEpoch((v) => v + 1)
+    setFocusedNote((prev) => (prev?.id === saved.id ? saved : prev))
+    if (savedViewRef.current) refreshView(saved.id, 'saved')
+  }, [refreshView])
+  const N = useNotes(refreshAll, active, onNoteMutated)
   const showComposer = !!savedView || !N.archivedMode
   const C = useComposer({ visible: active && showComposer, reload: N.reload, refreshMeta: refreshAll, onError: N.setError })
   const [editView, setEditView] = useState<SavedViewDto | null>(null)
   const [previewNoteId, setPreviewNoteId] = useState<number>()
+  const activeModalId = (focusId && onFocusDone) ? focusId : previewNoteId
   useEffect(() => {
     if (initialView) {
       setSavedView(initialView)
       onClearInitialView?.()
     }
   }, [initialView, onClearInitialView])
+  useEffect(() => {
+    setViewNotice(null)
+  }, [activeModalId])
+  useEffect(() => {
+    if (!active || savedView || scrollToId === null) return
+    const targetId = scrollToId
+    const raf = requestAnimationFrame(() => {
+      const el = document.getElementById('note-' + targetId)
+      if (!el) return
+      el.scrollIntoView({ behavior: 'auto', block: 'center' })
+      setHighlightedId(targetId)
+      setScrollToId(null)
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [active, savedView, scrollToId, N.notes, focusedNote])
+  useEffect(() => {
+    if (highlightedId === null) return
+    const timer = window.setTimeout(() => setHighlightedId(null), 2500)
+    return () => window.clearTimeout(timer)
+  }, [highlightedId])
 
   const dirty = C.dirty || N.edit.dirty
   useEffect(() => {
@@ -79,6 +94,36 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
   useMasonry(pinnedRef, [active, N.pinned])
   useMasonry(listRef, [active, N.notes, N.pinned, N.rest, N.pinnedOnly, N.edit.base?.id])
 
+  const closeModal = useCallback(() => {
+    setViewNotice(null)
+    if (focusId && onFocusDone) onFocusDone()
+    else setPreviewNoteId(undefined)
+  }, [focusId, onFocusDone])
+
+  const locateNote = useCallback((note: Note) => {
+    closeModal()
+    if (savedView) setSavedView(null)
+    const inList = N.notes.some((x) => x.id === note.id) && N.archivedMode === note.archived
+    setFocusedNote(inList ? null : note)
+    setScrollToId(note.id)
+  }, [closeModal, savedView, setSavedView, N.notes, N.archivedMode])
+
+  const handleRemove = useCallback(async (n: Note) => {
+    const deleted = await N.remove(n)
+    if (deleted) {
+      setFocusedNote((prev) => (prev?.id === n.id ? null : prev))
+      if (savedViewRef.current) refreshView()
+    }
+    return deleted
+  }, [N.remove, refreshView])
+
+  const handleTagClick = useCallback((name: string) => {
+    if (savedViewRef.current) setSavedView(null)
+    N.setTag(N.tag === name ? null : name)
+  }, [setSavedView, N.setTag, N.tag])
+
+  const clearEditError = useCallback(() => N.setError(''), [N.setError])
+
   if (!active) return null
 
   const usedTags = tags.filter((tg) => (tg.notes || 0) > 0)
@@ -93,30 +138,60 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
     N.toggleDone(n)
   }
 
-  function renderNote(n: Note) {
+  function renderNote(n: Note, opts?: { archivedOverride?: boolean; focused?: boolean; allowId?: boolean }) {
+    const isArchived = opts?.archivedOverride ?? N.archivedMode
     return (
       <NoteCard
         key={n.id}
+        id={opts?.allowId === false ? undefined : 'note-' + n.id}
+        focused={opts?.focused || highlightedId === n.id}
+        hideEditor={activeModalId === n.id}
         note={n}
-        archivedMode={N.archivedMode}
+        archivedMode={isArchived}
         edit={N.edit}
         activeTag={N.tag}
-        onToggleDone={() => N.toggleDone(n)}
-        onTogglePin={() => N.togglePin(n)}
-        onArchive={() => N.archive(n)}
-        onRestore={() => N.restore(n)}
-        onRemove={() => N.remove(n)}
+        onToggleDone={() => { void N.toggleDone(n) }}
+        onTogglePin={() => { void N.togglePin(n) }}
+        onArchive={() => { void N.archive(n) }}
+        onRestore={() => { void N.restore(n) }}
+        onRemove={() => { void handleRemove(n) }}
         onCardDoubleClick={(e) => onCardDoubleClick(e, n)}
         onOpenAsset={onOpenAsset}
-        onTagClick={(name) => N.setTag(N.tag === name ? null : name)}
+        onTagClick={handleTagClick}
         onError={N.setError}
       />
     )
   }
 
+  const editOutsideList = !!N.edit.base && (
+    savedView
+      ? activeModalId !== N.edit.base.id
+      : (!N.notes.some((n) => n.id === N.edit.base?.id) && focusedNote?.id !== N.edit.base?.id)
+  )
+
   return (
     <div className="page page-notes">
-      {(focusId && onFocusDone) ? <NotePreview key={focusId} id={focusId} close={onFocusDone} /> : previewNoteId ? <NotePreview key={previewNoteId} id={previewNoteId} close={() => setPreviewNoteId(undefined)} /> : null}
+      {activeModalId ? (
+        <NoteDetailModal
+          key={activeModalId}
+          id={activeModalId}
+          close={closeModal}
+          edit={N.edit}
+          editError={N.error}
+          clearEditError={clearEditError}
+          activeTag={N.tag}
+          onToggleDone={N.toggleDone}
+          onTogglePin={N.togglePin}
+          onArchive={N.archive}
+          onRestore={N.restore}
+          onRemove={handleRemove}
+          onOpenAsset={onOpenAsset}
+          onTagClick={handleTagClick}
+          onLocate={locateNote}
+          viewNotice={viewNotice}
+          dataEpoch={dataEpoch}
+        />
+      ) : null}
       <SavedViewsBar
         resourceKind="note"
         activeView={savedView}
@@ -139,12 +214,23 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
       />
       {showComposer && <Composer c={C} tags={tags} />}
       {N.error ? <div className="alert" style={{ marginTop: 14 }}>{N.error}</div> : null}
+      {/* 筛选、翻页、保存视图或别处的更新可能让正在编辑的卡片离开当前视图。 */}
+      {editOutsideList && N.edit.base && (
+        <div className="note-list">
+          <div className="section-title">{t('列表外的编辑草稿')}</div>
+          {renderNote(N.edit.base, { allowId: false })}
+        </div>
+      )}
       {savedView ? (
         <ViewResultsPanel
           view={savedView}
           onViewUpdated={syncView}
           revision={revision}
           createdId={createdId}
+          checkReason={checkReason}
+          onCheckResult={(id, matches, reason) => {
+            if (reason === 'saved') setViewNotice({ id, matches })
+          }}
           onEdit={() => setEditView(savedView)}
           onOpenItem={(item) => setPreviewNoteId(Number(item.id))}
         />
@@ -166,12 +252,16 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
         onSearchInput={N.setSearchInput}
       />
 
-
-      {/* 筛选、翻页或别处的更新可能让正在编辑的卡片离开列表。 */}
-      {!N.archivedMode && N.edit.base && !N.notes.some(n => n.id === N.edit.base?.id) && (
-        <div className="note-list">
-          <div className="section-title">{t('列表外的编辑草稿')}</div>
-          {renderNote(N.edit.base)}
+      {focusedNote && !N.notes.some((n) => n.id === focusedNote.id) && (
+        <div className="note-focused-wrap">
+          <div className="section-title">
+            <LocateFixed size={12} /> {t('定位的便签')}
+            {focusedNote.archived ? ` · ${t('已归档 · 只读')}` : ''}
+            <Button variant="ghost" size="sm" style={{ marginLeft: 'auto' }} onClick={() => setFocusedNote(null)}>
+              {t('取消定位')}
+            </Button>
+          </div>
+          {renderNote(focusedNote, { archivedOverride: focusedNote.archived, focused: true })}
         </div>
       )}
 
@@ -209,19 +299,19 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
       ) : N.archivedMode ? (
         <>
           <div className="section-title"><Archive size={12} /> {t('已归档 · 只读')}</div>
-          <div className="note-list note-grid" ref={archivedRef}>{N.notes.map(renderNote)}</div>
+          <div className="note-list note-grid" ref={archivedRef}>{N.notes.map((n) => renderNote(n))}</div>
         </>
       ) : (
         <>
           {N.pinned.length > 0 && !N.pinnedOnly ? (
             <>
               <div className="section-title"><Pin size={12} /> {t('置顶')}</div>
-              <div className="note-list note-grid" ref={pinnedRef}>{N.pinned.map(renderNote)}</div>
+              <div className="note-list note-grid" ref={pinnedRef}>{N.pinned.map((n) => renderNote(n))}</div>
               <div className="section-title">{t('全部')}</div>
             </>
           ) : null}
           <div className="note-list note-grid" ref={listRef} style={{ marginTop: N.pinned.length > 0 && !N.pinnedOnly ? 0 : 18 }}>
-            {(N.pinnedOnly ? N.pinned : N.pinned.length > 0 && !N.pinnedOnly ? N.rest : N.notes).map(renderNote)}
+            {(N.pinnedOnly ? N.pinned : N.pinned.length > 0 && !N.pinnedOnly ? N.rest : N.notes).map((n) => renderNote(n))}
           </div>
         </>
       )}

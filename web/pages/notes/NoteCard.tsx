@@ -13,6 +13,9 @@ import { UploadTray } from './UploadTray'
 import { t } from '../../lib/i18n'
 
 export type NoteCardProps = {
+  id?: string
+  focused?: boolean
+  hideEditor?: boolean
   note: Note
   archivedMode: boolean
   edit: ReturnType<typeof useNoteEdit>
@@ -34,7 +37,7 @@ export function NoteCard(p: NoteCardProps) {
   const n = p.note
   const { edit } = p
   const { att, locked, conflict } = edit
-  const editing = edit.base?.id === n.id && !p.archivedMode
+  const editing = !p.hideEditor && edit.base?.id === n.id && !p.archivedMode
   const [copied, setCopied] = useState(false)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const copySeq = useRef(0)
@@ -66,7 +69,8 @@ export function NoteCard(p: NoteCardProps) {
   }
   return (
     <article
-      className={cx('note', n.pinned && 'pinned', n.done && 'done')}
+      id={p.id}
+      className={cx('note', n.pinned && 'pinned', n.done && 'done', p.focused && 'is-focused')}
       onDoubleClick={p.archivedMode ? undefined : p.onCardDoubleClick}
       title={p.archivedMode ? t('已归档（只读）') : n.done ? t('双击取消完成') : t('双击标记完成')}
     >
@@ -155,7 +159,11 @@ export function NoteCard(p: NoteCardProps) {
             onPaste={att.onPaste}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void edit.save() }
-              if (e.key === 'Escape') edit.cancel()
+              if (e.key === 'Escape') {
+                e.stopPropagation()
+                e.nativeEvent.stopPropagation()
+                edit.cancel()
+              }
             }}
             style={{ minHeight: 90 }}
           />

@@ -230,6 +230,23 @@
 }
 .tag:hover { filter: brightness(0.95) saturate(1.18); }
 .tag:active { transform: scale(0.97); }
+.note.is-focused {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring), var(--shadow);
+}
+.note-focused-wrap { margin-top: 14px; }
+.note-modal { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.note-modal .note { box-shadow: none; transform: none; }
+.note-modal .note:hover { transform: none; box-shadow: none; }
+.note-modal .note-actions { opacity: 1; transform: none; }
+.note-modal-status {
+  display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
+  font-size: 12px; font-weight: 550; color: var(--muted);
+  padding: 4px 10px; border-radius: 999px;
+  background: var(--surface-2); border: 1px solid var(--line);
+}
+.note-modal-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
+.note-modal-foot-right { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .tag.static { cursor: default; }
 .tag.static:active { transform: none; }
 

@@ -40,6 +40,8 @@
 
 先执行 `pnpm build`，设置 `E2E_ONLY=e2e-note-drafts,e2e-files,e2e-image` 后运行 `node tests/run.mjs --only=ci`。[草稿用例](e2e-note-drafts.mjs) 在 1280px 和 390px 下拦截上传，核验两种编辑器、切页和刷新保护、文件字节、失败处理与连续版本冲突。保存、下载和冲突均使用隔离实例的真实接口。
 
+设置 `E2E_ONLY=e2e-note-open` 并运行 `node tests/run.mjs --only=ci`。[打开与定位用例](e2e-note-open.mjs) 在 1280px 和 390px 下写入 512 条合成便签（超出默认 500 页大小），核验 Ctrl+K、保存视图、项目关系与收件箱转换跳转打开同一 `NoteCard` 弹窗直接编辑、保存回读、保存后视图刷新与匹配/不匹配提示、返回保持 `.content` 滚动位置、一键定位原卡片（不改变筛选）、归档只读与恢复、慢上传拦截、409 冲突恢复、已有草稿保护、404 重试及英文文案。
+
 ## PostgreSQL 17
 
 全量单测和 PG 专项以普通用户运行。将 `PG_BIN_DIR` 指向包含 `initdb`、`pg_ctl` 和 `postgres` 的 PG17 目录。[测试助手](helpers/pg-test-harness.mts)在随机回环端口启动临时集群，测试结束后停库并清理目录。

@@ -7,7 +7,11 @@ import { t } from '../../lib/i18n'
 export type DoneFilter = '' | '0' | '1'
 
 /** 便签列表 + 筛选 + 单条操作。草稿输入框的状态在 useComposer 里，不在这里。 */
-export function useNotes(refreshMeta: () => void, active: boolean) {
+export function useNotes(
+  refreshMeta: (id?: number, reason?: 'created' | 'saved') => void,
+  active: boolean,
+  onNoteMutated?: (note: Note) => void,
+) {
   const [notes, setNotes] = useState<Note[]>([])
   const [total, setTotal] = useState(0)
   const [hasMore, setHasMore] = useState(false)
@@ -136,20 +140,26 @@ export function useNotes(refreshMeta: () => void, active: boolean) {
   }
 
   async function togglePin(n: Note) {
-    await setFlag(n, { pinned: !n.pinned })
+    const saved = await setFlag(n, { pinned: !n.pinned })
     await reload()
+    onNoteMutated?.(saved)
+    return saved
   }
 
   async function archive(n: Note) {
-    await setFlag(n, { archived: true })
+    const saved = await setFlag(n, { archived: true })
     await reload()
     refreshMeta()
+    onNoteMutated?.(saved)
+    return saved
   }
 
   async function restore(n: Note) {
-    await setFlag(n, { archived: false })
+    const saved = await setFlag(n, { archived: false })
     await reload()
     refreshMeta()
+    onNoteMutated?.(saved)
+    return saved
   }
 
   // 归档视图是独立模式：清掉其它筛选，避免进来看到空列表还以为是归档丢了
@@ -169,20 +179,27 @@ export function useNotes(refreshMeta: () => void, active: boolean) {
       setNotes(prev => prev.map(x => x.id === n.id && x.version < saved.version ? saved : x))
       // 只有正在按完成状态筛选时，才需要重新拉取让卡片离开/进入列表
       if (doneFilter !== '') await reload()
+      onNoteMutated?.(saved)
+      return saved
     } catch (e: any) {
       setNotes((prev) => prev.map((x) => (x.id === n.id ? { ...x, done: !next } : x)))
       setError(e.message)
+      return undefined
     }
   }
 
   async function remove(n: Note) {
-    if (!confirm(t('永久删除这条便签？不可恢复。'))) return
+    if (!confirm(t('永久删除这条便签？不可恢复。'))) return false
     await api.notes.remove(n.id)
     await reload()
     refreshMeta()
+    return true
   }
 
-  const edit = useNoteEdit(reload, refreshMeta, setError)
+  const edit = useNoteEdit(reload, (saved) => {
+    refreshMeta()
+    if (saved) onNoteMutated?.(saved)
+  }, setError)
   const pinned = notes.filter((n) => n.pinned)
   const rest = notes.filter((n) => !n.pinned)
 

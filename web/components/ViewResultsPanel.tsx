@@ -5,10 +5,10 @@ import { t } from '../lib/i18n'
 import { formatWindowSummary, issueLabel, restoreScrollPos, saveScrollPos, viewItemLabel, viewsApi } from '../lib/views'
 import { Spinner } from './ui'
 
-// 切换视图清除上一次新增回执，普通更新只刷新结果。
+// 切换视图清除上一次新增/保存回执，普通更新只刷新结果。
 export function useSavedView() {
-  const [{ savedView, revision, createdId }, setState] = useState<{
-    savedView: SavedViewDto | null; revision: number; createdId?: number
+  const [{ savedView, revision, createdId, checkReason }, setState] = useState<{
+    savedView: SavedViewDto | null; revision: number; createdId?: number; checkReason?: 'created' | 'saved'
   }>({ savedView: null, revision: 0 })
   const setSavedView = useCallback((view: SavedViewDto | null) => {
     setState(prev => ({ savedView: view, revision: prev.revision + 1 }))
@@ -19,10 +19,15 @@ export function useSavedView() {
       ? { ...prev, savedView: view }
       : prev)
   }, [])
-  const refreshView = useCallback((id?: number) => {
-    setState(prev => ({ savedView: prev.savedView, revision: prev.revision + 1, createdId: prev.savedView ? id : undefined }))
+  const refreshView = useCallback((id?: number, reason: 'created' | 'saved' = 'created') => {
+    setState(prev => ({
+      savedView: prev.savedView,
+      revision: prev.savedView ? prev.revision + 1 : prev.revision,
+      createdId: prev.savedView ? id : undefined,
+      checkReason: prev.savedView && id ? reason : undefined,
+    }))
   }, [])
-  return { savedView, setSavedView, syncView, revision, createdId, refreshView }
+  return { savedView, setSavedView, syncView, revision, createdId, checkReason, refreshView }
 }
 
 export function ViewResultsPanel({
@@ -30,6 +35,8 @@ export function ViewResultsPanel({
   revision,
   createdId,
   onViewUpdated,
+  checkReason = 'created',
+  onCheckResult,
   onEdit,
   onOpenItem,
 }: {
@@ -37,6 +44,8 @@ export function ViewResultsPanel({
   revision: number
   createdId?: number
   onViewUpdated: (view: SavedViewDto) => void
+  checkReason?: 'created' | 'saved'
+  onCheckResult?: (id: number, matches: boolean, reason: 'created' | 'saved') => void
   onEdit: () => void
   onOpenItem: (item: Record<string, unknown>) => void
 }) {
@@ -48,6 +57,8 @@ export function ViewResultsPanel({
   const [error, setError] = useState('')
   const seqRef = useRef(0)
   const abortRef = useRef<AbortController | null>(null)
+  const checkResultRef = useRef(onCheckResult)
+  checkResultRef.current = onCheckResult
   const scrollKey = `${view.resourceKind}:${view.id}`
 
   const load = useCallback(async (previous?: ViewResultResponse | null, checkId?: number) => {
@@ -81,6 +92,9 @@ export function ViewResultsPanel({
       if (!cursor) onViewUpdated(res.view)
       setMeta({ ...res, items: merged, checkId })
       setError('')
+      if (!cursor && checkId && res.matches !== undefined) {
+        checkResultRef.current?.(checkId, res.matches, checkReason)
+      }
       if (!cursor) restoreScrollPos(scrollKey)
     } catch (err) {
       if (ctrl.signal.aborted || seq !== seqRef.current) return
@@ -94,7 +108,7 @@ export function ViewResultsPanel({
         setLoadingMore(false)
       }
     }
-  }, [view.id, scrollKey, onViewUpdated])
+  }, [view.id, scrollKey, onViewUpdated, checkReason])
 
   useLayoutEffect(() => {
     void load(null, createdId)
@@ -135,7 +149,9 @@ export function ViewResultsPanel({
 
       {!loading && !error && createdId && meta?.checkId === createdId && meta.matches !== undefined && (
         <div className="sv-banner" role="status">
-          {meta.matches ? t('已创建，符合当前视图筛选条件') : t('已创建但不在当前视图')}
+          {checkReason === 'saved'
+            ? (meta.matches ? t('已保存，符合当前视图筛选条件') : t('已保存但不在当前视图'))
+            : (meta.matches ? t('已创建，符合当前视图筛选条件') : t('已创建但不在当前视图'))}
           <button type="button" className="btn btn-sm" onClick={() => onOpenItem({ id: createdId })}>
             {t('查看记录')} #{createdId}
           </button>
