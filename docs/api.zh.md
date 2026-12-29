@@ -304,9 +304,19 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 
 候选接口沿用 q 的字面匹配规则。前置候选可按任务状态筛选，传 taskId 时仅列同项目任务，排除自身与已有前置。省略时只列未分组任务。便签状态为 active 或 done，title 展示正文前 200 个字符。所有者创建任务可传 dependsOnTaskId，依赖与任务在同一事务写入，失败一并回滚。提交时重新检查成果便签可见性。
 
-变更传 version，依赖编辑可选版本。Agent 写必带 Idempotency-Key，所有者可选。返回 id、version、status、updatedAt，交付引用可用时另有 resultNoteId。重放使用相同身份、原键、原请求。详见[受限令牌](agent.zh.md#任务权限与交付)。
+变更传 version，依赖编辑可选版本。Agent 写必带 Idempotency-Key，所有者普通操作可选，项目内创建必填。返回 id、version、status、updatedAt，交付引用可用时另有 resultNoteId。重放使用相同身份、原键、原请求。详见[受限令牌](agent.zh.md#任务权限与交付)。
 
 ## 项目空间与协作面板
+
+### 项目工作台（#40）
+
+所有者请求 `GET /api/projects/:id?materials=1`。非任务关联按 ID 倒序，每页 20 项，`links` 和 `grouped` 仅含当前页。续页将 `nextCursor` 原样传给 `cursor`，末页为 null。`counts` 是全部六类关联计数，含失效关联。`taskProgress` 按 `tasks.project_id` 汇总全部任务，`blocked` 表示有未完成前置的任务，与五个状态重叠。最近更新取项目与所属任务的最新更新时间。PATCH 带项目 `version` 可设置 `phase`（最多 80 字符，默认空串）。原详情及 Agent 授权投影不变。
+
+项目内创建必传 `Idempotency-Key`。便签传 `{content,pinned?,version}`，沿用正文附件引用，默认 normal。任务走 `POST /api/tasks`，创建字段增加 `projectId`、`projectVersion`，返回原任务回执。项目不存在或已归档返回 404，版本不符或同键异参返回 409。资源、成员关系与回执同事务提交。响应丢失时用同一身份、原键和原请求重试。关联已解除时重放返回 409 和原 `resourceId`，不会自动重新关联。已有资源逐个调用 links，重复关联返回 `created:false`。
+
+所有者 `GET /api/tasks` 新增正整数 `projectId` 和 `blocked=true`。与状态、优先级、负责人、关键词和截止队列取交集，同一集合计数和分页。指定项目还支持 `view=undated`（无截止）及 `view=next`（排除完成和取消，按既有优先级、截止、ID 排序）。受阻任务带首个未完成前置标题 `blocker`。任务保存视图复用版本 1 的 `projectId`，增加可选布尔值 `blocked`（true 时仅受阻）。旧筛选不补默认字段，`sv1` 仍绑定完整筛选、排序和命中集合。Agent 任务接口不接收新字段。
+
+### 路由
 
 以下路径相对 `/api`。所有者需同源 Cookie，Agent 仅限显式授权范围且默认零泄露。
 
@@ -316,6 +326,7 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | GET/PATCH | `/projects/:id` | 详情（按 6 类分组，支持 `?q=`）或带 `version` 乐观锁编辑 |
 | POST | `/projects/:id/archive` | 带 `version` 归档项目，旧任务与便签仍可独立访问 |
 | POST | `/projects/:id/restore` | 带 `version` 恢复已归档项目 |
+| POST | `/projects/:id/notes` | 所有者原子新建并关联便签，201 返回 `{id,projectId}` |
 | POST | `/projects/:id/links` | 显式关联 `{kind,id}`（`note`/`task`/`asset`/`service`/`host`/`monitor`）；校验源存在及任务跨项目依赖冲突（409） |
 | DELETE | `/projects/:id/links/:linkId` | 解除关联，绝不删除源记录；无跨项目依赖（或对端任务同为未归属）时可正常解绑，若解绑会产生跨项目依赖则返回 409 |
 | DELETE | `/projects/:id/links` | 用查询参数 `kind` 和 `resourceId` 解除关联，同样检查跨项目依赖 |

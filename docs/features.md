@@ -40,6 +40,14 @@ When creating or reviewing a task, search prerequisites by title and status. At 
 
 Dates follow Shanghai days and precise times use local input. Remove or replace cancelled prerequisites to unblock work. Check the requirements, references, progress and delivery before approving. If the result note is unavailable, both Tasks and Collaboration ask you to confirm before approval. The Today, Overdue and To do cards show the five highest-ranked tasks and the total. Open the heading or remaining count to see the same filtered list. Requesting changes and reopening require a reason.
 
+## Project workspace
+
+Select a project or follow a search result or note link. Copy its `/projects?project=ID` link to reopen it after a refresh. Access still requires authorization. Archived projects offer a restore action. Edit the description and optional phase. Progress counts done tasks over all non-cancelled tasks, or 0 / 0 for an empty project. Blocked is an additional flag. Documents and Agent delivery claims never count as completions.
+
+Create an attached Markdown note or a to-do under the displayed project. Open the original record from the confirmation. Notes remain in normal scope until you explicitly move them. Retry an uncertain request with its original key during this signed-in session. Refresh and review a version conflict before resubmitting. Search existing resources by type, confirm a single link or select across pages. You can cancel and restore the selection within the current project and type. Check the list before confirming. Retries skip confirmed entries. Select-all for note scope covers only loaded documents.
+
+The top task shows priority, deadline, assignee and the first unfinished prerequisite. Open the original task to review or return a delivery. Filter tasks by status, priority, due date and assignee while the summary continues to cover the full project. In Tasks, select a project and optionally restrict results to blocked tasks, then save the current view.
+
 ## Links and backlinks
 
 Expand Links and backlinks on a note card or preview, task, project, asset, host, service, monitor, event or inbox detail. Follow a title to open its source page. Arrows show direction relative to the open item. Choose Link resource and search by type, name, ID or text. Check the ID and status for matching names, then choose Related, Documents or References and confirm the direction. Related links appear on both sides.

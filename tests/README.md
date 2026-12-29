@@ -126,3 +126,16 @@ node --import tsx --test --test-concurrency=2 tests/unit/projects-collab-slice-c
 | `GET /api/inbox/:id/attachments` | `200`，`uploadIntents=[]` | 0.88 ms | 62.1 MiB |
 
 单次隔离抽样，仅作当前分支回归参考，不作引擎比较或性能保证。
+
+## 项目工作台（#40）
+
+构建后设置 `E2E_ONLY=e2e-project-board`，运行 `node tests/run.mjs --only=ci`。设置 `PG_BIN_DIR` 指向 PG17 后执行 `node --import tsx tests/pg-tasks-browser.mjs`。两个引擎共用[浏览器脚本](e2e-project-board.mjs)和[HTTP 契约](unit/projects-collab-contract.mts)。基线为 #39 的 SQLite v27 / PG 0017，仍为 64 表、40 序列、28 高水位。
+
+2026-12-30，Windows、Node 24.16、Chromium。隔离库各建 7 个项目，每个从详情创建一个待办和一篇带 ZIP 的普通便签，逐字节下载回读。验证重复提交、响应丢失后原键重试、版本冲突保留草稿、退回与验收。另建 505 篇候选便签，单项目扩充至 66 个任务。桌面和手机都从任务首屏 20 条续到 40 条，再按待办、高优先级、过期和所有者筛出最早一批的唯一匹配。跨页选两篇资料，取消恢复后模拟单项 409，重试时断言仅发送失败项的 ID。模拟提交后响应丢失并由另一端解除关联，验证重放返回原 ID、无重复任务且未重新关联。另一个项目加载 20 / 24 篇资料，续页后已选仍为 20 篇。
+
+| 数据库 | 1280×844 | 390×844 |
+|---|---:|---:|
+| SQLite | 112 ms | 127 ms |
+| PostgreSQL 17.11 | 128 ms | 109 ms |
+
+时间取自单次浏览器脚本输出，起点为项目标题可见，终点为续页与组合筛选后唯一任务可见。包含浏览器操作与请求，仅作复测参考。
