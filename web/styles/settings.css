@@ -465,3 +465,17 @@
 .notify-input { display: flex; gap: 8px; align-items: center; min-width: 0; }
 .notify-input .btn { flex: none; }
 .notify-grid .field, .notify-grid .input { min-width: 0; width: 100%; }
+
+/* 自动化规则卡片（桌面与 390px 窄屏） */
+.auto-card, .auto-item, .auto-panel, .auto-editor, .auto-run-item { min-width: 0; overflow-wrap: anywhere; }
+.auto-clause { display: grid; gap: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.auto-clause-title { font-size: 12px; font-weight: 600; color: var(--accent-strong); }
+.auto-check { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.auto-title-wrap { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.auto-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.auto-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--muted); }
+.auto-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.auto-err { color: var(--danger); }
+.auto-run-item { padding: 10px; border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 6px; }
+.auto-action-row { display: flex; flex-wrap: wrap; gap: 6px 10px; font-size: 12px; align-items: center; }
+.auto-action-row code, .auto-preview-out code { font-size: 11px; overflow-wrap: anywhere; }
