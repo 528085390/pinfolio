@@ -7,7 +7,7 @@ import {
   type ViewResultResponse,
 } from '../../../../shared/views.js'
 import { NotFoundError } from '../../../shared/domain/errors.js'
-import { DEFAULT_TIME_ZONE, resolveTimeZone } from '../domain/clock.js'
+import { dayInTimeZone, DEFAULT_TIME_ZONE, resolveTimeZone } from '../domain/clock.js'
 import type { SavedViewRow, SavedViewsStore, ViewQueryPort } from '../domain/repositories.js'
 import {
   parseCreateView,
@@ -19,6 +19,7 @@ import {
   parseResultsQuery,
   parseText,
   parseUpdateView,
+  staleCursor,
 } from '../domain/saved-view.js'
 
 export type SavedViewsOptions = {
@@ -126,7 +127,6 @@ export class SavedViewsService {
       filter: input.filter,
       sort: input.sort,
       limit: input.limit,
-      offset: 0,
       now,
       timeZone: this.timeZone,
     })
@@ -146,20 +146,25 @@ export class SavedViewsService {
 
   async queryResults(rawId: unknown, rawQuery: Record<string, string | undefined>): Promise<ViewResultResponse> {
     const id = parsePositiveInt(rawId, 'id')
-    const { limit, offset, checkId } = parseResultsQuery(rawQuery)
+    const { limit, cursor, checkId } = parseResultsQuery(rawQuery)
     const row = await this.store.getView(id)
     if (!row) throw new NotFoundError('View not found')
-    const now = this.now()
+    const current = this.now()
+    const now = cursor ? new Date(cursor.asOf) : current
+    if (cursor && cursor.asOf > current.getTime()) staleCursor()
     const res = await this.queryPort.executeQuery({
       resourceKind: row.resourceKind,
       filter: row.filter,
       sort: row.sort,
       limit,
-      offset,
+      view: { id, version: row.version },
+      cursor,
       checkId,
       now,
       timeZone: this.timeZone,
     })
+    if (cursor && res.resolvedWindow?.mode === 'relative' &&
+        res.resolvedWindow.today !== dayInTimeZone(current, this.timeZone)) staleCursor()
     const view: SavedViewDto = {
       ...row,
       issues: res.issues,

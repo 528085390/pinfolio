@@ -38,6 +38,10 @@ test('PG17 0014_saved_views 契约、高水位迁移与备份恢复', localPgOnl
           archivedProjectId: proj2,
           tagId: tag1,
           secondTagId: tag2,
+          async deleteNote(id) { await pool.query('DELETE FROM notes WHERE id=$1', [id]) },
+          async changeTask(id, priority, status) {
+            await pool.query("UPDATE tasks SET priority=$1, status=$2, updated_at='2099-01-01T00:00:00.000Z' WHERE id=$3", [priority, status, id])
+          },
           async deleteTag(id) { await pool.query('DELETE FROM tags WHERE id=$1', [id]) },
           async deleteProject(id) { await pool.query('DELETE FROM projects WHERE id=$1', [id]) },
           async archiveProject(id) { await pool.query("UPDATE projects SET archived=TRUE, archived_at=NOW() WHERE id=$1", [id]) },

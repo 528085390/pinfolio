@@ -7,7 +7,7 @@ import type {
   ViewResourceKind,
   WidgetPresentation,
 } from '../../../../shared/views.js'
-import type { CreateViewInput, MoveViewInput, PutDashboardWidgetInput, UpdateViewPatch } from './saved-view.js'
+import type { CreateViewInput, MoveViewInput, PutDashboardWidgetInput, UpdateViewPatch, ViewCursor } from './saved-view.js'
 
 export type SavedViewRow = {
   id: number
@@ -73,7 +73,8 @@ export interface ViewQueryPort {
     filter: ViewFilter
     sort: string
     limit: number
-    offset: number
+    view?: Pick<SavedViewRow, 'id' | 'version'>
+    cursor?: ViewCursor
     checkId?: number
     now: Date
     timeZone: string

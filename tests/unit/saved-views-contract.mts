@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { ALLOWED_SORTS_BY_KIND, type ViewResourceKind } from '../../shared/views.js'
 import { SavedViewsService } from '../../server/contexts/saved-views/application/saved-views.js'
 import type { SavedViewsStore, ViewQueryPort } from '../../server/contexts/saved-views/domain/repositories.js'
 import { ConflictError, ValidationError } from '../../server/shared/domain/errors.js'
@@ -13,6 +14,8 @@ export type SavedViewsContractEnv = {
     archivedProjectId: number
     tagId: number
     secondTagId: number
+    deleteNote: (id: number) => Promise<void>
+    changeTask: (id: number, priority: string, status: string) => Promise<void>
     deleteTag: (id: number) => Promise<void>
     deleteProject: (id: number) => Promise<void>
     archiveProject: (id: number) => Promise<void>
@@ -274,8 +277,10 @@ export async function runSavedViewsContractSuite(env: SavedViewsContractEnv) {
   assert.equal(updated.version, next7View.version + 1)
   await assert.rejects(() => svc.updateView(next7View.id, { version: 1, name: 'Stale Write' }), ConflictError)
 
+  await verifyPaging(env)
   // 9. 删除引用标签 → 标失效且不静默退化为全量记录
   await env.seed.deleteTag(env.seed.tagId)
+  await assert.rejects(svc.queryResults(noteView.id, { cursor: notePage1.nextCursor }), ConflictError)
   const staleNoteRes = await svc.queryResults(noteView.id, {})
   assert.equal(staleNoteRes.stale, true)
   assert.equal(staleNoteRes.total, 0)
@@ -331,4 +336,137 @@ export async function runSavedViewsContractSuite(env: SavedViewsContractEnv) {
   await move(second[0].version, a.id, second[1].version, 'after')
   assert.deepEqual((await group()).map(v => v.name), ['A', 'C', 'B'])
   assert.deepEqual(await svc.getView(outside.id), outside)
+}
+
+async function verifyPaging({ store, queryPort, seed }: SavedViewsContractEnv) {
+  let clock = new Date('2026-12-27T15:59:59.000Z')
+  const svc = new SavedViewsService(store, queryPort, { now: () => clock })
+  const q = 'Paging37-'
+  const tasks: number[] = [], notes: number[] = []
+  for (let i = 1; i <= 25; i++) {
+    const name = q + i
+    tasks.push(await seed.createTask({ title: name, dueDate: i % 2 ? '2026-12-28' : null }))
+    notes.push(await seed.createNote({ content: name, pinned: i % 3 === 0, done: i % 4 === 0 }))
+    await seed.createInbox({ title: name, content: name, capturedAt: clock.toISOString() })
+    await seed.createAsset({ name, expiresAt: i % 2 ? '2027-01-01' : null })
+    await seed.createMonitor({ name, active: i % 2 === 0 })
+  }
+
+  // 每种排序都用一次性读取作对照，包括空键、同键、升降混排与重复续页。
+  const first = async (resourceKind: ViewResourceKind, sort: string, filter = {}) => {
+    const view = await svc.createView({ name: q + resourceKind + sort, resourceKind, sort, filter: { q, ...filter } })
+    const page = await svc.queryResults(view.id, {})
+    assert.equal(page.total, 25)
+    assert.equal(page.items.length, 20)
+    assert.ok(page.nextCursor)
+    return { id: view.id, cursor: page.nextCursor, page }
+  }
+  const stale = ({ id, cursor }: { id: number; cursor: string }) =>
+    assert.rejects(svc.queryResults(id, { cursor }), { code: 'view_cursor_stale', status: 409 })
+  const ids = (items: Record<string, unknown>[]) => items.map(item => Number(item.id))
+  for (const kind of Object.keys(ALLOWED_SORTS_BY_KIND) as ViewResourceKind[]) {
+    for (const sort of ALLOWED_SORTS_BY_KIND[kind]) {
+      const { id, cursor, page } = await first(kind, sort)
+      const all = await svc.queryResults(id, { limit: '50' })
+      const next = () => svc.queryResults(id, { cursor, checkId: String(page.items[0].id) })
+      const [second, repeat] = await Promise.all([next(), next()])
+      assert.deepEqual(second, repeat)
+      assert.equal(second.matches, true)
+      assert.equal(second.hasMore, false)
+      assert.equal(second.nextCursor, null)
+      const got = ids([...page.items, ...second.items])
+      assert.deepEqual(got, ids(all.items))
+      assert.equal(new Set(got).size, 25)
+    }
+  }
+
+  // 续页可以调整 limit，不相关的写入不会打断遍历。
+  const bulk = await svc.createView({ name: 'bulk', resourceKind: 'note', sort: 'newest', filter: { q } })
+  const prefetched = await svc.queryResults(bulk.id, { limit: '7' })
+  await seed.createNote({ content: 'unrelated note' })
+  const paged = [...prefetched.items]
+  let cursor = prefetched.nextCursor
+  while (cursor) {
+    const next = await svc.queryResults(bulk.id, { cursor, limit: '5' })
+    assert.ok(next.items.length && paged.length < notes.length)
+    paged.push(...next.items)
+    cursor = next.nextCursor
+  }
+  assert.deepEqual(ids(paged), [...notes].reverse())
+
+  const task = await first('task', 'newest')
+  const note = await first('note', 'newest')
+  const updated = await first('task', 'updated_desc')
+  const queue = await first('task', 'queue', { statuses: ['todo'] })
+  const inbox = await first('inbox', 'captured_asc', { dateMode: 'relative', datePreset: 'last7d' })
+  const asset = await first('asset', 'expires_asc')
+  const monitor = await first('monitor', 'id_asc')
+  const twin = await first('task', 'newest')
+  await stale({ id: twin.id, cursor: task.cursor })
+  await stale({ ...task, cursor: task.cursor.slice(0, -1) + (task.cursor.endsWith('A') ? 'B' : 'A') })
+  await assert.rejects(svc.queryResults(task.id, { cursor: 'o:20' }), ConflictError)
+  await assert.rejects(svc.queryResults(task.id, { cursor: 'sv1:bad' }), ValidationError)
+
+  // 同一自然日的逾期边界沿用首屏时刻，刷新才纳入刚逾期的任务。
+  const overdue = await svc.createView({
+    name: 'Clock', resourceKind: 'task', filter: { q: 'Tick-', dueMode: 'relative', duePreset: 'overdue' },
+  })
+  for (const ms of ['000', '100', '500']) {
+    await seed.createTask({ title: 'Tick-' + ms, dueAt: '2026-12-27T15:59:58.' + ms + 'Z' })
+  }
+  await seed.createTask({ title: 'Tick-later', dueAt: '2026-12-27T15:59:59.500Z' })
+  const initial = await svc.queryResults(overdue.id, { limit: '2' })
+  assert.equal(initial.total, 3)
+  clock = new Date('2026-12-27T15:59:59.900Z')
+  const rest = await svc.queryResults(overdue.id, { cursor: initial.nextCursor! })
+  assert.equal(rest.total, 3)
+  assert.equal(rest.items.length, 1)
+  assert.equal((await svc.queryResults(overdue.id, {})).total, 4)
+  const sameDay = await svc.queryResults(inbox.id, { cursor: inbox.cursor })
+  assert.equal(sameDay.asOf, inbox.page.asOf)
+  assert.deepEqual(sameDay.resolvedWindow, inbox.page.resolvedWindow)
+  clock = new Date('2026-12-27T16:00:00.000Z')
+  await stale(inbox) // 跨日但 25 条仍全命中
+  assert.equal((await svc.queryResults(inbox.id, {})).total, 25)
+
+  // 优先级使未读记录前移，随后已读记录移出筛选。
+  await seed.changeTask(tasks[1], 'high', 'todo')
+  await stale(queue)
+  await stale(updated)
+  assert.equal((await svc.queryResults(updated.id, {})).items[0].id, tasks[1])
+  const reordered = await first('task', 'queue', { statuses: ['todo'] })
+  assert.equal(reordered.page.items[0].id, tasks[1])
+  await seed.changeTask(tasks[1], 'high', 'doing')
+  await stale(reordered)
+  assert.equal((await svc.queryResults(reordered.id, {})).total, 24)
+  const beforeInsert = await first('task', 'newest')
+  const newest = await seed.createTask({ title: q + 26 })
+  await stale(beforeInsert)
+  await seed.deleteNote(notes.at(-1)!)
+  await stale(note)
+  for (const [id, expected] of [[task.id, [...tasks, newest].reverse()], [note.id, notes.slice(0, -1).reverse()]] as const) {
+    const a = await svc.queryResults(id, {})
+    const b = await svc.queryResults(id, { cursor: a.nextCursor! })
+    assert.equal(a.total, expected.length)
+    assert.equal(b.total, expected.length)
+    assert.deepEqual(ids([...a.items, ...b.items]), expected)
+  }
+  // 等量增删、尾部新增及仅改版本都必须可检测。
+  const beforeSwap = await svc.queryResults(note.id, {})
+  await seed.deleteNote(notes[0])
+  await seed.createNote({ content: q + 'replacement' })
+  await stale({ id: note.id, cursor: beforeSwap.nextCursor! })
+  const beforeDelete = await svc.queryResults(note.id, {})
+  await seed.deleteNote(Number(beforeDelete.items.at(-1)!.id))
+  await stale({ id: note.id, cursor: beforeDelete.nextCursor! })
+  await seed.createMonitor({ name: q + 'last' })
+  await stale(monitor)
+  await seed.createAsset({ name: q + 'first', expiresAt: '2026-01-01' })
+  await stale(asset)
+  const edited = await first('inbox', 'priority_desc')
+  await svc.updateView(edited.id, { version: 1, sort: 'captured_desc', filter: { q } })
+  await stale(edited)
+  const renamed = await svc.queryResults(edited.id, {})
+  await svc.updateView(edited.id, { version: 2, name: 'renamed' })
+  await stale({ id: edited.id, cursor: renamed.nextCursor! })
 }

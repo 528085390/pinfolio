@@ -418,6 +418,12 @@ ResourceRef 示例为 `{"kind":"service","id":"api-1"}`。service、host 用字�
 | GET | `/dashboard/layout` | 返回 `{version,maxWidgets:12,widgets}`（未配置时为空列表且 `version=1`，兼容原「今天」工作台） |
 | PUT | `/dashboard/layout` | 乐观锁整表替换首页组件（必传 `version`，上限 12 个，禁止重复 `viewId`，每卡 `presentation` 为 `list`/`compact`、`limit` 1–20），旧版本返回 409 |
 
+**保存视图续页（#37）**。五类结果均读取实时数据。首屏按当前时钟确定 `asOf`、`timeZone` 和 `resolvedWindow`，本轮续页沿用这些值，包括按时刻判断的任务逾期。每页在同一条 SQL 内计算完整命中数、可选 `matches` 和当前页。仅当 `hasMore=true` 时原样回传 `nextCursor`，结束时为 `null`。预览仅返回前 N 项，不签发续页游标。
+
+游标格式为 `sv1:<首屏毫秒时间>:<末行 ID>:<SHA-256 的 base64url 摘要>`。服务端用末行 ID 找回锚点，以原排序键和唯一 ID 严格续查。摘要绑定视图 ID、版本、资源、筛选、排序、时区、时间窗口、锚点与全部匹配记录的排序键和 ID。无需保持跨请求事务或保存业务副本。与成员资格、排序无关的字段按各页读取时为准。
+
+匹配记录增删、进出筛选、排序键变化、视图版本或条件变化、引用失效、相对日期跨实例自然日、锚点或摘要不符以及旧 `o:<offset>` 游标均返回 **409**（`code=view_cursor_stale`）。客户端应丢弃累计结果和游标，明确提示刷新，重新请求首屏获取精确总数。格式错误返回 400，视图已删除返回 404。
+
 相对日期与固定日期严格互斥：任务 `dueMode`（`relative` 含 `today`/`this_week`/`next7d`/`next30d`/`overdue`/`undated`，`fixed` 含 `dueFrom`/`dueTo`）；资产 `expiryMode`（`relative` 含 `overdue`/`today`/`this_week`/`next7d`/`next30d`/`undated`/`invalid`，`fixed` 含 `expiryFrom`/`expiryTo`）；收件箱 `dateMode`（`relative` 含 `today`/`this_week`/`last7d`/`last30d`，`fixed` 含 `dateFrom`/`dateTo`）。已完成/取消任务永不误列逾期，已退役资产不参与到期筛选。监控支持 `states`（含精确区分 `down` 与 `missing`）、`groups`、`type` 与 `q`。
 
 ## Agent 持久工作队列（Issue #31，SQLite v25 / PG 0015）

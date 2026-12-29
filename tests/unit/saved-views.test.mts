@@ -58,6 +58,10 @@ test('SQLite v22 -> v24 迁移保留原有表数据并满足 saved-views 全量�
       archivedProjectId: proj2,
       tagId: tag1,
       secondTagId: tag2,
+      async deleteNote(id) { db.prepare('DELETE FROM notes WHERE id=?').run(id) },
+      async changeTask(id, priority, status) {
+        db.prepare("UPDATE tasks SET priority=?, status=?, updated_at='2099-01-01T00:00:00.000Z' WHERE id=?").run(priority, status, id)
+      },
       async deleteTag(id) { db.prepare('DELETE FROM tags WHERE id=?').run(id) },
       async deleteProject(id) { db.prepare('DELETE FROM projects WHERE id=?').run(id) },
       async archiveProject(id) { db.prepare("UPDATE projects SET archived=1, archived_at='2026-12-27T16:00:00.000Z' WHERE id=?").run(id) },

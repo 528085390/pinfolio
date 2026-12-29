@@ -147,8 +147,14 @@ Owner-only same-origin `pb_session` cookie endpoints (rejects unauthenticated re
 | GET/PATCH/DELETE | `/views/:id` | Read, optimistic-locked update (`version`, 409 on conflict), or delete (`version`; cascades dashboard widgets without deleting source records) |
 | POST | `/views/:id/move` | Atomically swap adjacent views of the same resource, pin and favorite group. Send `{version,neighborId,neighborVersion,direction}` with `before` or `after`. Reload positions and versions after `{ok:true}`. Stale versions, group or adjacency conflicts return 409 |
 | POST | `/views/:id/duplicate` | Duplicate an existing saved view (optional `{name}`) |
-| GET | `/views/:id/results` | Execute full server-side query across the whole source table using `limit` (1–50, default 20) and opaque `cursor`. Recomputes relative windows in instance time zone (`Asia/Shanghai` by default). Deleted tag/project refs set `stale: true` and return empty items instead of degrading to all records. Optional positive integer `checkId` adds a boolean `matches` for that source record across the full filtered result, independent of pagination. Stale references return `false`. |
+| GET | `/views/:id/results` | Execute full server-side query across the whole source table using `limit` (1–50, default 20) and opaque `cursor`. Resolves the first page’s relative window in the instance time zone (`Asia/Shanghai` by default). Deleted tag/project refs set `stale: true` and return empty items instead of degrading to all records. Optional positive integer `checkId` adds a boolean `matches` for that source record across the full filtered result, independent of pagination. Stale references return `false`. |
 | GET/PUT | `/dashboard/layout` | Read or replace Home “My Views” widgets (`version` optimistic lock, max 12 widgets, unique `viewId`, `presentation`: `list`/`compact`, `limit`: 1–20). Fully compatible with the default Today dashboard |
+
+**Saved view pagination (#37)** reads live data for all five resources. Each page computes the full count, optional `matches` and page rows in one statement. Pages share the first request’s `asOf`, `timeZone` and `resolvedWindow`, including the cutoff for overdue tasks. Pass `nextCursor` unchanged when `hasMore` is true. The last page and previews return a null cursor.
+
+The format is `sv1:<first-page epoch ms>:<last ID>:<base64url SHA-256 digest>`. The server resolves the anchor by ID and seeks strictly past its sort keys and unique ID. The digest covers the view ID, version, resource, filters, sort, time zone, window, anchor and every matching ID and sort key. No snapshot persists across requests. Other fields reflect the time each page was read.
+
+A changed match set, sort key, view version, filter, invalid reference, new local day for a relative range, missing anchor, mismatched digest or legacy `o:<offset>` cursor returns **409** with `code=view_cursor_stale`. Discard accumulated rows and the cursor, prompt for refresh and request page one for the current exact total. Malformed cursors return 400. Deleted views return 404.
 
 ## Durable Agent Work Queue (Issue #31, SQLite v25 / PG 0015)
 

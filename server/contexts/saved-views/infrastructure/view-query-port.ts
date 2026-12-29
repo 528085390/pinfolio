@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { staleCursor } from '../domain/saved-view.js'
 import type { QueryExecutor } from '../../../shared/domain/unit-of-work.js'
 import { monitorBucket } from '../../../../shared/monitor-status.js'
 import type {
@@ -182,28 +184,84 @@ async function inspectRefsImpl(
   return { issues, stale: issues.some((i) => i.severity === 'error'), resolvedRefs }
 }
 
-// 用相同筛选条件一次统计总数和指定记录是否命中，不受当前分页影响。
-async function countMatches(run: QueryFn, ids: string, args: Value[], checkId?: number) {
-  const probe = checkId === undefined ? '' : ', COUNT(CASE WHEN id=? THEN 1 END) AS hits'
-  const [row] = await run(
-    `SELECT COUNT(*) AS total${probe} FROM (${ids}) AS matching`,
-    checkId === undefined ? args : [checkId, ...args],
+type QuerySpec = Parameters<ViewQueryPort['executeQuery']>[0]
+type Order = [expression: string, direction: 'ASC' | 'DESC'][]
+
+// 同一条语句内按完整集合统计、校验并取页。只物化 ID 和排序键，正文仅回查本页。
+// 游标绑定锚点 ID 及全体键的摘要，按 ID 找回原生类型的锚点键，避免时间精度和文本排序损失。
+async function readPage(run: QueryFn, pg: boolean, spec: QuerySpec, window: ResolvedWindow | null, source: {
+  from: string
+  fields: string
+  where: string
+  args: Value[]
+  order: Order
+  idDirection?: 'ASC' | 'DESC'
+  cte?: string
+}) {
+  const { view, cursor, limit, checkId, now, timeZone, resourceKind, filter, sort } = spec
+  const { from, fields, where, args, order, idDirection = 'DESC', cte } = source
+  const keys: Order = order.map(([, direction], i) => ['k' + i, direction])
+  keys.push(['id', idDirection])
+  const select = order.map(([expr], i) => expr + ' AS k' + i).concat('id').join(', ')
+  const orderBy = keys.map(([key, dir]) => 'p.' + key + ' ' + dir).join(', ')
+  // 混合升降序的严格字典序。可空键前有空值分组键，同为空时继续比较 ID。
+  const after = keys.reduceRight((tail, [key, dir]) => {
+    const gt = 'p.' + key + (dir === 'ASC' ? ' > ' : ' < ') + 'a.' + key
+    return tail ? gt + ' OR (p.' + key + ' IS NOT DISTINCT FROM a.' + key + ' AND (' + tail + '))' : gt
+  }, '')
+  const columns = keys.map(([key]) => key).join(', ')
+  const tuple = pg ? 'json_build_array(' + columns + ')::text' : 'json_array(' + columns + ')'
+  const aggregate = "string_agg(" + tuple + ", '' ORDER BY id)"
+  // PG 只传回摘要，SQLite 在进程内哈希。预览和单页首屏无需计算集合摘要。
+  const signature = pg ? "encode(sha256(convert_to(" + aggregate + ", 'UTF8')), 'hex')" : aggregate
+  const needsDigest = cursor ? 'TRUE' : view ? 'counts.total > ?' : 'FALSE'
+  const rows = await run(
+    `${cte ? cte + ',' : 'WITH'} matching AS MATERIALIZED (
+       SELECT ${select} FROM ${from} WHERE ${where}
+     ), batch AS (
+       SELECT p.* FROM matching p
+       ${cursor ? 'JOIN matching a ON a.id=? WHERE ' + after : ''}
+       ORDER BY ${orderBy} LIMIT ?
+     ), counts AS (
+       SELECT COUNT(*) AS total${checkId === undefined ? '' : ', COUNT(CASE WHEN id=? THEN 1 END) AS hits'}
+       FROM matching
+     )
+     SELECT ${fields}, counts.total, ${checkId === undefined ? 'NULL' : 'counts.hits'} AS hits,
+       ${view ? '(SELECT version FROM saved_views WHERE id=?)' : 'NULL'} AS view_version,
+       CASE WHEN ROW_NUMBER() OVER (ORDER BY ${orderBy}) = 1 AND ${needsDigest}
+         THEN (SELECT ${signature} FROM matching) END AS key_digest
+     FROM counts LEFT JOIN batch p ON TRUE LEFT JOIN ${from} USING (id)
+     ORDER BY ${orderBy}`,
+    [...args, ...(cursor ? [cursor.id] : []), limit + 1, ...(checkId === undefined ? [] : [checkId]),
+      ...(view ? [view.id] : []), ...(view && !cursor ? [limit] : [])],
   )
-  return { total: Number(row.total), matches: checkId === undefined ? undefined : Number(row.hits) > 0 }
+  const head = rows[0]
+  if ((cursor && head.id == null) || (view && Number(head.view_version) !== view.version)) staleCursor()
+  const fingerprint = (id: number) => createHash('sha256')
+    .update(JSON.stringify([view, resourceKind, filter, sort, timeZone, now, window, id]))
+    .update(String(head.key_digest))
+    .digest('base64url')
+  if (cursor && fingerprint(cursor.id) !== cursor.fingerprint) staleCursor()
+  const page = head.id == null ? [] : rows.slice(0, limit)
+  const hasMore = rows.length > limit
+  const lastId = Number(page.at(-1)?.id)
+  return {
+    page,
+    total: Number(head.total),
+    matches: checkId === undefined ? undefined : Number(head.hits) > 0,
+    hasMore,
+    nextCursor: view && hasMore ? `sv1:${now.getTime()}:${lastId}:${fingerprint(lastId)}` : null,
+  }
 }
 
 async function queryTasks(
   run: QueryFn,
   pg: boolean,
-  f: TaskViewFilter,
-  sort: string,
-  limit: number,
-  offset: number,
-  now: Date,
-  timeZone: string,
+  spec: QuerySpec,
   refInfo: { issues: ViewFilterIssue[]; stale: boolean; resolvedRefs: ResolvedRefSummary },
-  checkId?: number,
 ): Promise<QueryPortResult> {
+  const { sort, now, timeZone } = spec
+  const f = spec.filter as TaskViewFilter
   const window = buildWindow(f.dueMode, f.duePreset, f.dueFrom, f.dueTo, now, timeZone)
   if (refInfo.stale) return emptyResult(window, refInfo.issues, true, refInfo.resolvedRefs)
 
@@ -262,30 +320,24 @@ async function queryTasks(
   }
 
   const whereSql = where.join(' AND ')
-  const { total, matches } = await countMatches(run, `SELECT id FROM tasks WHERE ${whereSql}`, args, checkId)
 
   const deadline = pg
     ? `CAST(EXTRACT(EPOCH FROM COALESCE(tasks.due_at, (tasks.due_date || 'T15:59:59.999Z')::timestamptz)) * 1000 AS BIGINT)`
     : `CAST(ROUND(unixepoch(COALESCE(tasks.due_at, tasks.due_date || 'T15:59:59.999Z'), 'subsec') * 1000) AS INTEGER)`
-  const orderSql =
-    sort === 'newest' ? 'tasks.id DESC'
-    : sort === 'due_asc' ? `COALESCE(${deadline}, 8640000000000000) ASC, tasks.id DESC`
-    : sort === 'due_desc' ? `CASE WHEN tasks.due_at IS NULL AND tasks.due_date IS NULL THEN 1 ELSE 0 END ASC, COALESCE(${deadline}, 0) DESC, tasks.id DESC`
-    : sort === 'submitted_desc' ? `CASE WHEN tasks.submitted_at IS NULL THEN 1 ELSE 0 END ASC, tasks.submitted_at DESC, tasks.id DESC`
-    : sort === 'updated_desc' ? 'tasks.updated_at DESC, tasks.id DESC'
-    : `CASE tasks.priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END ASC, COALESCE(${deadline}, 8640000000000000) ASC, tasks.id DESC`
+  const order: Order =
+    sort === 'newest' ? []
+    : sort === 'due_asc' ? [[`COALESCE(${deadline}, 8640000000000000)`, 'ASC']]
+    : sort === 'due_desc' ? [['CASE WHEN due_at IS NULL AND due_date IS NULL THEN 1 ELSE 0 END', 'ASC'], [`COALESCE(${deadline}, 0)`, 'DESC']]
+    : sort === 'submitted_desc' ? [['CASE WHEN submitted_at IS NULL THEN 1 ELSE 0 END', 'ASC'], ['submitted_at', 'DESC']]
+    : sort === 'updated_desc' ? [['updated_at', 'DESC']]
+    : [["CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END", 'ASC'], [`COALESCE(${deadline}, 8640000000000000)`, 'ASC']]
 
-  const rows = await run(
-    `SELECT tasks.*,
-       EXISTS(SELECT 1 FROM task_dependencies d JOIN tasks p ON p.id=d.depends_on_task_id WHERE d.task_id=tasks.id AND p.status<>'done') AS blocked,
-       (SELECT name FROM projects WHERE id=tasks.project_id) AS project_name
-     FROM tasks WHERE ${whereSql}
-     ORDER BY ${orderSql}
-     LIMIT ? OFFSET ?`,
-    [...args, limit + 1, offset],
-  )
-  const page = rows.slice(0, limit)
-  const hasMore = rows.length > limit
+  const { page, ...paging } = await readPage(run, pg, spec, window, {
+    from: 'tasks', where: whereSql, args, order,
+    fields: `tasks.*,
+       EXISTS(SELECT 1 FROM task_dependencies d JOIN tasks parent ON parent.id=d.depends_on_task_id WHERE d.task_id=tasks.id AND parent.status<>'done') AS blocked,
+       (SELECT name FROM projects WHERE id=tasks.project_id) AS project_name`,
+  })
   const items = page.map((r) => {
     const dueAt = r.due_at ? iso(r.due_at) : null
     const status = String(r.status)
@@ -310,11 +362,8 @@ async function queryTasks(
   })
   return {
     items,
-    total,
-    matches,
+    ...paging,
     totalExact: true,
-    hasMore,
-    nextCursor: hasMore ? `o:${offset + page.length}` : null,
     resolvedWindow: window,
     issues: refInfo.issues,
     stale: false,
@@ -325,13 +374,11 @@ async function queryTasks(
 async function queryNotes(
   run: QueryFn,
   pg: boolean,
-  f: NoteViewFilter,
-  sort: string,
-  limit: number,
-  offset: number,
+  spec: QuerySpec,
   refInfo: { issues: ViewFilterIssue[]; stale: boolean; resolvedRefs: ResolvedRefSummary },
-  checkId?: number,
 ): Promise<QueryPortResult> {
+  const { sort } = spec
+  const f = spec.filter as NoteViewFilter
   if (refInfo.stale) return emptyResult(null, refInfo.issues, true, refInfo.resolvedRefs)
 
   const where: string[] = ['1=1']
@@ -351,20 +398,13 @@ async function queryNotes(
   }
 
   const whereSql = where.join(' AND ')
-  const { total, matches } = await countMatches(run, `SELECT id FROM notes n WHERE ${whereSql}`, args, checkId)
-
-  const orderSql =
-    sort === 'newest' ? 'n.id DESC'
-    : sort === 'updated_desc' ? 'n.updated_at DESC, n.id DESC'
-    : 'n.pinned DESC, n.done ASC, n.created_at DESC, n.id DESC'
-
-  const rows = await run(
-    `SELECT n.id, n.content, n.pinned, n.archived, n.done, n.asset_id, n.version, n.created_at, n.updated_at
-     FROM notes n WHERE ${whereSql} ORDER BY ${orderSql} LIMIT ? OFFSET ?`,
-    [...args, limit + 1, offset],
-  )
-  const page = rows.slice(0, limit)
-  const hasMore = rows.length > limit
+  const { page, ...paging } = await readPage(run, pg, spec, null, {
+    from: 'notes n', where: whereSql, args,
+    fields: 'n.id, n.content, n.pinned, n.archived, n.done, n.asset_id, n.version, n.created_at, n.updated_at',
+    order: sort === 'newest' ? []
+      : sort === 'updated_desc' ? [['updated_at', 'DESC']]
+      : [['pinned', 'DESC'], ['done', 'ASC'], ['created_at', 'DESC']],
+  })
   const noteIds = page.map((r) => Number(r.id))
   const tagsByNote = new Map<number, Array<{ id: number; name: string; color: string }>>()
   if (noteIds.length) {
@@ -397,11 +437,8 @@ async function queryNotes(
   }))
   return {
     items,
-    total,
-    matches,
+    ...paging,
     totalExact: true,
-    hasMore,
-    nextCursor: hasMore ? `o:${offset + page.length}` : null,
     resolvedWindow: null,
     issues: refInfo.issues,
     stale: false,
@@ -412,15 +449,11 @@ async function queryNotes(
 async function queryInbox(
   run: QueryFn,
   pg: boolean,
-  f: InboxViewFilter,
-  sort: string,
-  limit: number,
-  offset: number,
-  now: Date,
-  timeZone: string,
+  spec: QuerySpec,
   refInfo: { issues: ViewFilterIssue[]; stale: boolean; resolvedRefs: ResolvedRefSummary },
-  checkId?: number,
 ): Promise<QueryPortResult> {
+  const { sort, now, timeZone } = spec
+  const f = spec.filter as InboxViewFilter
   const window = buildWindow(f.dateMode, f.datePreset, f.dateFrom, f.dateTo, now, timeZone)
   if (refInfo.stale) return emptyResult(window, refInfo.issues, true, refInfo.resolvedRefs)
 
@@ -448,20 +481,14 @@ async function queryInbox(
   }
 
   const whereSql = where.join(' AND ')
-  const { total, matches } = await countMatches(run, `SELECT id FROM inbox_items WHERE ${whereSql}`, args, checkId)
-
-  const orderSql =
-    sort === 'captured_asc' ? 'captured_at ASC, id ASC'
-    : sort === 'priority_desc' ? "CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END ASC, captured_at DESC, id DESC"
-    : 'captured_at DESC, id DESC'
-
-  const rows = await run(
-    `SELECT id, title, source_type, source_url, priority, tags, status, version, space_key, created_by_kind, created_by_id, created_by_name, captured_at, updated_at
-     FROM inbox_items WHERE ${whereSql} ORDER BY ${orderSql} LIMIT ? OFFSET ?`,
-    [...args, limit + 1, offset],
-  )
-  const page = rows.slice(0, limit)
-  const hasMore = rows.length > limit
+  const { page, ...paging } = await readPage(run, pg, spec, window, {
+    from: 'inbox_items', where: whereSql, args,
+    fields: 'inbox_items.id, title, source_type, source_url, priority, tags, status, version, space_key, created_by_name, captured_at, updated_at',
+    order: sort === 'captured_asc' ? [['captured_at', 'ASC']]
+      : sort === 'priority_desc' ? [["CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END", 'ASC'], ['captured_at', 'DESC']]
+      : [['captured_at', 'DESC']],
+    idDirection: sort === 'captured_asc' ? 'ASC' : 'DESC',
+  })
   const items = page.map((r) => ({
     id: Number(r.id),
     title: String(r.title),
@@ -478,11 +505,8 @@ async function queryInbox(
   }))
   return {
     items,
-    total,
-    matches,
+    ...paging,
     totalExact: true,
-    hasMore,
-    nextCursor: hasMore ? `o:${offset + page.length}` : null,
     resolvedWindow: window,
     issues: refInfo.issues,
     stale: false,
@@ -493,15 +517,11 @@ async function queryInbox(
 async function queryAssets(
   run: QueryFn,
   pg: boolean,
-  f: AssetViewFilter,
-  sort: string,
-  limit: number,
-  offset: number,
-  now: Date,
-  timeZone: string,
+  spec: QuerySpec,
   refInfo: { issues: ViewFilterIssue[]; stale: boolean; resolvedRefs: ResolvedRefSummary },
-  checkId?: number,
 ): Promise<QueryPortResult> {
+  const { sort, now, timeZone } = spec
+  const f = spec.filter as AssetViewFilter
   const window = buildWindow(f.expiryMode, f.expiryPreset, f.expiryFrom, f.expiryTo, now, timeZone)
   if (refInfo.stale) return emptyResult(window, refInfo.issues, true, refInfo.resolvedRefs)
 
@@ -565,22 +585,16 @@ async function queryAssets(
   }
 
   const whereSql = where.join(' AND ')
-  const { total, matches } = await countMatches(run, `SELECT id FROM assets a WHERE ${whereSql}`, args, checkId)
-
-  const orderSql =
-    sort === 'expires_asc' ? "CASE WHEN a.expires_at IS NULL OR a.expires_at='' THEN 1 ELSE 0 END ASC, a.expires_at ASC, a.id DESC"
-    : sort === 'expires_desc' ? "CASE WHEN a.expires_at IS NULL OR a.expires_at='' THEN 1 ELSE 0 END ASC, a.expires_at DESC, a.id DESC"
-    : sort === 'updated_desc' ? 'a.updated_at DESC, a.id DESC'
-    : sort === 'newest' ? 'a.id DESC'
-    : "CASE a.status WHEN 'active' THEN 0 WHEN 'idle' THEN 1 ELSE 2 END ASC, a.updated_at DESC, a.id DESC"
-
-  const rows = await run(
-    `SELECT a.id, a.name, a.kind, a.status, a.location, a.vendor, a.price, a.currency, a.expires_at, a.updated_at
-     FROM assets a WHERE ${whereSql} ORDER BY ${orderSql} LIMIT ? OFFSET ?`,
-    [...args, limit + 1, offset],
-  )
-  const page = rows.slice(0, limit)
-  const hasMore = rows.length > limit
+  const { page, ...paging } = await readPage(run, pg, spec, window, {
+    from: 'assets a', where: whereSql, args,
+    fields: 'a.id, a.name, a.kind, a.status, a.location, a.vendor, a.price, a.currency, a.expires_at, a.updated_at',
+    order: sort === 'expires_asc' || sort === 'expires_desc'
+      ? [["CASE WHEN expires_at IS NULL OR expires_at='' THEN 1 ELSE 0 END", 'ASC'],
+         ["COALESCE(expires_at, '')", sort === 'expires_asc' ? 'ASC' : 'DESC']]
+      : sort === 'updated_desc' ? [['updated_at', 'DESC']]
+      : sort === 'newest' ? []
+      : [["CASE status WHEN 'active' THEN 0 WHEN 'idle' THEN 1 ELSE 2 END", 'ASC'], ['updated_at', 'DESC']],
+  })
   const assetIds = page.map((r) => Number(r.id))
   const tagsByAsset = new Map<number, Array<{ id: number; name: string; color: string }>>()
   if (assetIds.length) {
@@ -613,11 +627,8 @@ async function queryAssets(
   }))
   return {
     items,
-    total,
-    matches,
+    ...paging,
     totalExact: true,
-    hasMore,
-    nextCursor: hasMore ? `o:${offset + page.length}` : null,
     resolvedWindow: window,
     issues: refInfo.issues,
     stale: false,
@@ -628,13 +639,11 @@ async function queryAssets(
 async function queryMonitors(
   run: QueryFn,
   pg: boolean,
-  f: MonitorViewFilter,
-  sort: string,
-  limit: number,
-  offset: number,
+  spec: QuerySpec,
   refInfo: { issues: ViewFilterIssue[]; stale: boolean; resolvedRefs: ResolvedRefSummary },
-  checkId?: number,
 ): Promise<QueryPortResult> {
+  const { sort } = spec
+  const f = spec.filter as MonitorViewFilter
   const where: string[] = ['1=1']
   const args: Value[] = []
   const add = (sql: string, ...vals: Value[]) => { where.push(sql); args.push(...vals) }
@@ -679,30 +688,20 @@ async function queryMonitors(
     WHERE ${where.join(' AND ')}
   )`
 
-  const { total, matches } = await countMatches(
-    run, `${cteSql} SELECT id FROM evaluated WHERE ${outerWhere.join(' AND ')}`, outerArgs, checkId,
-  )
-
-  const orderSql =
-    sort === 'name_asc' ? 'name ASC, id ASC'
-    : sort === 'id_asc' ? 'id ASC'
-    : sort === 'id_desc' ? 'id DESC'
-    : `CASE display_state
-        WHEN 'down' THEN 0
-        WHEN 'missing' THEN 1
-        WHEN 'pending' THEN 2
-        WHEN 'waiting_first' THEN 3
-        WHEN 'unknown' THEN 4
-        WHEN 'up' THEN 5
-        ELSE 6
-       END ASC, id ASC`
-
-  const rows = await run(
-    `${cteSql} SELECT * FROM evaluated WHERE ${outerWhere.join(' AND ')} ORDER BY ${orderSql} LIMIT ? OFFSET ?`,
-    [...outerArgs, limit + 1, offset],
-  )
-  const page = rows.slice(0, limit)
-  const hasMore = rows.length > limit
+  const { page, ...paging } = await readPage(run, pg, spec, null, {
+    cte: cteSql, from: 'evaluated', fields: 'evaluated.*', where: outerWhere.join(' AND '), args: outerArgs,
+    order: sort === 'name_asc' ? [['name', 'ASC']]
+      : sort === 'id_asc' || sort === 'id_desc' ? []
+      : [[`CASE display_state
+          WHEN 'down' THEN 0
+          WHEN 'missing' THEN 1
+          WHEN 'pending' THEN 2
+          WHEN 'waiting_first' THEN 3
+          WHEN 'unknown' THEN 4
+          WHEN 'up' THEN 5
+          ELSE 6 END`, 'ASC']],
+    idDirection: sort === 'id_desc' ? 'DESC' : 'ASC',
+  })
   const items = page.map((r) => {
     const active = bool(r.active)
     const status = r.last_status == null ? null : Number(r.last_status)
@@ -730,11 +729,8 @@ async function queryMonitors(
   })
   return {
     items,
-    total,
-    matches,
+    ...paging,
     totalExact: true,
-    hasMore,
-    nextCursor: hasMore ? `o:${offset + page.length}` : null,
     resolvedWindow: null,
     issues: refInfo.issues,
     stale: false,
@@ -745,19 +741,21 @@ async function queryMonitors(
 function makeQueryPort(run: QueryFn, pg: boolean): ViewQueryPort {
   return {
     inspectRefs: (kind, filter, now = new Date()) => inspectRefsImpl(run, kind, filter, now),
-    async executeQuery({ resourceKind, filter, sort, limit, offset, now, timeZone, checkId }) {
+    async executeQuery(spec) {
+      const { resourceKind, filter, now } = spec
       const refInfo = await inspectRefsImpl(run, resourceKind, filter, now)
+      if (spec.cursor && refInfo.stale) staleCursor()
       switch (resourceKind) {
         case 'task':
-          return queryTasks(run, pg, filter as TaskViewFilter, sort, limit, offset, now, timeZone, refInfo, checkId)
+          return queryTasks(run, pg, spec, refInfo)
         case 'note':
-          return queryNotes(run, pg, filter as NoteViewFilter, sort, limit, offset, refInfo, checkId)
+          return queryNotes(run, pg, spec, refInfo)
         case 'inbox':
-          return queryInbox(run, pg, filter as InboxViewFilter, sort, limit, offset, now, timeZone, refInfo, checkId)
+          return queryInbox(run, pg, spec, refInfo)
         case 'asset':
-          return queryAssets(run, pg, filter as AssetViewFilter, sort, limit, offset, now, timeZone, refInfo, checkId)
+          return queryAssets(run, pg, spec, refInfo)
         case 'monitor':
-          return queryMonitors(run, pg, filter as MonitorViewFilter, sort, limit, offset, refInfo, checkId)
+          return queryMonitors(run, pg, spec, refInfo)
       }
     },
   }

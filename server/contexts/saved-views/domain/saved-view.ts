@@ -418,7 +418,13 @@ export function parsePreviewView(raw: unknown): PreviewViewInput {
   }
 }
 
-export function parseResultsQuery(raw: Record<string, string | undefined>): { limit: number; offset: number; checkId?: number } {
+export type ViewCursor = { asOf: number; id: number; fingerprint: string }
+
+export function staleCursor(): never {
+  throw new ConflictError('View results changed. Refresh from the first page.', { code: 'view_cursor_stale' })
+}
+
+export function parseResultsQuery(raw: Record<string, string | undefined>): { limit: number; cursor?: ViewCursor; checkId?: number } {
   for (const key of Object.keys(raw)) {
     if (key !== 'limit' && key !== 'cursor' && key !== 'checkId') invalid(`Unknown query parameter: ${key}`)
   }
@@ -426,14 +432,14 @@ export function parseResultsQuery(raw: Record<string, string | undefined>): { li
     ? DEFAULT_VIEW_RESULTS_LIMIT
     : parsePositiveInt(raw.limit, 'limit')
   if (limit > MAX_VIEW_RESULTS_LIMIT) invalid(`limit must be <= ${MAX_VIEW_RESULTS_LIMIT}`)
-  let offset = 0
-  if (raw.cursor !== undefined && raw.cursor !== '') {
-    const m = /^o:(\d{1,7})$/.exec(raw.cursor)
+  let cursor: ViewCursor | undefined
+  if (raw.cursor !== undefined) {
+    if (/^o:\d{1,7}$/.test(raw.cursor)) staleCursor()
+    const m = /^sv1:(\d{1,15}):([1-9]\d{0,15}):([A-Za-z0-9_-]{43})$/.exec(raw.cursor)
     if (!m) invalid('Invalid cursor')
-    offset = Number(m[1])
-    if (!Number.isSafeInteger(offset) || offset < 0) invalid('Invalid cursor')
+    cursor = { asOf: Number(m[1]), id: parsePositiveInt(m[2], 'cursor'), fingerprint: m[3] }
   }
-  return { limit, offset, ...(raw.checkId !== undefined ? { checkId: parsePositiveInt(raw.checkId, 'checkId') } : {}) }
+  return { limit, cursor, ...(raw.checkId !== undefined ? { checkId: parsePositiveInt(raw.checkId, 'checkId') } : {}) }
 }
 
 export type PutDashboardWidgetInput = {
