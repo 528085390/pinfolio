@@ -30,6 +30,9 @@ import { sqliteAgentStore } from '../contexts/identity/infrastructure/agent-stor
 import { Tasks } from '../contexts/tasks/application/tasks.js'
 import { createTaskRoute } from '../contexts/tasks/interfaces/http/task-route.js'
 import { sqliteTasks } from '../contexts/tasks/infrastructure/task-store.js'
+import { Queue } from '../contexts/queue/application/queue.js'
+import { createQueueRoute } from '../contexts/queue/interfaces/http/queue-route.js'
+import { sqliteQueue } from '../contexts/queue/infrastructure/queue-store.js'
 import { Relations } from '../contexts/relations/application/relations.js'
 import { createRelationRoute } from '../contexts/relations/interfaces/http/relation-route.js'
 import { workflow, deployments } from '../contexts/relations/infrastructure/sources.js'
@@ -54,7 +57,7 @@ import { sqliteInbox } from '../contexts/inbox/infrastructure/inbox-store.js'
 import { createSafeUrlExtractor, defaultExtractAttachment, sqliteEnrichmentStore } from '../contexts/inbox/infrastructure/enrichment-store.js'
 import { createInboxRoute } from '../contexts/inbox/interfaces/http/inbox-route.js'
 import { findAttachment, openAttachment } from '../attachments/store.js'
-import { receiptHash } from '../contexts/identity/domain/tokens.js'
+import { receiptHash, hashToken, newSessionToken } from '../contexts/identity/domain/tokens.js'
 import { createAgentRoute, ownerHandler } from '../contexts/identity/interfaces/http/agent-route.js'
 import { normalizeCreateNoteInput } from '../contexts/notes/domain/note.js'
 import { withTransaction } from '../db.js'
@@ -231,6 +234,25 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   )
   const automationRoute = createAutomationRoute(automation, ownerHandler(identityUseCases, demoInfo))
   const eventRoute = createEventRoute(events, ownerHandler(identityUseCases, demoInfo))
+  const queue = new Queue({
+    store: sqliteQueue((sql, args) => db.prepare(sql).all(...args.map(v => typeof v === 'boolean' ? Number(v) : v)), withTransaction),
+    hashKey: receiptHash,
+    hashProof: hashToken,
+    generateProof: () => 'pfl_' + newSessionToken(),
+    onEvent: (ev) => events.publish({
+      type: ev.type,
+      source: 'task',
+      sourceKey: `queue:${ev.type}:${ev.attemptId}:${ev.fencingEpoch}`,
+      resourceKind: 'task',
+      resourceId: String(ev.taskId),
+      occurredAt: ev.occurredAt,
+      severity: ev.severity,
+      summary: ev.summary,
+      payload: ev.payload,
+    }),
+    onWarn: (msg) => console.warn(redactLogText(msg)),
+  })
+  const queueRoute = createQueueRoute(queue, ownerHandler(identityUseCases, demoInfo))
   const relationStore = sqliteRelations((sql, args) => db.prepare(sql).all(...args), withTransaction,
     [workflow, deployments], { ledger: () => servicesRepo.loadSync(), hosts: () => hostsConfigRepo.getConfig().hosts })
   const relations = new Relations(relationStore, receiptHash, () => loadKey(dataDir).toString('hex'))
@@ -250,7 +272,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   const owner = ownerHandler(identityUseCases, demoInfo)
   const viewsRoute = createSavedViewsRoute(savedViewsService, owner)
   const dashboardRoute = createDashboardLayoutRoute(savedViewsService, owner)
-  const agents = createAgentRoute(new AgentAccess(agentStore, inbox, tasks, projects, collab, events, relations), identityUseCases, demoInfo, attachmentsRoute)
+  const agents = createAgentRoute(new AgentAccess(agentStore, inbox, tasks, projects, collab, events, relations, queue), identityUseCases, demoInfo, attachmentsRoute)
   const notesUseCases = new NotesUseCases(notesRepo)
   const notesRoute = createNotesRoute(notesUseCases)
 
@@ -371,6 +393,19 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
       },
     })
   }
+  if (process.env.QUEUE_EXPIRY_SCAN !== '0') {
+    scheduler.register({
+      name: 'queue_lease_expiry_scan',
+      intervalMs: 15_000,
+      run: async () => {
+        try {
+          await queue.expireDue()
+        } catch (err) {
+          console.warn('[queue] expiry scan failed: ' + redactLogText((err as Error)?.message || String(err)))
+        }
+      },
+    })
+  }
   const incidentsRoute = createIncidentsRoute(new Incidents(new SqliteIncidents(db,
     content => notesRepo.createSync({ content, assetId: null, pinned: 0, done: 0, archived: 0 }).id)))
   const monitorsRoute = createMonitorsRouteFromUseCases(monitorsUseCases)
@@ -453,7 +488,7 @@ export function createContainer({ db, dataDir }: ContainerOptions) {
   return {
     searchRoute: createSearchRoute(new Search(new SqlSearchIndex('sqlite',
       async (sql, args) => db.prepare(sql).all(...args), () => servicesRepo.loadSync().services))),
-    identity: { useCases: identityUseCases, authMiddleware, agents, inboxRoute, inboxEnrichment, taskRoute, relationRoute, projectRoute, collabRoute, eventRoute, events, automationRoute, automation, route: authRoute },
+    identity: { useCases: identityUseCases, authMiddleware, agents, inboxRoute, inboxEnrichment, taskRoute, queueRoute, queue, relationRoute, projectRoute, collabRoute, eventRoute, events, automationRoute, automation, route: authRoute },
     viewsRoute,
     dashboardRoute,
     services: { useCases: servicesUseCases, route: servicesRoute },

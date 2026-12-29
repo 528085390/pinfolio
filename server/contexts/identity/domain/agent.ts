@@ -1,6 +1,6 @@
 import { ConflictError, ForbiddenError, UnauthorizedError, ValidationError } from '../../../shared/domain/errors.js'
 
-export const scopes = ['notes:read', 'notes:write', 'assets:read', 'monitors:read', 'services:read', 'inbox:read', 'inbox:write', 'tasks:read', 'tasks:write', 'projects:read', 'relations:read', 'events:read', 'events:ack'] as const
+export const scopes = ['notes:read', 'notes:write', 'assets:read', 'monitors:read', 'services:read', 'inbox:read', 'inbox:write', 'tasks:read', 'tasks:write', 'queue:claim', 'queue:report', 'projects:read', 'relations:read', 'events:read', 'events:ack'] as const
 export type Scope = typeof scopes[number]
 export type NoteRange = number[] | '*'
 export type Agent = { noteIds: NoteRange; taskIds: NoteRange; projectIds: NoteRange; id: number; scopes: Scope[]; expiresAt: number; revokedAt: number | null }
@@ -9,6 +9,7 @@ export type Action = 'capabilities' | 'search' | 'asset_expiring' | 'monitor_sta
   'note_create' | 'note_update' | 'note_get' | 'attachment_upload' | 'attachment_download' | 'operation' | 'inbox_capture' | 'inbox_get' | 'inbox_list' | 'denied'
   | 'task_list' | 'task_get' | 'task_create' | 'task_update' | 'task_submit'
   | 'task_note_add' | 'task_note_undo' | 'project_list' | 'project_get' | 'proposal_create'
+  | 'queue_available' | 'queue_claim' | 'queue_attempt_get' | 'queue_heartbeat' | 'queue_fail' | 'queue_submit'
   | 'relation_list'
   | 'event_list' | 'event_get' | 'event_convert_task'
   | 'event_sub_create' | 'event_sub_list' | 'event_sub_update' | 'event_sub_delete'
@@ -41,6 +42,7 @@ export function grant(body: Row): Grant {
       (taskIds !== '*' && (!Array.isArray(taskIds) || taskIds.length > 200)) ||
       (projectIds !== '*' && (!Array.isArray(projectIds) || projectIds.length > 200)) ||
       (list.includes('tasks:write') && !list.includes('tasks:read')) ||
+      ((list.includes('queue:claim') || list.includes('queue:report')) && (!list.includes('tasks:read') || !list.includes('tasks:write'))) ||
       (list.includes('inbox:write') && !list.includes('inbox:read')) ||
       (list.includes('notes:write') && !list.includes('notes:read')) ||
       (list.includes('events:ack') && !list.includes('events:read')) ||
@@ -63,6 +65,7 @@ export function grant(body: Row): Grant {
 export function authorize(agent: Agent, scope?: Scope) {
   if (agent.revokedAt !== null || !(agent.expiresAt > Date.now())) throw new UnauthorizedError()
   if (scope === 'tasks:write' && !agent.scopes.includes('tasks:read')) throw new ForbiddenError()
+  if ((scope === 'queue:claim' || scope === 'queue:report') && (!agent.scopes.includes('tasks:read') || !agent.scopes.includes('tasks:write'))) throw new ForbiddenError()
   if (scope === 'inbox:write' && !agent.scopes.includes('inbox:read')) throw new ForbiddenError()
   if (scope === 'notes:write' && !agent.scopes.includes('notes:read')) throw new ForbiddenError()
   if (scope === 'events:ack' && !agent.scopes.includes('events:read')) throw new ForbiddenError()

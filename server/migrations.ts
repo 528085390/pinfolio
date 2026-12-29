@@ -7,6 +7,7 @@ import { EVENTS_SCHEMA } from './schema/events.js'
 import { EVENT_WEBHOOKS_SCHEMA } from './schema/event-webhooks.js'
 import { RELATIONS_SCHEMA } from './schema/relations.js'
 import { TASKS_SCHEMA } from './schema/tasks.js'
+import { QUEUE_ATTEMPTS_SCHEMA } from './schema/queue-attempts.js'
 import { INBOX_SCHEMA } from './schema/inbox.js'
 import { AUTOMATION_SCHEMA } from './schema/automation-rules.js'
 import { INBOX_ENRICHMENT_SCHEMA } from './schema/inbox-enrichment.js'
@@ -239,6 +240,7 @@ export const MIGRATIONS: Migration[] = [
   { version: 22, up: db => db.exec(INBOX_ENRICHMENT_SCHEMA) },
   { version: 23, up: db => db.exec(AUTOMATION_SCHEMA) },
   { version: 24, up: db => db.exec(SAVED_VIEWS_SCHEMA) },
+  { version: 25, up: db => db.exec(QUEUE_ATTEMPTS_SCHEMA) },
 ]
 
 export type MigrateOptions = {

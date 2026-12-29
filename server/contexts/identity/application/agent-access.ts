@@ -7,6 +7,8 @@ const required: Record<Exclude<Action, 'capabilities' | 'denied' | 'operation' |
   task_create: 'tasks:write', task_update: 'tasks:write', task_submit: 'tasks:write',
   task_note_add: 'tasks:write', task_note_undo: 'tasks:write',
   task_list: 'tasks:read', task_get: 'tasks:read',
+  queue_available: 'queue:claim', queue_claim: 'queue:claim', queue_attempt_get: 'tasks:read',
+  queue_heartbeat: 'queue:report', queue_fail: 'queue:report', queue_submit: 'queue:report',
   relation_list: 'relations:read',
   project_list: 'projects:read', project_get: 'projects:read',
   event_list: 'events:read', event_get: 'events:read', event_convert_task: 'events:read',
@@ -61,6 +63,16 @@ interface EventsPort {
   ackSubscription(agentId: number, id: string, input: Row): Promise<unknown>
 }
 
+interface QueuePort {
+  available(agentId: number, input: Row): Promise<unknown>
+  getAttempt(attemptId: string, agentId: number): Promise<unknown>
+  claim(agentId: number, requestId: string, input: Row, key: string | undefined, token: string): Promise<{ result: Row; replayed: boolean }>
+  heartbeat(agentId: number, attemptId: string, requestId: string, input: Row, key: string | undefined, token: string): Promise<{ result: Row; replayed: boolean }>
+  fail(agentId: number, attemptId: string, requestId: string, input: Row, key: string | undefined, token: string): Promise<{ result: Row; replayed: boolean }>
+  submit(agentId: number, attemptId: string, requestId: string, input: Row, key: string | undefined, token: string): Promise<{ result: Row; replayed: boolean }>
+  lookupReceipt(agentId: number, keyHash: string): Promise<Row | undefined>
+}
+
 interface InboxPort {
   list(input: Row, agentId: number): Promise<unknown>
   get(itemId: string, agentId: number): Promise<unknown>
@@ -77,6 +89,7 @@ export class AgentAccess {
     private collab?: CollabPort,
     private events?: EventsPort,
     private relations?: { list(input: Row, agentId: number): Promise<unknown> },
+    private queue?: QueuePort,
   ) {}
 
   async issue(body: Row) {
@@ -236,6 +249,32 @@ export class AgentAccess {
         status = 201
         return created
       }
+      if (action === 'queue_available' || action === 'queue_claim' || action === 'queue_attempt_get' ||
+        action === 'queue_heartbeat' || action === 'queue_fail' || action === 'queue_submit') {
+        if (!this.queue) throw new ForbiddenError()
+        if (action === 'queue_attempt_get') {
+          if (!agent.scopes.includes('queue:claim') && !agent.scopes.includes('queue:report')) throw new ForbiddenError()
+          const result = await this.queue.getAttempt(id!, agent.id)
+          status = 200
+          return result
+        }
+        if (action === 'queue_available') {
+          const result = await this.queue.available(agent.id, await input())
+          status = 200
+          return result
+        }
+        const saved = action === 'queue_claim'
+          ? await this.queue.claim(agent.id, requestId, await input(), key, token)
+          : action === 'queue_heartbeat'
+            ? await this.queue.heartbeat(agent.id, id!, requestId, await input(), key, token)
+            : action === 'queue_fail'
+              ? await this.queue.fail(agent.id, id!, requestId, await input(), key, token)
+              : await this.queue.submit(agent.id, id!, requestId, await input(), key, token)
+        recorded = !saved.replayed
+        call.resourceId = positive(saved.result.taskId)
+        status = 200
+        return saved.result
+      }
       if (action === 'task_list' || action === 'task_get' || action === 'task_create' || action === 'task_update' || action === 'task_submit' || action === 'task_note_add' || action === 'task_note_undo') {
         if (!this.tasks) throw new ForbiddenError()
         if (action === 'task_list' || action === 'task_get') {
@@ -288,8 +327,20 @@ export class AgentAccess {
         const keyHash = receiptHash(token, 'key', key)
         if (action === 'operation') {
           const result = await this.store.operation(agent.id, keyHash, undefined, agent)
+          if (result) {
+            status = 200
+            return { state: 'committed', ...result }
+          }
+          if (this.queue && agent.scopes.includes('tasks:read') && agent.scopes.includes('tasks:write') &&
+            (agent.scopes.includes('queue:claim') || agent.scopes.includes('queue:report'))) {
+            const qr = await this.queue.lookupReceipt(agent.id, keyHash)
+            if (qr) {
+              status = 200
+              return { ...qr, state: 'committed', ...(qr.action === 'queue_claim' ? { leaseProofIssued: true, proofAvailable: false } : {}) }
+            }
+          }
           status = 200
-          return result ? { state: 'committed', ...result } : { state: 'unconfirmed' }
+          return { state: 'unconfirmed' }
         }
         if (this.uploads.has(keyHash)) throw new ConflictError('Upload in progress. Check operation status.')
         if (this.uploads.size >= 4) throw new DomainError('Upload busy', { code: 'busy', status: 429 })

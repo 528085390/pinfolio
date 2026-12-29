@@ -76,10 +76,12 @@ export function command(action: Action, input: Row, actor: Actor, target?: strin
   const edge = action === 'add_dependency' || action === 'remove_dependency'
   if (agent && !['create','update','submit','note_add','note_undo'].includes(action)) throw new ForbiddenError()
   if (create || action === 'update') {
-    if (agent && ('assigneeKind' in input || 'assigneeId' in input || 'priority' in input && !create ||
+    const queueFields = ['queueEnabled', 'queuePolicy', 'queueMaxAttempts', 'queueLeaseTtlS', 'queueAutoRetry']
+    if (agent && (queueFields.some(k => k in input) || 'assigneeKind' in input || 'assigneeId' in input || 'priority' in input && !create ||
       (!create && (Object.keys(input).some(k => !['version','status'].includes(k)) ||
       ('status' in input && input.status !== 'doing'))))) throw new ForbiddenError()
     fields(input, ['title','description','priority','dueDate','dueAt','assigneeKind','assigneeId',
+      ...(!agent ? queueFields : []),
       ...(create ? ['sourceKind','sourceId', ...(!agent ? ['dependsOnTaskId'] : [])] : ['version','status'])])
     if (create || 'title' in input) patch.title = text(input.title, 200, true)
     if ('description' in input) patch.description = text(input.description, 20000)
@@ -99,6 +101,25 @@ export function command(action: Action, input: Row, actor: Actor, target?: strin
       patch.source_kind = one(input.sourceKind ?? 'manual', ['manual','note'])
       if (patch.source_kind === 'note') patch.source_id = id(input.sourceId)
       else if ('sourceId' in input) invalid()
+    }
+    if ('queueEnabled' in input) {
+      if (typeof input.queueEnabled !== 'boolean') invalid()
+      patch.queue_enabled = input.queueEnabled ? 1 : 0
+    }
+    if ('queuePolicy' in input) patch.queue_policy = one(input.queuePolicy, ['manual_only','safe_readonly','idempotent'])
+    if ('queueMaxAttempts' in input) {
+      const n = id(input.queueMaxAttempts)
+      if (n > 20) invalid()
+      patch.queue_max_attempts = n
+    }
+    if ('queueLeaseTtlS' in input) {
+      const n = id(input.queueLeaseTtlS)
+      if (n < 30 || n > 86400) invalid()
+      patch.queue_lease_ttl_s = n
+    }
+    if ('queueAutoRetry' in input) {
+      if (typeof input.queueAutoRetry !== 'boolean') invalid()
+      patch.queue_auto_retry = input.queueAutoRetry ? 1 : 0
     }
     if ('status' in input) patch.status = one(input.status, ['doing','done'])
     if (!Object.keys(patch).length) invalid()

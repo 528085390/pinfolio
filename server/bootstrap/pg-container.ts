@@ -51,6 +51,9 @@ import { pgAgentStore } from '../contexts/identity/infrastructure/agent-store.js
 import { Tasks } from '../contexts/tasks/application/tasks.js'
 import { createTaskRoute } from '../contexts/tasks/interfaces/http/task-route.js'
 import { pgTasks } from '../contexts/tasks/infrastructure/task-store.js'
+import { Queue } from '../contexts/queue/application/queue.js'
+import { createQueueRoute } from '../contexts/queue/interfaces/http/queue-route.js'
+import { pgQueue } from '../contexts/queue/infrastructure/queue-store.js'
 import { Relations } from '../contexts/relations/application/relations.js'
 import { createRelationRoute } from '../contexts/relations/interfaces/http/relation-route.js'
 import { workflow, deployments } from '../contexts/relations/infrastructure/sources.js'
@@ -74,7 +77,7 @@ import { MAX_PDF_SCAN_BYTES } from '../contexts/inbox/domain/enrichment.js'
 import { pgInbox } from '../contexts/inbox/infrastructure/inbox-store.js'
 import { createSafeUrlExtractor, defaultExtractAttachment, pgEnrichmentStore } from '../contexts/inbox/infrastructure/enrichment-store.js'
 import { createInboxRoute } from '../contexts/inbox/interfaces/http/inbox-route.js'
-import { receiptHash } from '../contexts/identity/domain/tokens.js'
+import { receiptHash, hashToken, newSessionToken } from '../contexts/identity/domain/tokens.js'
 import { createAgentRoute, ownerHandler } from '../contexts/identity/interfaces/http/agent-route.js'
 import { normalizeCreateNoteInput } from '../contexts/notes/domain/note.js'
 import { IdentityUseCases } from '../contexts/identity/application/identity-use-cases.js'
@@ -385,6 +388,25 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
   )
   const automationRoute = createAutomationRoute(automation, ownerHandler(identityUseCases, demoInfo))
   const eventRoute = createEventRoute(events, ownerHandler(identityUseCases, demoInfo))
+  const queue = new Queue({
+    store: pgQueue(uow),
+    hashKey: receiptHash,
+    hashProof: hashToken,
+    generateProof: () => 'pfl_' + newSessionToken(),
+    onEvent: (ev) => events.publish({
+      type: ev.type,
+      source: 'task',
+      sourceKey: `queue:${ev.type}:${ev.attemptId}:${ev.fencingEpoch}`,
+      resourceKind: 'task',
+      resourceId: String(ev.taskId),
+      occurredAt: ev.occurredAt,
+      severity: ev.severity,
+      summary: ev.summary,
+      payload: ev.payload,
+    }),
+    onWarn: (msg) => console.warn(redactLogText(msg)),
+  })
+  const queueRoute = createQueueRoute(queue, ownerHandler(identityUseCases, demoInfo))
   const relationStore = pgRelations(uow, [workflow, deployments], {
     ledger: () => servicesRepo.load(), hosts: async () => (await hostsConfigRepo.getConfig()).hosts,
   })
@@ -405,7 +427,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
   const owner = ownerHandler(identityUseCases, demoInfo)
   const viewsRoute = createSavedViewsRoute(savedViewsService, owner)
   const dashboardRoute = createDashboardLayoutRoute(savedViewsService, owner)
-  const agents = createAgentRoute(new AgentAccess(agentStore, inbox, tasks, projects, collab, events, relations), identityUseCases, demoInfo, attachmentsRoute)
+  const agents = createAgentRoute(new AgentAccess(agentStore, inbox, tasks, projects, collab, events, relations, queue), identityUseCases, demoInfo, attachmentsRoute)
 
   // 4. Assets, Tags, Fields, Renewals
   const assetsRepo = new PgAssetsRepository(uow, uow)
@@ -908,6 +930,19 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
       },
     })
   }
+  if (process.env.QUEUE_EXPIRY_SCAN !== '0') {
+    scheduler.register({
+      name: 'queue_lease_expiry_scan',
+      intervalMs: 15_000,
+      run: async () => {
+        try {
+          await queue.expireDue()
+        } catch (err) {
+          console.warn('[queue] expiry scan failed: ' + redactLogText((err as Error)?.message || String(err)))
+        }
+      },
+    })
+  }
 
   scheduler.register({
     name: 'sessions_cleanup',
@@ -1146,7 +1181,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     attachmentsRoute,
     searchRoute: createSearchRoute(new Search(new SqlSearchIndex('pg',
       async (sql, args) => (await uow.query(sql, args)).rows))),
-    identity: { useCases: identityUseCases, authMiddleware, agents, inboxRoute, taskRoute, relationRoute, projectRoute, collabRoute, eventRoute, events, automationRoute, automation, route: authRoute },
+    identity: { useCases: identityUseCases, authMiddleware, agents, inboxRoute, taskRoute, queueRoute, queue, relationRoute, projectRoute, collabRoute, eventRoute, events, automationRoute, automation, route: authRoute },
     viewsRoute,
     dashboardRoute,
     services: { useCases: servicesUseCases, route: servicesRoute },

@@ -1,5 +1,5 @@
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
-import { ForbiddenError, NotFoundError, UnauthorizedError } from '../../../shared/domain/errors.js'
+import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError } from '../../../shared/domain/errors.js'
 import { authorize, type Agent } from '../../identity/domain/agent.js'
 import { identity, taskRange, visible } from '../../identity/infrastructure/agent-store.js'
 import { calendar, conflict, id, transition, type Command, type Fields, type Receipt, type Row, type TaskStore } from '../domain/task.js'
@@ -22,6 +22,13 @@ function present(row: Row, now: ReturnType<typeof calendar>, detail = false) {
     dueDate: row.due_date, dueAt, blocked: !!row.blocked,
     overdue: active && (dueAt ? dueAt < now.now : !!row.due_date && String(row.due_date) < now.today),
     assigneeKind: row.assignee_kind, assigneeId: row.assignee_id, assigneeName: row.assignee_name,
+    queueEnabled: Boolean(row.queue_enabled),
+    queuePolicy: String(row.queue_policy ?? 'manual_only'),
+    queueMaxAttempts: Number(row.queue_max_attempts ?? 1),
+    queueLeaseTtlS: Number(row.queue_lease_ttl_s ?? 300),
+    queueFencingEpoch: Number(row.queue_fencing_epoch ?? 0),
+    queueState: String(row.queue_state ?? 'idle'),
+    queueAutoRetry: Boolean(row.queue_auto_retry),
     createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
     ...(detail ? { description: row.description, createdByKind: row.created_by_kind, createdById: row.created_by_id,
       createdByName: row.created_by_name, deliverySummary: row.delivery_summary, reviewNote: row.review_note,
@@ -243,6 +250,27 @@ export function* fromInbox(item: Row, description: string, requestId: string, no
     source_kind: 'inbox', source_id: id(item.id), assignee_name: 'owner' }, owner, requestId, now)
 }
 
+function* cancelActiveLease(taskId: number, failureCode: string, now: string): Steps<boolean> {
+  const cancelled = yield query(
+    "UPDATE queue_attempts SET state='cancelled', failure_code=?, release_reason=?, finished_at=?, version=version+1 WHERE task_id=? AND state IN ('leased','running') RETURNING id",
+    failureCode, failureCode, now, taskId,
+  )
+  return cancelled.length > 0
+}
+
+function* ensureNotQueueFenced(taskId: number, queueState: unknown): Steps<void> {
+  if (String(queueState) === 'unknown') {
+    throw new ConflictError('Task execution state is unknown and awaits owner recovery.', { code: 'lease_required' })
+  }
+  const active = yield query(
+    "SELECT id FROM queue_attempts WHERE task_id=? AND state IN ('leased','running') LIMIT 1",
+    taskId,
+  )
+  if (active.length) {
+    throw new ConflictError('Task is locked by an active queue lease. Use queue endpoints or wait for owner release.', { code: 'lease_required' })
+  }
+}
+
 function* mutate(cmd: Command, pg: boolean): Steps<{ result: Receipt; replayed: boolean }> {
   const { agentId, key, requestId, target } = cmd
   const action = 'task_' + cmd.action
@@ -274,7 +302,45 @@ function* mutate(cmd: Command, pg: boolean): Steps<{ result: Receipt; replayed: 
     created_by_name: String((yield query('SELECT name FROM agent_tokens WHERE id=?', agentId))[0].name) } : owner
   const [current] = target ? yield query(select + ' WHERE id=? AND ' + range.sql + lock, target, ...range.args) : []
   if (target && !current) throw unavailable()
+  if (agentId && current && (cmd.action === 'update' || cmd.action === 'submit')) {
+    yield* ensureNotQueueFenced(target!, current.queue_state)
+  }
   const patch = current ? transition(cmd, current, now) : { ...cmd.patch }
+  let bumpEpoch = false
+  if (!current) {
+    if (Number(patch.queue_enabled) === 1 && patch.assignee_kind !== 'agent') {
+      patch.queue_enabled = 0
+    }
+    patch.queue_state = Number(patch.queue_enabled) === 1 ? 'queued' : 'idle'
+  } else if (!agentId) {
+    const nextAssigneeKind = String(patch.assignee_kind ?? current.assignee_kind)
+    const nextAssigneeId = String(patch.assignee_id ?? current.assignee_id)
+    const reassigned = nextAssigneeKind !== String(current.assignee_kind) || nextAssigneeId !== String(current.assignee_id)
+    const nextQueueEnabled = 'queue_enabled' in patch ? Number(patch.queue_enabled) : Number(current.queue_enabled)
+    const nextStatus = String(patch.status ?? current.status)
+    const disabled = 'queue_enabled' in patch && nextQueueEnabled === 0 && Number(current.queue_enabled) === 1
+    if (cmd.action === 'cancel') {
+      if (yield* cancelActiveLease(target!, 'task_cancelled', now)) bumpEpoch = true
+      patch.queue_state = 'idle'
+    } else if (cmd.action === 'approve') {
+      if (yield* cancelActiveLease(target!, 'task_approved', now)) bumpEpoch = true
+      patch.queue_state = Number(current.queue_enabled) ? 'submitted' : 'idle'
+    } else if (cmd.action === 'reject') {
+      if (yield* cancelActiveLease(target!, 'task_rejected', now)) bumpEpoch = true
+      patch.queue_state = Number(current.queue_enabled) ? 'queued' : 'idle'
+    } else if (cmd.action === 'reopen') {
+      if (yield* cancelActiveLease(target!, 'task_reopened', now)) bumpEpoch = true
+      patch.queue_state = Number(current.queue_enabled) && nextAssigneeKind === 'agent' ? 'queued' : 'idle'
+    } else if (reassigned) {
+      if (yield* cancelActiveLease(target!, 'task_reassigned', now)) bumpEpoch = true
+      patch.queue_state = nextQueueEnabled && nextAssigneeKind === 'agent' && (nextStatus === 'todo' || nextStatus === 'doing') ? 'queued' : 'idle'
+    } else if (disabled) {
+      if (yield* cancelActiveLease(target!, 'queue_disabled', now)) bumpEpoch = true
+      patch.queue_state = 'idle'
+    } else if ('queue_enabled' in patch && nextQueueEnabled === 1 && Number(current.queue_enabled) === 0 && (nextStatus === 'todo' || nextStatus === 'doing')) {
+      patch.queue_state = 'queued'
+    }
+  }
   if (patch.assignee_kind === 'agent') {
     const [assignee] = yield query('SELECT id,name,scopes,expires_at,revoked_at FROM agent_tokens WHERE id=?' + lock, id(patch.assignee_id))
     if (!assignee || assignee.revoked_at != null || Number(assignee.expires_at) <= Date.now() ||
@@ -288,15 +354,33 @@ function* mutate(cmd: Command, pg: boolean): Steps<{ result: Receipt; replayed: 
     row = yield* insert(patch, actor, requestId, now)
     if (cmd.dependency) yield* edge({ ...cmd, target: id(row.id) }, row, now)
   } else {
-    if (cmd.dependency) yield* edge(cmd, current, now)
+    if (cmd.dependency) {
+      yield* edge(cmd, current, now)
+      if (cmd.action === 'add_dependency') {
+        const [depRow] = yield query('SELECT status FROM tasks WHERE id=?', cmd.dependency)
+        if (depRow && String(depRow.status) !== 'done') {
+          if (yield* cancelActiveLease(target!, 'dependency_blocked', now)) {
+            bumpEpoch = true
+            patch.queue_state = 'idle'
+          }
+        }
+      } else if (cmd.action === 'remove_dependency' && Number(current.queue_enabled) === 1 && String(current.queue_state) === 'idle' && (current.status === 'todo' || current.status === 'doing')) {
+        const stillBlocked = yield query(
+          "SELECT 1 FROM task_dependencies d JOIN tasks p ON p.id=d.depends_on_task_id WHERE d.task_id=? AND p.status<>'done' LIMIT 1",
+          target!,
+        )
+        if (!stillBlocked.length) patch.queue_state = 'queued'
+      }
+    }
     patch.updated_at = now
     const dueDateChanged = 'due_date' in patch && (patch.due_date ?? null) !== (current.due_date ?? null)
     const curDueAt = current.due_at ? iso(current.due_at) : null
     const nextDueAt = 'due_at' in patch ? (patch.due_at ? iso(patch.due_at) : null) : curDueAt
     const dueAtChanged = 'due_at' in patch && nextDueAt !== curDueAt
     const deadlineBump = (dueDateChanged || dueAtChanged) ? ',deadline_revision=deadline_revision+1' : ''
+    const epochBump = bumpEpoch ? ',queue_fencing_epoch=queue_fencing_epoch+1' : ''
     const [saved] = yield query('UPDATE tasks SET ' + Object.keys(patch).map(k => k + '=?').join(',') +
-      ',version=version+1' + deadlineBump + ' WHERE id=? AND version=? RETURNING *', ...Object.values(patch), target, id(current.version))
+      ',version=version+1' + deadlineBump + epochBump + ' WHERE id=? AND version=? RETURNING *', ...Object.values(patch), target, id(current.version))
     if (!saved) conflict()
     row = saved
     yield* record(row, cmd.action, actor, String(current.status), requestId, now)
@@ -342,6 +426,7 @@ function* mutateNote(cmd: Command, pg: boolean): Steps<{ result: Receipt; replay
   }
   const [current] = yield query(select + ' WHERE id=? AND ' + range.sql + lock, target!, ...range.args)
   if (!current) throw unavailable()
+  if (agentId) yield* ensureNotQueueFenced(target!, current.queue_state)
   if (current.status === 'done' || current.status === 'cancelled') {
     conflict('Cannot modify progress notes on a closed task')
   }

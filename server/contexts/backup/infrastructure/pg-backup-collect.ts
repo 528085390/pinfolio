@@ -59,6 +59,8 @@ export const PG_BACKUP_TABLES = [
   'tasks',
   'task_dependencies',
   'task_activities',
+  'queue_attempts',
+  'queue_receipts',
   'projects',
   'project_links',
   'task_progress_notes',

@@ -5,6 +5,7 @@ import { verifyRelationSnapshot } from './schema/relations.js'
 import { verifyEventWebhooksSnapshot } from './schema/event-webhooks.js'
 import { verifyProjectSnapshot } from './schema/projects.js'
 import { verifyTaskSnapshot } from './schema/tasks.js'
+import { verifyQueueSnapshot } from './schema/queue-attempts.js'
 import { migrate } from './migrations.js'
 import { DATA_DIR, DB_PATH, ROOT } from './shared/infrastructure/paths.js'
 import { nowIso } from './shared/infrastructure/time.js'
@@ -31,6 +32,7 @@ verifyProjectSnapshot(db)
 verifyEventSnapshot(db)
 verifyEventWebhooksSnapshot(db)
 verifyRelationSnapshot(db)
+verifyQueueSnapshot(db)
 
 export function all<T = any>(sql: string, ...params: any[]): T[] {
   return db.prepare(sql).all(...params) as T[]
