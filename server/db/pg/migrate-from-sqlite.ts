@@ -746,11 +746,7 @@ export async function migrateSqliteToPg(
         log(`[migrate] metrics.json 已关系化入库: hosts=${metricsHostsCount}`)
       }
 
-<<<<<<< HEAD
-      // 动态校准全部 32 张 IDENTITY 表序列（兼容自定义 search_path schema 与默认 public）
-=======
       // 动态校准全部 34 张 IDENTITY 表序列（兼容自定义 search_path schema 与默认 public）
->>>>>>> c00a031 (fix(inbox): address #28 review items (v22/0012 tests, migrate, 413 guard, UI & docs))
       const sequencesCalibrated: string[] = []
       for (const tbl of PG_IDENTITY_TABLES) {
         // 保留已删除资源的序列上界，避免迁库后复用授权或上传回执指向的 ID。

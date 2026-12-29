@@ -36,7 +36,7 @@ Use an owner session for `GET /api/inbox`, `GET /api/inbox/:id`, `POST /api/inbo
 
 Agents use GET /api/agent/inbox and GET /api/agent/inbox/:id with inbox:read. POST /api/agent/inbox requires both inbox scopes and Idempotency-Key. GET /api/agent/operation checks the original operation's scopes. Each Agent sees only its own captures, without target references. Filter by status (pending by default, converted, dismissed or all), q, tag and sourceType. Owners may filter space. Results use items and nextCursor, ordered by capture time and ID descending, default 20 and maximum 50. See the [field reference](api.zh.md#信息收件箱).
 
-Owner-only Smart Inbox extensions (Issue #28, SQLite v22 / PG 0012; `v21`/`0011` reserved for parallel #27):
+Owner-only Smart Inbox extensions (Issue #28, SQLite v22 / PG 0012, following `0011_relations` / v21):
 
 - Attachments (`staging`/`committed`): `GET/POST /api/inbox/:id/attachments`, `POST /api/inbox/:id/attachments/upload` (`x-pinfolio-upload: 1`), `GET/DELETE /api/inbox/:id/attachments/:attachmentId`. Magic-byte allowlist: PNG, JPEG, WebP, TXT, MD and PDF (25 MiB cap per inbox attachment). Staging attachments are protected from the 7-day orphan sweeper; converting to `note` atomically binds them into `note_attachments`, preserves the source URL and flips state to `committed`. Converting to `task` never binds unarchived staging files as deliverables.
 - Same-space duplicate hints: `GET /api/inbox/:id/duplicates` checks exact fingerprint, attachment `sha256` and text similarity strictly inside the item's `space_key`.
