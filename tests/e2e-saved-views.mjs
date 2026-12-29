@@ -54,7 +54,7 @@ async function api(path, opts = {}) {
 
 const browser = await chromium.launch({ executablePath: CHROME || undefined, headless: true })
 try {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 860 } })
+  const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'zh-CN' })
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
