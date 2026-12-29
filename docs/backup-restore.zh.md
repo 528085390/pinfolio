@@ -136,12 +136,12 @@ node --import tsx tools/restore-drill.ts --backup "$archive"
 $LASTEXITCODE
 ```
 
-- [预检与演练入口](../tools/restore-drill.ts) 只读指定的逻辑包，检查内嵌清单、成员大小及 SHA-256、快照格式、实例与时间、业务表集合、迁移版本及 SQL 摘要。0.8.0 可演练恢复 0.7.0 及后续版本的逻辑备份，要求完整的 0001–0010 迁移及匹配的 SQL 摘要。若此前因 `event_publish_state` 种子行冲突报 `restore-failed`，可用 0.8.0 对同一归档重新演练。旧包请按对应代码和恢复手册另行核验。`--dry-run` 不要求安装 PG，也不建库，报告中的行数来自快照。
+- [预检与演练入口](../tools/restore-drill.ts) 只读指定的逻辑包，检查内嵌清单、成员大小及 SHA-256、快照格式、实例与时间、业务表集合、迁移版本及 SQL 摘要。0.9.0 可演练恢复 0.7.0 及后续版本的逻辑备份，要求完整的 0001–0010 迁移及匹配的 SQL 摘要。若此前因 `event_publish_state` 种子行冲突报 `restore-failed`，可用 0.9.0 对同一归档重新演练。旧包请按对应代码和恢复手册另行核验。`--dry-run` 不要求安装 PG，也不建库，报告中的行数来自快照。
 - 完整演练要求 `PG_BIN_DIR` 指向含 `postgres`、`initdb`、`pg_ctl` 的 17.x 目录。Linux 可用 `export PG_BIN_DIR=/usr/lib/postgresql/17/bin`。不读取 `.env`，不接受 `--target` 或连接参数，拒绝继承 `DATABASE_URL`、`TEST_DATABASE_URL`、`PGDATA`、`PGHOST` 等目标设置。[临时集群](../tools/drill-cluster.ts) 使用随机回环端口、随机角色、SCRAM 口令和独立 schema，核对版本与目录后才写入。恢复后查实际表集合，回读 52 张业务表，比对行数、逐表 SHA-256 和迁移记录，检查 31 条序列校准结果。其中 [`PG_HIGH_WATER_IDENTITY_TABLES`](../server/db/pg/verify-migration.ts) 列出的 17 张表取现存最大 ID 与源序列已用上界的较大值，删除尾行后仍保留高水位。正常退出或检查失败均停库并删临时目录。
 - 成功时 stdout 输出单行 JSON，退出码 `0`。预检与完整演练都返回本次读取的整包摘要 `archiveSha256`，应与独立记录一致。自动验收还应要求 `restored: true`，并检查 `postgres`、`migrations`、`tables`、`counts`、`checksums`、`sequences` 和 `externalObjects`。失败看 stderr 的 `error`，`1` 表示校验、运行或清理失败，`2` 表示参数错误或拒绝外部目标。若遇 `cleanup` 或异常断电，按本次用户、时间及进程目录核对系统临时目录中的 `pinfolio-drill-*` 残留，确认对应临时实例已停止再处理，勿批量清理。报告按敏感数据保管。
 - 本次仅恢复数据库，包内附件、密钥和配置只校验成员摘要。桶内字节、密钥解密、应用登录、物理基备和 WAL/PITR 要分别验证。演练无法发现打包前已经缺失的数据。
 
-恢复 0.7.0、0.7.1 或 0.8.0 实例后，先核对项目关联、Agent 授权和建议，再核对事件发布进度、订阅游标、主机告警规则和 Webhook 队列。恢复出站前将待发和投递中的记录与接收端日志比对，避免重复投递，另行验证原主密钥可用。
+恢复 0.7.0、0.7.1、0.8.0 或 0.9.0 实例后，先核对项目关联、Agent 授权和建议，再核对事件发布进度、订阅游标、主机告警规则和 Webhook 队列。恢复出站前将待发和投递中的记录与接收端日志比对，避免重复投递，另行验证原主密钥可用。
 
 ## 常见问题
 

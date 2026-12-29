@@ -61,6 +61,23 @@
 
 - 在线演示站换到 `https://pinfolio.raylx.xyz`（原 `https://raylxpj.us.ci` 随 az 退役失效）：README 两版、`docs/release.md`、CI 的 `edge` job 注释同步。
 
+## [0.9.0] - 待发布 / Pending
+
+- **协作验收确认与队列排序（#22 / #23）**。协作面板验收任务时，若成果便签状态为 `unavailable`，改为先警示并经二次确认再提交验收。任务列表和「今天」工作台在双引擎下先按授权与筛选条件过滤，再计数与分页，返回匹配总数 `total` 和复合游标 `nextCursor`；今日、逾期及默认 `all` 视图下的 `status=todo` 按高/普通/低优先级、截止时间升序（纯日期取上海当天最后一毫秒，无截止同级最后）和 ID 倒序排列。协作面板「清空」刷新全部活动、审计与建议列表，丢弃过期响应，失败时显示重试按钮。
+- **Collaboration review guard and queue ordering (#22 / #23)**. In Collaboration, approving a task whose result note is `unavailable` now warns and requires confirmation first. On both engines, task lists and Today apply authorization and filters before counting and paging, returning `total` and a composite `nextCursor`. Today, overdue and `status=todo` under the default `all` view sort by priority (high first), earliest deadline (dates at the end of the Shanghai day, undated last within priority), then descending ID. Clearing Collaboration filters reloads activities, audit and proposals, discards stale responses and offers retry on failure.
+
+- **便签草稿保留、上传与冲突保护（#24）**。网页便签新建与编辑草稿及附件上传队列在已登录会话内跨页面切换保留（刷新或关闭前仍须保存）。上传进行中禁止保存；存在失败项时保存前须确认放弃。遇到 409 版本冲突时可保留草稿并刷新，对照服务端新版手动合并后确认保存，或确认采用服务端新版。
+- **Note draft persistence, upload and conflict guards (#24)**. Web note composers, inline drafts and upload queues persist across page switches within the signed-in session (save before reloading or closing). Saving is blocked while uploads are in flight and requires confirmation when dropping failed items. On HTTP 409 conflicts, keep the draft and refresh to compare against the server copy before confirming your save, or adopt the server version.
+
+- **事务筛选、全局搜索与选择器（#25）**。事务中心支持关键词 `q`（字面子串，ASCII 忽略大小写，最多 200 个 UTF-16 代码单元）、负责人、状态、优先级组合筛选全部历史任务，展示总数与所属项目。`POST /api/search/query` 改为仅限非演示所有者会话（拒绝 Bearer 凭据），默认范围扩展至前七组（新增 `tasks`、`inbox`、`projects`），命令面板（Ctrl+K / ⌘K）空查提供快捷命令。新增所有者接口 `GET /api/tasks/candidates` 供搜索选择前置任务和未归档成果便签；创建任务支持同事务传入 `dependsOnTaskId`。
+- **Task filters, owner search and selectors (#25)**. The task workspace filters all history by literal substring `q` (ASCII case-insensitive, up to 200 UTF-16 code units), assignee, status and priority, showing the matching total and linked project. `POST /api/search/query` now requires a non-demo owner session (rejecting Bearer tokens) and defaults to seven groups (adding `tasks`, `inbox` and `projects`); an empty palette (Ctrl+K / ⌘K) offers quick commands. The new owner-only `GET /api/tasks/candidates` powers prerequisite task and active result-note pickers; creating a task accepts `dependsOnTaskId` in the same transaction.
+
+- **测试稳定性修复（#26）**。邮件 API smoke 改为控制第二批假 IMAP 响应以验证部分进度，有界轮询同步完成状态并核验远端未读标志。观测抽屉 E2E 按夹具身份定位 HTTP 与 Push 观测项并验证双抽屉契约。
+- **Test stability (#26)**. The mail API smoke test holds the second fake IMAP batch to verify partial progress, polls with a bounded timeout until sync completes and checks remote unread flags. The monitor drawer E2E locates HTTP and Push fixtures by identity and verifies both drawer contracts.
+
+- **升级注意**。从 0.8.0 升级无新增数据库迁移，PG17 仍为 `0001–0010`（终点 `0010_event_webhooks_sources`），SQLite 仍为 `v20`；核对 52 张业务表、31 条序列和 17 张 `IDENTITY` 表的 ID 高水位。`POST /api/search/query` 改为拒绝 Bearer 凭据且默认范围增至前七组；旧的纯 ID 任务队列游标需从首页重新获取。回滚时切回 `pinfolio:0.8.0-ssh` 镜像即可，无需回滚数据库结构。
+- **Upgrade notes**. Upgrading from 0.8.0 adds no database migrations. PG17 stays at `0001–0010` (`0010_event_webhooks_sources`) and SQLite stays at `v20`; verify 52 application tables, 31 sequences and the ID high-water marks for 17 identity tables. `POST /api/search/query` now rejects Bearer tokens and defaults to seven groups; restart from page one for old numeric task queue cursors. Rolling back requires only switching back to `pinfolio:0.8.0-ssh`.
+
 ## [0.8.0] - 待发布 / Pending
 
 - **SQLite 恢复（#20）**。使用 `--data-dir` 将 `pinboard.db` 和归档 `data/` 下的本地附件、密钥与服务台账还原到同一个空目录。工具校验清单和路径，拒绝写入当前数据目录或有冲突的目标，并核对本地附件大小、已有摘要与密钥匹配情况。带清单的旧包仍可从包根恢复文件。使用自定义 `SERVICES_FILE` 时，可用 `--services-file` 将台账另存到新路径。
