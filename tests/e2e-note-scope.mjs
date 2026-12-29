@@ -113,10 +113,19 @@ try {
   await modal.getByText('未关联活跃项目，无法隐藏').waitFor()
   await modal.getByRole('button', { name: '完成' }).click()
 
-  // 4. 切换到「项目资料」视图：看到 X 与 A2，含关联项目芯片
+  // 4. 切换到「项目资料」与「全部范围」视图：校验与「全部」胶囊不冲突且点击「全部」能回到默认普通视图
   await page.getByRole('button', { name: /^项目资料/ }).click()
   await page.locator(`#note-${noteX.id}`).waitFor()
   await page.locator(`#note-${noteA2.id}`).waitFor()
+  assert.equal(await page.getByRole('button', { name: '全部', exact: true }).getAttribute('aria-pressed'), 'false')
+  await page.getByRole('button', { name: '全部范围', exact: true }).click()
+  await page.locator(`#note-${entryNote.id}`).waitFor()
+  assert.equal(await page.getByRole('button', { name: '全部', exact: true }).getAttribute('aria-pressed'), 'false')
+  await page.getByRole('button', { name: '全部', exact: true }).click()
+  await page.locator(`#note-${noteX.id}`).waitFor({ state: 'detached' })
+  await page.locator(`#note-${entryNote.id}`).waitFor()
+  assert.equal(await page.getByRole('button', { name: '普通', exact: true }).getAttribute('aria-pressed'), 'true')
+  assert.equal(await page.getByRole('button', { name: '全部', exact: true }).getAttribute('aria-pressed'), 'true')
 
   // 5. 409 版本冲突恢复测试：打开收纳/恢复弹窗后后台先改版本
   const noteB1 = docs[2]
@@ -200,12 +209,22 @@ try {
   await page.getByText('已归档 · 只读').waitFor()
   await assertNoOverflow('mobile 400px projects detail')
 
-  // 9. 英文 i18n 检查
+  // 9. 英文 i18n 检查（含 NoteScopeModal 结果弹窗按钮「Done」无中文回落）
   await page.evaluate(() => localStorage.setItem('pinboard-locale', 'en'))
   await page.goto(BASE + '/notes')
   await page.getByRole('button', { name: 'Normal', exact: true }).waitFor()
   await page.getByRole('button', { name: /^Project docs/ }).waitFor()
   await page.getByRole('button', { name: 'All scopes', exact: true }).waitFor()
+  await page.getByRole('button', { name: /^Project docs/ }).click()
+  const enCard = page.locator(`#note-${noteA2.id}`)
+  await enCard.waitFor()
+  await enCard.getByRole('button', { name: 'Restore to global view' }).click()
+  await modal.getByRole('button', { name: 'Confirm restore to global view' }).click()
+  await modal.getByText('Processed 1: 1 succeeded, 0 failed').waitFor()
+  const enDoneBtn = modal.getByRole('button', { name: 'Done', exact: true })
+  await enDoneBtn.waitFor()
+  assert.equal(await modal.getByText('完成', { exact: true }).count(), 0)
+  await enDoneBtn.click()
 
   assert.deepEqual(errors, [], `Browser page errors: ${errors.join('; ')}`)
   console.log('[e2e-note-scope] ALL CHECKS PASSED (desktop + 400px + en)')

@@ -162,4 +162,5 @@ export const notes: Dict = {
   '项目：{names}': 'Projects: {names}',
   '显示范围': 'Scope',
   '不限（含项目资料）': 'Any (include project docs)',
+  '完成': 'Done',
 }

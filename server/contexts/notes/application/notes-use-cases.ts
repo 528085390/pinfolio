@@ -50,7 +50,7 @@ export class NotesUseCases {
     return this.repo.update(id, patch)
   }
 
-  async batchUpdateScope(input: Record<string, unknown>): Promise<BatchScopeResult> {
+  async batchUpdateScope(input: unknown): Promise<BatchScopeResult> {
     const { scope, items } = parseBatchScopeInput(input)
     const results: BatchScopeItemResult[] = []
     let succeeded = 0

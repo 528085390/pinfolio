@@ -67,7 +67,7 @@ export function FilterBar(p: FilterBarProps) {
                 {t('全部范围')}
               </button>
               <span className="notes-pill-sep" aria-hidden="true" />
-              <button type="button" className={cx('chip', !p.pinnedOnly && !p.tag && !p.doneFilter && 'active')} aria-pressed={!p.pinnedOnly && !p.tag && !p.doneFilter} onClick={p.onShowAll}>{t('全部')}</button>
+              <button type="button" className={cx('chip', p.scopeFilter === 'normal' && !p.pinnedOnly && !p.tag && !p.doneFilter && 'active')} aria-pressed={p.scopeFilter === 'normal' && !p.pinnedOnly && !p.tag && !p.doneFilter} onClick={p.onShowAll}>{t('全部')}</button>
               <button type="button" className={cx('chip', p.doneFilter === '0' && 'active')} aria-pressed={p.doneFilter === '0'} onClick={() => p.onToggleDoneFilter('0')}>{t('未完成')}</button>
               <button type="button" className={cx('chip', p.doneFilter === '1' && 'active')} aria-pressed={p.doneFilter === '1'} onClick={() => p.onToggleDoneFilter('1')}>
                 <CheckCircle2 size={12} /> {t('已完成')}

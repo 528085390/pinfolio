@@ -239,7 +239,16 @@ export async function runNoteScopeContract(
   assert.equal(byId.get(archivedDoc.id).code, 'note_archived')
   assert.equal(byId.get(999999).code, 'not_found')
 
-  // Duplicate IDs / empty items rejected
+  // Non-object JSON payloads, duplicate IDs, and empty items rejected with 400
+  for (const rawBody of ['null', '[]', '"bad"', '123']) {
+    const badRes = await json(await app.request('/api/notes/scope-batch', {
+      method: 'POST',
+      headers: { cookie, origin: 'http://localhost', 'Content-Type': 'application/json' },
+      body: rawBody,
+    }))
+    assert.equal(badRes.status, 400, `Expected 400 for body=${rawBody}, got ${badRes.status}`)
+    assert.equal(badRes.body.code, 'invalid_items')
+  }
   assert.equal((await json(await req('POST', '/notes/scope-batch', { scope: 'normal', items: [] }))).status, 400)
   assert.equal((await json(await req('POST', '/notes/scope-batch', {
     scope: 'normal',

@@ -298,7 +298,7 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
         usedTags={usedTags}
         searchInput={N.searchInput}
         batchMode={batchMode}
-        onShowAll={() => { N.setPinnedOnly(false); N.setTag(null); N.setDoneFilter('') }}
+        onShowAll={() => { N.setScopeFilter('normal'); N.setPinnedOnly(false); N.setTag(null); N.setDoneFilter(''); setSelectedIds([]) }}
         onSetScopeFilter={(next) => { N.setScopeFilter(next); setSelectedIds([]) }}
         onToggleDoneFilter={(v) => N.setDoneFilter(N.doneFilter === v ? '' : v)}
         onTogglePinned={() => N.setPinnedOnly((v) => !v)}

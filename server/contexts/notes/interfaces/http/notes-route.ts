@@ -54,7 +54,7 @@ export function createNotesRoute(useCases: NotesUseCases): Hono {
   }))
 
   notesRoute.post('/scope-batch', async (c) => {
-    const b: Record<string, unknown> = await c.req.json().catch(() => ({}))
+    const b: unknown = await c.req.json().catch(() => ({}))
     return handle(c, async () => c.json(await useCases.batchUpdateScope(b)))
   })
 

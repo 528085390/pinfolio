@@ -147,12 +147,19 @@ export function normalizeUpdateNoteInput(input: Record<string, unknown>): Update
   return patch
 }
 
-export function parseBatchScopeInput(input: Record<string, unknown>): {
+export function parseBatchScopeInput(input: unknown): {
   scope: NoteScope
   items: BatchScopeItemInput[]
 } {
-  const scope = normalizeNoteScope(input.scope)
-  if (!Array.isArray(input.items) || input.items.length === 0 || input.items.length > 100) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new ValidationError('Expected JSON object', {
+      code: 'invalid_items',
+      includeCode: true,
+    })
+  }
+  const body = input as Record<string, unknown>
+  const scope = normalizeNoteScope(body.scope)
+  if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 100) {
     throw new ValidationError('items must be an array of 1 to 100 entries', {
       code: 'invalid_items',
       includeCode: true,
@@ -160,7 +167,7 @@ export function parseBatchScopeInput(input: Record<string, unknown>): {
   }
   const seen = new Set<number>()
   const items: BatchScopeItemInput[] = []
-  for (const raw of input.items) {
+  for (const raw of body.items) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       throw new ValidationError('Each batch item must be an object', {
         code: 'invalid_items',
