@@ -2,9 +2,11 @@
 
 English overview · [Canonical guide in Chinese](backup-restore.zh.md) · [Documentation index](README.md)
 
-After a local SQLite backup or a PostgreSQL CLI backup (`--backup` with or without `--local`), `BACKUP_KEEP` counts both default archive formats in the same directory. The new archive takes one slot. Older archives expire by filename timestamp together with their manifest files. Use separate directories for independent retention. See [local retention](backup-restore.zh.md#本机归档保留) for naming, exclusions and configuration.
+For SQLite and PostgreSQL, the UI, scheduler and CLI apply `BACKUP_KEEP` after successful local publication. PostgreSQL waits for both archive and sidecar. Both default formats count in the same directory. The new archive takes one slot. Older archives expire by filename timestamp together with their manifest files. Use separate directories for independent retention. See [local retention](backup-restore.zh.md#本机归档保留) for naming, exclusions and configuration.
 
-Fractional counts round down. The PostgreSQL CLI falls back to 14 for zero, empty or nonnumeric input and clamps negative values and positive fractions below one to one. SQLite skips local cleanup when the rounded value is below one or invalid. A failed deletion leaves its manifest in place and cleanup continues. Cleanup or counting errors produce warnings and leave the published backup successful.
+The page shows the latest recorded local outcome separately from the last successful archive. Check the directory for current availability. Open a manifest to copy commands for the listed snapshot type, adjust the path and verify recovery independently. The scheduler uses the server process time zone and `BACKUP_HOUR`. Setting `BACKUP=0` disables scheduling and local writes, including PostgreSQL CLI backups. Only SQLite primaries support remote database copies.
+
+Fractional counts round down. PostgreSQL falls back to 14 for zero, empty or nonnumeric input and clamps negative values and positive fractions below one to one. SQLite skips local cleanup when the rounded value is below one or invalid. A failed deletion leaves its manifest in place and cleanup continues. Cleanup or counting errors produce warnings and leave the published backup successful.
 
 The local count (`local.count`) includes all regular `.tar.gz` files in the directory except dot-prefixed names. Custom names count toward the display total even when excluded from cleanup. Directories and symbolic links are excluded.
 

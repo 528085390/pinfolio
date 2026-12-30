@@ -139,16 +139,23 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 - singleReplica 表示只有一条部署。任一受影响部署缺少异机健康信号（noHealthyAlternative）即计入单副本风险。alternatives 仅列同服务其他主机的信号，`signalOnly: true`，不保证自动切换。服务查询在各部署间互查，其他查询排除同时受影响的部署。
 - 台账缺失或空文件报 services_file_missing，不可读或 JSON 损坏报 services_file_invalid。缺段、超限、重复键、字段缺失、未知引用等报 ledger_incomplete，unresolved 提供 code、从零开始的 location 和可选 ref。带告警时不能据空结果断定无影响。
 
-## [备份](../server/routes/backup.ts)
+## 备份
+
+[SQLite 路由](../server/contexts/backup/interfaces/http/backup-route.ts)与 [PG17 路由](../server/bootstrap/pg-container.ts)共用[状态字段](../shared/backup.ts)。以下路径相对 `/api`。
+
+- `backend` 为 `sqlite` 或 `postgresql`。`capabilities.remote` 表示是否支持远程副本，`remote.enabled` 表示是否已配置。仅 SQLite 主库支持下表的 `/backup/remote` 系列。PG17 请求远端接口或传 `only: "remote"` 返回 501，不写本机包。
+- `schedule.enabled/hour/timeZone` 是计划开关、服务进程本地小时和时区。`local.enabled` 是本机写包开关。`retention.keep` 是有效份数（无有效上限时为 `null`），`retention.onLocalSuccess` 表示是否在成功写包后尝试清理。计数范围见[保留规则](backup-restore.zh.md#本机归档保留)。
+- `local.state` 是最新本机终态，`local.lastSuccess` 和 `local.lastFailure` 分别是最近成功和失败记录，没有记录时为 `null`。记录含 `ok`、开始时间 `at`、成功详情 `detail` 或失败摘要 `error`。新记录含 `runKey`，成功时另含 `archiveName`。PG17 从 `backup_runs` 按开始时间、ID 倒序读取。SQLite 仍按目的地保存状态，旧记录可能缺少文件名或运行标识。失败事件 `backup.failed` 的 `resourceId` 对应 `runKey`，同时运行两个目的地时任一失败即产生失败事件。
+- `local.files` 和 `local.count` 来自当前目录。读取失败时 `local.listError=true`、`files=[]`、`count=null`，保留历史结果。历史成功不保证文件仍在或能恢复。
 
 | 方法 | 路径 | 行为 |
 | --- | --- | --- |
 | GET | `/backup` | 汇总状态 |
 | GET | `/backup/local` | 本地清单 |
-| GET | `/backup/local/:name/manifest` | 包内清单 |
+| GET | `/backup/local/:name/manifest` | 归档清单。PG17 读取边车，SQLite 可回退读取包内清单。清单不能替代恢复演练 |
 | GET | `/backup/local/:name/download` | 下载文件 |
 | DELETE | `/backup/local/:name` | 删除本地包 |
-| POST | `/backup/run` | 可传 only 为 local 或 remote，检查返回的 ok、report、status |
+| POST | `/backup/run` | 可传 `only` 为 `local` 或 `remote`。指定禁用的本机目标或无可用目的地返回 409。检查 `ok`、`report`，SQLite 另有 `status`。PG17 写包失败返回 500 和 `error`，成功和失败后均可重新 GET 汇总 |
 | GET | `/backup/remote` | 远端清单 |
 | POST | `/backup/remote/test` | 测试数据库连接 |
 | POST/DELETE | `/backup/remote/config` | 保存或解除远端配置 |

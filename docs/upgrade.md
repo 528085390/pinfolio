@@ -45,7 +45,7 @@ Upgrading from 0.6.5 or 0.6.4 to 0.6.6 applies PostgreSQL 17 [`0005_agent_access
 
 ## Backup and deployment checks
 
-**Before the first backup**, review [local retention](backup-restore.md) and copy any archives and manifests you need to keep to another directory. A successful local SQLite backup or PostgreSQL CLI backup now removes excess older archives of both default formats in the same directory. Set `BACKUP_KEEP` to a positive integer. The new archive counts toward the limit. PostgreSQL backups from the UI or in-process scheduler skip cleanup, but the next CLI run counts their default archives.
+**Before the first backup**, review [local retention](backup-restore.md) and copy any archives and manifests you need to keep to another directory. The UI, scheduler and CLI for both SQLite and PostgreSQL now remove excess older archives of both default formats after a successful local backup. Set `BACKUP_KEEP` to a positive integer. The new archive counts toward the limit. The PostgreSQL scheduler uses `BACKUP_HOUR` in server local time. Setting `BACKUP=0` disables PostgreSQL CLI backups too.
 
 After switching, follow the [host checklist](deploy.md#daily-host-checks) to confirm container names and backup paths, then run `bash tools/os-healthcheck.sh --json` on the Linux Docker host for a read-only report. Backup age alone cannot verify recovery.
 

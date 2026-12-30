@@ -56,6 +56,12 @@
 
 CI 的两个作业分别用[启动脚本](with-pg17.mjs)创建临时集群并为子进程设置 `TEST_DATABASE_URL`。同一作业内所有集群共用 `PG_BIN_DIR` 下的服务端，启动日志显示实际的 17.x 版本。需要安装时，CI 随 PGDG 的 17 系列候选版本更新，按包版本区分缓存。无需同步维护容器标签。
 
+## 备份页双库验收（#46）
+
+先运行 `pnpm build`，设置 `CHROME_PATH` 和 `PG_BIN_DIR`（17.x），清除外部连接、路径和 `E2E_BASE`。运行 `node tests/run.mjs --only=backup`，此组独立于 `--only=ci`。它在两个独立进程中分别启动临时 SQLite 和 PG17 回环服务，只在各自临时目录注入路径故障，不接受外部实例。
+
+[浏览器用例](e2e-backup.mjs)覆盖 1280×860 和 390×844、中英文、`BACKUP_HOUR=22`、`BACKUP_KEEP=2`、`BACKUP=0`、远程能力、成功与失败刷新、事件标识、未知清单警示、复制命令和下载字节。使用下载副本做 SQLite 目录恢复和 PG17 只读预检、临时集群演练，复核源实例便签、附件、待办与项目未变。[调度和状态契约](unit/backup-policy.test.mts)及[保留测试](unit/backup-retention.test.mts)另测整点、定时写包、失败保留和目录排除规则。
+
 ## SQLite 恢复读回
 
 运行 `node --import tsx --test tests/unit/backup-sqlite-restore.test.mts`。用例在临时目录启动两个隔离进程，通过本机备份 API 生成含本地附件、自定义台账和密文的归档，检查暂存与 `--data-dir` 的区别，并登录恢复实例读回。另测路径、覆盖、清单和密钥冲突。操作步骤见[恢复手册](../docs/backup-restore.zh.md#恢复)。
