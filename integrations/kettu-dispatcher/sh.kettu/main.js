@@ -45,7 +45,7 @@ async function client(turn) {
     guard(turn, job)
     const headers = { Authorization: 'Bearer ' + token }
     if (key) headers['Idempotency-Key'] = key
-    const init = { method: 'GET', headers, redirect: 'manual', timeoutMs: 5000 }
+    const init = { method: 'GET', headers, redirect: 'manual', timeoutMs: 20000 }
     if (body) {
       headers['Content-Type'] = 'application/json'
       init.method = 'POST'

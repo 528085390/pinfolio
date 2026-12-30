@@ -286,3 +286,17 @@ test('timer renews, waiting_user stays live, lost note response recovered by ori
   await h.view()
   h.verify()
 })
+
+test('network requests use a 20s timeout for slow proxy handshakes', async () => {
+  const timeouts = []
+  const h = mock()
+  h.intercept = (path, init) => {
+    timeouts.push([path, init.method, init.timeoutMs])
+  }
+  await h.enable()
+  await h.wake()
+  assert.ok(timeouts.some(([, method]) => method === 'GET'))
+  assert.ok(timeouts.some(([, method]) => method === 'POST'))
+  assert.deepEqual(timeouts.filter(([, , ms]) => ms !== 20000), [])
+  h.verify()
+})
