@@ -334,7 +334,12 @@ try {
   await batchBar.getByText('已选择 0 条').waitFor()
   await page.locator('.scope-batch-notice').getByText(new RegExp(`已移除 1 条失效或不在当前列表的选择.*#${note45A.id}`)).waitFor()
   await page.getByRole('button', { name: '未完成', exact: true }).click()
+  await page.getByRole('button', { name: '未完成', exact: true, pressed: false }).waitFor()
+  // 共享库（如 ci 分组）前序用例会写入 >500 条未完成便签；列表按 done ASC 排序，
+  // 标为已完成后的 note45A 会落到第 1 页（500 条）之外。切到其唯一标签 #ns45a 在不限完成态下回读并核验已完成状态。
+  await page.locator('.notes-tag-rail').getByRole('button', { name: /^#ns45a/ }).click()
   await page.locator(`#note-${note45A.id}`).waitFor()
+  assert.match((await page.locator(`#note-${note45A.id}`).getAttribute('class')) || '', /\bdone\b/)
   await api(`/notes/${note45A.id}`, { done: false, version: (await api(`/notes/${note45A.id}`)).version }, 'PATCH')
 
   // 10d. 置顶筛选：选 A → 切「置顶」清空+提示 → 选已置顶 B → 取消置顶 B → 失效调和提示
