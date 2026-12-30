@@ -30,7 +30,7 @@ Use the [CLI and MCP tools](agent.md) to search and read selected notes and down
 
 ## Inbox
 
-Paste text or a link, review its source and author, filter by status, source or tag, and edit classification. Dismiss and restore items or save a pending item as a regular note. Open the note from its original item. Duplicate captures preserve prior edits. Owners can explicitly save a linked copy. Retry an uncertain write with its original key. [Agents](agent.md#inbox) have separate collection spaces.
+Paste text or a link, review its source and author, filter by status, source or tag, and edit classification. Dismiss and restore items, save a pending item as a note, or open the lightweight task confirmation view to adjust title, description and priority. Before converting, use the optional searchable project picker to assign active projects explicitly (Issue #47): rule-suggested candidates appear as clickable recommendations without auto-selection, duplicate names are distinguished by ID and status, and archived or deleted projects are disabled. Notes may link multiple active projects without duplicating content and opt in to `project_only` visibility (default normal); tasks may belong to at most one active project. Project conflicts or archiving abort conversion while preserving drafts. Receipts and converted item details provide direct "Open project" and "Open note/task" actions plus a separate "Link project" action that never creates a duplicate. Duplicate captures preserve prior edits. Owners can explicitly save a linked copy. Retry an uncertain write with its original key. [Agents](agent.md#inbox) have separate collection spaces and never gain project/resource permissions from candidate suggestions or project links.
 
 ## Tasks
 

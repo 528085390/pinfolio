@@ -68,7 +68,8 @@ const SUITES = {
     ['e2e-queue', 'e2e-queue.mjs'], ['e2e-task-refresh', 'e2e-task-refresh.mjs'], ['queue-bridge', 'queue-bridge.test.mjs'],
     ['e2e-note-scope', 'e2e-note-scope.mjs'],
     ['e2e-agent-grants', 'e2e-agent-grants.mjs'],
-    ['e2e-project-board', 'e2e-project-board.mjs']],
+    ['e2e-project-board', 'e2e-project-board.mjs'],
+    ['e2e-inbox-projects', 'e2e-inbox-projects.mjs']],
   monitor: [
     ['e2e-monitor-note', 'e2e-monitor-note.mjs'],
     ['e2e-monitor-beat-tip', 'e2e-monitor-beat-tip.mjs'],

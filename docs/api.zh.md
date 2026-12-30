@@ -240,10 +240,10 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | 方法 | 路径 | 参数与结果 |
 |---|---|---|
 | GET | `/inbox` | 所有空间。status 默认 pending，可选 converted、dismissed、all。可按 sourceType、tag、space（owner 或 agent:数字）、q、cursor、limit 筛选 |
-| GET | `/inbox/:id` | 含完整 content、创建者快照、来源、状态时间、version、originItemId、targetKind 和 targetId |
+| GET | `/inbox/:id` | 含完整 content、创建者快照、来源、状态时间、version、originItemId、targetKind 和 targetId；已转换项（仅限所有者）另含 `targetProjects`（`[{id,name,archived}]`），目标为便签时含 `targetScope`（`normal`/`project_only`） |
 | POST | `/inbox` | 录入。仅此入口接受 allowDuplicate=true 和可选 originItemId，原箱项必须是所有者空间的同指纹记录 |
 | PATCH | `/inbox/:id` | 必传 version。可改 title、tags、priority，或将 status 从 pending 改为 dismissed，反向恢复用 pending。已转换项不可改 |
-| POST | `/inbox/:id/convert` | 待整理项传 version，targetKind 默认 note，可选 task。可改 content，便签可带 tags。200 返回 id、version、updatedAt 和 noteId 或 taskId |
+| POST | `/inbox/:id/convert` | 待整理项传 version，targetKind 默认 note，可选 task。可改 content；便签可带 tags、`projects`（`[{id,version}]`，可多选共享同一篇便签不复制）与可选 `scope`（默认 `normal`，`project_only` 要求至少一个活跃项目）；任务可改 title、priority 并最多归属一个活跃项目（`projects` 长度 ≤ 1）。事务内按项目 ID 升序加锁核验存在性、活跃状态与版本（缺失 404 `project_unavailable`、已归档 409 `project_archived`、版本不匹配 409 `project_conflict`），绝不静默降级为无归属记录。200 返回 id、version、updatedAt、noteId 或 taskId，携带 projects/scope 时回显 `projectIds` 与 `scope`；幂等重放时若原关联项目已被解除，返回 409 `target_unlinked` 并附带 `resourceId` |
 | GET | `/agent/inbox` | inbox:read，仅本身份，参数同网页列表，禁止 space |
 | GET | `/agent/inbox/:id` | inbox:read，本身份箱项，省略目标便签引用 |
 | POST | `/agent/inbox` | inbox:read 和 inbox:write，必传 Idempotency-Key，禁止另存或指定身份 |

@@ -143,3 +143,7 @@ node --import tsx --test --test-concurrency=2 tests/unit/projects-collab-slice-c
 ## 便签批量收纳筛选同步与摘要回执（#45）
 
 构建后设置 `E2E_ONLY=e2e-note-scope` 并运行 `node tests/run.mjs --only=ci`（[e2e-note-scope.mjs](e2e-note-scope.mjs)）。在保留 #39 全量验收基础上，新增验证：标签/搜索/完成/置顶筛选切换清空原选择并提示原因、失效项（完成/置顶切换移出与并发归档）调和提示、0 选按钮禁用解释、同筛选跨分页多选（505 条）、以及两份/十份 8KB 长文在 1280px 与 390px 下的短标题截断、紧凑行高、混合结果失败置顶与 409 刷新仅重试未成功项。标题提取纯逻辑单测见 [note-summary.test.mts](unit/note-summary.test.mts)。
+
+## 收件箱直接归入项目（#47）
+
+双库契约测试见 [inbox-project-assign.test.mts](unit/inbox-project-assign.test.mts)（SQLite）与 [pg-inbox-project-assign.test.mts](unit/pg-inbox-project-assign.test.mts)（PG17，`localPgOnly`），共用 [inbox-project-assign-contract.mts](unit/inbox-project-assign-contract.mts)。覆盖候选项目不自动分配、多项目共享 `project_only` 便签与附件字节完整性、单项目任务转换与进度回读、校验/归档/版本冲突与审计失败原子回滚、幂等重放与 `target_unlinked` 409、以及受限 Agent 零越权。浏览器回归脚本 [e2e-inbox-projects.mjs](e2e-inbox-projects.mjs) 已纳入 `ci` 分组，可构建后执行 `E2E_ONLY=e2e-inbox-projects node tests/run.mjs --only=ci`。
