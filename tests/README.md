@@ -139,3 +139,7 @@ node --import tsx --test --test-concurrency=2 tests/unit/projects-collab-slice-c
 | PostgreSQL 17.11 | 128 ms | 109 ms |
 
 时间取自单次浏览器脚本输出，起点为项目标题可见，终点为续页与组合筛选后唯一任务可见。包含浏览器操作与请求，仅作复测参考。
+
+## 便签批量收纳筛选同步与摘要回执（#45）
+
+构建后设置 `E2E_ONLY=e2e-note-scope` 并运行 `node tests/run.mjs --only=ci`（[e2e-note-scope.mjs](e2e-note-scope.mjs)）。在保留 #39 全量验收基础上，新增验证：标签/搜索/完成/置顶筛选切换清空原选择并提示原因、失效项（完成/置顶切换移出与并发归档）调和提示、0 选按钮禁用解释、同筛选跨分页多选（505 条）、以及两份/十份 8KB 长文在 1280px 与 390px 下的短标题截断、紧凑行高、混合结果失败置顶与 409 刷新仅重试未成功项。标题提取纯逻辑单测见 [note-summary.test.mts](unit/note-summary.test.mts)。

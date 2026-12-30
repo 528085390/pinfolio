@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { AlertTriangle, CheckCircle2, FolderInput, Globe, XCircle } from 'lucide-react'
-import { api, type BatchScopeResult, type NoteProjectRef, type NoteScope } from '../../lib/api'
+import { api, cx, type BatchScopeResult, type NoteProjectRef, type NoteScope } from '../../lib/api'
+import { extractNoteTitle } from '../../lib/note-summary'
 import { Button, Modal, Spinner } from '../../components/ui'
 import { t } from '../../lib/i18n'
 
@@ -14,9 +15,16 @@ export type ScopeCandidate = {
   activeProjectCount?: number
 }
 
-function previewText(text: string): string {
-  const first = text.replace(/\s+/g, ' ').trim()
-  return first.length > 72 ? first.slice(0, 72) + '…' : first
+function summarizeTitle(text: string): string {
+  return extractNoteTitle(text) || t('（空便签）')
+}
+
+function normalizeCandidate(it: ScopeCandidate): ScopeCandidate {
+  return { ...it, title: extractNoteTitle(it.title) }
+}
+
+function scopeLabel(scope: NoteScope): string {
+  return scope === 'project_only' ? t('项目资料') : t('普通')
 }
 
 function failureLabel(code: string, fallback: string, currentVersion?: number): string {
@@ -46,7 +54,7 @@ export function NoteScopeModal({
   onClose: () => void
   onDone: (result: BatchScopeResult) => void
 }) {
-  const [items, setItems] = useState<ScopeCandidate[]>(initialItems)
+  const [items, setItems] = useState<ScopeCandidate[]>(() => initialItems.map(normalizeCandidate))
   const [submitting, setSubmitting] = useState(false)
   const [reloading, setReloading] = useState(false)
   const [error, setError] = useState('')
@@ -54,6 +62,7 @@ export function NoteScopeModal({
 
   const hiding = targetScope === 'project_only'
   const isSingle = items.length === 1
+  const targetLabel = scopeLabel(targetScope)
 
   const activeCountOf = (it: ScopeCandidate) =>
     it.activeProjectCount ?? (it.projects?.filter((p) => !p.archived).length ?? 0)
@@ -62,6 +71,10 @@ export function NoteScopeModal({
     isSingle && hiding && (items[0]!.archived || activeCountOf(items[0]!) < 1)
 
   const hasConflictInResult = !!result?.results.some((r) => !r.ok && r.code === 'conflict')
+  const sortedResults = result
+    ? [...result.results].sort((a, b) => Number(a.ok) - Number(b.ok))
+    : []
+  const hasMixedResult = !!result && result.summary.succeeded > 0 && result.summary.failed > 0
 
   async function confirm() {
     setSubmitting(true)
@@ -84,13 +97,16 @@ export function NoteScopeModal({
     setReloading(true)
     setError('')
     try {
+      const targets = result
+        ? items.filter((it) => !result.results.some((r) => r.id === it.id && r.ok))
+        : items
       const refreshed = await Promise.all(
-        items.map(async (it) => {
+        targets.map(async (it) => {
           try {
             const latest = await api.notes.get(it.id)
             return {
               id: latest.id,
-              title: previewText(latest.content),
+              title: extractNoteTitle(latest.content),
               version: latest.version,
               scope: latest.scope,
               archived: latest.archived,
@@ -98,7 +114,7 @@ export function NoteScopeModal({
               activeProjectCount: latest.projects.filter((p) => !p.archived).length,
             } satisfies ScopeCandidate
           } catch {
-            return it
+            return normalizeCandidate(it)
           }
         }),
       )
@@ -171,30 +187,40 @@ export function NoteScopeModal({
 
         {result ? (
           <div className="scope-result-box" role="status">
-            <div className="scope-result-summary">
-              {t('已处理 {total} 条：成功 {ok} 条，失败 {fail} 条', {
-                total: result.summary.total,
-                ok: result.summary.succeeded,
-                fail: result.summary.failed,
-              })}
+            <div className="scope-result-head">
+              <div className="scope-result-summary">
+                {t('已处理 {total} 条：成功 {ok} 条，失败 {fail} 条', {
+                  total: result.summary.total,
+                  ok: result.summary.succeeded,
+                  fail: result.summary.failed,
+                })}
+              </div>
+              {hasMixedResult ? (
+                <span className="scope-status-pill is-fail">{t('失败项已置顶')}</span>
+              ) : null}
             </div>
-            <ul className="scope-item-list">
-              {result.results.map((r) => {
+            <ul className={cx('scope-item-list', sortedResults.length > 3 && 'is-compact')}>
+              {sortedResults.map((r) => {
                 const orig = items.find((x) => x.id === r.id)
+                const titleText = summarizeTitle(orig?.title ?? '')
                 return (
                   <li key={r.id} className={r.ok ? 'is-ok' : 'is-fail'}>
                     {r.ok ? <CheckCircle2 size={14} /> : <XCircle size={14} />}
                     <div className="scope-item-body">
                       <div className="scope-item-title">
-                        <span className="proj-badge">#{r.id}</span> {orig?.title || ''}
+                        <span className={cx('scope-status-pill', r.ok ? 'is-ok' : 'is-fail')}>
+                          {r.ok ? t('成功') : t('失败')}
+                        </span>
+                        <span className="proj-badge">#{r.id}</span>
+                        <span className="scope-item-title-text" title={titleText}>{titleText}</span>
                       </div>
                       <div className="scope-item-meta">
                         {r.ok
                           ? t('已更新为 {scope} · v{version}', {
-                              scope: r.scope === 'project_only' ? t('项目资料') : t('普通'),
+                              scope: scopeLabel(r.scope),
                               version: r.version,
                             })
-                          : failureLabel(r.code, r.error, r.currentVersion)}
+                          : `${t('目标：{scope}', { scope: targetLabel })}${orig ? ` · v${orig.version}` : ''} · ${failureLabel(r.code, r.error, r.currentVersion)}`}
                       </div>
                     </div>
                   </li>
@@ -203,17 +229,18 @@ export function NoteScopeModal({
             </ul>
           </div>
         ) : (
-          <ul className="scope-item-list">
+          <ul className={cx('scope-item-list', items.length > 3 && 'is-compact')}>
             {items.map((it) => {
               const activeCnt = activeCountOf(it)
               const warnUnlinked = hiding && !it.archived && activeCnt < 1
+              const titleText = summarizeTitle(it.title)
               return (
                 <li key={it.id} className={warnUnlinked || (hiding && it.archived) ? 'is-warn' : undefined}>
                   <div className="scope-item-body">
                     <div className="scope-item-title">
                       <span className="proj-badge">#{it.id}</span>
                       <span className="proj-badge">v{it.version}</span>
-                      <span>{previewText(it.title)}</span>
+                      <span className="scope-item-title-text" title={titleText}>{titleText}</span>
                     </div>
                     <div className="scope-item-meta">
                       {t('当前')}：{it.archived ? t('已归档') : it.scope === 'project_only' ? t('项目资料') : t('普通')}

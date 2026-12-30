@@ -6,6 +6,18 @@ import { t } from '../../lib/i18n'
 
 export type DoneFilter = '' | '0' | '1'
 
+/** 规范化便签列表筛选键：只有当 fetched 列表的键与当前筛选一致时，才能对已选 ID 做失效调和。 */
+export function notesFilterKey(p: {
+  archivedMode: boolean
+  scopeFilter: NoteScopeFilter
+  tag: string | null
+  doneFilter: DoneFilter
+  pinnedOnly: boolean
+  q: string
+}): string {
+  return JSON.stringify([p.archivedMode, p.scopeFilter, p.tag ?? '', p.doneFilter, p.pinnedOnly, p.q])
+}
+
 /** 便签列表 + 筛选 + 单条操作。草稿输入框的状态在 useComposer 里，不在这里。 */
 export function useNotes(
   refreshMeta: (id?: number, reason?: 'created' | 'saved') => void,
@@ -25,6 +37,7 @@ export function useNotes(
   const [doneFilter, setDoneFilter] = useState<DoneFilter>('')
   const [scopeFilter, setScopeFilter] = useState<NoteScopeFilter>('normal')
   const [archivedMode, setArchivedMode] = useState(false)
+  const [loadedKey, setLoadedKey] = useState('')
   const reqSeqRef = useRef(0)
   const mountedRef = useRef(true)
   const loadedCountRef = useRef(0)
@@ -45,6 +58,7 @@ export function useNotes(
 
   const load = useCallback(async () => {
     const seq = ++reqSeqRef.current
+    const reqKey = notesFilterKey({ archivedMode, scopeFilter, tag, doneFilter, pinnedOnly, q })
     setLoading(true)
     setLoadingMore(false)
     try {
@@ -62,6 +76,7 @@ export function useNotes(
       setNotes(page.items)
       setTotal(page.total)
       setHasMore(page.hasMore)
+      setLoadedKey(reqKey)
       setError('')
     } catch (e: any) {
       if (seq !== reqSeqRef.current || !mountedRef.current) return
@@ -73,6 +88,7 @@ export function useNotes(
 
   const reload = useCallback(async () => {
     const seq = ++reqSeqRef.current
+    const reqKey = notesFilterKey({ archivedMode, scopeFilter, tag, doneFilter, pinnedOnly, q })
     setLoading(true)
     setLoadingMore(false)
     try {
@@ -93,6 +109,7 @@ export function useNotes(
       setNotes(page.items)
       setTotal(page.total)
       setHasMore(page.hasMore)
+      setLoadedKey(reqKey)
       setError('')
     } catch (e: any) {
       if (seq !== reqSeqRef.current || !mountedRef.current) return
@@ -105,6 +122,7 @@ export function useNotes(
   const loadMore = useCallback(async () => {
     if (loading || loadingMore || !hasMore) return
     const seq = reqSeqRef.current
+    const reqKey = notesFilterKey({ archivedMode, scopeFilter, tag, doneFilter, pinnedOnly, q })
     setLoadingMore(true)
     try {
       const page = await api.notes.listPage({
@@ -121,6 +139,7 @@ export function useNotes(
       setNotes((prev) => mergeUniqueById(prev, page.items))
       setTotal(page.total)
       setHasMore(page.hasMore)
+      setLoadedKey(reqKey)
       setError('')
     } catch (e: any) {
       if (seq !== reqSeqRef.current || !mountedRef.current) return
@@ -208,7 +227,7 @@ export function useNotes(
   const rest = notes.filter((n) => !n.pinned)
 
   return {
-    notes, total, hasMore, loading, loadingMore, error, setError,
+    notes, total, hasMore, loading, loadingMore, loadedKey, error, setError,
     searchInput, setSearchInput, q,
     tag, setTag, pinnedOnly, setPinnedOnly, doneFilter, setDoneFilter,
     scopeFilter, setScopeFilter,

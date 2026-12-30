@@ -306,6 +306,25 @@
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 34%, transparent);
 }
+.scope-batch-hint { font-size: 11.5px; color: var(--muted); }
+.scope-batch-notice {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-top: 6px; padding: 6px 10px; border-radius: 8px;
+  font-size: 12px; line-height: 1.4; color: var(--ink-2);
+  background: var(--surface-2); border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.scope-batch-notice.is-warn {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  border-color: color-mix(in srgb, var(--danger) 32%, transparent);
+}
+.scope-batch-notice-close {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; border: 0; border-radius: 6px;
+  background: transparent; color: inherit; cursor: pointer;
+}
+.scope-batch-notice-close:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
 .scope-modal { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .scope-modal-note {
   display: flex; align-items: flex-start; gap: 8px;
@@ -314,27 +333,52 @@
 }
 .scope-modal-note svg { flex: none; margin-top: 2px; color: var(--accent-strong); }
 .scope-modal-transition { font-size: 13px; color: var(--ink); overflow-wrap: anywhere; }
-.scope-result-box { display: flex; flex-direction: column; gap: 8px; }
+.scope-result-box { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.scope-result-head {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 6px;
+}
 .scope-result-summary { font-size: 13px; font-weight: 600; color: var(--ink); }
+.scope-status-pill {
+  flex: none; display: inline-flex; align-items: center;
+  padding: 1px 6px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; line-height: 1.4;
+  white-space: nowrap;
+}
+.scope-status-pill.is-ok {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, var(--surface));
+}
+.scope-status-pill.is-fail {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+}
 .scope-item-list {
   list-style: none; margin: 0; padding: 0;
   display: flex; flex-direction: column; gap: 6px;
-  max-height: 44vh; overflow: auto;
+  max-height: 44vh; overflow-y: auto; overflow-x: hidden;
 }
+.scope-item-list.is-compact { gap: 4px; max-height: min(52vh, 460px); }
 .scope-item-list li {
   display: flex; align-items: flex-start; gap: 8px;
   padding: 8px 10px; border-radius: 9px;
   border: 1px solid var(--line); background: var(--surface);
   font-size: 12.5px; min-width: 0;
 }
+.scope-item-list.is-compact li { padding: 6px 9px; font-size: 12px; }
 .scope-item-list li.is-ok { border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
 .scope-item-list li.is-ok > svg { color: var(--ok); flex: none; margin-top: 2px; }
 .scope-item-list li.is-fail,
 .scope-item-list li.is-warn { border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
 .scope-item-list li.is-fail > svg { color: var(--danger); flex: none; margin-top: 2px; }
-.scope-item-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; overflow-wrap: anywhere; }
-.scope-item-title { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; color: var(--ink); }
-.scope-item-meta { font-size: 11.5px; color: var(--muted); }
+.scope-item-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.scope-item-title { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--ink); }
+.scope-item-title .proj-badge { flex: none; }
+.scope-item-title-text {
+  min-width: 0; flex: 1;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.scope-item-meta { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
 .scope-item-warn { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--danger); }
 @media (max-width: 540px) {
   .notes-pill-sep { display: none; }

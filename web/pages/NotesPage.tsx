@@ -2,10 +2,11 @@ import { SavedViewsBar } from '../components/SavedViewsBar'
 import { useSavedView, ViewResultsPanel } from '../components/ViewResultsPanel'
 import type { NoteViewFilter, SavedViewDto } from '../../shared/views'
 import { useCallback, useEffect, useState, useRef, type MouseEvent } from 'react'
-import { Archive, FolderInput, FolderKanban, Globe, Inbox, LocateFixed, Pin } from 'lucide-react'
+import { Archive, FolderInput, FolderKanban, Globe, Inbox, LocateFixed, Pin, X } from 'lucide-react'
 import { cx, type Note, type NoteScope, type Tag } from '../lib/api'
+import { extractNoteTitle } from '../lib/note-summary'
 import { Button, Empty, Spinner, Modal } from '../components/ui'
-import { useNotes } from './notes/useNotes'
+import { notesFilterKey, useNotes } from './notes/useNotes'
 import { useComposer } from './notes/useComposer'
 import { NoteCard } from './notes/NoteCard'
 import { NoteDetailModal } from './notes/NoteDetailModal'
@@ -52,8 +53,67 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
   const [previewNoteId, setPreviewNoteId] = useState<number>()
   const [batchMode, setBatchMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<number[]>([])
+  const [selectionNotice, setSelectionNotice] = useState<{ kind: 'filter' | 'stale'; count: number; ids: number[] } | null>(null)
   const [scopeDialog, setScopeDialog] = useState<{ targetScope: NoteScope; items: ScopeCandidate[] } | null>(null)
+  const searchTrimmed = N.searchInput.trim()
+  const filterTupleKey = notesFilterKey({
+    archivedMode: N.archivedMode,
+    scopeFilter: N.scopeFilter,
+    tag: N.tag,
+    doneFilter: N.doneFilter,
+    pinnedOnly: N.pinnedOnly,
+    q: searchTrimmed,
+  })
+  const loadedFilterKey = notesFilterKey({
+    archivedMode: N.archivedMode,
+    scopeFilter: N.scopeFilter,
+    tag: N.tag,
+    doneFilter: N.doneFilter,
+    pinnedOnly: N.pinnedOnly,
+    q: N.q,
+  })
+  const searchPending = searchTrimmed !== N.q
+  const listSynced = !N.loading && !searchPending && N.loadedKey === loadedFilterKey
+  const prevFilterTupleRef = useRef(filterTupleKey)
+  const prevSavedViewActiveRef = useRef(!!savedView)
   const activeModalId = (focusId && onFocusDone) ? focusId : previewNoteId
+
+  // 切换任意筛选条件时清空批量选择并给出原因提示；避免跨筛选隐式保留导致工具栏与弹窗数量不一致。
+  useEffect(() => {
+    if (prevFilterTupleRef.current === filterTupleKey) return
+    prevFilterTupleRef.current = filterTupleKey
+    if (N.archivedMode) {
+      setBatchMode(false)
+      setSelectedIds([])
+      setSelectionNotice(null)
+      return
+    }
+    setSelectedIds((prev) => {
+      if (prev.length === 0) return prev
+      setSelectionNotice({ kind: 'filter', count: prev.length, ids: prev })
+      return []
+    })
+  }, [filterTupleKey, N.archivedMode])
+
+  // 进出保存视图时清空批量状态，避免返回后残留旧选择。
+  useEffect(() => {
+    const isSaved = !!savedView
+    if (prevSavedViewActiveRef.current === isSaved) return
+    prevSavedViewActiveRef.current = isSaved
+    setBatchMode(false)
+    setSelectedIds([])
+    setSelectionNotice(null)
+  }, [savedView])
+
+  // 列表同步完成后，若已选便签因刷新/并发删除/归档/切换完成或置顶而离开当前视图，独立提示并移除失效项。
+  useEffect(() => {
+    if (!batchMode || !listSynced || selectedIds.length === 0) return
+    const available = new Set(N.notes.filter((n) => !n.archived).map((n) => n.id))
+    const dropped = selectedIds.filter((id) => !available.has(id))
+    if (dropped.length === 0) return
+    setSelectedIds((prev) => prev.filter((id) => available.has(id)))
+    setSelectionNotice({ kind: 'stale', count: dropped.length, ids: dropped })
+  }, [batchMode, listSynced, N.notes, selectedIds])
   useEffect(() => {
     if (initialView) {
       setSavedView(initialView)
@@ -120,7 +180,7 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
       targetScope,
       items: [{
         id: note.id,
-        title: note.content,
+        title: extractNoteTitle(note.content),
         version: note.version,
         scope: note.scope,
         archived: note.archived,
@@ -131,17 +191,28 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
   }, [])
 
   const toggleSelect = useCallback((id: number) => {
-    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+    setSelectedIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id)
+      setSelectionNotice((notice) => (notice?.kind === 'filter' ? null : notice))
+      return [...prev, id]
+    })
   }, [])
 
   const openBatchScope = useCallback((targetScope: NoteScope) => {
-    const selectedNotes = N.notes.filter((n) => selectedIds.includes(n.id))
-    if (!selectedNotes.length) return
+    if (!listSynced || selectedIds.length === 0) return
+    const selectedNotes = N.notes.filter((n) => !n.archived && selectedIds.includes(n.id))
+    const validIds = new Set(selectedNotes.map((n) => n.id))
+    const dropped = selectedIds.filter((id) => !validIds.has(id))
+    if (dropped.length > 0) {
+      setSelectedIds(selectedNotes.map((n) => n.id))
+      setSelectionNotice({ kind: 'stale', count: dropped.length, ids: dropped })
+      return
+    }
     setScopeDialog({
       targetScope,
       items: selectedNotes.map((note) => ({
         id: note.id,
-        title: note.content,
+        title: extractNoteTitle(note.content),
         version: note.version,
         scope: note.scope,
         archived: note.archived,
@@ -149,7 +220,7 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
         activeProjectCount: (note.projects ?? []).filter((pr) => !pr.archived).length,
       })),
     })
-  }, [N.notes, selectedIds])
+  }, [listSynced, N.notes, selectedIds])
 
   const handleRemove = useCallback(async (n: Note) => {
     const deleted = await N.remove(n)
@@ -298,13 +369,13 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
         usedTags={usedTags}
         searchInput={N.searchInput}
         batchMode={batchMode}
-        onShowAll={() => { N.setScopeFilter('normal'); N.setPinnedOnly(false); N.setTag(null); N.setDoneFilter(''); setSelectedIds([]) }}
-        onSetScopeFilter={(next) => { N.setScopeFilter(next); setSelectedIds([]) }}
+        onShowAll={() => { N.setScopeFilter('normal'); N.setPinnedOnly(false); N.setTag(null); N.setDoneFilter('') }}
+        onSetScopeFilter={(next) => { N.setScopeFilter(next) }}
         onToggleDoneFilter={(v) => N.setDoneFilter(N.doneFilter === v ? '' : v)}
         onTogglePinned={() => N.setPinnedOnly((v) => !v)}
-        onToggleArchived={() => { N.toggleArchivedMode(); setBatchMode(false); setSelectedIds([]) }}
+        onToggleArchived={() => { N.toggleArchivedMode(); setBatchMode(false); setSelectedIds([]); setSelectionNotice(null) }}
         onToggleTag={(name) => N.setTag(N.tag === name ? null : name)}
-        onToggleBatchMode={() => { setBatchMode((v) => !v); setSelectedIds([]) }}
+        onToggleBatchMode={() => { setBatchMode((v) => !v); setSelectedIds([]); setSelectionNotice(null) }}
         onNewTag={() => C.setNewTagOpen(true)}
         onSearchInput={N.setSearchInput}
       />
@@ -339,19 +410,63 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
       )}
 
       {!N.archivedMode && batchMode && (
-        <div className="scope-batch-bar" role="region" aria-label={t('批量整理')}>
-          <span>{t('已选择 {n} 条', { n: selectedIds.length })}</span>
-          <div className="grow" />
-          <Button size="sm" variant="ghost" disabled={selectedIds.length === 0} onClick={() => openBatchScope('project_only')}>
-            <FolderInput size={13} /> {t('批量收纳到项目')}
-          </Button>
-          <Button size="sm" variant="ghost" disabled={selectedIds.length === 0} onClick={() => openBatchScope('normal')}>
-            <Globe size={13} /> {t('批量恢复全局显示')}
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => { setBatchMode(false); setSelectedIds([]) }}>
-            {t('退出批量')}
-          </Button>
-        </div>
+        <>
+          <div className="scope-batch-bar" role="region" aria-label={t('批量整理')}>
+            <span>{t('已选择 {n} 条', { n: selectedIds.length })}</span>
+            <span className="scope-batch-hint">{t('仅作用于当前筛选与已加载列表')}</span>
+            <div className="grow" />
+            {selectedIds.length > 0 ? (
+              <Button size="sm" variant="ghost" onClick={() => { setSelectedIds([]); setSelectionNotice(null) }}>
+                {t('清空已选')}
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={selectedIds.length === 0 || !listSynced}
+              title={!listSynced ? t('列表更新中，请稍候再操作') : selectedIds.length === 0 ? t('请先在下方勾选至少一条便签') : undefined}
+              onClick={() => openBatchScope('project_only')}
+            >
+              <FolderInput size={13} /> {t('批量收纳到项目')}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={selectedIds.length === 0 || !listSynced}
+              title={!listSynced ? t('列表更新中，请稍候再操作') : selectedIds.length === 0 ? t('请先在下方勾选至少一条便签') : undefined}
+              onClick={() => openBatchScope('normal')}
+            >
+              <Globe size={13} /> {t('批量恢复全局显示')}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => { setBatchMode(false); setSelectedIds([]); setSelectionNotice(null) }}>
+              {t('退出批量')}
+            </Button>
+          </div>
+          {selectionNotice ? (
+            <div className={cx('scope-batch-notice', selectionNotice.kind === 'stale' && 'is-warn')} role="status">
+              <span>
+                {selectionNotice.kind === 'filter'
+                  ? t('筛选条件已改变，已清空原选择的 {n} 条便签（{ids}）', {
+                      n: selectionNotice.count,
+                      ids: selectionNotice.ids.slice(0, 5).map((id) => `#${id}`).join(', ') + (selectionNotice.ids.length > 5 ? '…' : ''),
+                    })
+                  : t('已移除 {n} 条失效或不在当前列表的选择（{ids}）', {
+                      n: selectionNotice.count,
+                      ids: selectionNotice.ids.slice(0, 5).map((id) => `#${id}`).join(', ') + (selectionNotice.ids.length > 5 ? '…' : ''),
+                    })}
+              </span>
+              <button
+                type="button"
+                className="scope-batch-notice-close"
+                aria-label={t('关闭提示')}
+                title={t('关闭提示')}
+                onClick={() => setSelectionNotice(null)}
+              >
+                <X size={13} />
+              </button>
+            </div>
+          ) : null}
+        </>
       )}
 
       {focusedNote && !N.notes.some((n) => n.id === focusedNote.id) && (
@@ -435,7 +550,15 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
           onClose={() => setScopeDialog(null)}
           onDone={(res) => {
             setDataEpoch((v) => v + 1)
-            setSelectedIds((prev) => prev.filter((id) => !res.results.some((r) => r.id === id && r.ok)))
+            const doneIds = new Set(res.results.filter((r) => r.ok).map((r) => r.id))
+            const goneIds = res.results
+              .filter((r) => !r.ok && (r.code === 'not_found' || r.code === 'note_archived'))
+              .map((r) => r.id)
+            const dropIds = new Set([...doneIds, ...goneIds])
+            setSelectedIds((prev) => prev.filter((id) => !dropIds.has(id)))
+            if (goneIds.length > 0) {
+              setSelectionNotice({ kind: 'stale', count: goneIds.length, ids: goneIds })
+            }
             setFocusedNote((prev) => {
               if (!prev) return prev
               const hit = res.results.find((r) => r.id === prev.id && r.ok)
