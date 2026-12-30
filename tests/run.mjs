@@ -5,6 +5,7 @@
 //   node tests/run.mjs --only=core     # 只跑便签/资产/路由
 //   node tests/run.mjs --only=ci       # CI 用：core 全部 + 影响查询 + 空观测页 + 首次工作流（不需要邮箱/采集端）
 //   node tests/run.mjs --only=mail     # 邮件套件，使用本机假 IMAP
+//   node tests/run.mjs --only=backup   # 独立 SQLite / PG17 备份、故障注入及恢复
 //   node tests/run.mjs --only=all
 //   node tests/run.mjs --keep          # 保留临时数据目录，排查用
 //   E2E_BASE=http://127.0.0.1:7791 PINBOARD_TOKEN=... node tests/run.mjs
@@ -85,6 +86,19 @@ const SUITES = {
 const onlyArg = process.argv.slice(2).find((a) => a.startsWith('--only='))
 const requested = (onlyArg ? onlyArg.slice('--only='.length) : 'default')
   .split(',').map((s) => s.trim()).filter(Boolean)
+
+// 需要制造目录故障，只允许脚本自己创建的临时实例，绝不接受已有实例。
+if (requested.length === 1 && requested[0] === 'backup') {
+  if (process.env.E2E_BASE) throw new Error('backup tests require private instances')
+  for (const backend of ['sqlite', 'postgresql']) {
+    const child = spawn(process.execPath, ['--import', 'tsx', 'tests/e2e-backup.mjs', backend], {
+      cwd: ROOT, stdio: 'inherit', windowsHide: true,
+    })
+    const code = await new Promise(resolve => child.once('exit', resolve))
+    if (code !== 0) process.exit(1)
+  }
+  process.exit(0)
+}
 
 // 旧的 outbound 段会直连真实 Kuma 并改它的全局设置；Kuma 已退役，整段移除，
 // 出站校验改由隔离实例的本地替身单测覆盖（tests/unit/probe-http.test.mts 等）。
