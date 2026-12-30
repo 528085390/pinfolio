@@ -50,10 +50,14 @@ if (hasPgConnectionTarget(pgConfig)) {
           process.exitCode = 0
         }
       } else if (isBackup) {
+        const { localEnabled, pgKeepCount } = await import('./contexts/backup/domain/core.js')
         const onlyLocal = argv.includes('--local')
         const onlyRemote = argv.includes('--remote')
         if (onlyRemote && !onlyLocal) {
           console.error('[pinboard] ' + t('PG17 模式暂不支持 --remote 单独备份，请使用 --backup --local 或配置 WAL 归档'))
+          process.exitCode = 1
+        } else if (!localEnabled()) {
+          console.error('[pinboard] ' + t('本机备份已禁用'))
           process.exitCode = 1
         } else {
           const { DATA_DIR } = await import('./shared/infrastructure/paths.js')
@@ -65,7 +69,7 @@ if (hasPgConnectionTarget(pgConfig)) {
           const { randomUUID } = await import('node:crypto')
           const dataDir = process.env.PINBOARD_DATA ? resolve(process.env.PINBOARD_DATA) : DATA_DIR
           const backupDir = process.env.BACKUP_DIR ? resolve(process.env.BACKUP_DIR) : join(dataDir, 'backups')
-          const keep = Math.max(1, Number(process.env.BACKUP_KEEP ?? 14) || 14)
+          const keep = pgKeepCount()
           const idRes = await pool.query<{ value: string }>(
             "SELECT value FROM settings WHERE key = 'instance_id'",
           ).catch(() => ({ rows: [] as Array<{ value: string }> }))

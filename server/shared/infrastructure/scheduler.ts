@@ -103,6 +103,16 @@ export class Scheduler implements TaskScheduler {
 
   private scheduleEntry(entry: JobEntry): void {
     this.clearTimers(entry)
+    if (entry.def.nextDelayMs) {
+      entry.initialTimer = setTimeout(() => {
+        entry.initialTimer = null
+        if (this.stopping) return
+        this.scheduleEntry(entry)
+        void this.trigger(entry)
+      }, entry.def.nextDelayMs(new Date()))
+      entry.initialTimer.unref?.()
+      return
+    }
     const delay = entry.def.initialDelayMs
     if (delay !== undefined && delay >= 0) {
       entry.initialTimer = setTimeout(() => {

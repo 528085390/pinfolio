@@ -120,6 +120,14 @@ test('H4：writeTarStream 下游流中途触发 ENOSPC 不崩溃且中断写入�
       assert.equal(isBackupRunning(), false)
       const row = db.prepare("SELECT value FROM settings WHERE key = 'backup.local.state'").get() as { value: string }
       assert.equal(JSON.parse(row.value).ok, false)
+      const status = backupStatus(db)
+      assert.equal(status.backend, 'sqlite')
+      assert.equal(status.capabilities.remote, true)
+      assert.equal(status.local.listError, true)
+      assert.equal(status.local.count, null)
+      assert.deepEqual(status.local.state, r.local)
+      assert.deepEqual(status.local.lastFailure, r.local)
+      assert.equal(status.local.lastSuccess?.at, '2026-12-25T11:02:00.000Z')
     } finally {
       rmSync(backupDir, { force: true })
       renameSync(bak, backupDir)

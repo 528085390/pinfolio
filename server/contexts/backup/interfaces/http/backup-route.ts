@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { t } from '../../../../i18n.js'
 import type { BackupUseCases } from '../../application/backup-use-cases.js'
+import { localEnabled } from '../../domain/core.js'
 
 export interface BackupFileStreamPort {
   createStream(filePath: string): NodeJS.ReadableStream
@@ -13,10 +14,7 @@ export function createBackupRouteFromUseCases(
 ): Hono {
   const app = new Hono()
 
-  app.get('/', (c) => {
-    const status = useCases.getStatus()
-    return c.json({ ...status, local: { ...status.local, files: useCases.listLocal() } })
-  })
+  app.get('/', (c) => c.json(useCases.getStatus()))
 
   app.get('/local', (c) => c.json({ files: useCases.listLocal() }))
 
@@ -43,7 +41,11 @@ export function createBackupRouteFromUseCases(
   app.post('/run', async (c) => {
     const body = await c.req.json().catch(() => ({}))
     const only = body?.only === 'local' || body?.only === 'remote' ? body.only : undefined
+    if (only === 'local' && !localEnabled()) {
+      return c.json({ ok: false, error: t('本机备份已禁用') }, 409)
+    }
     const report = await useCases.runBackup({ only })
+    if (!report.local && !report.remote) return c.json({ ok: false, error: t('没有可用的目的地') }, 409)
     return c.json({ ok: !Object.values(report).some((r) => r && !r.ok), report, status: useCases.getStatus() })
   })
 

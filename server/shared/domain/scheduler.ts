@@ -9,6 +9,8 @@ export interface BackgroundJobDefinition {
   readonly name: string
   readonly intervalMs: number
   readonly initialDelayMs?: number
+  /** 按本地日历调度时取代固定间隔计时，每次触发前重新计算下一次等待时间。 */
+  readonly nextDelayMs?: (now: Date) => number
   run(signal: AbortSignal): Promise<void> | void
 }
 

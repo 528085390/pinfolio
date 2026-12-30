@@ -20,6 +20,25 @@ export function localEnabled(): boolean {
   return process.env.BACKUP !== '0'
 }
 
+export function backupHour(): number {
+  const n = Number(process.env.BACKUP_HOUR ?? 3)
+  return Number.isInteger(n) && n >= 0 && n <= 23 ? n : 3
+}
+
+export function msUntilBackup(now: Date): number {
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate(), backupHour())
+  if (next <= now) {
+    next.setDate(next.getDate() + 1)
+    next.setHours(backupHour(), 0, 0, 0)
+  }
+  return next.getTime() - now.getTime()
+}
+
+// 保持 PG CLI 既有的零值回退与负数下限，最终取整同 pickExpired。
+export function pgKeepCount(): number {
+  return Math.max(1, Number(process.env.BACKUP_KEEP ?? 14) || 14)
+}
+
 const pad = (n: number, w = 2) => String(n).padStart(w, '0')
 
 export function stamp(d: Date): string {

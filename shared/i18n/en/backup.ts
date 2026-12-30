@@ -5,6 +5,8 @@ import type { Dict } from '../core'
 export const backup: Dict = {
   // 本机文件
   '本机文件': 'Local files',
+  '本机备份已禁用': 'Local backups are disabled',
+  'PostgreSQL 主库暂不支持远程副本': 'Remote copies are unavailable with a PostgreSQL primary',
   '文件数包含备份目录中所有不以点开头的 .tar.gz 普通文件。自动清理只处理符合默认命名规则的归档。':
     'The count includes all regular .tar.gz files in the backup directory except those starting with a dot. Automatic cleanup only applies to archives with default names.',
   '标准包会收录有效服务部署台账（data/services.json）。': 'Standard archives include the service ledger (data/services.json) when valid.',

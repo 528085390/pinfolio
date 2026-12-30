@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { backupOverview } from './backup-status.js'
 import { t } from '../../../i18n.js'
 import { REMOTE_MAX_BYTES, localEnabled, normalizeConfig, type RemoteConfig } from '../domain/core.js'
 import type {
@@ -12,6 +13,8 @@ import type {
 } from '../domain/repositories.js'
 
 const LOCAL_STATE = 'backup.local.state'
+const LAST_SUCCESS = 'backup.local.lastSuccess'
+const LAST_FAILURE = 'backup.local.lastFailure'
 const REMOTE_STATE = 'backup.remote.state'
 
 let backupRunning = false
@@ -58,18 +61,29 @@ export class BackupUseCases {
   getStatus(): BackupStatus {
     const cfg = this.deps.remote.loadConfig()
     const { password, ...rest } = cfg ?? ({} as RemoteConfig)
+    const state = this.deps.state.readState(LOCAL_STATE)
     return {
-      local: {
-        enabled: localEnabled(),
-        count: this.deps.local.listLocal().length,
-        state: this.deps.state.readState(LOCAL_STATE),
-      },
+      ...backupOverview('sqlite', {
+        state,
+        lastSuccess: state?.ok ? state : this.deps.state.readState(LAST_SUCCESS),
+        lastFailure: state?.ok === false ? state : this.deps.state.readState(LAST_FAILURE),
+      }, () => this.listLocal(), this.deps.local.keepCount()),
       remote: {
         enabled: !!cfg,
         state: this.deps.state.readState(REMOTE_STATE),
         config: cfg ? { ...rest, hasPassword: !!password } : null,
       },
     }
+  }
+
+  // SQLite 的一次运行可能只上传远端，不能用整次运行结果覆盖本地状态。
+  // 切换结果时保留上一次异类记录，兼容升级前仅有 local.state 的实例。
+  private saveLocalState(state: DestState) {
+    const previous = this.deps.state.readState(LOCAL_STATE)
+    if (previous && previous.ok !== state.ok) {
+      this.deps.state.writeState(previous.ok ? LAST_SUCCESS : LAST_FAILURE, previous)
+    }
+    this.deps.state.writeState(LOCAL_STATE, state)
   }
 
   listLocal() {
@@ -99,12 +113,12 @@ export class BackupUseCases {
     const report: RunReport = {}
     const needLocal = opts.only !== 'remote' && localEnabled()
     const remoteCfg = opts.only === 'local' ? null : this.deps.remote.loadConfig()
+    if (!needLocal && !remoteCfg) return report
 
     if (backupRunning) {
       const busy: DestState = { ok: false, at, error: t('已有备份任务正在运行，请稍后重试') }
       if (needLocal) report.local = busy
       if (remoteCfg) report.remote = busy
-      if (!needLocal && !remoteCfg) report.local = busy
       return report
     }
 
@@ -121,10 +135,10 @@ export class BackupUseCases {
         try {
           pkg = await this.deps.local.buildPackageFile(now, id)
         } catch (e) {
-          const err = t('打包失败：') + String((e as Error).message ?? e)
+          const err = t('打包失败：') + (this.deps.redactError ?? defaultRedactError)(String((e as Error).message ?? e))
           if (needLocal) {
-            const s: DestState = { ok: false, at, error: err }
-            this.deps.state.writeState(LOCAL_STATE, s)
+            const s: DestState = { ok: false, at, runKey, error: err }
+            this.saveLocalState(s)
             report.local = s
           }
           if (remoteCfg) {
@@ -149,6 +163,8 @@ export class BackupUseCases {
           const s: DestState = {
             ok: true,
             at,
+            runKey,
+            archiveName: pkg.name,
             detail: pkg.name + ' · ' + Math.round(size / 1024) + ' KB' + (removed ? t(' · 清理 {n} 份', { n: removed }) : ''),
           }
           try {
@@ -156,11 +172,11 @@ export class BackupUseCases {
           } catch {
             console.warn('[backup] Could not count local archives')
           }
-          this.deps.state.writeState(LOCAL_STATE, s)
+          this.saveLocalState(s)
           report.local = s
         } catch (e) {
-          const s: DestState = { ok: false, at, error: String((e as Error).message ?? e) }
-          this.deps.state.writeState(LOCAL_STATE, s)
+          const s: DestState = { ok: false, at, runKey, error: (this.deps.redactError ?? defaultRedactError)(String((e as Error).message ?? e)) }
+          this.saveLocalState(s)
           report.local = s
         }
       }

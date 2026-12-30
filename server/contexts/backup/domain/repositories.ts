@@ -1,8 +1,9 @@
 import type { Manifest, RemoteConfig, RemoteRow } from './core.js'
+import type { BackupOverview, BackupState, LocalFile } from '../../../../shared/backup.js'
 
-export type DestState = { ok: boolean; at: string; detail?: string; error?: string; count?: number }
+export type DestState = BackupState
 export type RunReport = { local?: DestState; remote?: DestState }
-export type LocalBackup = { name: string; size: number; mtime: string }
+export type LocalBackup = LocalFile
 
 export type BuiltPackageFile = {
   name: string
@@ -13,8 +14,7 @@ export type BuiltPackageFile = {
   cleanup(): void
 }
 
-export type BackupStatus = {
-  local: { enabled: boolean; count: number; state: DestState | null }
+export type BackupStatus = BackupOverview & {
   remote: { enabled: boolean; state: DestState | null; config: (Omit<RemoteConfig, 'password'> & { hasPassword: boolean }) | null }
 }
 

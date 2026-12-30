@@ -163,9 +163,11 @@ import {
   collectPgBackup,
   type CollectPgBackupOptions,
 } from '../contexts/backup/infrastructure/pg-backup-collect.js'
-import { listBackupDir } from '../contexts/backup/infrastructure/local-retention.js'
+import { listBackupDir, pruneBackupDir } from '../contexts/backup/infrastructure/local-retention.js'
+import { pgBackupHistory } from '../contexts/backup/infrastructure/pg-backup-history.js'
+import { backupOverview } from '../contexts/backup/application/backup-status.js'
 import { restorePgBackup } from '../contexts/backup/infrastructure/pg-backup-restore.js'
-import { isSafeBackupFileName } from '../contexts/backup/domain/core.js'
+import { isSafeBackupFileName, localEnabled, msUntilBackup, pgKeepCount, scheduledEnabled } from '../contexts/backup/domain/core.js'
 
 const UPLOAD_HEADER = 'x-pinfolio-upload'
 
@@ -607,8 +609,8 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     const startedAt = startedDate.toISOString()
     const trigger = override.trigger ?? 'manual'
     const runKey = override.runKey ?? `pg-backup-${startedAt.replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`
-    const id = override.instanceId ?? (await getInstanceId())
     try {
+      const id = override.instanceId ?? (await getInstanceId())
       const result = await collectPgBackup({
         pool,
         dataDir,
@@ -620,6 +622,14 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
         externalBucket: override.externalBucket,
         externalPrefix: override.externalPrefix,
       })
+      // 主包与边车均发布成功后才清理。显式指定的导出位置不参与自动保留。
+      if (!override.outputDir && !override.fileName) {
+        try {
+          pruneBackupDir(backupDir, pgKeepCount(), basename(result.file))
+        } catch {
+          console.warn('[backup] Could not prune local archives')
+        }
+      }
       try {
         await events.recordBackupRun({
           runKey,
@@ -656,9 +666,8 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
 
   const backupRoute = new Hono()
   backupRoute.get('/', async (c) => {
-    const files = listLocalInDir()
     return c.json({
-      local: { enabled: process.env.BACKUP !== '0', count: files.length, state: null, files },
+      ...backupOverview('postgresql', await pgBackupHistory(pool), listLocalInDir, pgKeepCount()),
       remote: { enabled: false, state: null, config: null },
     })
   })
@@ -692,7 +701,11 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     }
     return c.json({ ok: true })
   })
+  backupRoute.all('/remote/*', c => c.json({ ok: false, error: t('PostgreSQL 主库暂不支持远程副本') }, 501))
   backupRoute.post('/run', async (c) => {
+    const body = await c.req.json().catch(() => ({}))
+    if (body?.only === 'remote') return c.json({ ok: false, error: t('PostgreSQL 主库暂不支持远程副本') }, 501)
+    if (!localEnabled()) return c.json({ ok: false, error: t('本机备份已禁用') }, 409)
     try {
       const res = await runPgBackup()
       return c.json({
@@ -706,14 +719,16 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
         },
       })
     } catch (err) {
+      const error = redactLogText(err instanceof Error ? err.message : String(err))
       return c.json(
         {
           ok: false,
+          error,
           report: {
             local: {
               ok: false,
               at: new Date().toISOString(),
-              error: err instanceof Error ? err.message : String(err),
+              error,
             },
           },
         },
@@ -1006,10 +1021,11 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     },
   })
 
-  if (process.env.BACKUP !== '0') {
+  if (scheduledEnabled()) {
     scheduler.register({
       name: 'pg_backup',
       intervalMs: 24 * 60 * 60_000,
+      nextDelayMs: msUntilBackup,
       run: async () => {
         await runPgBackup({ trigger: 'scheduled' })
       },
@@ -1141,7 +1157,7 @@ export async function createPgAppContainer(opts: PgAppContainerOptions) {
     },
     getJobSnapshots: () => scheduler.getSnapshots(),
     listPersistedJobs: () => jobsStore.listAll(),
-    backupEnabled: () => process.env.BACKUP !== '0',
+    backupEnabled: scheduledEnabled,
   })
 
   let closed = false
