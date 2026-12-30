@@ -55,18 +55,13 @@ export function BackupScope({
   const hasKey = names.has('secret.key') || names.has('data/secret.key')
   const hasLedgerMember = names.has('services.json') || names.has('data/services.json')
   const ledgerOk = hasLedgerMember && (!ledger || (ledger.status === 'ok' && names.has(ledger.member)))
-  const ledgerLine = ledger
-    ? ledger.status === 'ok'
-      ? ledgerOk ? t('清单已包含有效服务台账（{member}）。', { member: ledger.member })
-        : t('未确认服务台账，请另存 services.json 或 SERVICES_FILE 指定的文件。')
-      : t('服务部署台账：{status}（未入包）', { status: ledger.status })
-    : hasLedgerMember
-      ? t('清单列有服务台账，请核对恢复路径。')
-      : t('未确认服务台账，请另存 services.json 或 SERVICES_FILE 指定的文件。')
-  const externalLine = external
-    ? external.objects?.length
-      ? t('外部对象存储附件：{n} 个不在包内，需单独复制对象桶', { n: external.objects.length })
-      : t('外部对象存储桶的附件需单独备份。')
+  const ledgerLine = ledger && ledger.status !== 'ok'
+    ? t('服务部署台账：{status}（未入包）', { status: ledger.status })
+    : !ledgerOk ? t('未确认服务台账，请另存 services.json 或 SERVICES_FILE 指定的文件。')
+    : ledger ? t('清单已包含有效服务台账（{member}）。', { member: ledger.member })
+    : t('清单列有服务台账，请核对恢复路径。')
+  const externalLine = external?.objects?.length
+    ? t('外部对象存储附件：{n} 个不在包内，需单独复制对象桶', { n: external.objects.length })
     : t('外部对象存储桶的附件需单独备份。')
   return (
     <ul className="bk-scope-list">
@@ -162,6 +157,7 @@ export function BackupPage() {
   useEffect(() => { void load() }, [load])
 
   async function run(only: 'local' | 'remote') {
+    if (only === 'local') closeManifest()
     setBusy(only); setMsg('')
     try {
       const r = await api.backup.run(only)
@@ -187,16 +183,20 @@ export function BackupPage() {
     setBusy(name); setMsg('')
     try {
       await api.backup.removeLocal(name)
-      if (manifestFile === name) {
-        setManifest(null)
-        setManifestFile('')
-      }
+      if (manifestFile === name) closeManifest()
       await load()
     } catch (e: any) { notify(e.message, 'err') } finally { setBusy('') }
   }
 
   const requestId = useRef(0)
-  async function showManifest(name: string) {
+  function closeManifest() {
+    requestId.current++
+    setManifestLoading(false)
+    setManifest(null)
+    setManifestFile('')
+  }
+
+  async function showManifest(name: string, copySqlite = false) {
     const id = ++requestId.current
     setManifest(null)
     setManifestFile(name)
@@ -204,7 +204,13 @@ export function BackupPage() {
     setMsg('')
     try {
       const result = await api.backup.manifest(name)
-      if (id === requestId.current) setManifest(result)
+      if (id !== requestId.current) return
+      if (!Array.isArray(result?.members) || result.members.some(m => typeof m?.name !== 'string')) {
+        throw new Error(t('未确认数据库快照，请核对原包。'))
+      }
+      setManifest(result)
+      // 列表快捷操作也必须核对清单。改名的 PG 包和未知包只能打开详情。
+      if (copySqlite && snapshotType(result.members) === 'sqlite') await copyRestoreCmd(buildRestoreCommand(name))
     } catch (e: any) {
       if (id === requestId.current) notify(e.message, 'err')
     } finally {
@@ -360,10 +366,22 @@ export function BackupPage() {
                       <a className="btn btn-sm" href={API_BASE + '/backup/local/' + encodeURIComponent(f.name) + '/download'}>
                         <Download size={12} /> {t('下载')}
                       </a>
+                      {st?.backend === 'sqlite' && /^pinfolio-\d{8}-\d{4}\.tar\.gz$/.test(f.name) &&
+                        (manifestFile !== f.name || !manifest) && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => showManifest(f.name, true)}
+                          disabled={!!busy || manifestLoading}
+                        >
+                          <Copy size={12} /> {t('SQLite 恢复命令')}
+                        </button>
+                      )}
                       <button
                         type="button"
                         className={cx('btn btn-sm', manifestFile === f.name && manifest && 'bk-btn-active')}
                         onClick={() => showManifest(f.name)}
+                        disabled={!!busy}
                       >
                         <FileArchive size={12} /> {t('清单')}
                       </button>
@@ -401,7 +419,7 @@ export function BackupPage() {
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={() => { setManifest(null); setManifestFile('') }}
+                onClick={closeManifest}
               >
                 {t('收起')}
               </button>

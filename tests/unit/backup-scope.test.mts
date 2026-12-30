@@ -23,3 +23,12 @@ test('按成员区分 PG、SQLite 和有歧义的包，密钥与台账独立', (
   assert.match(render('pinboard.db', 'pg-snapshot.json'), /未确认数据库快照/)
   assert.match(render('other/pg-snapshot.json'), /未确认数据库快照/)
 })
+test('PG 快照不代表有服务台账、对象或可用密钥', () => {
+  const html = renderToStaticMarkup(createElement(BackupScope, {
+    members: [{ name: 'pg-snapshot.json', size: 1, sha256: '' }],
+    ledger: { status: 'ok', member: 'data/services.json', source: 'test' },
+    external: { driver: 's3', credentialSource: 'env', objects: [{ key: 'a', bytes: 1, sha256: null }] },
+  }))
+  assert.match(html, /尚未验证恢复.*未确认服务台账.*1 个不在包内.*未列出密钥/)
+  assert.doesNotMatch(html, /is-ok/)
+})
