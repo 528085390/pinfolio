@@ -172,11 +172,16 @@ function* saveReceipt(
   )
 }
 
-function* availableGen(agentId: number, filter: { limit: number; cursor?: QueueCursor }, pg: boolean): Steps<{ items: Row[]; nextCursor: string | null }> {
-  yield* loadAgent(agentId, 'queue:claim')
+function deadlineMsExpr(pg: boolean): string {
   const deadline = pg
     ? `CAST(EXTRACT(EPOCH FROM COALESCE(due_at, (due_date || 'T15:59:59.999Z')::timestamptz)) * 1000 AS BIGINT)`
     : `CAST(ROUND(unixepoch(COALESCE(due_at, due_date || 'T15:59:59.999Z'), 'subsec') * 1000) AS INTEGER)`
+  return `COALESCE(${deadline}, 8640000000000000)`
+}
+
+function* availableGen(agentId: number, filter: { limit: number; cursor?: QueueCursor }, pg: boolean): Steps<{ items: Row[]; nextCursor: string | null }> {
+  yield* loadAgent(agentId, 'queue:claim')
+  const deadlineMs = deadlineMsExpr(pg)
   const where = [
     'queue_enabled = 1',
     "assignee_kind = 'agent'",
@@ -200,7 +205,7 @@ function* availableGen(agentId: number, filter: { limit: number; cursor?: QueueC
          queue_policy, queue_max_attempts, queue_lease_ttl_s, queue_auto_retry, queue_fencing_epoch, queue_state,
          updated_at,
          CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END AS urgency,
-         COALESCE(${deadline}, 8640000000000000) AS deadline_ms
+         ${deadlineMs} AS deadline_ms
        FROM tasks WHERE ${where.join(' AND ')}
      )
      SELECT * FROM eligible ${after}
@@ -342,7 +347,7 @@ function* claimGen(cmd: ClaimCommand, pg: boolean): Steps<{ result: Row; replaye
          AND NOT (${BLOCKED_EXPR})
          AND NOT EXISTS (SELECT 1 FROM queue_attempts qa WHERE qa.task_id = tasks.id AND qa.state IN ('leased','running'))
        ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,
-         COALESCE(due_at, due_date || 'T15:59:59.999Z', '9999-12-31T23:59:59.999Z') ASC, id DESC
+         ${deadlineMsExpr(pg)} ASC, id DESC
        LIMIT 1` + lock,
       String(cmd.agentId),
     )
@@ -357,16 +362,15 @@ function* claimGen(cmd: ClaimCommand, pg: boolean): Steps<{ result: Row; replaye
   if (active) {
     queueConflict('Task already has an active lease', 'lease_active')
   }
-  const [maxRow] = yield q(
-    'SELECT operation_id FROM queue_attempts WHERE task_id = ? ORDER BY attempt_no DESC LIMIT 1',
+  const [lastAttempt] = yield q(
+    'SELECT attempt_no, operation_id FROM queue_attempts WHERE task_id = ? ORDER BY attempt_no DESC LIMIT 1',
     taskId,
   )
-  const [noRow] = yield q('SELECT COALESCE(MAX(attempt_no), 0) AS max_no FROM queue_attempts WHERE task_id = ?', taskId)
-  const attemptNo = num(noRow?.max_no ?? 0) + 1
+  const attemptNo = num(lastAttempt?.attempt_no ?? 0) + 1
   const nextEpoch = num(task.queue_fencing_epoch ?? 0) + 1
   const ttlS = num(task.queue_lease_ttl_s ?? 300)
   const leaseUntil = new Date(Date.parse(now) + ttlS * 1000).toISOString()
-  const operationId = cmd.operationId ?? (maxRow?.operation_id ? String(maxRow.operation_id) : `task-${taskId}-op`)
+  const operationId = cmd.operationId ?? (lastAttempt?.operation_id ? String(lastAttempt.operation_id) : `task-${taskId}-op`)
 
   const [savedTask] = yield q(
     `UPDATE tasks SET status='doing', queue_state='leased', queue_fencing_epoch=?,
@@ -519,8 +523,13 @@ function* heartbeatGen(cmd: HeartbeatCommand, pg: boolean): Steps<{ result: Row;
     now, leaseUntil, nextProgress, nextCheckpoint, nextExternalRunId, cmd.attemptId, cmd.version, cmd.fencingEpoch,
   )
   if (!saved) queueConflict('Attempt changed concurrently', 'version_conflict')
-  // 纯心跳不递增 tasks.version，保持交付阶段 taskVersion 稳定。
-  yield q("UPDATE tasks SET queue_state='running' WHERE id=? AND queue_fencing_epoch=?", taskId, cmd.fencingEpoch)
+  // 纯心跳不递增 tasks.version，保持交付阶段 taskVersion 稳定；状态已为 running 时跳过无变化写入。
+  if (String(task.queue_state) !== 'running') {
+    yield q(
+      "UPDATE tasks SET queue_state='running' WHERE id=? AND queue_fencing_epoch=? AND queue_state<>'running'",
+      taskId, cmd.fencingEpoch,
+    )
+  }
 
   const receipt: Row = {
     taskId,

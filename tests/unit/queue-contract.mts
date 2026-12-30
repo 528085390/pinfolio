@@ -319,5 +319,102 @@ export async function runQueueContract(opts: {
   const combined = [...page1.items, ...page2.items].map((x: any) => x.id)
   assert.equal(new Set(combined).size, combined.length)
   assert.ok(combined.includes(pLowOlder.id) && combined.includes(pHighOldest.id) && combined.includes(pLowNewest.id) && combined.includes(pHighDueSoon.id))
+
+  // Auto-claim without taskId: priority + mixed due_date/due_at (with non-UTC offset) + NULL + id DESC tie-break
+  // Create a fresh agent C so prior tasks from A/B do not interfere
+  const agentC = await send(201, 'auth/agents', '', {
+    name: 'worker-c', scopes: fullScopes, expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+  })
+  const cBlocker = await send(201, 'tasks', '', { title: 'C Blocker' })
+  // Blocked high-priority task must be skipped
+  await send(201, 'tasks', '', {
+    title: 'C Blocked High', priority: 'high', dueDate: '2026-01-01', dependsOnTaskId: cBlocker.id,
+    assigneeKind: 'agent', assigneeId: agentC.id, queueEnabled: true,
+  })
+  // Disabled high-priority task must be skipped
+  await send(201, 'tasks', '', {
+    title: 'C Disabled High', priority: 'high', dueDate: '2026-01-01',
+    assigneeKind: 'agent', assigneeId: agentC.id, queueEnabled: false,
+  })
+  // Tasks to verify exact claim order (high dueAt +08:00 earlier in UTC than dueAt Z < dueDate < NULL, then low)
+  // 2027-01-10T10:00:00+08:00 == 2027-01-10T02:00:00Z (earlier than 2027-01-10T05:00:00Z, even though text '10' > '05'!)
+  const cHighUndatedOlder = await send(201, 'tasks', '', {
+    title: 'C High Undated Older', priority: 'high',
+    assigneeKind: 'agent', assigneeId: agentC.id, queueEnabled: true,
+  })
+  const cHighUndatedNewer = await send(201, 'tasks', '', {
+    title: 'C High Undated Newer', priority: 'high',
+    assigneeKind: 'agent', assigneeId: agentC.id, queueEnabled: true,
+  })
+  const cHighDueDate = await send(201, 'tasks', '', {
+    title: 'C High DueDate', priority: 'high', dueDate: '2027-01-10', // 2027-01-10T15:59:59.999Z
+    assigneeKind: 'agent', assigneeId: agentC.id, queueEnabled: true,
+  })
+  const cHighDueAtUtc = await send(201, 'tasks', '', {
+    title: 'C High DueAt UTC', priority: 'high', dueAt: '2027-01-10T05:00:00.000Z',
+    assigneeKind: 'agent', assigneeId: agentC.id, queueEnabled: true,
+  })
+  const cHighDueAtOffset = await send(201, 'tasks', '', {
+    title: 'C High DueAt +08', priority: 'high', dueAt: '2027-01-10T10:00:00+08:00',
+    assigneeKind: 'agent', assigneeId: agentC.id, queueEnabled: true,
+  })
+  const cLow = await send(201, 'tasks', '', {
+    title: 'C Low', priority: 'low', dueDate: '2026-06-01',
+    assigneeKind: 'agent', assigneeId: agentC.id, queueEnabled: true,
+  })
+
+  const expectedOrder = [
+    cHighDueAtOffset.id,
+    cHighDueAtUtc.id,
+    cHighDueDate.id,
+    cHighUndatedNewer.id,
+    cHighUndatedOlder.id,
+    cLow.id,
+  ]
+  const cAvailAll = await send(200, 'agent/queue/available?limit=20', agentC.token)
+  assert.deepEqual(cAvailAll.items.map((x: any) => x.id), expectedOrder)
+
+  const claimedAuto: any[] = []
+  for (let i = 0; i < expectedOrder.length; i++) {
+    const c = await send(200, 'agent/queue/claim', agentC.token, { workerId: `auto-w-${i}` }, `auto-c-${i}`)
+    claimedAuto.push(c)
+    assert.equal(c.taskId, expectedOrder[i], `auto-claim #${i} order mismatch`)
+  }
+  // When all eligible tasks are leased, auto-claim returns 409 no_available_task
+  const noneLeft = await send(409, 'agent/queue/claim', agentC.token, { workerId: 'auto-w-none' }, 'auto-c-none')
+  assert.equal(noneLeft.code, 'no_available_task')
+
+  // Repeated heartbeats: first transitions leased->running, second stays running and keeps taskVersion stable
+  const ac0 = claimedAuto[0]
+  const hbA1 = await send(200, `agent/queue/attempts/${ac0.attemptId}/heartbeat`, agentC.token, {
+    fencingEpoch: ac0.fencingEpoch, leaseProof: ac0.leaseProof, version: ac0.version,
+    taskVersion: ac0.taskVersion, progress: 'step 1',
+  }, 'auto-hb-1')
+  assert.equal(hbA1.state, 'running')
+  assert.equal(hbA1.version, 2)
+  assert.equal(hbA1.taskVersion, ac0.taskVersion)
+  const hbA2 = await send(200, `agent/queue/attempts/${ac0.attemptId}/heartbeat`, agentC.token, {
+    fencingEpoch: ac0.fencingEpoch, leaseProof: ac0.leaseProof, version: hbA1.version,
+    taskVersion: ac0.taskVersion, progress: 'step 2', checkpointRef: 'ckpt:2',
+  }, 'auto-hb-2')
+  assert.equal(hbA2.state, 'running')
+  assert.equal(hbA2.version, 3)
+  assert.equal(hbA2.taskVersion, ac0.taskVersion)
+  assert.equal(hbA2.checkpointRef, 'ckpt:2')
+  // Idempotent replay of second heartbeat still works
+  const hbA2Replay = await send(200, `agent/queue/attempts/${ac0.attemptId}/heartbeat`, agentC.token, {
+    fencingEpoch: ac0.fencingEpoch, leaseProof: ac0.leaseProof, version: hbA1.version,
+    taskVersion: ac0.taskVersion, progress: 'step 2', checkpointRef: 'ckpt:2',
+  }, 'auto-hb-2')
+  assert.equal(hbA2Replay.replayed, true)
+  assert.equal(hbA2Replay.version, 3)
+
+  // Terminal failure on manual_only task moves queue_state to failed without affecting earlier heartbeats/fencing
+  const failRes = await send(200, `agent/queue/attempts/${ac0.attemptId}/fail`, agentC.token, {
+    fencingEpoch: ac0.fencingEpoch, leaseProof: ac0.leaseProof, version: hbA2.version,
+    taskVersion: ac0.taskVersion, failureCode: 'transient', retryClass: 'none', reason: 'test fail',
+  }, 'auto-fail-1')
+  assert.equal(failRes.queueState, 'failed')
+
   void pg
 }

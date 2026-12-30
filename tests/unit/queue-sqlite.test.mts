@@ -84,6 +84,55 @@ test('SQLite v22->v25 upgrade, queue contract, dual-process restart recovery, CL
     assert.equal(scaleRows.items.length, 50)
     assert.ok(scaleRows.nextCursor !== null)
     console.log(`[queue-scale] 500 notes + 60 tasks available(limit=50): ${availMs.toFixed(2)}ms (heapUsed=${memMb}MiB, setupCheck=${(performance.now() - t0).toFixed(2)}ms)`)
+
+    // SQL 语句级核验：claim 仅查一次最后 attempt（合并 attempt_no/operation_id），steady-state heartbeat 跳过无变化 UPDATE tasks
+    const { sqliteQueue } = await import('../../server/contexts/queue/infrastructure/queue-store.js')
+    const { createHash } = await import('node:crypto')
+    const seenSql: string[] = []
+    const spyQ = sqliteQueue(
+      (sql, args) => {
+        seenSql.push(sql)
+        return db.prepare(sql).all(...args.map((v) => (typeof v === 'boolean' ? Number(v) : v))) as Record<string, unknown>[]
+      },
+      (fn) => {
+        db.exec('BEGIN IMMEDIATE')
+        try { const r = fn(); db.exec('COMMIT'); return r } catch (e) { db.exec('ROLLBACK'); throw e }
+      },
+    )
+    const spyTaskId = Number(db.prepare(
+      `INSERT INTO tasks(title,created_by_kind,created_by_id,assignee_kind,assignee_id,queue_enabled,queue_state,created_at,updated_at)
+       VALUES ('spy-q','owner','owner','agent','1',1,'queued',?,?)`,
+    ).run(nowIso, nowIso).lastInsertRowid)
+    const proof = 'pfl_' + 'x'.repeat(43)
+    const leaseIdHash = createHash('sha256').update(proof).digest('hex')
+    seenSql.length = 0
+    const spyClaim = await spyQ.claim({
+      agentId: 1, taskId: spyTaskId, version: undefined, workerId: 'spy-w', operationId: undefined, leaseProof: proof, leaseIdHash,
+      key: { keyHash: createHash('sha256').update('spy-c1').digest('hex'), inputHash: createHash('sha256').update('i1').digest('hex') },
+      requestId: 'spy-req-c1',
+    })
+    const attemptLookupCount = seenSql.filter((s) => /FROM queue_attempts WHERE task_id = \?/i.test(s) && !/state IN/i.test(s)).length
+    assert.equal(attemptLookupCount, 1, `claim 只应查 1 次最近 attempt，实际:\n${seenSql.join('\n')}`)
+
+    seenSql.length = 0
+    const hb1 = await spyQ.heartbeat({
+      agentId: 1, attemptId: Number(spyClaim.result.attemptId), fencingEpoch: Number(spyClaim.result.fencingEpoch),
+      leaseProof: proof, leaseIdHash, version: 1, taskVersion: undefined, progress: 'first',
+      checkpointRef: undefined, externalRunId: undefined,
+      key: { keyHash: createHash('sha256').update('spy-hb1').digest('hex'), inputHash: createHash('sha256').update('ih1').digest('hex') },
+      requestId: 'spy-req-hb1',
+    })
+    assert.equal(seenSql.filter((s) => /UPDATE tasks SET queue_state='running'/i.test(s)).length, 1, '首次心跳应将 queue_state 更新为 running')
+
+    seenSql.length = 0
+    await spyQ.heartbeat({
+      agentId: 1, attemptId: Number(spyClaim.result.attemptId), fencingEpoch: Number(spyClaim.result.fencingEpoch),
+      leaseProof: proof, leaseIdHash, version: Number(hb1.result.version), taskVersion: undefined, progress: 'second',
+      checkpointRef: undefined, externalRunId: undefined,
+      key: { keyHash: createHash('sha256').update('spy-hb2').digest('hex'), inputHash: createHash('sha256').update('ih2').digest('hex') },
+      requestId: 'spy-req-hb2',
+    })
+    assert.equal(seenSql.filter((s) => /UPDATE tasks SET queue_state='running'/i.test(s)).length, 0, '已为 running 时纯心跳应跳过无变化 UPDATE tasks')
   } finally {
     db.close()
   }
