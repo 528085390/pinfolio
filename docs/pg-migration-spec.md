@@ -325,7 +325,7 @@
 | 列 | SQLite `v11` | PG17 | 约束/说明 |
 | --- | --- | --- | --- |
 | `host` | `TEXT NOT NULL` | `TEXT NOT NULL` | 联合主键 |
-| `ts` | `INTEGER NOT NULL` | `BIGINT NOT NULL` | 联合主键；索引 `idx_host_metrics_host_ts (host, ts DESC)` |
+| `ts` | `INTEGER NOT NULL` | `BIGINT NOT NULL` | 联合主键；冗余索引 `idx_host_metrics_host_ts` 已在 `0018_db_perf_indexes` / SQLite `v28` 删除 |
 | `data` | `TEXT NOT NULL` | `JSONB NOT NULL` | 采集 JSON 原文 |
 | `received_at` | `TEXT NOT NULL` | `TIMESTAMPTZ NOT NULL` | 接收时间 |
 
@@ -361,7 +361,7 @@
 
 ## 序列校准 SQL（迁库后核对）
 
-迁库工具已按 `current_schema()` 自动校准。0.10.0 历史基线应用至 `0015_queue_attempts` 为 63 表 / 39 序列 / 27 高水位（0.9.0 基线 52/31/17，0011 为 54/32/20，0012 为 56/34/22，0013–0014 为 61/38/26）；**0.10.1–0.10.3** 基线（0.10.2 / 0.10.3 无新增迁移）应用至 `0016_inbox_upload_intents`（#32），**0.11.0–0.12.0** 发布基线（0.11.1 与 0.12.0 均无新增迁移）继续应用 `0017_note_scope`（#39，仅向 `notes` 追加 `scope` 列与索引）后，PG 逻辑恢复仍需核对 **64 张业务表和 40 条 `IDENTITY` 序列**，以 [`PG_IDENTITY_TABLES` 与 `PG_HIGH_WATER_IDENTITY_TABLES`](../server/db/pg/verify-migration.ts) 为准，其中 **28 张表**必须保留源库历史已用 ID 上界。
+迁库工具已按 `current_schema()` 自动校准。0.10.0 历史基线应用至 `0015_queue_attempts` 为 63 表 / 39 序列 / 27 高水位（0.9.0 基线 52/31/17，0011 为 54/32/20，0012 为 56/34/22，0013–0014 为 61/38/26）；**0.10.1–0.10.3** 基线（0.10.2 / 0.10.3 无新增迁移）应用至 `0016_inbox_upload_intents`（#32），**0.11.0–0.12.0** 发布基线（0.11.1 与 0.12.0 均无新增迁移）继续应用 `0017_note_scope`（#39，仅向 `notes` 追加 `scope` 列与索引），当前 **0.12.0 之后源码**继续应用 `0018_db_perf_indexes`（18 项迁移，仅调整索引与表级 `autovacuum` 参数）后，PG 逻辑恢复仍需核对 **64 张业务表和 40 条 `IDENTITY` 序列**，以 [`PG_IDENTITY_TABLES` 与 `PG_HIGH_WATER_IDENTITY_TABLES`](../server/db/pg/verify-migration.ts) 为准，其中 **28 张表**必须保留源库历史已用 ID 上界。
 
 下方模板仅适用于 `public`，在停写且已将源库高水位带入目标序列后才可用于手工校准。它只读取目标表和目标序列，无法从剩余行推断源库已删除的 ID。
 
@@ -448,7 +448,7 @@ SELECT 'mail_local_read' AS tbl, COUNT(*) AS orphans FROM mail_local_read WHERE 
 
 ## R4-A 落地工具与验证清单（阶段 21）
 
-- **离线迁库引擎与 CLI**：[migrate-from-sqlite.ts](../server/db/pg/migrate-from-sqlite.ts) + [tools/migrate-sqlite-to-pg.ts](../tools/migrate-sqlite-to-pg.ts)（从环境变量 `DATABASE_URL` 读取目标连接串，严格只读打开源 SQLite，兼容 v10 至 v27，跳过外键孤儿行并输出诊断，批量拓扑迁入 21 表 + `services.json`/`metrics.json` + 增量表 + 40 条 `IDENTITY` 序列 `current_schema()` 动态校准）。
+- **离线迁库引擎与 CLI**：[migrate-from-sqlite.ts](../server/db/pg/migrate-from-sqlite.ts) + [tools/migrate-sqlite-to-pg.ts](../tools/migrate-sqlite-to-pg.ts)（从环境变量 `DATABASE_URL` 读取目标连接串，严格只读打开源 SQLite，兼容 v10 至 v28，跳过外键孤儿行并输出诊断，批量拓扑迁入 21 表 + `services.json`/`metrics.json` + 增量表 + 40 条 `IDENTITY` 序列 `current_schema()` 动态校准）。
 - **统一跨引擎零差异对账**：[verify-migration.ts](../server/db/pg/verify-migration.ts)（唯一真源，`tests/helpers/migration-verifier.mts` 直接复用导出）实现 `extractPgDigest` 与 `compareMigrationDigests`。
 - **PG17 备份恢复与 WAL 归档模板**：[pg-backup-collect.ts](../server/contexts/backup/infrastructure/pg-backup-collect.ts)、[pg-backup-restore.ts](../server/contexts/backup/infrastructure/pg-backup-restore.ts) 与 `deploy/pg17/`。
 - **PG17 全栈组合根与端到端闭环**：[pg-container.ts](../server/bootstrap/pg-container.ts)（含只读 `GET /api/ready` 探针与优雅排空停机）、[server/app.ts](../server/app.ts) 按 `DATABASE_URL` 选择 PG17 启动（无配置时默认保持 SQLite 零回退），以及端到端黄金实测 [pg-r4a-e2e-migration.test.mts](../tests/unit/pg-r4a-e2e-migration.test.mts)。
@@ -526,3 +526,17 @@ agent_audit 的空 agent_id 专指所有者，部分唯一索引保证所有者�
 ## 0017 便签项目资料作用域
 
 **0.11.0–0.12.0** 发布基线（0.11.1 与 0.12.0 均无新增迁移）追加 `0017_note_scope.sql` 与 SQLite v27（Issue #39）。仅向 `notes` 表追加 `scope TEXT NOT NULL DEFAULT 'normal' CHECK (scope IN ('normal', 'project_only'))` 列与复合索引 `idx_notes_scope_archived`，不修改 0001–0016 既有表结构与约束。业务表数量保持 **64 张**、自增序列保持 **40 条**、高水位表保持 **28 张**。离线迁库仅在源 SQLite `user_version >= 27` 时迁入 `notes.scope`（旧库保持默认 `'normal'`，不破坏 v11 摘要契约）；PG 逻辑包恢复校验 `0017_note_scope` 快照的 `notes.scope` 合法值。
+
+## 0018 数据库性能索引与表级 autovacuum 参数
+
+**0.12.0 之后源码**追加 [`0018_db_perf_indexes.sql`](../server/db/pg/migrations/0018_db_perf_indexes.sql) 与 SQLite v28（[`db-perf-indexes.ts`](../server/schema/db-perf-indexes.ts)），不修改 0001–0017 与 v1–v27 既有迁移段，业务表/序列/高水位数量保持 **64 / 40 / 28**。
+
+- **删除冗余索引**（双库）：`DROP INDEX IF EXISTS idx_host_metrics_host_ts;`（主键 `(host, ts)` 已支持按主机时间序列双向扫描）。
+- **新增查询/部分索引**（双库等价）：
+  - `idx_tasks_project_id_desc ON tasks(project_id, id DESC)`
+  - `idx_project_links_materials ON project_links(project_id, id DESC) WHERE kind <> 'task'`
+  - `idx_agent_audit_grant ON agent_audit(agent_id, action, resource_id) WHERE key_hash IS NOT NULL`
+  - `idx_automation_runs_rate ON automation_runs(rule_id, started_at) WHERE matched = 1`
+  - `idx_inbox_target ON inbox_items(target_kind, target_id) WHERE target_id IS NOT NULL`
+- **PG17 表级 autovacuum 参数**（SQLite 无对应项）：`host_metrics` 设为 `autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02`；`background_jobs` 与 `incident_cursor` 设为 `autovacuum_vacuum_threshold = 500, autovacuum_analyze_threshold = 1000`。
+- **兼容与恢复演练**：`0017` 与 `0018` 表结构与数据布局相同，`restorePgBackup` 仍可将 `0017` 逻辑包恢复到已迁移至 `0018` 的新库并保留新索引与表级参数；`tools/restore-drill.ts` 严格校验完整迁移清单与摘要，用 `0018` 代码演练 `0017` 旧包会返回 `migration-mismatch`（`0017` 旧包请用 `0.12.0` 源码演练）。

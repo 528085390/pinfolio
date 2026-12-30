@@ -153,3 +153,7 @@ node --import tsx --test --test-concurrency=2 tests/unit/projects-collab-slice-c
 ## 收件箱直接归入项目（#47）
 
 双库契约测试见 [inbox-project-assign.test.mts](unit/inbox-project-assign.test.mts)（SQLite）与 [pg-inbox-project-assign.test.mts](unit/pg-inbox-project-assign.test.mts)（PG17，`localPgOnly`），共用 [inbox-project-assign-contract.mts](unit/inbox-project-assign-contract.mts)。覆盖候选项目不自动分配、多项目共享 `project_only` 便签与附件字节完整性、单项目任务转换与进度回读、校验/归档/版本冲突与审计失败原子回滚、幂等重放与 `target_unlinked` 409、以及受限 Agent 零越权。浏览器回归脚本 [e2e-inbox-projects.mjs](e2e-inbox-projects.mjs) 已纳入 `ci` 分组，可构建后执行 `E2E_ONLY=e2e-inbox-projects node tests/run.mjs --only=ci`。
+
+## 数据库性能索引与迁移（0018 / v28）
+
+[db-perf-indexes.test.mts](unit/db-perf-indexes.test.mts) 覆盖 SQLite `v27 → v28`（迁移前快照保留旧索引、新索引定义、幂等重跑、`host_metrics` 倒序查询走主键覆盖索引）、PG17 `0017 → 0018`（索引增删、表级 `autovacuum` `reloptions` 生效、幂等重跑）、真实 `0017` 逻辑包经 `tools/restore-drill.ts --dry-run` 返回 `migration-mismatch` 拒绝以及经 `restorePgBackup` 恢复至 `0018` 目标库成功。[pg-restore-drill.test.mts](unit/pg-restore-drill.test.mts) 校验 `0018` 新包完整恢复演练（64 表 / 40 序列 / 28 高水位）以及缺失 `0018_db_perf_indexes` 时预检与完整演练均拒绝。
