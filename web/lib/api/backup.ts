@@ -1,8 +1,8 @@
 import { request } from './http'
+import type { BackupOverview, BackupState } from '../../../shared/backup'
+export type { BackupState, LocalFile } from '../../../shared/backup'
 
 // 备份（spec 05）：本机 tar.gz + 远程 MySQL/PostgreSQL，见 server/routes/backup.ts
-export type BackupState = { ok: boolean; at: string; detail?: string; error?: string; count?: number }
-export type LocalFile = { name: string; size: number; mtime: string }
 export type RemoteConfigView = {
   type: 'mysql' | 'postgres'
   host: string
@@ -12,8 +12,7 @@ export type RemoteConfigView = {
   table: string
   hasPassword: boolean
 }
-export type BackupStatus = {
-  local: { enabled: boolean; count: number; state: BackupState | null; files: LocalFile[] }
+export type BackupStatus = BackupOverview & {
   remote: { enabled: boolean; state: BackupState | null; config: RemoteConfigView | null }
 }
 export type RemoteRow = { id: string; filename: string; created_at: string; size: number; sha256: string }
@@ -43,7 +42,7 @@ export type RemoteInput = {
 export const backupApi = {
   status: () => request<BackupStatus>('/backup'),
   run: (only?: 'local' | 'remote') =>
-    request<{ ok: boolean; report: Record<string, BackupState>; status: BackupStatus }>('/backup/run', {
+    request<{ ok: boolean; report: Record<string, BackupState>; status?: BackupStatus }>('/backup/run', {
       method: 'POST',
       body: JSON.stringify({ only }),
     }),

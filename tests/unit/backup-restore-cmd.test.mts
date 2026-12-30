@@ -2,6 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildRestoreCommand } from '../../web/pages/BackupPage.tsx'
 
+test('PG 预检与演练只接受备份路径，预检显式附加 --dry-run', () => {
+  const base = "node --import tsx tools/restore-drill.ts --backup 'data/backups/my file.tar.gz'"
+  assert.equal(buildRestoreCommand('my file.tar.gz', 'preflight'), base + ' --dry-run')
+  assert.equal(buildRestoreCommand('my file.tar.gz', 'drill'), base)
+})
+
 test('buildRestoreCommand：生成还原 SQLite 数据目录的 pnpm restore 命令', () => {
   const cmd = buildRestoreCommand('pinfolio-2026-12-26.tar.gz')
   assert.equal(cmd, 'pnpm restore -- --backup data/backups/pinfolio-2026-12-26.tar.gz --target data-restored --data-dir')

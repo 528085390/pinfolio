@@ -35,6 +35,12 @@ function size(n: number): string {
   return Math.round(n / 1024) + ' KB'
 }
 
+function snapshotType(members?: Manifest['members']) {
+  const snapshots = members?.filter(m => m.name === 'pinboard.db' || m.name === 'pg-snapshot.json')
+  if (snapshots?.length !== 1) return null
+  return snapshots[0].name === 'pinboard.db' ? 'sqlite' : 'postgresql'
+}
+
 export function BackupScope({
   members,
   ledger,
@@ -45,26 +51,29 @@ export function BackupScope({
   external?: Manifest['external']
 }) {
   const names = new Set(members?.map((m) => m.name))
-  const hasDb = names.has('pinboard.db')
+  const db = snapshotType(members)
+  const hasKey = names.has('secret.key') || names.has('data/secret.key')
   const hasLedgerMember = names.has('services.json') || names.has('data/services.json')
-  const ledgerOk = ledger ? ledger.status === 'ok' : hasLedgerMember
+  const ledgerOk = hasLedgerMember && (!ledger || (ledger.status === 'ok' && names.has(ledger.member)))
   const ledgerLine = ledger
     ? ledger.status === 'ok'
-      ? t('清单已包含有效服务台账（{member}）。', { member: ledger.member })
+      ? ledgerOk ? t('清单已包含有效服务台账（{member}）。', { member: ledger.member })
+        : t('未确认服务台账，请另存 services.json 或 SERVICES_FILE 指定的文件。')
       : t('服务部署台账：{status}（未入包）', { status: ledger.status })
     : hasLedgerMember
       ? t('清单列有服务台账，请核对恢复路径。')
       : t('未确认服务台账，请另存 services.json 或 SERVICES_FILE 指定的文件。')
   const externalLine = external
-    ? external.objects.length
+    ? external.objects?.length
       ? t('外部对象存储附件：{n} 个不在包内，需单独复制对象桶', { n: external.objects.length })
       : t('外部对象存储桶的附件需单独备份。')
     : t('外部对象存储桶的附件需单独备份。')
   return (
     <ul className="bk-scope-list">
-      <li className={cx('bk-scope-item', hasDb ? 'is-ok' : 'is-warn')}>
+      <li className={cx('bk-scope-item', db ? 'is-info' : 'is-warn')}>
         <span className="bk-scope-badge">{t('主库')}</span>
-        <span>{hasDb ? t('清单列有数据库快照。') : t('未确认数据库快照，请核对原包。')}</span>
+        <span>{db === 'postgresql' ? t('清单列有 PostgreSQL 逻辑快照，尚未验证恢复。')
+          : db === 'sqlite' ? t('清单列有 SQLite 数据库快照，尚未验证恢复。') : t('未确认数据库快照，请核对原包。')}</span>
       </li>
       <li className={cx('bk-scope-item', ledgerOk ? 'is-ok' : 'is-warn')}>
         <span className="bk-scope-badge">{t('服务台账')}</span>
@@ -74,16 +83,21 @@ export function BackupScope({
         <span className="bk-scope-badge">{t('外部对象')}</span>
         <span>{externalLine}</span>
       </li>
+      <li className={cx('bk-scope-item', hasKey ? 'is-info' : 'is-warn')}>
+        <span className="bk-scope-badge">{t('主密钥')}</span>
+        <span>{hasKey ? t('清单列有密钥文件，仍需核对能否解密。') : t('未列出密钥文件，请另存原密钥（含 PINBOARD_SECRET）。')}</span>
+      </li>
     </ul>
   )
 }
 
-/** 生成标准备份包的本地恢复命令（还原到独立的 SQLite 数据目录，不直接覆盖线上库；过滤控制字符并做 POSIX 单引号转义） */
-export function buildRestoreCommand(filename: string): string {
+/** 只生成独立目录恢复或离线演练命令，过滤控制字符并做 POSIX 单引号转义。 */
+export function buildRestoreCommand(filename: string, mode: 'sqlite' | 'preflight' | 'drill' = 'sqlite'): string {
   const clean = String(filename ?? '').replace(/[\u0000-\u001f\u007f]/g, '')
   const rel = `data/backups/${clean}`
   const safeRel = /^[A-Za-z0-9._/-]+$/.test(rel) ? rel : `'${rel.replace(/'/g, `'\\''`)}'`
-  return `pnpm restore -- --backup ${safeRel} --target data-restored --data-dir`
+  if (mode === 'sqlite') return `pnpm restore -- --backup ${safeRel} --target data-restored --data-dir`
+  return `node --import tsx tools/restore-drill.ts --backup ${safeRel}${mode === 'preflight' ? ' --dry-run' : ''}`
 }
 
 export function BackupPage() {
@@ -95,7 +109,7 @@ export function BackupPage() {
   const [manifest, setManifest] = useState<Manifest | null>(null)
   const [manifestFile, setManifestFile] = useState('')
   const [manifestLoading, setManifestLoading] = useState(false)
-  const [copiedFile, setCopiedFile] = useState('')
+  const [copiedCommand, setCopiedCommand] = useState('')
   const copyTimer = useRef<number | null>(null)
   const copySeq = useRef(0)
   const mountedRef = useRef(true)
@@ -113,17 +127,16 @@ export function BackupPage() {
     setMsgTone(tone)
   }, [])
 
-  async function copyRestoreCmd(name: string) {
+  async function copyRestoreCmd(cmd: string) {
     const seq = ++copySeq.current
-    const cmd = buildRestoreCommand(name)
     const ok = await copyText(cmd)
     if (!mountedRef.current || seq !== copySeq.current) return
     if (ok) {
-      setCopiedFile(name)
+      setCopiedCommand(cmd)
       notify(t('已复制恢复命令：{cmd}', { cmd }), 'ok')
       if (copyTimer.current !== null) window.clearTimeout(copyTimer.current)
       copyTimer.current = window.setTimeout(() => {
-        if (mountedRef.current && seq === copySeq.current) setCopiedFile('')
+        if (mountedRef.current && seq === copySeq.current) setCopiedCommand('')
       }, 2000)
     } else {
       notify(cmd, 'info')
@@ -134,7 +147,7 @@ export function BackupPage() {
     try {
       const s = await api.backup.status()
       setSt(s)
-      if (s.remote.enabled) {
+      if (s.capabilities?.remote && s.remote.enabled) {
         const r = await api.backup.remoteRows()
         setRows(r.rows)
         if (r.error) notify(r.error, 'err')
@@ -161,10 +174,12 @@ export function BackupPage() {
       } else {
         notify(t('没有可用的目的地'), 'err')
       }
-      await load()
     } catch (e: any) {
       notify(e.message, 'err')
-    } finally { setBusy('') }
+    } finally {
+      await load()
+      setBusy('')
+    }
   }
 
   async function removeLocal(name: string) {
@@ -198,7 +213,16 @@ export function BackupPage() {
   }
 
   const local = st?.local
-  const remote = st?.remote
+  const remote = st?.capabilities?.remote ? st.remote : null
+  const schedule = st?.schedule
+  const retention = st?.retention
+  const snapshot = snapshotType(manifest?.members)
+  const commands = snapshot === 'postgresql'
+    ? [
+        { label: t('只读预检'), cmd: buildRestoreCommand(manifestFile, 'preflight') },
+        { label: t('隔离恢复演练'), cmd: buildRestoreCommand(manifestFile, 'drill') },
+      ]
+    : snapshot === 'sqlite' ? [{ label: t('SQLite 恢复命令'), cmd: buildRestoreCommand(manifestFile) }] : []
   const localHealthy = local?.state?.ok === true
   const localFailed = local?.state?.ok === false
   const remoteConfigured = Boolean(remote?.config)
@@ -219,19 +243,19 @@ export function BackupPage() {
           )}
           <div className="bk-hero-text">
             <div className="bk-hero-title">
-              {hasAnyFailure
+              {local && !local.enabled ? t('本机备份已禁用') : hasAnyFailure
                 ? t('最近一次备份存在异常')
                 : localHealthy
                   ? t('本机备份状态正常')
                   : t('备份与恢复')}
             </div>
             <div className="bk-hero-sub">
-              <span>{t('本机 {n} 个 .tar.gz 文件', { n: local?.count ?? 0 })}</span>
+              <span>{st?.backend === 'postgresql' ? 'PostgreSQL' : st?.backend === 'sqlite' ? 'SQLite' : '—'}</span>
               <span>·</span>
-              <span>{t('上次 {time}', { time: fmt(local?.state?.at) })}</span>
+              <span>{t('上次本机操作 {time}', { time: fmt(local?.state?.at) })}</span>
               <span>·</span>
               <span>
-                {remoteConfigured
+                {!remote ? (st?.backend === 'postgresql' ? t('PostgreSQL 主库暂不支持远程副本') : '—') : remoteConfigured
                   ? t('远程副本 {n} 份', { n: rows.length })
                   : t('未配置远程副本')}
               </span>
@@ -243,7 +267,7 @@ export function BackupPage() {
             type="button"
             className="btn btn-primary btn-sm"
             onClick={() => run('local')}
-            disabled={busy === 'local'}
+            disabled={!!busy || !local?.enabled}
           >
             <RefreshCw size={13} className={cx(busy === 'local' && 'spin')} />
             {busy === 'local' ? t('备份中…') : t('立即备份')}
@@ -279,7 +303,7 @@ export function BackupPage() {
           <span className={cx('bk-pill', localFailed ? 'is-bad' : localHealthy ? 'is-ok' : '')}>
             {local?.state
               ? (local.state.ok ? t('成功 · {detail}', { detail: local.state.detail || '' }) : t('失败 · {detail}', { detail: local.state.error || '' }))
-              : t('还没跑过')}
+              : t('暂无本机运行记录')}
           </span>
         </div>
 
@@ -287,25 +311,35 @@ export function BackupPage() {
           {t('文件数包含备份目录中所有不以点开头的 .tar.gz 普通文件。自动清理只处理符合默认命名规则的归档。')}{' '}
           {t('标准包会收录有效服务部署台账（data/services.json）。')}{' '}
           {t('对象存储附件不在包里，需另行复制对象桶；旧包请核对清单。')}
-          {' '}{t('SQLite 命令用 --data-dir 校验并还原到独立空目录，省略此参数仅校验解包到暂存目录。请按实际备份路径调整命令。')}
+          {' '}{t('打开清单查看适用的恢复命令，请按实际备份路径调整。')}
         </p>
 
         <div className="bk-kpi-strip">
           <div className="bk-kpi">
             <span className="bk-kpi-k"><HardDrive size={12} /> {t('目录内 .tar.gz 文件数')}</span>
-            <span className="bk-kpi-v"><b>{local?.count ?? 0}</b></span>
+            <span className="bk-kpi-v"><b>{local?.count ?? '—'}</b></span>
           </div>
           <div className="bk-kpi">
-            <span className="bk-kpi-k">{t('最近备份')}</span>
-            <span className="bk-kpi-v">{fmt(local?.state?.at)}</span>
+            <span className="bk-kpi-k">{t('最近成功文件（历史记录）')}</span>
+            <span className="bk-kpi-v">{fmt(local?.lastSuccess?.at)}</span>
+            <span className="bk-kpi-v">{local?.lastSuccess?.archiveName || local?.lastSuccess?.detail}</span>
           </div>
           <div className="bk-kpi">
-            <span className="bk-kpi-k">{t('默认策略')}</span>
-            <span className="bk-kpi-v">{t('每日 03:00 · 保留 14 份')}</span>
+            <span className="bk-kpi-k">{t('定时备份')}</span>
+            <span className="bk-kpi-v">{schedule ? t('每日 {hour}:00（{zone}）', {
+              hour: String(schedule.hour).padStart(2, '0'), zone: schedule.timeZone,
+            }) : '—'}</span>
+            {schedule && !schedule.enabled && <strong>{t('定时任务已关闭')}</strong>}
+          </div>
+          <div className="bk-kpi">
+            <span className="bk-kpi-k">{t('本机保留策略')}</span>
+            <span className="bk-kpi-v">{!retention ? '—' : retention.keep === null ? t('未启用清理')
+              : retention.onLocalSuccess ? t('写包成功后保留 {n} 份', { n: retention.keep })
+              : t('配置保留 {n} 份，清理已暂停', { n: retention.keep })}</span>
           </div>
         </div>
 
-        {local?.files?.length ? (
+        {local?.listError ? <div className="bk-feedback is-err">{t('无法读取备份目录，请检查路径和权限。')}</div> : local?.files?.length ? (
           <div className="table-wrap bk-table-wrap">
             <table className="data bk-table">
               <thead>
@@ -326,14 +360,6 @@ export function BackupPage() {
                       <a className="btn btn-sm" href={API_BASE + '/backup/local/' + encodeURIComponent(f.name) + '/download'}>
                         <Download size={12} /> {t('下载')}
                       </a>
-                      {!f.name.startsWith('pinfolio-pg-') && <button
-                        type="button"
-                        className={cx('btn btn-sm', copiedFile === f.name && 'bk-btn-ok')}
-                        onClick={() => copyRestoreCmd(f.name)}
-                        title={buildRestoreCommand(f.name)}
-                      >
-                        {copiedFile === f.name ? <Check size={12} /> : <Copy size={12} />} {copiedFile === f.name ? t('已复制') : t('SQLite 恢复命令')}
-                      </button>}
                       <button
                         type="button"
                         className={cx('btn btn-sm', manifestFile === f.name && manifest && 'bk-btn-active')}
@@ -383,16 +409,24 @@ export function BackupPage() {
 
             <BackupScope members={manifest.members} ledger={manifest.ledger} external={manifest.external} />
 
-            {manifestFile && manifest.members?.some(m => m.name === 'pinboard.db') ? (
+            {manifestFile && commands.length ? (
               <div className="bk-restore-box">
-                <span className="bk-restore-label">{t('SQLite 可运行目录可用作 PINBOARD_DATA，仍需隔离启动并登录核对附件、台账和密钥。')}</span>
-                <div className="bk-restore-row">
-                  <code>{buildRestoreCommand(manifestFile)}</code>
-                  <button type="button" className="btn btn-sm" onClick={() => copyRestoreCmd(manifestFile)}>
-                    {copiedFile === manifestFile ? <Check size={12} /> : <Copy size={12} />}
-                    {copiedFile === manifestFile ? t('已复制') : t('复制')}
-                  </button>
-                </div>
+                {snapshot === 'postgresql' ? <>
+                  <span className="bk-restore-label">{t('在隔离主机上使用可信副本，移除生产连接配置。--dry-run 只校验归档和迁移，不启动数据库。')}</span>
+                  <span className="bk-restore-label">{t('演练需设置 PG_BIN_DIR，写入并删除临时 PG17 集群。退出码为 0 且 restored: true 才表示恢复成功。')}</span>
+                </> : <>
+                  <span className="bk-restore-label">{t('SQLite 命令用 --data-dir 校验并还原到独立空目录，省略此参数仅校验解包到暂存目录。请按实际备份路径调整命令。')}</span>
+                  <span className="bk-restore-label">{t('SQLite 可运行目录可用作 PINBOARD_DATA，仍需隔离启动并登录核对附件、台账和密钥。')}</span>
+                </>}
+                {commands.map(({ label, cmd }) => (
+                  <div className="bk-restore-row" key={cmd}>
+                    <code>{cmd}</code>
+                    <button type="button" className="btn btn-sm" onClick={() => copyRestoreCmd(cmd)}>
+                      {copiedCommand === cmd ? <Check size={12} /> : <Copy size={12} />}
+                      {copiedCommand === cmd ? t('已复制') : t('复制')} · {label}
+                    </button>
+                  </div>
+                ))}
               </div>
             ) : null}
 
@@ -413,7 +447,7 @@ export function BackupPage() {
                   <span className="bk-dim">{manifest.ledger.reason || ''}</span>
                 </div>
               ) : null}
-              {manifest.external?.objects.length ? (
+              {manifest.external?.objects?.length ? (
                 <div className="bk-member is-warn">
                   <span className="bk-name">
                     {t('外部对象存储附件：{n} 个不在包内，需单独复制对象桶', { n: manifest.external.objects.length })}
@@ -427,15 +461,15 @@ export function BackupPage() {
       </div>
 
       {/* 3. 远程数据库副本分区 */}
-      <RemoteCard
-        status={remote ?? null}
+      {remote && <RemoteCard
+        status={remote}
         rows={rows}
         busy={busy}
         onRun={() => run('remote')}
         onReload={load}
         notify={notify}
         setBusy={setBusy}
-      />
+      />}
     </div>
   )
 }
