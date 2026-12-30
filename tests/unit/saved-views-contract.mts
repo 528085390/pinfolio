@@ -32,6 +32,7 @@ export type SavedViewsContractEnv = {
     createInbox: (i: { title: string; content: string; sourceType?: string; priority?: string; status?: string; tags?: string[]; capturedAt: string }) => Promise<number>
     createAsset: (a: { name: string; status?: string; kind?: string; expiresAt?: string | null; tagIds?: number[] }) => Promise<number>
     createMonitor: (m: { name: string; type?: string; group?: string; active?: boolean; lastStatus?: number | null; missing?: boolean; waitingFirst?: boolean }) => Promise<number>
+    recordHeartbeat: (b: { monitorId: number; status: number; ping: number | null; time: string }) => Promise<void>
   }
 }
 
@@ -228,11 +229,52 @@ export async function runSavedViewsContractSuite(env: SavedViewsContractEnv) {
     ['Bad Date Asset', 'Bad NonLeap Asset', 'Bad Text Asset', 'Bad ZeroYear Asset'],
   )
 
-  // 7. 监控视图：down + missing 精确筛选
+  // 7. 监控视图：down + missing 精确筛选、空心跳 unknown、同时间戳按 id DESC 决胜、pending/waiting_first 优先级与 sv1 摘要变更 409
   await env.seed.createMonitor({ name: 'Healthy API', group: 'prod', active: true, lastStatus: 1 })
   await env.seed.createMonitor({ name: 'Down API', group: 'prod', active: true, lastStatus: 0 })
   await env.seed.createMonitor({ name: 'Missing Cron', type: 'push', group: 'prod', active: true, lastStatus: 1, missing: true })
   await env.seed.createMonitor({ name: 'Paused Job', group: 'prod', active: false, lastStatus: 0 })
+  const unknownMonId = await env.seed.createMonitor({ name: 'NoBeat API', group: 'edge', active: true, lastStatus: null })
+  const tieMonId = await env.seed.createMonitor({ name: 'Tie API', group: 'edge', active: true, lastStatus: null })
+  const tieTs = '2026-12-27T15:05:00.000Z'
+  await env.seed.recordHeartbeat({ monitorId: tieMonId, status: 1, ping: 15, time: tieTs })
+  await env.seed.recordHeartbeat({ monitorId: tieMonId, status: 2, ping: 88, time: tieTs })
+  await env.seed.createMonitor({ name: 'Waiting Push', type: 'push', group: 'edge', active: true, lastStatus: null, waitingFirst: true })
+
+  const edgeView = await svc.createView({
+    name: 'Edge Monitors',
+    resourceKind: 'monitor',
+    filter: { groups: ['edge'] },
+    sort: 'id_asc',
+  })
+  const edgeRes = await svc.queryResults(edgeView.id, {})
+  const edgeById = new Map(edgeRes.items.map((r) => [Number(r.id), r]))
+  assert.equal(edgeById.get(unknownMonId)?.displayState, 'unknown')
+  assert.equal(edgeById.get(unknownMonId)?.status, null)
+  assert.equal(edgeById.get(unknownMonId)?.ping, null)
+  assert.equal(edgeById.get(unknownMonId)?.lastTime, null)
+  assert.equal(edgeById.get(tieMonId)?.displayState, 'pending')
+  assert.equal(edgeById.get(tieMonId)?.status, 2)
+  assert.equal(edgeById.get(tieMonId)?.ping, 88)
+  assert.equal(edgeById.get(tieMonId)?.lastTime, tieTs)
+  assert.equal(edgeRes.items.find((r) => r.name === 'Waiting Push')?.displayState, 'waiting_first')
+
+  // 最新心跳变更影响默认状态排序时，sv1 续页游标必须返回 409 stale
+  const edgeStatusView = await svc.createView({
+    name: 'Edge By Status',
+    resourceKind: 'monitor',
+    filter: { groups: ['edge'] },
+    sort: 'status_severity',
+  })
+  const edgeP1 = await svc.queryResults(edgeStatusView.id, { limit: '2' })
+  assert.ok(edgeP1.nextCursor)
+  await env.seed.recordHeartbeat({ monitorId: unknownMonId, status: 0, ping: 999, time: '2026-12-27T15:10:00.000Z' })
+  await assert.rejects(svc.queryResults(edgeStatusView.id, { cursor: edgeP1.nextCursor! }), { code: 'view_cursor_stale', status: 409 })
+  const edgeAfterFlip = await svc.queryResults(edgeStatusView.id, {})
+  assert.equal(edgeAfterFlip.items[0]?.id, unknownMonId)
+  assert.equal(edgeAfterFlip.items[0]?.displayState, 'down')
+  assert.equal(edgeAfterFlip.items[0]?.ping, 999)
+
   const monView = await svc.createView({
     name: 'Alerts Down/Missing',
     resourceKind: 'monitor',

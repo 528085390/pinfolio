@@ -95,8 +95,45 @@ test('PG17 0014_saved_views 契约、高水位迁移与备份恢复', localPgOnl
             }
             return id
           },
+          async recordHeartbeat(b) {
+            await pool.query("INSERT INTO heartbeats(monitor_id, status, ping, msg, time) VALUES ($1,$2,$3,'beat',$4)", [b.monitorId, b.status, b.ping, b.time])
+          },
         },
       })
+
+      // 核验 PG17 监控视图查询计划：使用单次 LEFT JOIN LATERAL 命中复合索引，无重复 SubPlan
+      const monId = Number((await pool.query<{ id: string }>("SELECT id FROM monitors ORDER BY id ASC LIMIT 1")).rows[0]!.id)
+      await pool.query(
+        `INSERT INTO heartbeats(monitor_id, status, ping, msg, time)
+         SELECT $1, 1, 10, 'bulk-' || g, NOW() - (g || ' minutes')::interval
+         FROM generate_series(1, 1500) AS g`,
+        [monId],
+      )
+      await pool.query('ANALYZE heartbeats')
+      const capturedPgMonitorSql: Array<{ sql: string; args: readonly unknown[] }> = []
+      const spyPgPort = pgViewQueryPort({
+        query: (sql: string, params?: readonly unknown[]) => {
+          if (sql.includes('FROM monitors m')) capturedPgMonitorSql.push({ sql, args: params ?? [] })
+          return uow.query(sql, params)
+        },
+      })
+      await spyPgPort.executeQuery({
+        resourceKind: 'monitor',
+        filter: { states: ['down', 'missing', 'up', 'pending', 'unknown'] },
+        sort: 'status_severity',
+        limit: 20,
+        now: new Date('2026-12-27T15:59:59.000Z'),
+        timeZone: 'Asia/Shanghai',
+      })
+      assert.ok(capturedPgMonitorSql.length >= 1)
+      for (const q of capturedPgMonitorSql) {
+        const planRes = await pool.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${q.sql}`, q.args as unknown[])
+        const planText = planRes.rows.map((r) => r['QUERY PLAN']).join('\n')
+        assert.match(planText, /idx_heartbeats_monitor_time_id/, `PG17 监控视图应命中复合索引，实际:\n${planText}`)
+        assert.match(planText, /\bLimit\b/, `PG17 监控视图应 LIMIT 1 早停，实际:\n${planText}`)
+        assert.doesNotMatch(planText, /\bSubPlan\b/, `PG17 监控视图不应产生重复 SubPlan，实际:\n${planText}`)
+      }
+      await pool.query("DELETE FROM heartbeats WHERE msg LIKE 'bulk-%'")
 
       // 备份与恢复闭环
       const dir = mkdtempSync(join(tmpdir(), 'pinfolio-pg-sv-bak-'))

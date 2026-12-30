@@ -660,17 +660,29 @@ async function queryMonitors(
     add(`(${likeMatch('m.name', pg)} OR ${likeMatch('m.group_name', pg)})`, p, p)
   }
 
-  const latestStatusExpr = '(SELECT hb.status FROM heartbeats hb WHERE hb.monitor_id = m.id ORDER BY hb.time DESC, hb.id DESC LIMIT 1)'
-  const latestPingExpr = '(SELECT hb.ping FROM heartbeats hb WHERE hb.monitor_id = m.id ORDER BY hb.time DESC, hb.id DESC LIMIT 1)'
-  const latestTimeExpr = '(SELECT hb.time FROM heartbeats hb WHERE hb.monitor_id = m.id ORDER BY hb.time DESC, hb.id DESC LIMIT 1)'
+  const latestJoin = pg
+    ? `LEFT JOIN LATERAL (
+      SELECT hb.status, hb.ping, hb.time
+      FROM heartbeats hb
+      WHERE hb.monitor_id = m.id
+      ORDER BY hb.time DESC, hb.id DESC
+      LIMIT 1
+    ) lh ON TRUE`
+    : `LEFT JOIN heartbeats lh ON lh.id = (
+      SELECT hb.id
+      FROM heartbeats hb
+      WHERE hb.monitor_id = m.id
+      ORDER BY hb.time DESC, hb.id DESC
+      LIMIT 1
+    )`
   const activeFalse = pg ? 'NOT m.active' : 'm.active = 0'
   const displayStateExpr = `CASE
     WHEN ${activeFalse} THEN 'paused'
     WHEN pw.missing_since IS NOT NULL THEN 'missing'
     WHEN pw.monitor_id IS NOT NULL AND pw.last_received_at IS NULL THEN 'waiting_first'
-    WHEN ${latestStatusExpr} = 1 THEN 'up'
-    WHEN ${latestStatusExpr} = 0 THEN 'down'
-    WHEN ${latestStatusExpr} = 2 THEN 'pending'
+    WHEN lh.status = 1 THEN 'up'
+    WHEN lh.status = 0 THEN 'down'
+    WHEN lh.status = 2 THEN 'pending'
     ELSE 'unknown'
   END`
 
@@ -681,15 +693,16 @@ async function queryMonitors(
     outerArgs.push(...f.states)
   }
 
-  const cteSql = `WITH evaluated AS (
+  const cteSql = `WITH evaluated AS MATERIALIZED (
     SELECT m.id, m.name, m.type, m.group_name, m.active, m.interval,
       pw.monitor_id AS pw_id, pw.last_received_at AS pw_last, pw.missing_since AS pw_missing,
-      ${latestStatusExpr} AS last_status,
-      ${latestPingExpr} AS last_ping,
-      ${latestTimeExpr} AS last_time,
+      lh.status AS last_status,
+      lh.ping AS last_ping,
+      lh.time AS last_time,
       ${displayStateExpr} AS display_state
     FROM monitors m
     LEFT JOIN push_watch pw ON pw.monitor_id = m.id
+    ${latestJoin}
     WHERE ${where.join(' AND ')}
   )`
 

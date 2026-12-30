@@ -109,8 +109,37 @@ test('SQLite v22 -> v24 迁移保留原有表数据并满足 saved-views 全量�
         }
         return id
       },
+      async recordHeartbeat(b) {
+        db.prepare("INSERT INTO heartbeats(monitor_id, status, ping, msg, time) VALUES (?, ?, ?, 'beat', ?)").run(b.monitorId, b.status, b.ping, b.time)
+      },
     },
   })
+
+  // 核验 SQLite 监控视图查询计划：只定位一次最新心跳并按主键 LEFT JOIN（而非多次相关子查询）
+  const capturedMonitorSql: Array<{ sql: string; args: Array<string | number | boolean | null> }> = []
+  const spyPort = sqliteViewQueryPort((sql, args) => {
+    if (sql.includes('FROM monitors m')) capturedMonitorSql.push({ sql, args })
+    return exec(sql, args)
+  })
+  await spyPort.executeQuery({
+    resourceKind: 'monitor',
+    filter: { states: ['down', 'missing', 'up', 'pending', 'unknown'] },
+    sort: 'status_severity',
+    limit: 20,
+    now: new Date('2026-12-27T15:59:59.000Z'),
+    timeZone: 'Asia/Shanghai',
+  })
+  assert.ok(capturedMonitorSql.length >= 1)
+  for (const { sql, args } of capturedMonitorSql) {
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args.map((v) => (typeof v === 'boolean' ? Number(v) : v))) as Array<{ detail: string }>
+    const details = plan.map((p) => p.detail)
+    const subqueryCount = details.filter((d) => /CORRELATED SCALAR SUBQUERY/.test(d)).length
+    assert.equal(subqueryCount, 1, `SQLite 监控视图只应执行 1 次最新心跳子查询，实际:\n${details.join('\n')}`)
+    const text = details.join(' | ')
+    assert.match(text, /idx_heartbeats_monitor_time/)
+    assert.match(text, /SEARCH lh USING INTEGER PRIMARY KEY/)
+  }
+
   db.close()
 })
 
