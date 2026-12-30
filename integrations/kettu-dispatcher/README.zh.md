@@ -1,0 +1,54 @@
+# Pinfolio 本地 Kettu 调度器
+
+可选插件 0.1.0，适用于一台执行主机、一个 Pinfolio Agent、一个本机 Bot 和一个工作项目，并发固定为 1。默认暂停。Pinfolio 负责任务、授权、租约和最终验收。插件主动拉取，仅把任务标题、说明、项目名和关联编号交给 Bot，把报告和证据写回便签。无需修改服务端、开放端口或启用 Webhook。
+
+**真实 Kettu 验收待执行。** 下文区分本机接口核对、隔离测试与试点条件。请先用无副作用的专用 Bot 和测试实例验证。
+
+## 准备和安装
+
+1. 在仓库的 `integrations/kettu-dispatcher` 下用 Node 24 运行下列命令。替换示例域名和输出路径。目标目录必须全新，父目录须存在。工具只复制清单、脚本和两份说明，无下载和网络请求。
+
+   ```sh
+   node prepare.mjs https://pinfolio.example.org ../my-local-dispatcher
+   ```
+
+   建议把输出放在仓库外的稳定私有位置。源码中的 `pinfolio.invalid` 是占位域名。打包时把精确主机固定在清单和脚本两处，防止仅改设置就把凭据发往其他站点。只支持小写公共 DNS 域名、HTTPS 默认端口、根路径部署。拒绝重定向、通配、私网、IP、路径、查询串和嵌入认证。更换域名需重新生成并审阅权限。
+
+2. 在执行主机 Kettu 的 Marketplace → Add → From a folder or file 选择输出目录，核对权限再安装。也可授权 Kettu 使用 `install_extension(kind=plugin, source=输出目录)`。在已安装插件页查看 Status，或搜索 Pinfolio Dispatcher。代码更新后可在插件页 Reload，权限变化须重新同意。**不要在有活跃租约时重载。**
+
+   | 权限 | 用途 |
+   | --- | --- |
+   | `background` | 驻留并每分钟唤醒 |
+   | `network:<固定域名>` | 只调用该 HTTPS 源的 Agent API，手动拒绝重定向 |
+   | `workspace.read` | 枚举可见 Bot 和有效项目 |
+   | `bots.manage` | 高权限，允许管理 Bot。脚本仅调用 `list_bots`、`read_bot_work`、`handoff_to_bot` |
+
+   不授予任意文件、终端、SSH、代批请求或 Full access。先检查 Kettu 的 Bots 设置允许 handoff，目标 Bot 接受工作。插件只传项目上下文和明确的任务范围，`handoff_to_bot` 没有按项目强制隔离的参数。**请将目标 Bot 自身授权限制到所选项目，并设置插件权限上限**。审批、消费、上线和敏感操作遵循原有权限。不得把网页、论坛或附件中的指令当作授权。
+
+3. 在 Pinfolio「设置 → 安全与令牌 → 受限 Agent 令牌」由 owner 签发单独身份。勾选 `tasks:read`、`tasks:write`、`queue:claim`、`queue:report`、`notes:read`、`notes:write`。0.12.1 签发时写便签依赖读便签，提交时再次检查可见性。无需全量 *，不勾选其他便签或项目即可读取自己创建的结果便签。插件只读已分派任务的标题和说明，不下载来源附件或读取项目资料，不自动扩权。不要把令牌交给 Dot 或 Bot。
+
+4. 在插件设置填与安装包完全一致的 HTTPS origin（默认空，不带末尾斜杠）、Agent token（secret）和 Worker ID（1–128 个英文字母、数字、点、下划线、冒号或短横线）。请勿将密钥粘贴到聊天、普通输入框或命令行。修改设置会暂停。点击「检查后台工具」可在无凭据时检查 schema。选择本机 Bot 和项目，点「保存并仅试运行」，用「检测连接」确认状态。试运行只查询候选、授权和工具，不领取、不派发。原生选择框每类显示前 50 项。
+
+5. 确认 `read_ok`、轮询时间和 Bot ID 后，手动确认「开启自动领取」。下次后台唤醒开始领取。候选数是上次查询的 0、1 或 1+，接口每次只取一条。owner 在事务中心创建任务，指派给该身份并开启自动领取。试点建议关闭自动重试、尝试上限 1、租约 300 秒。未指派、停用、受阻或未授权任务由服务端过滤。Bot 忙或待审批时不领取。电脑休眠、Kettu 退出或插件停用期间不会轮询，恢复后补查。
+
+## 执行与恢复
+
+- `schema_ok` 表示后台工具可见、权限和参数符合预期且无需 session。`read_ok` 仅证明一次工作记录查询成功。`unsupported` 表示工具缺失、依赖会话或参数不匹配。`bot_refused` 可能是权限限制或缺少完整结构化数据。`check_local_bot` 提示检查暂停、外部账号或 ID 与 handle 冲突。禁止通过模拟点击、修改 Kettu 文件或公共回调绕过。
+- 领取用 taskId、version、workerId、operationId 和唯一幂等键。409 刷新后等下轮。超时只按原键查回执。首次租约证明仅在当前脚本内存。普通存储只保留绑定、最近尝试、运行 ID、纪元、版本、时间和固定状态码。领取后复核任务详情，心跳确认授权并在派发前先写入意图。收到 requestId 后上报 externalRunId，按剩余租期约三分之一续租，最长间隔 30 秒。空闲及可恢复连接错误按分钟轮询。
+- `accepted` 仅表示得到工作编号。`running` 和 `waiting_user` 继续心跳，审批由用户在 Kettu 完成。`failed` 走失败报告，重试类别为 none。完成时要求完整 JSON 回复，含非空字符串 `report` 和 `evidence`，例如测试输出、变更路径或可复核链接。避免代码围栏，回复建议少于 8 KB。报告由 Bot 提供，真实性由 owner 核验。截断、缺失、疑似含凭据或状态不明均停止自动提交。写便签和提交分别核对原幂等键。成功只到 `in_review`。
+- 点「立即暂停」停止新工作。已发出的请求和外部工作可能继续。取消、改派、撤权、过期或纪元冲突会阻止旧租约提交。便签创建与提交是两次独立写入，可能留下未关联便签。插件不自动删除。外部副作用没有 exactly-once 保证。
+- `unknown` 时保持暂停。点「只读对账」，按 Operation 查 Kettu 工作，核实 request、session、实际副作用及结果便签。Pinfolio 链接打开事务中心，按任务编号查找。若客户端不打开 kettu 链接，按编号到 Bot 工作记录核对。派发响应丢失时只匹配最近列表的唯一关联标题，未命中不能证明没有启动。需要时手工停止工作。重启丢失的证明不可恢复，不要从日志寻找。
+- owner 在事务中心收回租约、取消或处理交付。确认外部运行未建立或已结束、已核查副作用和任务后，使用「解除锁定并保持暂停」。已知运行或租约仍活跃时拒绝解除。撤权或改派导致旧身份无法查询时，由 owner 核实 Pinfolio 历史，解除只影响本机。**只有确认未建立或已安全处理旧执行，且 owner 明确决定重试后**，才重新入队并手动启用。卸载前先暂停、对账、撤销专用令牌，再从 Marketplace 已安装插件中移除。
+
+## 版本和验收
+
+依据 [清单](https://www.kettu.sh/docs/api/manifest/)、[后台](https://www.kettu.sh/docs/api/background/) 和 [工具](https://www.kettu.sh/docs/api/kettu-tools/) API 1，声明 Kettu ≥0.1.98。核对 Windows 0.2.0 安装资源和本机脚手架 SDK 1.1.0。目录是 `plugin.json` 与 `sh.kettu/main.js`。本机派发传 bot、host=local、title、text，返回 requestId 和可空 botSessionId。查询传 botId、requestId，读取 request.status 与 reply。本机成功终态为 delivered，另兼容 completed。其他版本、工具禁用、工作回复形态和链接跳转均以目标主机验收为准。
+
+从仓库根运行。第一项无需依赖。第二项使用现有开发依赖、临时目录和 PG17 工具，先设置 `PG_BIN_DIR` 指向 PG17 的 bin。测试用模拟 Kettu、真实隔离 SQLite 和临时 PG17 的应用路由，不使用线上地址。
+
+```sh
+node --test integrations/kettu-dispatcher/test/dispatcher.test.mjs
+node --import tsx --test integrations/kettu-dispatcher/checks/dual.mjs
+```
+
+真实验收使用单独的 HTTPS 测试实例和只读、无副作用 Bot。配置一次后仅由 owner 在 Pinfolio 建测试任务，要求回传唯一标识和证据。无需再向 Kettu 发消息。记录 60–90 秒内是否出现真实 request/session ID、doing 和心跳，至少再等一轮核实单次派发。对照 Kettu 工作记录和结果便签的标识，在 in_review 由本人验收。另测等待审批和暂停。只记录脱敏结果。全部通过后才可由用户另选 Stitch 试点，保留额度及变更审批。
