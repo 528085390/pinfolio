@@ -89,10 +89,31 @@ test('MonitorStore 批量查询：getLatestHeartbeats 与 getRecentHeartbeatsBat
   const latestAll = store.getLatestHeartbeats()
   assert.equal(latestAll.size, 2)
   assert.equal(latestAll.get(m2)?.msg, 'm2-0')
+  assert.equal(store.getLatestHeartbeats([999999]).size, 0)
+
+  // 同一时间戳按 id DESC 决胜
+  const tieTs = new Date(base + 50_000).toISOString()
+  store.recordHeartbeat({
+    monitor_id: m2, status: 1, ping: 11, msg: 'm2-tie-old',
+    time: tieTs, duration: 11, down_count: 0,
+  })
+  const tieNewId = store.recordHeartbeat({
+    monitor_id: m2, status: 0, ping: 99, msg: 'm2-tie-new',
+    time: tieTs, duration: 99, down_count: 1,
+  })
+  const latestTie = store.getLatestHeartbeats()
+  assert.equal(latestTie.get(m2)?.id, tieNewId)
+  assert.equal(latestTie.get(m2)?.msg, 'm2-tie-new')
+  assert.equal(latestTie.get(m2)?.status, 0)
+  assert.equal(latestTie.get(m3), undefined)
+
+  // 空表返回空 Map
+  const empty = makeStore().store
+  assert.equal(empty.getLatestHeartbeats().size, 0)
 
   const batch = store.getRecentHeartbeatsBatch([m1, m2, m3], 3)
   assert.deepEqual(batch.get(m1)?.map((b) => b.msg), ['m1-4', 'm1-3', 'm1-2'])
-  assert.deepEqual(batch.get(m2)?.map((b) => b.msg), ['m2-0'])
+  assert.deepEqual(batch.get(m2)?.map((b) => b.msg), ['m2-tie-new', 'm2-tie-old', 'm2-0'])
   assert.deepEqual(batch.get(m3), [])
 })
 

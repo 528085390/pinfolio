@@ -233,6 +233,39 @@ test('PG17 R3-A 集成测试：monitoring/hosts 异步化与 PG17 仓储 + 出�
         assert.equal(latestMap.get(sshId)?.msg, 'ssh-5')
         assert.equal(latestMap.get(pausedId)?.msg, 'paused-down')
         assert.equal(latestMap.get(emptyId), undefined)
+        assert.equal((await monitorRepo.getLatestHeartbeats([])).size, 0)
+        assert.equal((await monitorRepo.getLatestHeartbeats([999999])).size, 0)
+
+        // 同一时间戳按 id DESC 决胜，且无心跳监控不出现
+        const tieTs = new Date(nowMs - 500).toISOString()
+        await monitorRepo.recordHeartbeat({
+          monitor_id: pausedId,
+          status: 1,
+          ping: 20,
+          msg: 'paused-tie-old',
+          time: tieTs,
+          duration: 20,
+          down_count: 0,
+        })
+        const tieNewId = await monitorRepo.recordHeartbeat({
+          monitor_id: pausedId,
+          status: 0,
+          ping: null,
+          msg: 'paused-down',
+          time: tieTs,
+          duration: 0,
+          down_count: 1,
+        })
+        const latestAllMap = await monitorRepo.getLatestHeartbeats()
+        assert.equal(latestAllMap.get(sshId)?.msg, 'ssh-5')
+        assert.equal(latestAllMap.get(pausedId)?.id, tieNewId)
+        assert.equal(latestAllMap.get(pausedId)?.msg, 'paused-down')
+        assert.equal(latestAllMap.get(emptyId), undefined)
+        assert.deepEqual(
+          [...latestAllMap.keys()],
+          [...latestAllMap.keys()].sort((a, b) => a - b),
+          'getLatestHeartbeats() 应按 monitor_id 升序返回',
+        )
 
         const batchMap = await monitorRepo.getRecentHeartbeatsBatch([sshId, emptyId], 3)
         assert.deepEqual(batchMap.get(sshId)?.map((b) => b.msg), ['ssh-5', 'ssh-4', 'ssh-3'])
@@ -246,6 +279,29 @@ test('PG17 R3-A 集成测试：monitoring/hosts 异步化与 PG17 仓储 + 出�
           [emptyId],
         )
         await pool.query('ANALYZE heartbeats')
+        // 捕获 getLatestHeartbeats 实际执行的 SQL（无参数与带 monitorIds 两条路径）并核验 EXPLAIN 命中复合索引且不走全表扫描
+        const capturedLatestQueries: Array<{ sql: string; params?: readonly unknown[] }> = []
+        const spyMonitorRepo = new PgMonitorRepository(
+          {
+            query: (sql: string, params?: readonly unknown[]) => {
+              capturedLatestQueries.push({ sql, params })
+              return uow.query(sql, params)
+            },
+          },
+          uow,
+          secretKey,
+        )
+        await spyMonitorRepo.getLatestHeartbeats()
+        await spyMonitorRepo.getLatestHeartbeats([sshId, pausedId, emptyId])
+        assert.equal(capturedLatestQueries.length, 2)
+        for (const q of capturedLatestQueries) {
+          const planRes = await pool.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${q.sql}`, q.params as unknown[])
+          const planText = planRes.rows.map((r) => r['QUERY PLAN']).join('\n')
+          assert.match(planText, /idx_heartbeats_monitor_time_id/, `getLatestHeartbeats 应命中复合索引，实际计划:\n${planText}`)
+          assert.match(planText, /\bLimit\b/, `getLatestHeartbeats 应逐项早停 LIMIT 1，实际计划:\n${planText}`)
+          assert.doesNotMatch(planText, /\bUnique\b/, `getLatestHeartbeats 不应退回 DISTINCT ON 全量去重，实际计划:\n${planText}`)
+          assert.doesNotMatch(planText, /Seq Scan on heartbeats/, `getLatestHeartbeats 不应全表扫描 heartbeats，实际计划:\n${planText}`)
+        }
         const explainRes = await pool.query<{ 'QUERY PLAN': string }>(
           `EXPLAIN SELECT h.*
            FROM unnest($1::bigint[]) AS m(id)
@@ -262,8 +318,9 @@ test('PG17 R3-A 集成测试：monitoring/hosts 异步化与 PG17 仓储 + 出�
         const explainText = explainRes.rows.map((r) => r['QUERY PLAN']).join('\n')
         assert.match(explainText, /idx_heartbeats_monitor_time_id/, `默认优化器应自然命中复合索引，实际计划:\n${explainText}`)
 
-        // 清理 bulk 数据，避免影响下面 24h 可用率断言
+        // 清理 bulk 数据与同时间戳测试行，避免影响下面 24h 可用率断言
         await pool.query(`DELETE FROM heartbeats WHERE monitor_id = $1 AND msg LIKE 'bulk-%'`, [emptyId])
+        await pool.query(`DELETE FROM heartbeats WHERE monitor_id = $1 AND msg = 'paused-tie-old'`, [pausedId])
 
         const payload = await buildMonitorsPayload(monitorRepo, { links: [], quick: [] })
         const byName = new Map(payload.groups.flatMap((g) => g.monitors).map((m) => [m.name, m]))

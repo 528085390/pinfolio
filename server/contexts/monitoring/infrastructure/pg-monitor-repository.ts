@@ -98,7 +98,7 @@ function clampRetryInterval(raw: unknown): number {
 /**
  * PostgreSQL 17 观测仓储适配器。
  * - 所有 SQL 参数化，事务内查询统一经注入的 QueryExecutor 执行；
- * - getLatestHeartbeats 使用单条 DISTINCT ON (monitor_id)；
+ * - getLatestHeartbeats 使用 CROSS JOIN LATERAL 命中 idx_heartbeats_monitor_time_id 索引早停；
  * - getRecentHeartbeatsBatch 使用单条 CROSS JOIN LATERAL 命中 idx_heartbeats_monitor_time_id 索引早停；
  * - deleteMonitor 依赖 ON DELETE CASCADE 原子清理心跳，不再触发 SQLite VACUUM INTO。
  */
@@ -564,17 +564,23 @@ export class PgMonitorRepository implements MonitorRepository {
     return res.rows[0] ? mapHeartbeatRow(res.rows[0]) : null
   }
 
-  /** 单条 DISTINCT ON (monitor_id) 批量读取最新心跳，避免 N+1 往返。 */
+  /** 单条 CROSS JOIN LATERAL 批量读取最新心跳，命中 idx_heartbeats_monitor_time_id 索引早停，避免全表扫描。 */
   async getLatestHeartbeats(monitorIds?: number[]): Promise<Map<number, HeartbeatRow>> {
     const out = new Map<number, HeartbeatRow>()
     if (monitorIds !== undefined) {
       const unique = [...new Set(monitorIds)]
       if (unique.length === 0) return out
       const res = await this.db.query<any>(
-        `SELECT DISTINCT ON (monitor_id) *
-         FROM heartbeats
-         WHERE monitor_id = ANY($1::bigint[])
-         ORDER BY monitor_id ASC, time DESC, id DESC`,
+        `SELECT h.*
+         FROM unnest($1::bigint[]) AS m(id)
+         CROSS JOIN LATERAL (
+           SELECT *
+           FROM heartbeats
+           WHERE monitor_id = m.id
+           ORDER BY time DESC, id DESC
+           LIMIT 1
+         ) h
+         ORDER BY h.monitor_id ASC`,
         [unique],
       )
       for (const row of res.rows) {
@@ -584,9 +590,16 @@ export class PgMonitorRepository implements MonitorRepository {
       return out
     }
     const res = await this.db.query<any>(
-      `SELECT DISTINCT ON (monitor_id) *
-       FROM heartbeats
-       ORDER BY monitor_id ASC, time DESC, id DESC`,
+      `SELECT h.*
+       FROM monitors m
+       CROSS JOIN LATERAL (
+         SELECT *
+         FROM heartbeats
+         WHERE monitor_id = m.id
+         ORDER BY time DESC, id DESC
+         LIMIT 1
+       ) h
+       ORDER BY h.monitor_id ASC`,
     )
     for (const row of res.rows) {
       const hb = mapHeartbeatRow(row)
