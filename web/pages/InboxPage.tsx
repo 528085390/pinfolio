@@ -4,14 +4,16 @@ import { useSavedView, ViewResultsPanel } from '../components/ViewResultsPanel'
 import type { InboxViewFilter, SavedViewDto } from '../../shared/views'
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ClipboardEvent, DragEvent } from 'react'
-import { ArrowUpRight, Check, ChevronRight, Inbox, Paperclip, Plus, Sparkles, Trash2, X } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronRight, FolderKanban, Inbox, Paperclip, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react'
 import { request } from '../lib/api'
 import { humanBytes, uploadPercent } from '../lib/images'
 import { t } from '../lib/i18n'
+import { navigateProject } from '../lib/router'
 import { taskState } from '../lib/workflow'
 import { Spinner } from '../components/ui'
 import { EnrichmentPanel, EnrichmentStatusBadge } from './inbox/EnrichmentPanel'
-import { defaultFollowUpKey, INBOX_ACCEPT, INBOX_BATCH_LIMIT, type Attempt, type InboxAttachment, type InboxEnrichment, type InboxUploadIntent, type Item, type LinkedTask, type LinkedTasksPage, type Page, type Receipt } from './inbox/types'
+import { ProjectTargetPicker } from './inbox/ProjectTargetPicker'
+import { defaultFollowUpKey, INBOX_ACCEPT, INBOX_BATCH_LIMIT, type Attempt, type CandidateProject, type InboxAttachment, type InboxEnrichment, type InboxUploadIntent, type Item, type LinkedTask, type LinkedTasksPage, type NoteScope, type Page, type ProjectOption, type Receipt } from './inbox/types'
 import { InboxUploadStore, summarizeItemQueue, useInboxUploadSnapshot, type StagedUploadItem } from './inbox/useInboxUpload'
 import '../styles/inbox.css'
 
@@ -29,13 +31,46 @@ const tags = (text: string) => text.split(/[,，\s]+/).filter(Boolean)
 const intent = (path: string, payload: object, method = 'POST'): Attempt =>
   ({ path, method, body: JSON.stringify(payload), key: crypto.randomUUID() })
 
+const NON_ITEM_CONFLICT_CODES = new Set([
+  'uploads_pending',
+  'project_archived',
+  'project_conflict',
+  'project_unavailable',
+  'target_unlinked',
+  'no_active_project',
+  'single_project_only',
+])
+
+const PROJECT_REFRESH_CODES = new Set([
+  'project_archived',
+  'project_conflict',
+  'project_unavailable',
+])
+
+function formatWriteError(status?: number, code?: string): string {
+  if (code === 'uploads_pending') return t('尚有未完成的附件上传，请等待完成或取消上传后再操作。')
+  if (code === 'project_archived') return t('所选项目已归档，未执行转换。请移除或改选其他活跃项目。')
+  if (code === 'project_conflict') return t('所选项目版本已变更，未执行转换。请刷新项目列表核对后重试。')
+  if (code === 'project_unavailable') return t('所选项目已删除或不可用，未执行转换。请移除或改选其他活跃项目。')
+  if (code === 'no_active_project') return t('至少关联一个活跃项目才能设为项目资料。')
+  if (code === 'single_project_only') return t('任务仅可归属一个项目，请只保留一个项目。')
+  if (code === 'target_unlinked') return t('记录已转换，但原项目关联已被解除。请直接打开目标记录核对，不会重复创建。')
+  if (status === 409) return t('记录已变更，请刷新后核对。')
+  return t('未能保存，请检查输入和权限。')
+}
+
 // 超时和无效回执都保留同一份序列化请求，核对时不重新读取编辑框。
-function useWrite(slot: string, done: (result: Receipt, attempt: Attempt) => void) {
+function useWrite(
+  slot: string,
+  done: (result: Receipt, attempt: Attempt) => void,
+  opts?: { onProjectError?: () => void; onTargetUnlinked?: () => void },
+) {
   const [busy, setBusy] = useState(false)
   const inFlightRef = useRef(false)
   const attempts = useContext(Attempts)!
   const [pending, setPending] = useState(() => attempts.get(slot))
   const [error, setError] = useState('')
+  const [errorCode, setErrorCode] = useState('')
   const [conflict, setConflict] = useState(false)
   async function submit(a: Attempt) {
     if (inFlightRef.current || busy) return
@@ -43,10 +78,19 @@ function useWrite(slot: string, done: (result: Receipt, attempt: Attempt) => voi
     attempts.set(slot, a)
     setBusy(true)
     setError('')
+    setErrorCode('')
     try {
       const r = await request<Receipt>(a.path, { method: a.method, body: a.body,
         headers: { 'Idempotency-Key': a.key }, signal: AbortSignal.timeout(15000) })
-      if (!r?.id || !r.version || (a.path.endsWith('/convert') && !r.noteId && !r.taskId) ||
+      let expectedProjects = false
+      if (a.path.endsWith('/convert')) {
+        try {
+          const parsed = JSON.parse(a.body) as { projects?: unknown[] }
+          expectedProjects = Array.isArray(parsed.projects) && parsed.projects.length > 0
+        } catch { /* ignore */ }
+      }
+      if (!r?.id || !r.version || (a.path.endsWith('/convert') && (!r.noteId && !r.taskId)) ||
+          (expectedProjects && !Array.isArray(r.projectIds)) ||
           (a.path === '/inbox' && typeof r.deduplicated !== 'boolean')) throw new Error()
       attempts.delete(slot)
       setPending(undefined)
@@ -54,22 +98,32 @@ function useWrite(slot: string, done: (result: Receipt, attempt: Attempt) => voi
     } catch (e) {
       const err = e as { status?: number; code?: string }
       const status = err.status
+      const code = err.code ?? ''
       if (!status || status === 408 || status >= 500) setPending(a)
       else {
         attempts.delete(slot)
         setPending(undefined)
-        setConflict(status === 409)
-        setError(err.code === 'uploads_pending'
-          ? t('尚有未完成的附件上传，请等待完成或取消上传后再操作。')
-          : status === 409 ? t('记录已变更，请刷新后核对。') : t('未能保存，请检查输入和权限。'))
+        setErrorCode(code)
+        setConflict(status === 409 && !NON_ITEM_CONFLICT_CODES.has(code))
+        setError(formatWriteError(status, code))
+        if (PROJECT_REFRESH_CODES.has(code)) opts?.onProjectError?.()
+        if (code === 'target_unlinked') opts?.onTargetUnlinked?.()
       }
     } finally { inFlightRef.current = false; setBusy(false) }
   }
+  const showProjectRefresh = PROJECT_REFRESH_CODES.has(errorCode) && !!opts?.onProjectError
   const notice = pending ? <div className="ib-feedback" role="status">
     {t('待核对，已保留本次请求。')}
     <button className="btn btn-sm" disabled={busy} onClick={() => submit(pending)}>{t('用原键重试')}</button>
-  </div> : error && <div className="alert" role="alert">{error}</div>
-  return { submit, busy, locked: busy || !!pending, notice, conflict }
+  </div> : error && <div className="alert ib-write-alert" role="alert">
+    <span>{error}</span>
+    {showProjectRefresh && (
+      <button type="button" className="btn btn-sm" onClick={() => opts!.onProjectError!()}>
+        <RefreshCw size={13} /> {t('刷新项目列表')}
+      </button>
+    )}
+  </div>
+  return { submit, busy, locked: busy || !!pending, notice, conflict, errorCode }
 }
 
 function Meta({ item, enrichStatus, enrichMode }: { item: Item; enrichStatus?: string; enrichMode?: string }) {
@@ -477,17 +531,144 @@ function LinkedTasksSection({ item, noteId, openTask, openNote }: {
   )
 }
 
-function Review({ item, openTask, openNote, refresh, reload }: { item: Item; openTask: Props['openTask']; openNote: Props['openNote']; refresh: () => void; reload: () => void }) {
+function ConvertedTargetBanner({ item, openProject, onLinked }: {
+  item: Item
+  openProject: (id: number) => void
+  onLinked: () => void
+}) {
+  const isNote = item.targetKind === 'note'
+  const projects = item.targetProjects ?? []
+  const [showLink, setShowLink] = useState(false)
+  const [pick, setPick] = useState<ProjectOption[]>([])
+  const [linking, setLinking] = useState(false)
+  const [linkMsg, setLinkMsg] = useState('')
+  const [linkErr, setLinkErr] = useState('')
+  const canLink = isNote || projects.length === 0
+
+  async function submitLinks() {
+    if (!pick.length || !item.targetId || linking) return
+    setLinking(true)
+    setLinkMsg('')
+    setLinkErr('')
+    const failed: string[] = []
+    let ok = 0
+    for (const p of pick) {
+      try {
+        await request(`/projects/${p.id}/links`, {
+          method: 'POST',
+          body: JSON.stringify({ kind: isNote ? 'note' : 'task', id: String(item.targetId) }),
+        })
+        ok += 1
+      } catch {
+        failed.push(`#${p.id} ${p.name}`)
+      }
+    }
+    setLinking(false)
+    if (failed.length) {
+      setLinkErr(t('部分项目关联失败：{names}（请核对项目状态或跨项目依赖）', { names: failed.join('、') }))
+    }
+    if (ok > 0) {
+      setPick([])
+      setShowLink(false)
+      setLinkMsg(t('已补关联 {n} 个项目（未重复创建记录）', { n: ok }))
+      onLinked()
+    }
+  }
+
+  return (
+    <section className="ib-target-receipt" aria-label={t('转换结果')}>
+      <div className="ib-target-head">
+        <strong>
+          <Check size={14} />{' '}
+          {isNote ? t('已转为便签 #{id}', { id: item.targetId! }) : t('已转为任务 #{id}', { id: item.targetId! })}
+        </strong>
+        {isNote && item.targetScope && (
+          <span className={'ib-badge' + (item.targetScope === 'project_only' ? ' is-project-only' : '')}>
+            {item.targetScope === 'project_only' ? t('项目资料') : t('普通')}
+          </span>
+        )}
+      </div>
+      <div className="ib-target-projects">
+        <span className="ib-proj-sub">{t('所属项目')}：</span>
+        {projects.length === 0 ? (
+          <span className="ib-grant-muted">{t('未归入项目')}</span>
+        ) : (
+          projects.map(p => (
+            <button
+              key={p.id}
+              type="button"
+              className="btn btn-sm ib-open-proj-btn"
+              onClick={() => openProject(p.id)}
+            >
+              <FolderKanban size={13} />
+              <span>{t('打开项目')}：{p.name} (#{p.id})</span>
+              {p.archived && <span className="ib-badge is-muted">{t('已归档')}</span>}
+              <ArrowUpRight size={13} />
+            </button>
+          ))
+        )}
+      </div>
+      {linkMsg && <div className="ib-feedback" role="status">{linkMsg}</div>}
+      {linkErr && <div className="alert" role="alert">{linkErr}</div>}
+      {canLink ? (
+        <div className="ib-post-link">
+          <button type="button" className="btn btn-sm" onClick={() => { setShowLink(v => !v); setLinkErr('') }}>
+            <FolderKanban size={13} /> {showLink ? t('收起补关联') : t('补关联项目')}
+          </button>
+          {showLink && (
+            <div className="ib-post-link-body">
+              <p className="ib-proj-hint">{t('直接关联现有目标记录，不会再次创建新便签或任务。')}</p>
+              <ProjectTargetPicker
+                mode={isNote ? 'multi' : 'single'}
+                selected={pick}
+                onChange={setPick}
+                excludeIds={projects.map(p => p.id)}
+                disabled={linking}
+                label={t('选择要补关联的项目')}
+              />
+              <div className="ib-actions">
+                <button type="button" className="btn btn-primary btn-sm" disabled={linking || !pick.length} onClick={() => void submitLinks()}>
+                  {linking ? <Spinner /> : <Check size={13} />} {t('确认补关联')}
+                </button>
+                <button type="button" className="btn btn-sm" onClick={() => { setShowLink(false); setPick([]) }}>{t('取消')}</button>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <p className="ib-proj-hint">{t('任务仅可归属一个项目，如需变更请前往项目空间处理。')}</p>
+      )}
+    </section>
+  )
+}
+
+function Review({ item, openTask, openNote, refresh, reload, silentReload, close }: {
+  item: Item
+  openTask: Props['openTask']
+  openNote: Props['openNote']
+  refresh: () => void
+  reload: () => void
+  silentReload: () => void
+  close: () => void
+}) {
   const uploads = useContext(Uploads)!
   const uploadSnap = useInboxUploadSnapshot(uploads)
   const localQueue = summarizeItemQueue(uploadSnap.items, item.id)
 
-  const [converting, setConverting] = useState(false)
+  const [convertingMode, setConvertingMode] = useState<'note' | 'task' | null>(null)
   const [confirmCancelUploads, setConfirmCancelUploads] = useState(false)
   const [content, setContent] = useState(item.content)
   const [title, setTitle] = useState(item.title)
   const [labels, setLabels] = useState(item.tags.join(', '))
   const [priority, setPriority] = useState(item.priority)
+  const [taskTitle, setTaskTitle] = useState(item.title)
+  const [taskDesc, setTaskDesc] = useState(item.content)
+  const [taskPriority, setTaskPriority] = useState(item.priority)
+  const [selectedProjects, setSelectedProjects] = useState<ProjectOption[]>([])
+  const [noteScope, setNoteScope] = useState<NoteScope>('normal')
+  const [candidates, setCandidates] = useState<CandidateProject[]>([])
+  const [candidateNotice, setCandidateNotice] = useState('')
+  const [projRefreshToken, setProjRefreshToken] = useState(0)
   const [atts, setAtts] = useState<InboxAttachment[]>([])
   const [uploadIntents, setUploadIntents] = useState<InboxUploadIntent[]>([])
   const [uploadErr, setUploadErr] = useState('')
@@ -499,7 +680,18 @@ function Review({ item, openTask, openNote, refresh, reload }: { item: Item; ope
     setContent(item.content)
     setLabels(item.tags.join(', '))
     setPriority(item.priority)
+    setTaskTitle(item.title)
+    setTaskDesc(item.content)
+    setTaskPriority(item.priority)
   }, [item.id, item.version])
+
+  const activeSelectedProjects = selectedProjects.filter(p => !p.archived && !p.missing)
+  const hasInvalidSelected = selectedProjects.some(p => p.archived || p.missing)
+  useEffect(() => {
+    if (activeSelectedProjects.length === 0 && noteScope === 'project_only') {
+      setNoteScope('normal')
+    }
+  }, [activeSelectedProjects.length, noteScope])
 
   async function loadAtts() {
     try {
@@ -515,9 +707,76 @@ function Review({ item, openTask, openNote, refresh, reload }: { item: Item; ope
     })
   }, [uploads, item.id])
 
-  const write = useWrite(path, () => { refresh(); reload() })
+  const write = useWrite(path, () => { refresh(); reload() }, {
+    onProjectError: () => setProjRefreshToken(n => n + 1),
+    onTargetUnlinked: () => { refresh(); reload() },
+  })
   const patch = (fields: object) => write.submit(intent(path, { version: item.version, ...fields }, 'PATCH'))
   const dirty = title !== item.title || labels !== item.tags.join(', ') || priority !== item.priority
+
+  function openProject(projectId: number) {
+    close()
+    navigateProject(projectId)
+  }
+
+  async function handlePickCandidate(c: CandidateProject) {
+    setCandidateNotice('')
+    try {
+      const detail = await request<ProjectOption>(`/projects/${c.id}`)
+      if (detail.archived) {
+        setCandidateNotice(t('候选项目 #{id} {name} 已归档，不可选择。', { id: c.id, name: detail.name }))
+        return
+      }
+      const next: ProjectOption = { id: detail.id, name: detail.name, version: detail.version, archived: false }
+      setSelectedProjects(prev => {
+        if (convertingMode === 'task') return [next]
+        return prev.some(p => p.id === next.id) ? prev : [...prev, next]
+      })
+      if (!convertingMode) setConvertingMode('note')
+    } catch {
+      setCandidateNotice(t('候选项目 #{id} {name} 已删除或不可用，不可选择。', { id: c.id, name: c.name }))
+    }
+  }
+
+  function handleEnterMode(mode: 'note' | 'task') {
+    setCandidateNotice('')
+    if (mode === 'task') {
+      setTaskTitle(item.title)
+      setTaskDesc(item.content)
+      setTaskPriority(item.priority)
+      if (selectedProjects.length > 1) setSelectedProjects([selectedProjects[0]])
+    }
+    setConvertingMode(mode)
+  }
+
+  function handleConfirmNote() {
+    if (uploadBlocked || hasInvalidSelected) return
+    const payload: Record<string, unknown> = {
+      version: item.version,
+      content,
+      tags: tags(labels),
+    }
+    if (activeSelectedProjects.length > 0) {
+      payload.projects = activeSelectedProjects.map(p => ({ id: p.id, version: p.version }))
+      payload.scope = noteScope
+    }
+    void write.submit(intent(path + '/convert', payload))
+  }
+
+  function handleConfirmTask() {
+    if (uploadBlocked || hasInvalidSelected || !taskTitle.trim()) return
+    const payload: Record<string, unknown> = {
+      version: item.version,
+      targetKind: 'task',
+    }
+    if (taskTitle.trim() !== item.title) payload.title = taskTitle.trim()
+    if (taskDesc !== item.content) payload.content = taskDesc
+    if (taskPriority !== item.priority) payload.priority = taskPriority
+    if (activeSelectedProjects.length === 1) {
+      payload.projects = [{ id: activeSelectedProjects[0].id, version: activeSelectedProjects[0].version }]
+    }
+    void write.submit(intent(path + '/convert', payload))
+  }
 
   function handleUploadMore(list: File[]) {
     if (!list.length) return
@@ -544,6 +803,18 @@ function Review({ item, openTask, openNote, refresh, reload }: { item: Item; ope
       refresh(); reload()
     } catch {}
   }
+
+  const noteTargetPreview = activeSelectedProjects.length
+    ? t('保留为便签 → {projects} → {scope}', {
+        projects: activeSelectedProjects.map(p => `#${p.id} ${p.name}`).join('、') +
+          (activeSelectedProjects.length > 1 ? ' ' + t('（同一份不复制）') : ''),
+        scope: noteScope === 'project_only' ? t('项目资料') : t('普通便签'),
+      })
+    : t('保留为便签 → 默认便签列表 → 普通便签')
+
+  const taskTargetPreview = activeSelectedProjects.length === 1
+    ? t('转待办 → #{id} {name}', { id: activeSelectedProjects[0].id, name: activeSelectedProjects[0].name })
+    : t('转待办 → 默认事务中心')
 
   return <>
     <Meta item={item} />
@@ -604,7 +875,10 @@ function Review({ item, openTask, openNote, refresh, reload }: { item: Item; ope
       item={item}
       onApplied={() => { refresh(); reload() }}
       onConflict={reload}
+      onCandidatesLoaded={setCandidates}
+      onPickCandidate={c => void handlePickCandidate(c)}
     />
+    {candidateNotice && <div className="alert" role="alert">{candidateNotice}</div>}
 
     {write.notice}
     {write.conflict && <button className="btn" onClick={reload}>{t('刷新记录')}</button>}
@@ -631,32 +905,81 @@ function Review({ item, openTask, openNote, refresh, reload }: { item: Item; ope
       </div>
     )}
     {item.targetId ? (
-      item.targetKind === 'note' ? (
-        <LinkedTasksSection item={item} noteId={item.targetId} openTask={openTask} openNote={openNote} />
-      ) : (
-        <div className="ib-actions">
-          <button className="btn btn-primary" onClick={() => openTask(item.targetId!)}>
-            {t('打开任务')} #{item.targetId}<ArrowUpRight size={15} /></button>
-        </div>
-      )
+      <>
+        <ConvertedTargetBanner item={item} openProject={openProject} onLinked={() => { refresh(); silentReload() }} />
+        {item.targetKind === 'note' ? (
+          <LinkedTasksSection item={item} noteId={item.targetId} openTask={openTask} openNote={openNote} />
+        ) : (
+          <div className="ib-actions">
+            <button className="btn btn-primary" onClick={() => openTask(item.targetId!)}>
+              {t('打开任务')} #{item.targetId}<ArrowUpRight size={15} /></button>
+          </div>
+        )}
+      </>
     ) : (
       <fieldset disabled={write.locked || write.conflict}>
-        {converting ? <>
+        {convertingMode === 'note' ? <>
           <label>{t('便签正文')}<textarea className="input" rows={6} maxLength={16000} autoFocus value={content} onChange={e => setContent(e.target.value)} /></label>
+          <label>{t('标签，用逗号分隔')}<input className="input" value={labels} onChange={e => setLabels(e.target.value)} /></label>
           <p>{t('标题、来源链接、暂存附件和标签会一同保留。')}</p>
-        </> : <label>{t('标题')}<input className="input" maxLength={200} value={title} onChange={e => setTitle(e.target.value)} /></label>}
-        <label>{t('标签，用逗号分隔')}<input className="input" value={labels} onChange={e => setLabels(e.target.value)} /></label>
-        {!converting && <label>{t('优先级')}<select className="input" value={priority} onChange={e => setPriority(e.target.value)}>{options(priorities())}</select></label>}
+          <ProjectTargetPicker
+            mode="multi"
+            selected={selectedProjects}
+            onChange={setSelectedProjects}
+            candidates={candidates}
+            disabled={write.locked || write.conflict}
+            refreshToken={projRefreshToken}
+          />
+          <label className={'ib-scope-opt' + (activeSelectedProjects.length === 0 ? ' is-disabled' : '')}>
+            <input
+              type="checkbox"
+              checked={noteScope === 'project_only'}
+              disabled={write.locked || write.conflict || activeSelectedProjects.length === 0}
+              onChange={e => setNoteScope(e.target.checked ? 'project_only' : 'normal')}
+            />
+            <span>
+              <strong>{t('仅在项目资料视图显示')}</strong>
+              <small>
+                {activeSelectedProjects.length === 0
+                  ? t('请先选择至少一个活跃项目，才可设为项目资料（默认普通便签）')
+                  : t('从默认便签首页收起，仍可在所属项目与全局搜索中访问；不复制多份，不扩大 Agent 权限。')}
+              </small>
+            </span>
+          </label>
+          <div className="ib-target-preview" role="status">{noteTargetPreview}</div>
+        </> : convertingMode === 'task' ? <>
+          <label>{t('任务标题')}<input className="input" maxLength={200} autoFocus value={taskTitle} onChange={e => setTaskTitle(e.target.value)} /></label>
+          <label>{t('任务描述')}<textarea className="input" rows={4} maxLength={16000} value={taskDesc} onChange={e => setTaskDesc(e.target.value)} /></label>
+          <label>{t('优先级')}<select className="input" value={taskPriority} onChange={e => setTaskPriority(e.target.value)}>{options(priorities())}</select></label>
+          <ProjectTargetPicker
+            mode="single"
+            selected={selectedProjects}
+            onChange={setSelectedProjects}
+            candidates={candidates}
+            disabled={write.locked || write.conflict}
+            refreshToken={projRefreshToken}
+          />
+          <div className="ib-target-preview" role="status">{taskTargetPreview}</div>
+        </> : <>
+          <label>{t('标题')}<input className="input" maxLength={200} value={title} onChange={e => setTitle(e.target.value)} /></label>
+          <label>{t('标签，用逗号分隔')}<input className="input" value={labels} onChange={e => setLabels(e.target.value)} /></label>
+          <label>{t('优先级')}<select className="input" value={priority} onChange={e => setPriority(e.target.value)}>{options(priorities())}</select></label>
+        </>}
         <div className="ib-actions">
-          {converting ? <>
-            <button className="btn btn-primary" disabled={uploadBlocked} onClick={() => write.submit(intent(path + '/convert',
-              { version: item.version, content, tags: tags(labels) }))}>{t('确认转为便签')}</button>
-            <button className="btn" onClick={() => setConverting(false)}>{t('取消')}</button>
+          {convertingMode === 'note' ? <>
+            <button className="btn btn-primary" disabled={uploadBlocked || hasInvalidSelected} onClick={handleConfirmNote}>
+              {t('确认转为便签')}
+            </button>
+            <button className="btn" onClick={() => setConvertingMode(null)}>{t('取消')}</button>
+          </> : convertingMode === 'task' ? <>
+            <button className="btn btn-primary" disabled={uploadBlocked || hasInvalidSelected || !taskTitle.trim()} onClick={handleConfirmTask}>
+              {t('确认转为待办')}
+            </button>
+            <button className="btn" onClick={() => setConvertingMode(null)}>{t('取消')}</button>
           </> : <>
             {dirty && <button className="btn btn-primary" disabled={!title.trim()} onClick={() => patch({ title, tags: tags(labels), priority })}>{t('保存分类')}</button>}
-            {item.status === 'pending' && <button className="btn btn-primary" disabled={dirty || uploadBlocked} onClick={() => setConverting(true)}>{t('保留为便签')}</button>}
-            {item.status === 'pending' && <button className="btn" disabled={dirty || uploadBlocked} onClick={() =>
-              write.submit(intent(path + '/convert', { version: item.version, targetKind: 'task' }))}>{t('转待办')}</button>}
+            {item.status === 'pending' && <button className="btn btn-primary" disabled={dirty || uploadBlocked} onClick={() => handleEnterMode('note')}>{t('保留为便签')}</button>}
+            {item.status === 'pending' && <button className="btn" disabled={dirty || uploadBlocked} onClick={() => handleEnterMode('task')}>{t('转待办')}</button>}
             <button className="btn" disabled={dirty || (item.status === 'pending' && uploadBlocked)} onClick={() => patch({ status: item.status === 'pending' ? 'dismissed' : 'pending' })}>
               {item.status === 'pending' ? t('忽略') : t('恢复待整理')}</button>
           </>}
@@ -672,6 +995,7 @@ function Detail({ id, close, refresh, openTask, openNote }: { id: number; close:
   const [failed, setFailed] = useState(false)
   const [epoch, setEpoch] = useState(0)
   const reload = () => { setItem(undefined); setEpoch(n => n + 1) }
+  const silentReload = () => { setEpoch(n => n + 1) }
   useLayoutEffect(() => {
     const opener = document.activeElement
     const el = dialog.current!
@@ -692,7 +1016,7 @@ function Detail({ id, close, refresh, openTask, openNote }: { id: number; close:
   return <dialog ref={dialog} className="ib-detail" aria-label={t('收件箱详情')} onCancel={close}>
     <header><strong>{t('收件箱详情')} #{id}</strong><button className="btn btn-ghost" aria-label={t('关闭')} onClick={close}><X size={17} /></button></header>
     {item && <Relations kind="inbox" id={id} />}
-    {item ? <Review item={item} refresh={refresh} reload={reload} openTask={openTask} openNote={openNote} /> : failed
+    {item ? <Review item={item} refresh={refresh} reload={reload} silentReload={silentReload} openTask={openTask} openNote={openNote} close={close} /> : failed
       ? <button className="btn" onClick={reload}>{t('加载失败，重试')}</button> : <Spinner />}
   </dialog>
 }

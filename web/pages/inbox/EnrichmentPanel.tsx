@@ -3,7 +3,7 @@ import { AlertTriangle, Check, RefreshCw, Sparkles, X } from 'lucide-react'
 import { request } from '../../lib/api'
 import { t } from '../../lib/i18n'
 import { Spinner } from '../../components/ui'
-import type { DuplicateCandidate, InboxEnrichment, Item } from './types'
+import type { CandidateProject, DuplicateCandidate, InboxEnrichment, Item } from './types'
 
 const STATUS_LABELS = (): Record<string, string> => ({
   not_requested: t('未生成建议'),
@@ -42,11 +42,15 @@ export function EnrichmentPanel({
   onApplied,
   onConflict,
   onEnrichmentStatus,
+  onCandidatesLoaded,
+  onPickCandidate,
 }: {
   item: Item
   onApplied: (nextItem: Item) => void
   onConflict: () => void
   onEnrichmentStatus?: (status: string, mode?: string) => void
+  onCandidatesLoaded?: (candidates: CandidateProject[]) => void
+  onPickCandidate?: (candidate: CandidateProject) => void
 }) {
   const [latest, setLatest] = useState<InboxEnrichment | null>(null)
   const [dups, setDups] = useState<DuplicateCandidate[]>([])
@@ -63,7 +67,22 @@ export function EnrichmentPanel({
   const [editTags, setEditTags] = useState('')
   const [editReason, setEditReason] = useState('')
 
+  function emitCandidates(job: InboxEnrichment | null) {
+    if (!onCandidatesLoaded) return
+    const res = job?.result
+    if (!res?.candidateProjectIds?.length) {
+      onCandidatesLoaded([])
+      return
+    }
+    const list: CandidateProject[] = res.candidateProjectIds.map((pid, idx) => ({
+      id: pid,
+      name: res.candidateProjectNames[idx] ?? `#${pid}`,
+    }))
+    onCandidatesLoaded(list)
+  }
+
   function hydrateSelection(job: InboxEnrichment | null) {
+    emitCandidates(job)
     const r = job?.result
     if (!r) {
       setSelTitle(false); setSelSummary(false); setSelTags(false)
@@ -297,7 +316,24 @@ export function EnrichmentPanel({
 
             {r.candidateProjectNames.length > 0 && (
               <div className="ib-enrich-note">
-                {t('候选项目')}：{r.candidateProjectNames.map(n => <span key={n} className="ib-mode-chip">{n}</span>)}
+                <span>{t('候选项目')}：</span>
+                {r.candidateProjectNames.map((n, idx) => {
+                  const pid = r.candidateProjectIds[idx]
+                  if (item.status === 'pending' && onPickCandidate && pid != null) {
+                    return (
+                      <button
+                        key={`${pid}-${idx}`}
+                        type="button"
+                        className="ib-mode-chip ib-cand-btn"
+                        onClick={() => onPickCandidate({ id: pid, name: n })}
+                      >
+                        #{pid} {n}
+                      </button>
+                    )
+                  }
+                  return <span key={`${pid ?? n}-${idx}`} className="ib-mode-chip">{pid != null ? `#${pid} ${n}` : n}</span>
+                })}
+                <span className="ib-cand-hint">{t('（仅作建议，未自动选中）')}</span>
               </div>
             )}
 

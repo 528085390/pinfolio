@@ -1,3 +1,25 @@
+export type TargetProject = {
+  id: number
+  name: string
+  archived: boolean
+}
+
+export type ProjectOption = {
+  id: number
+  name: string
+  description?: string
+  archived: boolean
+  version: number
+  missing?: boolean
+}
+
+export type CandidateProject = {
+  id: number
+  name: string
+}
+
+export type NoteScope = 'normal' | 'project_only'
+
 export type Item = {
   id: number
   version: number
@@ -15,10 +37,20 @@ export type Item = {
   targetKind: string | null
   targetId: number | null
   originItemId: number | null
+  targetProjects?: TargetProject[]
+  targetScope?: NoteScope
 }
 
 export type Page = { items: Item[]; nextCursor: string | null }
-export type Receipt = { id: number; version: number; deduplicated?: boolean; noteId?: number; taskId?: number }
+export type Receipt = {
+  id: number
+  version: number
+  deduplicated?: boolean
+  noteId?: number
+  taskId?: number
+  projectIds?: number[]
+  scope?: NoteScope
+}
 export type Attempt = { path: string; method: string; body: string; key: string }
 
 export type InboxAttachment = {
