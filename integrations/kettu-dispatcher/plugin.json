@@ -1,0 +1,25 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "pinfolio-dispatcher",
+  "displayName": "Pinfolio Dispatcher",
+  "version": "0.1.0",
+  "description": "Poll one HTTPS Pinfolio queue, send task text to a selected local Bot and return its report for owner review. Paused by default.",
+  "extensions": {
+    "sh.kettu": {
+      "format": 1,
+      "api": 1,
+      "kettu": ">=0.1.98",
+      "script": "./sh.kettu/main.js",
+      "permissions": ["background", "network:pinfolio.invalid", "workspace.read", "bots.manage"],
+      "background": { "start": true, "every": "1m" },
+      "settings": [
+        { "key": "origin", "type": "string", "title": "Pinfolio HTTPS origin",
+          "description": { "en": "Exact origin approved at install, no trailing slash or path.", "zh-CN": "安装时批准的完整 HTTPS 源，不含路径和末尾斜杠。" } },
+        { "key": "token", "type": "secret", "title": "Pinfolio Agent token" },
+        { "key": "worker", "type": "string", "title": "Worker ID", "default": "kettu-local" }
+      ],
+      "views": [{ "id": "dispatcher", "kind": "page", "title": "Pinfolio Dispatcher", "page": true }],
+      "actions": [{ "id": "open", "title": { "en": "Open Pinfolio Dispatcher", "zh-CN": "打开 Pinfolio 调度器" } }]
+    }
+  }
+}
