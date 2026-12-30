@@ -80,13 +80,14 @@ async function workspace() {
 
 async function probe() {
   const { tools } = await call('tools.list')
-  for (const [name, fields] of [[HANDOFF, ['bot', 'host', 'text', 'title']], [READ, ['botId', 'requestId']]]) {
+  for (const [name, fields] of [[HANDOFF, ['bot', 'host', 'text', 'title']], [READ, ['botId', 'requestId']], ['list_bots', ['host']]]) {
     const tool = tools.find(t => t.name === name)
     const schema = tool?.inputSchema
     check(tool?.permission === 'bots.manage' && tool.needsSession === false &&
       fields.every(field => schema?.properties?.[field]?.type === 'string') &&
       (schema.required ?? []).every(field => fields.includes(field)), 'unsupported')
   }
+  return tools.find(t => t.name === HANDOFF).inputSchema.properties.text.maxLength ?? 12000
 }
 
 async function botCall(binding, name, input) {
@@ -114,6 +115,14 @@ async function target(binding, ready) {
   check(bot && project, 'check_binding')
   if (ready) check(bot.state === 'idle' && bot.working === 0 && bot.needsUser === 0, 'bot_busy')
   return project
+}
+
+// local 仍可包含其他服务的账号。Kettu 先查 handle 再查 ID，拒绝歧义。
+async function localBot(binding) {
+  const { bots } = await botCall(binding, 'list_bots', { host: 'local' })
+  const bot = bots.find(b => b.id === binding.bot)
+  check(bot?.agentId && !bot.service && !bot.external && !bot.paused &&
+    !bots.some(b => b.id !== binding.bot && b.handle?.toLowerCase() === binding.bot.toLowerCase()), 'check_local_bot')
 }
 
 async function ledger(binding) {
@@ -217,9 +226,10 @@ function recordLease(job, r) {
     taskVersion: r.taskVersion, leaseUntil: new Date(r.leaseUntil).toISOString() })
 }
 
-async function start(api, state, item) {
+async function start(api, state, item, maxLength) {
   check(positive(item.id) && positive(item.version) && item.queueState === 'queued')
   const binding = state.binding
+  await localBot(binding)
   await ledger(binding)
   const project = await target(binding, true)
   guard(api.turn)
@@ -249,6 +259,7 @@ async function start(api, state, item) {
   await save(state)
   const task = await api.request('tasks/' + job.taskId)
   const text = message(job, task, project)
+  check(text.length <= maxLength, 'task_too_long')
   await heartbeat(api, job)
   job.phase = 'dispatch_intent'
   await save(state)
@@ -320,6 +331,22 @@ function unknown(state, reason) {
 async function reconcile(api, state) {
   const job = state.active
   job.checked = false
+  if (job.phase === 'dispatch_intent' && !job.externalRunId) {
+    const matches = (await ledger(job)).filter(r => r.title === titleOf(job))
+    check(matches.length <= 1, 'multiple_matches')
+    if (matches.length) {
+      check(validId(matches[0].id))
+      job.externalRunId = matches[0].id
+    }
+  }
+  if (job.externalRunId) await readWork(job)
+  check(!job.externalRunId || ['failed', 'expired', 'cancelled', 'completed', 'delivered'].includes(job.lastConfirmedStatus), 'check_external_work')
+  await reconcileQueue(api, state)
+  job.checked = true
+}
+
+async function reconcileQueue(api, state) {
+  const job = state.active
   if (!job.attemptId) {
     const claim = await receipt(api, job, 'claim')
     if (claim) recordLease(job, claim)
@@ -336,24 +363,13 @@ async function reconcile(api, state) {
     const note = await receipt(api, job, 'note')
     if (positive(note?.id)) job.noteId = note.id
   }
-  if (job.phase === 'dispatch_intent' && !job.externalRunId) {
-    const matches = (await ledger(job)).filter(r => r.title === titleOf(job))
-    check(matches.length <= 1, 'multiple_matches')
-    if (matches.length) {
-      check(validId(matches[0].id))
-      job.externalRunId = matches[0].id
-    }
-  }
-  if (job.externalRunId) await readWork(job)
   if (job.attemptId) {
     const attempt = await api.request(attemptPath(job))
     check(attempt.id === job.attemptId && attempt.taskId === job.taskId && attempt.operationId === job.operationId)
-    check(['leased', 'running', 'failed', 'expired', 'cancelled', 'released', 'submitted', 'unknown'].includes(attempt.state))
+    check(['leased', 'running', 'failed', 'expired', 'cancelled', 'submitted'].includes(attempt.state))
     job.attemptState = attempt.state
     check(!['leased', 'running'].includes(attempt.state), 'resolve_lease')
   }
-  check(!job.externalRunId || ['failed', 'expired', 'cancelled', 'completed', 'delivered'].includes(job.lastConfirmedStatus), 'check_external_work')
-  job.checked = true
 }
 
 function schedule(state, turn) {
@@ -388,15 +404,16 @@ async function tick(state, turn, manual = false) {
         check(Array.isArray(scopes) && REQUIRED.every(s => scopes.includes(s)), 'missing_scopes')
         const item = await available(api, state)
         state.support = 'unsupported'
-        await probe()
+        const maxLength = await probe()
         state.support = 'schema_ok'
         check(state.binding, 'check_binding')
         await target(state.binding, false)
         if (manual) {
+          await localBot(state.binding)
           await ledger(state.binding)
           state.support = 'read_ok'
         }
-        if (item && !manual && state.mode === 'auto') await start(api, state, item)
+        if (item && !manual && state.mode === 'auto') await start(api, state, item, maxLength)
         else state.status = item ? 'dry_run' : 'idle'
       }
     }
@@ -449,9 +466,25 @@ async function action({ action, values }) {
   await serial(async () => {
     const state = await load()
     guard(turn)
-    if (action === 'recover') {
-      check(state.active && state.status === 'unknown', 'check_binding')
-      await reconcile(await client(turn), state)
+    if (action === 'probe') {
+      try {
+        await probe()
+        state.support = 'schema_ok'
+      } catch {
+        state.support = 'unsupported'
+      }
+      await save(state)
+    } else if (action === 'recover') {
+      check(state.active && !proof, 'busy')
+      unknown(state, 'proof_lost')
+      try {
+        await reconcile(await client(turn), state)
+      } catch (e) {
+        // 撤权或改派后原身份不能再查回执。外部工作已核对且 owner 明确确认时只解除本地锁。
+        if (!['http_401', 'http_403', 'http_404'].includes(e.message)) throw e
+        state.active.checked = true
+        state.active.attemptState = 'inaccessible'
+      }
       if (state.active) {
         check(state.active.checked, 'resolve_lease')
         state.last = { ...state.active, phase: 'owner_checked' }
@@ -461,7 +494,7 @@ async function action({ action, values }) {
       delete state.error
       await save(state)
     } else if (action === 'check') {
-      check(!state.active || state.status === 'unknown', 'busy')
+      check(!state.active || !proof, 'busy')
       await tick(state, turn, true)
     } else {
       check(!state.active, 'busy')
@@ -533,7 +566,10 @@ async function page({ locale }) {
       ] })
   }
   if (!state.active) {
-    const buttons = [{ id: 'check', label: t('检测连接', 'Check connection') }]
+    const buttons = [
+      { id: 'probe', label: t('检查后台工具', 'Probe background tools') },
+      { id: 'check', label: t('检测连接', 'Check connection') },
+    ]
     if (state.binding && state.mode !== 'auto') buttons.push({
       id: 'enable', label: t('开启自动领取', 'Enable automatic claims'), destructive: true,
       confirm: t('确认将任务内容交给选定 Bot，并把报告写回 Pinfolio？', 'Send task text to this Bot and publish reports to Pinfolio?'),

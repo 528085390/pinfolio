@@ -1,0 +1,175 @@
+// 从仓库根执行 node --import tsx --test integrations/kettu-dispatcher/checks/dual.mjs
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { harness, scopes } from './fake.mjs'
+
+async function contract(app, sql, expire) {
+  let cookie
+  async function owner(path, body, method = body ? 'POST' : 'GET') {
+    const response = await app.request('/api/' + path, {
+      method, headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) },
+      body: JSON.stringify(body),
+    })
+    assert.ok(response.ok, method + ' ' + path + ' ' + response.status)
+    cookie ??= response.headers.get('set-cookie').split(';')[0]
+    return response.json()
+  }
+  await owner('auth/setup', { password: 'isolated-queue-48' })
+  const issue = name => owner('auth/agents', { name, scopes, expiresAt: new Date(Date.now() + 3600000).toISOString() })
+  const agent = await issue('trial')
+  const other = await issue('other')
+  const task = (title, extra) => owner('tasks', { title, description: 'Return the test marker',
+    assigneeKind: 'agent', assigneeId: agent.id, queueEnabled: true, queueLeaseTtlS: 30, ...extra })
+  const dependency = await owner('tasks', { title: 'Owner only' })
+  await task('Manual', { queueEnabled: false })
+  await task('Blocked', { dependsOnTaskId: dependency.id })
+  await task('Other', { assigneeId: other.id })
+
+  const responses = []
+  let drop, barrier
+  const network = async (path, init) => {
+    if (path === 'queue/claim' && barrier) await barrier()
+    const res = await app.request('/api/agent/' + path, init)
+    responses.push([path, res.status])
+    const body = await res.text()
+    if (drop?.test(path) && res.ok) {
+      drop = null
+      throw new Error('response lost')
+    }
+    return { status: res.status, body }
+  }
+  const worker = name => harness(network, agent.token, name)
+  const a = worker('A')
+  const b = worker('B')
+  await a.enable()
+  await b.enable()
+  for (let i = 0; i < 10; i++) await a.wake()
+  assert.equal(a.state.status, 'idle')
+  assert.equal(a.state.candidates, '0')
+  assert.equal(a.runs.length, 0)
+  assert.equal(a.calls.filter(r => r.path === 'queue/claim').length, 0)
+
+  const first = await task('Race')
+  const latch = Promise.withResolvers()
+  let waiting = 0
+  barrier = () => {
+    if (++waiting === 2) latch.resolve()
+    return latch.promise
+  }
+  await Promise.all([a.wake(), b.wake()])
+  barrier = null
+  assert.deepEqual(responses.filter(([p]) => p === 'queue/claim').map(([, s]) => s).sort(), [200, 409])
+  const [win, lose] = a.state.active ? [a, b] : [b, a]
+  assert.equal(lose.state.status, 'conflict')
+  assert.equal(lose.runs.length, 0)
+  assert.equal(win.state.status, 'accepted', win.state.error)
+  assert.equal(win.runs.length, 1)
+  assert.equal((await owner('tasks/' + first.id)).status, 'doing')
+  const job = win.state.active
+  const attempts = await owner('tasks/' + first.id + '/attempts')
+  assert.equal(attempts.attempts[0].externalRunId, job.externalRunId)
+  assert.equal(attempts.attempts[0].checkpointRef, job.operationId)
+  win.status = 'waiting_user'
+  await win.wake()
+  assert.equal(win.state.status, 'waiting_user')
+  assert.ok(win.state.active.version > job.version)
+  assert.equal(win.calls.filter(r => r.path === 'notes').length, 0)
+  win.status = 'delivered'
+  drop = /\/submit$/
+  await win.wake()
+  assert.equal(win.state.status, 'in_review', win.state.error)
+  const reviewed = await owner('tasks/' + first.id)
+  assert.equal(reviewed.status, 'in_review')
+  assert.equal(reviewed.resultNote.id, win.state.last.noteId)
+  const rows = await sql('SELECT content FROM notes WHERE id=' + win.state.last.noteId)
+  assert.ok(rows[0].content.includes('pinfolio-48-fixture'))
+  const submit = win.calls.filter(r => r.path.endsWith('/submit'))
+  assert.equal(submit.length, 1)
+  assert.equal(win.calls.at(-1).path, 'operation')
+  assert.equal(win.calls.at(-1).key, submit[0].key)
+  await win.wake()
+  assert.equal(win.runs.length, 1)
+  a.verify()
+  b.verify()
+
+  for (const scenario of ['failed', 'restart', 'cancel', 'reassign', 'expired', 'epoch', 'claim-lost', 'revoke']) {
+    const c = worker(scenario)
+    await c.enable()
+    const created = await task(scenario)
+    if (scenario === 'claim-lost') drop = /queue\/claim$/
+    await c.wake()
+    const current = c.state.active
+    assert.equal(current.taskId, created.id)
+    if (scenario === 'failed') {
+      c.status = 'failed'
+      await c.wake()
+      assert.equal(c.state.status, 'failed', c.state.error)
+      assert.equal((await owner('tasks/' + created.id)).queueState, 'failed')
+      c.verify()
+      continue
+    }
+    if (scenario === 'restart') c.restart()
+    if (scenario === 'cancel') await owner('tasks/' + created.id + '/attempts/cancel', { version: current.taskVersion })
+    if (scenario === 'reassign') await owner('tasks/' + created.id, {
+      version: current.taskVersion, assigneeKind: 'agent', assigneeId: other.id,
+    }, 'PATCH')
+    if (scenario === 'expired') {
+      await sql("UPDATE queue_attempts SET lease_until='2020-01-01T00:00:00.000Z' WHERE id=" + current.attemptId)
+      await expire()
+    }
+    if (scenario === 'epoch') await sql('UPDATE tasks SET queue_fencing_epoch=queue_fencing_epoch+1 WHERE id=' + created.id)
+    if (scenario === 'revoke') await owner('auth/agents/' + agent.id + '/revoke', {})
+    c.status = 'delivered'
+    await c.wake()
+    await c.wake()
+    assert.equal(c.state.status, 'unknown', scenario)
+    assert.equal(c.runs.length, scenario === 'claim-lost' ? 0 : 1)
+    assert.equal(c.calls.filter(r => r.path === 'queue/claim').length, 1)
+    assert.equal(c.calls.filter(r => r.path === 'notes' || r.path.endsWith('/submit')).length, 0)
+    if (scenario === 'claim-lost') {
+      assert.ok(current.attemptId)
+      assert.equal(c.calls.at(-1).path, 'operation')
+    }
+    if (['cancel', 'reassign', 'revoke'].includes(scenario)) {
+      if (scenario === 'revoke') assert.equal(c.state.error, 'http_401')
+      await c.action('recover')
+      assert.equal(c.state.mode, 'paused')
+      assert.ok(!c.state.active)
+    }
+    if (scenario === 'epoch') assert.equal(c.state.error, 'http_409')
+    await c.view()
+    c.verify()
+  }
+}
+
+for (const backend of ['SQLite', 'PG17']) {
+  test(backend + ' · 10 idle, exclusions, race, heartbeat, review, receipts, failure, restart and fencing', async t => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'dispatcher-'))
+    process.env.PINBOARD_TEST_MODE = '1'
+    process.env.PINBOARD_DATA = dataDir
+    t.after(() => rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 }))
+    if (backend === 'SQLite') {
+      const { DB_PATH } = await import('../../../server/shared/infrastructure/paths.ts')
+      assert.equal(DB_PATH, join(dataDir, 'pinboard.db'))
+      const { db } = await import('../../../server/db.ts')
+      const { createApp, container } = await import('../../../server/app.ts')
+      try {
+        await contract(createApp(), sql => db.prepare(sql).all(), () => container.identity.queue.expireDue())
+      } finally { db.close() }
+    } else {
+      const { withTempPgCluster, withTestPgSchema } = await import('../../../tests/helpers/pg-test-harness.mts')
+      const { createPgAppContainer } = await import('../../../server/bootstrap/pg-container.ts')
+      const { createPgHonoApp } = await import('../../../server/bootstrap/pg-app.ts')
+      await withTempPgCluster(config => withTestPgSchema(config, async pool => {
+        assert.match((await pool.query('SHOW server_version')).rows[0].server_version, /^17\./)
+        const container = await createPgAppContainer({ pool, dataDir, testMode: true, ownsPool: false })
+        try {
+          await contract(createPgHonoApp(container), async sql => (await pool.query(sql)).rows, () => container.identity.queue.expireDue())
+        } finally { await container.close() }
+      }))
+    }
+  })
+}
