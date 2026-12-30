@@ -20,7 +20,7 @@ function parseJsonb(value: unknown): any {
 
 /**
  * PostgreSQL 17 主机指标仓储适配器（host_metrics）。
- * - latestSamples 使用单条 DISTINCT ON (host) ... ORDER BY host ASC, ts DESC；
+ * - latestSamples 使用递归 CTE 松散索引扫描 + CROSS JOIN LATERAL 命中 host_metrics_pkey (host, ts) 早停；
  * - seriesSince 命中 idx_host_metrics_host_ts (host, ts DESC) 索引；
  * - JSONB 规范读写，BIGINT/COUNT(*) 显式转 Number。
  */
@@ -53,7 +53,7 @@ export class PgHostsRepository implements HostSamplesRepository {
     }
   }
 
-  /** 单条 DISTINCT ON (host) 批量读取各主机最新一条样本。 */
+  /** 递归 CTE 松散索引扫描 + CROSS JOIN LATERAL 按 host 早停取最新样本，避免全表扫描排序与临时文件。 */
   async latestSamples(): Promise<Map<string, StoredSample>> {
     const res = await this.db.query<{
       host: string
@@ -61,9 +61,30 @@ export class PgHostsRepository implements HostSamplesRepository {
       data: unknown
       received_at: Date | string
     }>(
-      `SELECT DISTINCT ON (host) host, ts, data, received_at
-       FROM host_metrics
-       ORDER BY host ASC, ts DESC`,
+      `WITH RECURSIVE hosts AS (
+         (SELECT host FROM host_metrics ORDER BY host ASC LIMIT 1)
+         UNION ALL
+         SELECT (
+           SELECT h2.host
+           FROM host_metrics h2
+           WHERE h2.host > hosts.host
+           ORDER BY h2.host ASC
+           LIMIT 1
+         )
+         FROM hosts
+         WHERE hosts.host IS NOT NULL
+       )
+       SELECT hm.host, hm.ts, hm.data, hm.received_at
+       FROM hosts
+       CROSS JOIN LATERAL (
+         SELECT host, ts, data, received_at
+         FROM host_metrics
+         WHERE host = hosts.host
+         ORDER BY ts DESC
+         LIMIT 1
+       ) hm
+       WHERE hosts.host IS NOT NULL
+       ORDER BY hm.host ASC`,
     )
     const map = new Map<string, StoredSample>()
     for (const r of res.rows) {

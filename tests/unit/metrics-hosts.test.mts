@@ -6,6 +6,9 @@ import assert from 'node:assert/strict'
 import {
   parseHosts, normalizeHostInput, addHost, patchHost, removeHost, mergeMetricsFile, visibleFailures,
 } from '../../server/metrics/hostmeta.js'
+import { DatabaseSync } from 'node:sqlite'
+import { METRICS_SCHEMA } from '../../server/schema/metrics.js'
+import { SqliteHostSamplesRepository } from '../../server/contexts/hosts/infrastructure/sqlite-host-samples-repo.js'
 
 const hosts = () => [
   { id: 'my-server', label: 'my-server', note: '阿里云 · 北京' },
@@ -244,5 +247,73 @@ test('expires：新主机校验日期，patch 传空串清掉', () => {
   const r = patchHost([{ id: 'a', label: 'a', note: '', expires: '2027-01-01' }], 'a', { expires: '' })
   if (!r.ok) assert.fail(r.error)
   assert.equal('expires' in r.hosts[0], false)
+})
+
+/* ---------------- SqliteHostSamplesRepository.latestSamples ---------------- */
+
+test('SqliteHostSamplesRepository.latestSamples：空表/单主机/多主机升序/坏 JSON 容错/松散索引扫描计划', () => {
+  const db = new DatabaseSync(':memory:')
+  try {
+    db.exec(METRICS_SCHEMA)
+    const repo = new SqliteHostSamplesRepository(db)
+
+    // 空表
+    assert.equal(repo.latestSamples().size, 0)
+
+    // 单主机
+    repo.saveSample('solo', 100, { cpu_pct: 5 })
+    repo.saveSample('solo', 200, { cpu_pct: 15 })
+    const solo = repo.latestSamples()
+    assert.deepEqual([...solo.keys()], ['solo'])
+    assert.equal(solo.get('solo')?.ts, 200)
+    assert.equal(solo.get('solo')?.data.cpu_pct, 15)
+    repo.deleteSamples('solo')
+
+    // 多主机乱序插入 -> 按 host 升序返回最新样本
+    repo.saveSample('z-host', 100, { cpu_pct: 1 })
+    repo.saveSample('a-host', 100, { cpu_pct: 2 })
+    repo.saveSample('a-host', 300, { cpu_pct: 20 })
+    repo.saveSample('m-host', 200, { cpu_pct: 30 })
+    repo.saveSample('z-host', 250, { cpu_pct: 10 })
+    const multi = repo.latestSamples()
+    assert.deepEqual([...multi.keys()], ['a-host', 'm-host', 'z-host'])
+    assert.equal(multi.get('a-host')?.data.cpu_pct, 20)
+    assert.equal(multi.get('m-host')?.data.cpu_pct, 30)
+    assert.equal(multi.get('z-host')?.data.cpu_pct, 10)
+
+    // 坏 JSON 行忽略，不影响其他主机
+    db.prepare('INSERT INTO host_metrics (host, ts, data, received_at) VALUES (?, ?, ?, ?)').run(
+      'b-bad', 500, '{invalid json', new Date().toISOString(),
+    )
+    const withBad = repo.latestSamples()
+    assert.deepEqual([...withBad.keys()], ['a-host', 'm-host', 'z-host'])
+
+    // 执行计划核验：单主机查询走 idx_host_metrics_host_ts / 主键索引且无临时 B-TREE 排序
+    const singlePlan = db
+      .prepare('EXPLAIN QUERY PLAN SELECT host, ts, data, received_at FROM host_metrics WHERE host = ? ORDER BY ts DESC LIMIT 1')
+      .all('a-host') as Array<{ detail: string }>
+    const singleText = singlePlan.map((p) => p.detail).join(' | ')
+    assert.match(singleText, /idx_host_metrics_host_ts|sqlite_autoindex_host_metrics_1/)
+    assert.doesNotMatch(singleText, /TEMP B-TREE/)
+    assert.doesNotMatch(singleText, /SCAN host_metrics/)
+
+    // 松散索引扫描递归步走覆盖索引 SEARCH (host>?)
+    const ctePlan = db
+      .prepare(
+        'WITH RECURSIVE hosts(host) AS (' +
+          '  SELECT * FROM (SELECT host FROM host_metrics ORDER BY host ASC LIMIT 1)' +
+          '  UNION ALL' +
+          '  SELECT (SELECT h2.host FROM host_metrics h2 WHERE h2.host > hosts.host ORDER BY h2.host ASC LIMIT 1)' +
+          '  FROM hosts WHERE hosts.host IS NOT NULL' +
+          ') SELECT host FROM hosts WHERE host IS NOT NULL',
+      )
+    const explainCte = db
+      .prepare(`EXPLAIN QUERY PLAN ${ctePlan.sourceSQL}`)
+      .all() as Array<{ detail: string }>
+    const cteText = explainCte.map((p) => p.detail).join(' | ')
+    assert.match(cteText, /COVERING INDEX.*host>/)
+  } finally {
+    db.close()
+  }
 })
 

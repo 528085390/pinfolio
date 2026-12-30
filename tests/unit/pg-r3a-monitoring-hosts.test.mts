@@ -472,17 +472,57 @@ test('PG17 R3-A 集成测试：monitoring/hosts 异步化与 PG17 仓储 + 出�
         assert.equal(reimported.hosts.length, 1)
         assert.equal(reimported.hosts[0].id, 'os')
 
-        // host_metrics 批量写入 + DISTINCT ON 最新样本 + 30 天清理
+        // host_metrics 批量写入 + 松散索引扫描最新样本 + 空表/排序/EXPLAIN + 30 天清理
+        assert.equal((await hostsRepo.latestSamples()).size, 0, '空 host_metrics 应返回空 Map')
         const nowSec = Math.floor(Date.now() / 1000)
+        // 单主机场景
+        await hostsRepo.saveSample('solo', nowSec - 90, { cpu_pct: 7, mem: { used_pct: 15 } })
+        await hostsRepo.saveSample('solo', nowSec - 30, { cpu_pct: 12, mem: { used_pct: 25 } })
+        const soloLatest = await hostsRepo.latestSamples()
+        assert.deepEqual([...soloLatest.keys()], ['solo'])
+        assert.equal(soloLatest.get('solo')?.data.cpu_pct, 12)
+        await hostsRepo.deleteSamples('solo')
+
         await hostsRepo.saveSamplesBatch([
           { host: 'os', ts: nowSec - 120, data: { cpu_pct: 11, mem: { used_pct: 40 } } },
           { host: 'os', ts: nowSec - 60, data: { cpu_pct: 25, mem: { used_pct: 55 } } },
           { host: 'os', ts: nowSec - 40 * 86400, data: { cpu_pct: 99, mem: { used_pct: 99 } } },
           { host: 'aws', ts: nowSec - 30, data: { cpu_pct: 5, mem: { used_pct: 20 } } },
+          { host: 'z-node', ts: nowSec - 45, data: { cpu_pct: 33, mem: { used_pct: 66 } } },
         ])
         const latestSamples = await hostsRepo.latestSamples()
+        assert.deepEqual([...latestSamples.keys()], ['aws', 'os', 'z-node'], 'latestSamples 应按 host 升序返回')
         assert.equal(latestSamples.get('os')?.data.cpu_pct, 25)
         assert.equal(latestSamples.get('aws')?.data.cpu_pct, 5)
+        assert.equal(latestSamples.get('z-node')?.data.cpu_pct, 33)
+
+        // 插入足够多样本并 ANALYZE，捕获 latestSamples 实际 SQL 核验走松散索引扫描（无 Seq Scan/DISTINCT ON）
+        await pool.query(
+          `INSERT INTO host_metrics (host, ts, data, received_at)
+           SELECT 'bulk-' || (g % 3), $1 + g, jsonb_build_object('cpu_pct', g % 100, 'mem', jsonb_build_object('used_pct', 50), 'pad', repeat('x', 120)), NOW()
+           FROM generate_series(1, 3000) AS g`,
+          [nowSec - 10_000],
+        )
+        await pool.query('ANALYZE host_metrics')
+        const capturedHostQueries: string[] = []
+        const spyHostsRepo = new PgHostsRepository({
+          query: (sql: string, params?: readonly unknown[]) => {
+            capturedHostQueries.push(sql)
+            return uow.query(sql, params)
+          },
+        })
+        const bulkLatest = await spyHostsRepo.latestSamples()
+        assert.equal(bulkLatest.size, 6)
+        assert.equal(capturedHostQueries.length, 1)
+        const hmPlanRes = await pool.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${capturedHostQueries[0]}`)
+        const hmPlanText = hmPlanRes.rows.map((r) => r['QUERY PLAN']).join('\n')
+        assert.match(hmPlanText, /Recursive Union/, `latestSamples 应走递归松散索引扫描，实际计划:\n${hmPlanText}`)
+        assert.match(hmPlanText, /host_metrics_pkey|idx_host_metrics_host_ts/, `latestSamples 应命中主键/复合索引，实际计划:\n${hmPlanText}`)
+        assert.doesNotMatch(hmPlanText, /Seq Scan on host_metrics/, `latestSamples 不应全表扫描 host_metrics，实际计划:\n${hmPlanText}`)
+        assert.doesNotMatch(hmPlanText, /\bUnique\b/, `latestSamples 不应退回 DISTINCT ON 全量去重，实际计划:\n${hmPlanText}`)
+        await pool.query(`DELETE FROM host_metrics WHERE host LIKE 'bulk-%'`)
+        await hostsRepo.deleteSamples('z-node')
+
         const series = await hostsRepo.seriesSince('os', nowSec - 3600)
         assert.equal(series.length, 2)
         assert.equal(await hostsRepo.pruneOld(30), 1)

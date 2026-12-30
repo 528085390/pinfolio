@@ -11,14 +11,24 @@ export class SqliteHostSamplesRepository implements HostSamplesRepository {
     ).run(host, ts, JSON.stringify(data), nowIso())
   }
 
+  /** 递归 CTE 松散索引扫描枚举 host，再逐 host 命中 (host, ts DESC) 索引取最新一条样本，避免全表/全索引扫描排序。 */
   latestSamples(): Map<string, StoredSample> {
-    const rows = this.db.prepare(
-      'SELECT h.host, h.ts, h.data, h.received_at FROM host_metrics h ' +
-        'JOIN (SELECT host, MAX(ts) AS mts FROM host_metrics GROUP BY host) m ' +
-        'ON h.host = m.host AND h.ts = m.mts',
-    ).all() as unknown as StoredSample[]
+    const hostRows = this.db.prepare(
+      'WITH RECURSIVE hosts(host) AS (' +
+        '  SELECT * FROM (SELECT host FROM host_metrics ORDER BY host ASC LIMIT 1)' +
+        '  UNION ALL' +
+        '  SELECT (SELECT h2.host FROM host_metrics h2 WHERE h2.host > hosts.host ORDER BY h2.host ASC LIMIT 1)' +
+        '  FROM hosts WHERE hosts.host IS NOT NULL' +
+        ') SELECT host FROM hosts WHERE host IS NOT NULL',
+    ).all() as Array<{ host: string }>
     const map = new Map<string, StoredSample>()
-    for (const r of rows) {
+    if (hostRows.length === 0) return map
+    const stmt = this.db.prepare(
+      'SELECT host, ts, data, received_at FROM host_metrics WHERE host = ? ORDER BY ts DESC LIMIT 1',
+    )
+    for (const { host } of hostRows) {
+      const r = stmt.get(host) as unknown as StoredSample | undefined
+      if (!r) continue
       try {
         map.set(r.host, { ...r, data: JSON.parse(r.data) })
       } catch {
