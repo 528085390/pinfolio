@@ -30,7 +30,7 @@ test('SQLite events Slice E contract and v19->v21 migration', async t => {
   old.close()
 
   const { db, withTransaction } = await import('../../server/db.js')
-  assert.equal(Number(db.prepare('PRAGMA user_version').get()?.user_version), 27)
+  assert.equal(Number(db.prepare('PRAGMA user_version').get()?.user_version), 28)
   const assetCols = (db.prepare('PRAGMA table_info(assets)').all() as Array<{ name: string }>).map(c => c.name)
   assert.ok(assetCols.includes('deadline_revision'))
 

@@ -34,7 +34,7 @@ test('SQLite v22->v25 upgrade, queue contract, dual-process restart recovery, CL
   const { createApp, container } = await import('../../server/app.js')
   const { verifyQueueSnapshot } = await import('../../server/schema/queue-attempts.js')
   try {
-    assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 27)
+    assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 28)
     const legacyRow = db.prepare("SELECT queue_enabled, queue_policy, queue_state FROM tasks WHERE title='legacy-task'").get() as any
     assert.equal(legacyRow.queue_enabled, 0)
     assert.equal(legacyRow.queue_policy, 'manual_only')

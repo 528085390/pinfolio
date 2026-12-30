@@ -120,7 +120,7 @@ test('SQLite v22 deleted tail rows preserve sequence high-water marks on PG migr
 
   const db = new DatabaseSync(sqlitePath)
   migrate(db)
-  assert.equal(Number(db.prepare('PRAGMA user_version').get()?.user_version), 27)
+  assert.equal(Number(db.prepare('PRAGMA user_version').get()?.user_version), 28)
   db.exec(`INSERT INTO resource_relations(id,from_kind,from_id,to_kind,to_id,relation_type,created_at)
     VALUES (80,'note','1','service','abc','related','2026-12-28T00:00:00Z'),
            (90,'note','1','service','xyz','related','2026-12-28T00:00:00Z');

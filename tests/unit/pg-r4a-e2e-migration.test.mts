@@ -192,7 +192,7 @@ test('PG17 R4-A 端到端黄金迁库、零差异对账、全栈契约与备份�
         assert.equal(readyRes.status, 200)
         const readyBody = (await readyRes.json()) as { ready: boolean; appliedMigrations: number }
         assert.equal(readyBody.ready, true)
-        assert.ok(readyBody.appliedMigrations >= 1)
+        assert.equal(readyBody.appliedMigrations, 18)
 
         // 跑通 R0 黄金黑盒 API 契约套件
         await runBaselineApiContractSuite(req, {

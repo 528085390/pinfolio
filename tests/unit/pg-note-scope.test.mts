@@ -74,11 +74,11 @@ test('PG17 0017_note_scope contract, SQLite->PG17 migration, and backup/restore 
         }
       })
 
-      // 3. Offline SQLite v27 -> PG17 migration preserves notes.scope
+      // 3. Offline SQLite v28 -> PG17 migration preserves notes.scope
       const dbPath = join(sqliteDir, 'pinboard.db')
       const sdb = new DatabaseSync(dbPath)
       try {
-        assert.equal(migrate(sdb), 27)
+        assert.equal(migrate(sdb), 28)
         sdb.prepare(
           "INSERT INTO notes(id,content,pinned,archived,done,scope,created_at,updated_at) VALUES (1,'normal doc',0,0,0,'normal','2026-12-30T00:00:00.000Z','2026-12-30T00:00:00.000Z')",
         ).run()
@@ -94,7 +94,7 @@ test('PG17 0017_note_scope contract, SQLite->PG17 migration, and backup/restore 
           dataDir: sqliteDir,
           pool: targetPool,
         })
-        assert.equal(mig.userVersion, 27)
+        assert.equal(mig.userVersion, 28)
         const rows = await targetPool.query<{ id: string; scope: string }>(
           'SELECT id::text, scope FROM notes ORDER BY id ASC',
         )

@@ -10,7 +10,7 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 import { encryptText } from '../../server/secrets/crypto.js'
 import { migratePg } from '../../server/db/pg/migrator.js'
 import { withLocale } from '../../server/i18n.js'
-import { PG_IDENTITY_TABLES } from '../../server/db/pg/verify-migration.js'
+import { PG_HIGH_WATER_IDENTITY_TABLES, PG_IDENTITY_TABLES } from '../../server/db/pg/verify-migration.js'
 import { collectPgBackup, PG_BACKUP_TABLES, PG_SNAPSHOT_MEMBER, type PgSnapshotPayload } from '../../server/contexts/backup/infrastructure/pg-backup-collect.js'
 import { createTar, readTar } from '../../server/contexts/backup/infrastructure/tar.js'
 import { preparePgDrill } from '../../server/contexts/backup/infrastructure/pg-backup-restore.js'
@@ -186,8 +186,11 @@ test('PG17 临时集群演练检查归档、迁移和实际回读，成功或失
   assert.equal(result.archiveSha256, archiveSha256)
   assert.equal(result.restored, true)
   assert.match(result.postgres, /^17\./)
-  assert.deepEqual(result.migrations, ['0001_initial', '0002_push_watch', '0003_incidents', '0004_notifications', '0005_agent_access', '0006_inbox', '0007_tasks', '0008_projects_collab', '0009_events', '0010_event_webhooks_sources', '0011_relations', '0012_inbox_enrichment', '0013_automation_rules', '0014_saved_views', '0015_queue_attempts', '0016_inbox_upload_intents', '0017_note_scope'])
+  assert.deepEqual(result.migrations, ['0001_initial', '0002_push_watch', '0003_incidents', '0004_notifications', '0005_agent_access', '0006_inbox', '0007_tasks', '0008_projects_collab', '0009_events', '0010_event_webhooks_sources', '0011_relations', '0012_inbox_enrichment', '0013_automation_rules', '0014_saved_views', '0015_queue_attempts', '0016_inbox_upload_intents', '0017_note_scope', '0018_db_perf_indexes'])
+  assert.equal(result.tables, 64)
+  assert.equal(result.sequences, 40)
   assert.equal(result.sequences, PG_IDENTITY_TABLES.length)
+  assert.equal(PG_HIGH_WATER_IDENTITY_TABLES.size, 28)
   assert.deepEqual(result.counts, dry.counts)
   assert.equal(Object.keys(result.checksums).length, PG_BACKUP_TABLES.length)
   assert.match(result.checksums.notification_channels, /^[a-f0-9]{64}$/)
@@ -284,6 +287,10 @@ test('PG17 临时集群演练检查归档、迁移和实际回读，成功或失
     repack(s => { delete s.tables[table] })
     assert.equal(invoke(1, ['--dry-run']).error, 'invalid-archive-or-snapshot')
   }
+  // 0017 和 0018 的数据布局相同，演练仍须严格匹配整份迁移清单。
+  repack(s => { assert.equal(s.schemaMigrations.pop()?.version, '0018_db_perf_indexes') })
+  assert.equal(invoke(1, ['--dry-run']).error, 'migration-mismatch')
+  assert.equal(invoke(1, [], { PG_BIN_DIR }).error, 'migration-mismatch')
   repack(s => { s.schemaMigrations[0].checksum = 'drift' })
   assert.equal(invoke(1).error, 'migration-mismatch')
   // 真正触发数据库约束错误，验证回滚、脱敏及失败清理。
