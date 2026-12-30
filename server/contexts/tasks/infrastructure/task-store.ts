@@ -252,9 +252,22 @@ function* insert(fields: Fields, actor: Fields, requestId: string, now: string):
 
 const owner = { created_by_kind: 'owner', created_by_id: 'owner', created_by_name: 'owner' }
 
-export function* fromInbox(item: Row, description: string, requestId: string, now: string): Steps<Row> {
-  return yield* insert({ title: String(item.title), priority: String(item.priority), description,
-    source_kind: 'inbox', source_id: id(item.id), assignee_name: 'owner' }, owner, requestId, now)
+export function* fromInbox(
+  item: Row,
+  description: string,
+  requestId: string,
+  now: string,
+  opts?: { title?: string; priority?: string; projectId?: number | null },
+): Steps<Row> {
+  return yield* insert({
+    title: opts?.title ?? String(item.title),
+    priority: opts?.priority ?? String(item.priority),
+    description,
+    source_kind: 'inbox',
+    source_id: id(item.id),
+    assignee_name: 'owner',
+    ...(opts?.projectId ? { project_id: opts.projectId } : {}),
+  }, owner, requestId, now)
 }
 
 function* cancelActiveLease(taskId: number, failureCode: string, now: string): Steps<boolean> {

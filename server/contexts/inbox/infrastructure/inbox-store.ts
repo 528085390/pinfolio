@@ -34,7 +34,33 @@ function repository(pg: boolean, run: (stmt: Statement) => Promise<Rows>, write:
     async find(itemId, agentId) {
       const [row] = await run(query('SELECT * FROM inbox_items WHERE id=?' + (agentId ? ' AND space_key=?' : ''),
         itemId, ...(agentId ? [space(agentId)] : [])))
-      return row && view(row, agentId)
+      if (!row) return undefined
+      const base: Input = view(row, agentId)
+      if (!agentId && row.status === 'converted' && row.target_id != null &&
+          (row.target_kind === 'note' || row.target_kind === 'task')) {
+        const targetId = id(row.target_id)
+        const targetKind = String(row.target_kind)
+        const linkRows = await run(query(
+          `SELECT p.id, p.name, p.archived
+           FROM project_links pl
+           JOIN projects p ON p.id = pl.project_id
+           WHERE pl.kind = ? AND pl.resource_id = ?
+           ORDER BY p.id ASC`,
+          targetKind, String(targetId),
+        ))
+        base.targetProjects = linkRows.map(p => ({
+          id: id(p.id),
+          name: String(p.name),
+          archived: Boolean(p.archived),
+        }))
+        if (targetKind === 'note') {
+          const [noteRow] = await run(query('SELECT scope FROM notes WHERE id = ?', targetId))
+          if (noteRow) {
+            base.targetScope = String(noteRow.scope) === 'project_only' ? 'project_only' : 'normal'
+          }
+        }
+      }
+      return base
     },
     async list(f) {
       const where = ['TRUE']
@@ -79,6 +105,9 @@ function* mutate(cmd: Mutation, pg: boolean): Generator<Step, { result: Receipt;
   } else if (pg) {
     // 单一所有者没有令牌行。锁住该 schema 的写入，连空集合的首次去重也串行化。
     yield query("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('inbox:owner'))")
+    if (cmd.action === 'inbox_convert' && cmd.edit.targetKind === 'task') {
+      yield query("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('task_dependencies'))")
+    }
   }
   if (key) {
     const [prior] = yield query('SELECT * FROM agent_audit WHERE key_hash=? AND agent_id ' +
@@ -91,7 +120,29 @@ function* mutate(cmd: Mutation, pg: boolean): Generator<Step, { result: Receipt;
         const [item] = yield query('SELECT target_kind,target_id FROM inbox_items WHERE id=?' +
           (agentId ? ' AND space_key=?' : ''), result.id, ...(agentId ? [space(agentId)] : []))
         if (!item) throw unavailable()
-        result[item.target_kind === 'task' ? 'taskId' : 'noteId'] = id(item.target_id)
+        const targetId = id(item.target_id)
+        const targetKind = String(item.target_kind)
+        result[targetKind === 'task' ? 'taskId' : 'noteId'] = targetId
+        if (!agentId && cmd.action === 'inbox_convert' && cmd.edit.projects?.length) {
+          const linkRows = yield query(
+            'SELECT project_id FROM project_links WHERE kind=? AND resource_id=? ORDER BY project_id ASC',
+            targetKind, String(targetId),
+          )
+          const linkedSet = new Set(linkRows.map(r => id(r.project_id)))
+          const requestedIds = cmd.edit.projects.map(p => p.id)
+          if (requestedIds.some(pid => !linkedSet.has(pid))) {
+            throw new ConflictError('Target resource is no longer linked to all requested projects', {
+              code: 'target_unlinked',
+              includeCode: true,
+              details: { resourceId: targetId, targetKind, projectIds: [...linkedSet] },
+            })
+          }
+          result.projectIds = requestedIds
+        }
+        if (!agentId && cmd.action === 'inbox_convert' && targetKind === 'note' && cmd.edit.scope !== undefined) {
+          const [noteRow] = yield query('SELECT scope FROM notes WHERE id=?', targetId)
+          result.scope = noteRow && String(noteRow.scope) === 'project_only' ? 'project_only' : cmd.edit.scope
+        }
       }
       return { result, replayed: true }
     }
@@ -149,12 +200,54 @@ function* mutate(cmd: Mutation, pg: boolean): Generator<Step, { result: Receipt;
       }
     }
     const kind = edit.targetKind ?? 'note'
+    const selectedProjects = convert && edit.projects?.length ? [...edit.projects] : []
     let target: number | null = null
     if (convert) {
+      if (selectedProjects.length) {
+        // 按项目 ID 升序加锁校验活跃状态与版本，避免并发多项目转换死锁或静默降级为无归属记录。
+        const ordered = [...selectedProjects].sort((a, b) => a.id - b.id)
+        for (const projRef of ordered) {
+          const [proj] = yield query('SELECT id,archived,version FROM projects WHERE id=?' + lock, projRef.id)
+          if (!proj) {
+            throw new NotFoundError('Project unavailable', {
+              code: 'project_unavailable',
+              includeCode: true,
+            })
+          }
+          if (Boolean(proj.archived)) {
+            throw new ConflictError('Project is archived', {
+              code: 'project_archived',
+              includeCode: true,
+              details: { projectId: projRef.id },
+            })
+          }
+          if (Number(proj.version) !== projRef.version) {
+            throw new ConflictError('Project changed. Refresh before continuing.', {
+              code: 'project_conflict',
+              includeCode: true,
+              details: { projectId: projRef.id, currentVersion: Number(proj.version) },
+            })
+          }
+        }
+      }
       if (kind === 'task') {
         const content = edit.content ?? String(current.content)
         const description = [content, current.source_url === content.trim() ? null : current.source_url].filter(Boolean).join('\n\n')
-        target = id((yield* fromInbox(current, description, cmd.requestId, now)).id)
+        const projectId = selectedProjects[0]?.id ?? null
+        target = id((yield* fromInbox(current, description, cmd.requestId, now, {
+          title: edit.title,
+          priority: edit.priority,
+          projectId,
+        })).id)
+        if (projectId != null) {
+          yield query(
+            pg
+              ? "INSERT INTO project_links(project_id,kind,resource_id,created_at) VALUES(?,'task',?,?) ON CONFLICT(project_id,kind,resource_id) DO NOTHING"
+              : "INSERT OR IGNORE INTO project_links(project_id,kind,resource_id,created_at) VALUES(?,'task',?,?)",
+            projectId, String(target), now,
+          )
+          yield query('UPDATE projects SET updated_at=? WHERE id=?', now, projectId)
+        }
       } else {
         const staged = yield query(
           "SELECT attachment_id, kind, name FROM inbox_attachments WHERE item_id=? AND state='staging' ORDER BY id ASC" + lock,
@@ -195,6 +288,20 @@ function* mutate(cmd: Mutation, pg: boolean): Generator<Step, { result: Receipt;
             now, cmd.id,
           )
         }
+        if (selectedProjects.length) {
+          for (const projRef of selectedProjects) {
+            yield query(
+              pg
+                ? "INSERT INTO project_links(project_id,kind,resource_id,created_at) VALUES(?,'note',?,?) ON CONFLICT(project_id,kind,resource_id) DO NOTHING"
+                : "INSERT OR IGNORE INTO project_links(project_id,kind,resource_id,created_at) VALUES(?,'note',?,?)",
+              projRef.id, String(target), now,
+            )
+            yield query('UPDATE projects SET updated_at=? WHERE id=?', now, projRef.id)
+          }
+          if (edit.scope === 'project_only') {
+            yield query("UPDATE notes SET scope='project_only' WHERE id=?", target)
+          }
+        }
       }
     }
     const [updated] = yield convert
@@ -218,7 +325,13 @@ function* mutate(cmd: Mutation, pg: boolean): Generator<Step, { result: Receipt;
   }
   const result: Receipt = { id: id(row.id), version: id(row.version), updatedAt: iso(row.updated_at) }
   if (deduplicated !== undefined) result.deduplicated = deduplicated
-  if (action === 'inbox_convert') result[row.target_kind === 'task' ? 'taskId' : 'noteId'] = id(row.target_id)
+  if (action === 'inbox_convert') {
+    result[row.target_kind === 'task' ? 'taskId' : 'noteId'] = id(row.target_id)
+    if (cmd.action === 'inbox_convert') {
+      if (cmd.edit.projects?.length) result.projectIds = cmd.edit.projects.map(p => p.id)
+      if (row.target_kind === 'note' && cmd.edit.scope !== undefined) result.scope = cmd.edit.scope
+    }
+  }
   yield query(`INSERT INTO agent_audit(agent_id,action,resource_id,occurred_at,status,request_id,
     key_hash,input_hash,note_version,note_updated_at,deduplicated) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
     agentId ?? null, action, result.id, Date.now(), action === 'inbox_capture' ? 201 : 200, cmd.requestId,

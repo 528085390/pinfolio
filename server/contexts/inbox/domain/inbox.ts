@@ -4,9 +4,21 @@ import { ConflictError, ValidationError } from '../../../shared/domain/errors.js
 export type Input = Record<string, unknown>
 export type Actor = { agentId?: number; requestId: string }
 export type Key = { keyHash: string; inputHash: string }
-export type Receipt = { id: number; version: number; updatedAt: string; noteId?: number; taskId?: number; deduplicated?: boolean }
+export type NoteScope = 'normal' | 'project_only'
+export type ProjectRef = { id: number; version: number }
+export type Receipt = {
+  id: number
+  version: number
+  updatedAt: string
+  noteId?: number
+  taskId?: number
+  deduplicated?: boolean
+  projectIds?: number[]
+  scope?: NoteScope
+}
 const sources = ['web', 'link', 'text', 'agent', 'api']
 const priorities = ['low', 'normal', 'high']
+const scopes: NoteScope[] = ['normal', 'project_only']
 
 export function invalid(): never { throw new ValidationError('Invalid inbox input') }
 export function conflict(): never { throw new ConflictError('Inbox item changed. Refresh before continuing.') }
@@ -85,17 +97,56 @@ export function capture(input: Input, agent: boolean) {
     ...(uploadIntents !== undefined ? { uploadIntents } : {}) }
 }
 
+function parseProjects(value: unknown): ProjectRef[] {
+  if (!Array.isArray(value) || value.length > 20) invalid()
+  const seen = new Set<number>()
+  return value.map(entry => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) invalid()
+    const obj = entry as Input
+    fields(obj, ['id', 'version'])
+    const projectId = id(obj.id)
+    if (seen.has(projectId)) invalid()
+    seen.add(projectId)
+    return { id: projectId, version: id(obj.version) }
+  })
+}
+
 export function change(input: Input, convert: boolean) {
-  fields(input, convert ? ['version', 'content', 'tags', 'targetKind'] : ['version', 'title', 'tags', 'priority', 'status'])
+  fields(input, convert
+    ? ['version', 'content', 'tags', 'targetKind', 'projects', 'scope', 'title', 'priority']
+    : ['version', 'title', 'tags', 'priority', 'status'])
   if (!convert && Object.keys(input).length < 2) invalid()
+  const targetKind = input.targetKind === undefined ? undefined : choice(input.targetKind, ['note', 'task']) as 'note' | 'task'
+  const effectiveKind = targetKind ?? 'note'
   const title = input.title === undefined ? undefined : str(input.title, 200).trim()
   if (title === '') invalid()
-  return { version: id(input.version), title,
-    targetKind: input.targetKind === undefined ? undefined : choice(input.targetKind, ['note','task']),
+  const priority = input.priority === undefined ? undefined : choice(input.priority, priorities)
+  const scope = input.scope === undefined ? undefined : choice(input.scope, scopes) as NoteScope
+  const projects = input.projects === undefined ? undefined : parseProjects(input.projects)
+  if (convert) {
+    if (effectiveKind === 'note' && (title !== undefined || priority !== undefined)) invalid()
+    if (effectiveKind === 'task' && scope !== undefined) invalid()
+    if (effectiveKind === 'task' && projects && projects.length > 1) {
+      throw new ValidationError('A task can only belong to one project', { code: 'single_project_only', includeCode: true })
+    }
+    if (scope === 'project_only' && (!projects || projects.length === 0)) {
+      throw new ValidationError('At least one active project is required for project-only notes', {
+        code: 'no_active_project',
+        includeCode: true,
+      })
+    }
+  }
+  return {
+    version: id(input.version),
+    title,
+    targetKind,
     status: input.status === undefined ? undefined : choice(input.status, ['pending', 'dismissed']),
-    priority: input.priority === undefined ? undefined : choice(input.priority, priorities),
+    priority,
     tags: input.tags === undefined ? undefined : tags(input.tags),
-    content: input.content === undefined ? undefined : str(input.content, 16000) }
+    content: input.content === undefined ? undefined : str(input.content, 16000),
+    projects,
+    scope,
+  }
 }
 
 export function checkVersion(row: Input, edit: ReturnType<typeof change>, convert: boolean) {
