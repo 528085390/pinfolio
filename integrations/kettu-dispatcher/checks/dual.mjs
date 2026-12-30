@@ -131,7 +131,9 @@ async function contract(app, sql, expire) {
     assert.equal(c.calls.filter(r => r.path === 'notes' || r.path.endsWith('/submit')).length, 0)
     if (scenario === 'claim-lost') {
       assert.ok(current.attemptId)
-      assert.equal(c.calls.at(-1).path, 'operation')
+      assert.equal(c.calls.at(-2).path, 'operation')
+      assert.equal(c.calls.at(-1).path, 'queue/attempts/' + current.attemptId)
+      assert.equal(current.attemptState, 'leased')
     }
     if (['cancel', 'reassign', 'revoke'].includes(scenario)) {
       if (scenario === 'revoke') assert.equal(c.state.error, 'http_401')

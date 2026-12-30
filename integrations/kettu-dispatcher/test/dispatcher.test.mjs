@@ -154,6 +154,21 @@ test('unconfirmed claim stops even when another task is available', async () => 
   h.verify()
 })
 
+test('receipt lookup conflict after a lost claim cannot release the local hold', async () => {
+  const h = mock()
+  await h.enable()
+  h.intercept = path => {
+    if (path === 'queue/claim') throw new Error('lost')
+    if (path === 'operation') return { status: 409 }
+  }
+  await h.wake()
+  await h.wake()
+  assert.equal(h.state.status, 'unknown')
+  assert.equal(h.state.active.phase, 'claim')
+  assert.equal(h.calls.filter(c => c.path === 'queue/claim').length, 1)
+  h.verify()
+})
+
 for (const loss of ['timeout', 'lost', 'missing_id']) {
   test('handoff ' + loss + ' persists intent and reconciles without replay', async () => {
     const h = mock()

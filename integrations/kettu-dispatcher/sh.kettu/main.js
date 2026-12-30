@@ -186,6 +186,8 @@ async function write(api, job, action, path, body) {
   try {
     return await api.request(path, body, keyOf(job, action), action === 'claim' ? null : job)
   } catch (e) {
+    // 仅原始领取的 409 表示竞领失败。查询回执时的 409 仍然无法判断领取结果。
+    if (action === 'claim' && e.message === 'http_409') throw new Fault('claim_conflict')
     if (!['offline', 'invalid_response', 'http_408'].includes(e.message) && !/^http_5/.test(e.message)) throw e
     const found = await receipt(api, job, action)
     check(found, 'unconfirmed')
@@ -245,7 +247,7 @@ async function start(api, state, item, maxLength) {
       workerId: job.workerId, taskId: item.id, version: item.version, operationId: job.operationId,
     })
   } catch (e) {
-    if (e.message !== 'http_409') throw e
+    if (e.message !== 'claim_conflict') throw e
     delete state.active
     state.status = 'conflict'
     await available(api, state)
@@ -253,7 +255,10 @@ async function start(api, state, item, maxLength) {
   }
   recordLease(job, result)
   job.lastConfirmedStatus = 'leased'
-  check(!result.replayed && /^pfl_[\w-]{43}$/.test(result.leaseProof), 'proof_lost')
+  if (result.replayed || !/^pfl_[\w-]{43}$/.test(result.leaseProof)) {
+    await inspectAttempt(api, job)
+    throw new Fault('proof_lost')
+  }
   proof = { operationId: job.operationId, value: result.leaseProof }
   job.phase = 'leased'
   await save(state)
@@ -363,13 +368,15 @@ async function reconcileQueue(api, state) {
     const note = await receipt(api, job, 'note')
     if (positive(note?.id)) job.noteId = note.id
   }
-  if (job.attemptId) {
-    const attempt = await api.request(attemptPath(job))
-    check(attempt.id === job.attemptId && attempt.taskId === job.taskId && attempt.operationId === job.operationId)
-    check(['leased', 'running', 'failed', 'expired', 'cancelled', 'submitted'].includes(attempt.state))
-    job.attemptState = attempt.state
-    check(!['leased', 'running'].includes(attempt.state), 'resolve_lease')
-  }
+  if (job.attemptId) await inspectAttempt(api, job)
+  check(!['leased', 'running'].includes(job.attemptState), 'resolve_lease')
+}
+
+async function inspectAttempt(api, job) {
+  const attempt = await api.request(attemptPath(job))
+  check(attempt.id === job.attemptId && attempt.taskId === job.taskId && attempt.operationId === job.operationId)
+  check(['leased', 'running', 'failed', 'expired', 'cancelled', 'submitted'].includes(attempt.state))
+  job.attemptState = attempt.state
 }
 
 function schedule(state, turn) {
@@ -546,6 +553,7 @@ async function page({ locale }) {
       { label: 'Operation', value: job.operationId },
       { label: t('阶段', 'Phase'), value: job.phase },
       { label: t('最近确认', 'Last confirmed'), value: job.lastConfirmedStatus },
+      { label: t('尝试对账', 'Attempt check'), value: job.attemptState ?? '—' },
       { label: t('租约到期 UTC', 'Lease until UTC'), value: job.leaseUntil ?? '—' },
       { label: t('结果便签', 'Result note'), value: String(job.noteId ?? '—') },
     ] })
