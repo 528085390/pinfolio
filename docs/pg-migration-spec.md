@@ -361,7 +361,7 @@
 
 ## 序列校准 SQL（迁库后核对）
 
-迁库工具已按 `current_schema()` 自动校准。0.10.0 历史基线应用至 `0015_queue_attempts` 为 63 表 / 39 序列 / 27 高水位（0.9.0 基线 52/31/17，0011 为 54/32/20，0012 为 56/34/22，0013–0014 为 61/38/26）；**0.10.1–0.10.3** 基线（0.10.2 / 0.10.3 无新增迁移）应用至 `0016_inbox_upload_intents`（#32），**0.11.0–0.11.1** 发布基线（0.11.1 无新增迁移）继续应用 `0017_note_scope`（#39，仅向 `notes` 追加 `scope` 列与索引）后，PG 逻辑恢复仍需核对 **64 张业务表和 40 条 `IDENTITY` 序列**，以 [`PG_IDENTITY_TABLES` 与 `PG_HIGH_WATER_IDENTITY_TABLES`](../server/db/pg/verify-migration.ts) 为准，其中 **28 张表**必须保留源库历史已用 ID 上界。
+迁库工具已按 `current_schema()` 自动校准。0.10.0 历史基线应用至 `0015_queue_attempts` 为 63 表 / 39 序列 / 27 高水位（0.9.0 基线 52/31/17，0011 为 54/32/20，0012 为 56/34/22，0013–0014 为 61/38/26）；**0.10.1–0.10.3** 基线（0.10.2 / 0.10.3 无新增迁移）应用至 `0016_inbox_upload_intents`（#32），**0.11.0–0.12.0** 发布基线（0.11.1 与 0.12.0 均无新增迁移）继续应用 `0017_note_scope`（#39，仅向 `notes` 追加 `scope` 列与索引）后，PG 逻辑恢复仍需核对 **64 张业务表和 40 条 `IDENTITY` 序列**，以 [`PG_IDENTITY_TABLES` 与 `PG_HIGH_WATER_IDENTITY_TABLES`](../server/db/pg/verify-migration.ts) 为准，其中 **28 张表**必须保留源库历史已用 ID 上界。
 
 下方模板仅适用于 `public`，在停写且已将源库高水位带入目标序列后才可用于手工校准。它只读取目标表和目标序列，无法从剩余行推断源库已删除的 ID。
 
@@ -525,4 +525,4 @@ agent_audit 的空 agent_id 专指所有者，部分唯一索引保证所有者�
 
 ## 0017 便签项目资料作用域
 
-**0.11.0–0.11.1** 发布基线（0.11.1 无新增迁移）追加 `0017_note_scope.sql` 与 SQLite v27（Issue #39）。仅向 `notes` 表追加 `scope TEXT NOT NULL DEFAULT 'normal' CHECK (scope IN ('normal', 'project_only'))` 列与复合索引 `idx_notes_scope_archived`，不修改 0001–0016 既有表结构与约束。业务表数量保持 **64 张**、自增序列保持 **40 条**、高水位表保持 **28 张**。离线迁库仅在源 SQLite `user_version >= 27` 时迁入 `notes.scope`（旧库保持默认 `'normal'`，不破坏 v11 摘要契约）；PG 逻辑包恢复校验 `0017_note_scope` 快照的 `notes.scope` 合法值。
+**0.11.0–0.12.0** 发布基线（0.11.1 与 0.12.0 均无新增迁移）追加 `0017_note_scope.sql` 与 SQLite v27（Issue #39）。仅向 `notes` 表追加 `scope TEXT NOT NULL DEFAULT 'normal' CHECK (scope IN ('normal', 'project_only'))` 列与复合索引 `idx_notes_scope_archived`，不修改 0001–0016 既有表结构与约束。业务表数量保持 **64 张**、自增序列保持 **40 条**、高水位表保持 **28 张**。离线迁库仅在源 SQLite `user_version >= 27` 时迁入 `notes.scope`（旧库保持默认 `'normal'`，不破坏 v11 摘要契约）；PG 逻辑包恢复校验 `0017_note_scope` 快照的 `notes.scope` 合法值。

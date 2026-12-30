@@ -27,7 +27,7 @@ services:
       - pinfolio-net
 
   pinfolio:
-    image: pinfolio:0.11.1-ssh
+    image: pinfolio:0.12.0-ssh
     container_name: pinfolio
     restart: unless-stopped
     depends_on:
