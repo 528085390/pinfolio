@@ -9,7 +9,7 @@ export const tasks: Dict = {
   '等待 Bot 接收': 'Queued for Bot',
   '已交付回复': 'Reply delivered',
   '已完成执行': 'Completed',
-  '执行失败': 'Execution failed',
+  '执行失败': 'Failed',
   '已过期': 'Expired',
   '授权超时': 'Approval timed out',
   '已回传待验收': 'Submitted for review',
