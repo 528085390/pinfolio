@@ -6,7 +6,18 @@ const READ = 'read_bot_work'
 const call = (method, ...args) => kettu.call(method, ...args)
 const save = state => call('storage.set', 'dispatcher', state)
 const sensitive = value => /pf[al]_[\w-]+|pb_(?:push_|\w{20})|enc:v\d+:|(?:Bearer|Basic)\s+\S+|lease[_-]?proof|(?:password|passwd|secret|token|api[_ -]?key|authorization|凭据|密钥|口令|密码)["']?\s*[:=：]|(?:sk-|gh[pousr]_|github_pat_|AKIA)[\w-]{8,}|-----BEGIN .*PRIVATE KEY|:\/\/[^/\s]+@/i.test(value)
-const privateText = value => sensitive(value) || /[a-z]:[\\/](?!\/)|\\\\|(?:^|[\s"'（(=：:])(?:~?\/(?!\/)|\/\/[^/])|(?<!https?):\/\/|file:|[\u0000-\u0008\u202a-\u202e\u2066-\u2069]/i.test(value.replace(/https?:\/\/[^\s"'<>()]+/gi, ' '))
+const CONTROL_BIDI_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/
+const privateText = value => {
+  if (typeof value !== 'string') return true
+  if (sensitive(value) || CONTROL_BIDI_RE.test(value)) return true
+  const stripped = value.replace(/https?:\/\/[^\s"'<>()]+/gi, ' ')
+  return /[a-z]:[\\/](?!\/)|\\\\|(?:^|[\s"'（(=：:])(?:~?\/(?!\/)|\/\/[^/])|(?<!https?):\/\/|file:/i.test(stripped)
+}
+const safeErrorCode = err => {
+  const raw = err instanceof Fault ? err.message : 'unavailable'
+  return /^[a-z][a-z0-9_]{1,47}$/.test(raw) && !sensitive(raw) ? raw : 'delivery_blocked'
+}
+const isDefiniteReject = code => /^http_4(?:00|01|03|04|09|22)$/.test(code) || code === 'note_create_failed' || code === 'submit_failed'
 const validId = id => typeof id === 'string' && /^[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,127}$/.test(id) && !sensitive(id)
 const positive = n => Number.isSafeInteger(n) && n > 0
 const clip = (s, n) => s.length <= n ? s : s.slice(0, n - 1).replace(/[\uD800-\uDBFF]$/, '') + '…'
@@ -57,6 +68,7 @@ const timestamp = () => new Date().toISOString()
 // 停用时立即失效，排队中的唤醒、网络往返后和有副作用的调用前都要复查。
 let generation = 0
 let proof = null
+let deliveryProof = null
 let timer
 let busy = false
 let tail = Promise.resolve()
@@ -213,19 +225,38 @@ function message(job, task, project) {
   ].join('\n')
 }
 
+function parseReplyJson(raw) {
+  const trimmed = raw.trim()
+  let body = trimmed
+  let fenced = false
+  const fenceMatch = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(trimmed)
+  if (fenceMatch) {
+    fenced = true
+    body = fenceMatch[1].trim()
+  }
+  let parsed
+  try { parsed = JSON.parse(body) } catch {
+    throw new Fault(fenced ? 'reply_fence_invalid_json' : 'reply_invalid_json')
+  }
+  check(parsed && typeof parsed === 'object' && !Array.isArray(parsed),
+    fenced ? 'reply_fence_invalid_json' : 'reply_invalid_json')
+  return parsed
+}
+
 function report(job, data) {
   check(!data.reply_cut && data.next_reply_offset == null && typeof data.reply === 'string' &&
     (!data.reply_length || data.reply_length === data.reply.length), 'incomplete_reply')
-  let parsed
-  try { parsed = JSON.parse(data.reply) } catch { throw new Fault('missing_evidence') }
+  check(data.reply.length <= 16000, 'reply_too_long')
+  const parsed = parseReplyJson(data.reply)
   const fields = [parsed?.report, parsed?.evidence]
   check(fields.every(v => typeof v === 'string' && v.trim() && !/^(?:n\/?a|none|null|todo|done|无|完成|待补)$/i.test(v.trim())), 'missing_evidence')
   const header = ['Task #' + job.taskId + ' · Attempt #' + job.attemptId + ' · ' + job.operationId,
     'kettu://request/' + job.externalRunId,
     job.sessionId ? 'kettu://session/' + job.sessionId : 'Session unavailable · no verified ID from Kettu']
   const content = ['# ' + job.taskTitle, ...header, '## Report', parsed.report.trim(), '## Evidence', parsed.evidence.trim()].join('\n\n')
+  check(content.length <= 16000, 'reply_too_long')
   check(fields.every(v => !privateText(v) && !/kettu:\/\/|"(?:description|contextSummary)"\s*:/i.test(v)) &&
-    !sensitive(content) && content.length <= 16000 && !content.includes('\0'), 'unsafe_content')
+    !sensitive(content) && !content.includes('\0'), 'unsafe_content')
   const summary = [job.taskTitle, ...header, 'Report: ' + clip(parsed.report.trim(), 800),
     'Evidence: ' + clip(parsed.evidence.trim(), 800)].join('\n')
   return { content, summary }
@@ -234,8 +265,9 @@ function report(job, data) {
 async function receipt(api, job, action) {
   const r = await api.request('operation', null, keyOf(job, action))
   if (r.state !== 'committed') return null
-  check(r.action === (action === 'note' ? 'note_create' : 'queue_' + action.split('-')[0]))
-  if (action !== 'note') {
+  const expected = action.startsWith('note') ? 'note_create' : 'queue_' + action.split('-')[0]
+  check(r.action === expected)
+  if (!action.startsWith('note')) {
     check(r.taskId === job.taskId && r.operationId === job.operationId && (!job.attemptId || r.attemptId === job.attemptId))
   }
   return { ...r, state: r.attemptState }
@@ -260,13 +292,18 @@ function fence(job) {
   return { fencingEpoch: job.fencingEpoch, leaseProof: proof?.value, version: job.version, taskVersion: job.taskVersion }
 }
 
-async function heartbeat(api, job) {
+async function heartbeat(api, job, deliveryMeta) {
+  const kettuMeta = job.externalRunId ? {
+    status: job.lastConfirmedStatus, sessionId: job.sessionId ?? null, botId: job.bot,
+    botName: job.botName, handle: job.handle, host: 'local', hostLabel: job.hostLabel, project: job.projectName,
+    ...(deliveryMeta?.deliveryStage && deliveryMeta?.deliveryError ? {
+      deliveryStage: deliveryMeta.deliveryStage,
+      deliveryError: deliveryMeta.deliveryError,
+    } : {}),
+  } : null
   const hb = await write(api, job, 'heartbeat-' + job.version, attemptPath(job) + '/heartbeat', {
     ...fence(job), progress: 'Kettu ' + job.lastConfirmedStatus, checkpointRef: job.operationId,
-    ...(job.externalRunId ? { externalRunId: job.externalRunId, kettu: {
-      status: job.lastConfirmedStatus, sessionId: job.sessionId ?? null, botId: job.bot,
-      botName: job.botName, handle: job.handle, host: 'local', hostLabel: job.hostLabel, project: job.projectName,
-    } } : {}),
+    ...(kettuMeta ? { externalRunId: job.externalRunId, kettu: kettuMeta } : {}),
   })
   check(hb.taskId === job.taskId && hb.attemptId === job.attemptId && hb.fencingEpoch === job.fencingEpoch &&
     hb.version === job.version + 1 && hb.taskVersion === job.taskVersion && hb.state === 'running' &&
@@ -368,8 +405,121 @@ function finish(state, result) {
       ? result.state === 'submitted' && result.status === 'in_review' && result.resultNoteId === job.noteId
       : result.state === 'failed' && result.requeued === false), 'unconfirmed')
   state.status = submit ? 'in_review' : 'failed'
+  delete state.error
   archive(state, state.status)
   proof = null
+  deliveryProof = null
+}
+
+async function reportDeliveryBlocked(api, job, stage, code) {
+  job.phase = 'delivery_blocked'
+  job.deliveryStage = stage
+  job.deliveryError = code
+  job.deliveryBlockedAt = timestamp()
+  job.deliveryReportStatus = 'pending'
+  if (api.turn !== generation || !proof || proof.operationId !== job.operationId || Date.parse(job.leaseUntil) <= Date.now()) {
+    job.deliveryReportStatus = 'skipped'
+    return
+  }
+  if (code === 'offline') {
+    job.deliveryReportStatus = 'offline'
+    return
+  }
+  try {
+    await heartbeat(api, job, { deliveryStage: stage, deliveryError: code })
+    job.deliveryReportStatus = 'reported'
+  } catch (e) {
+    job.deliveryReportStatus = e instanceof Fault && e.message === 'offline' ? 'offline' : 'failed'
+  }
+}
+
+async function deliverReply(api, state, data, isRetry = false) {
+  const job = state.active
+  let stage = 'validating'
+  try {
+    const note = report(job, data)
+    if (!job.noteId) {
+      stage = 'note_create'
+      job.phase = 'note'
+      if (isRetry) {
+        const priorKey = job.noteKey || 'note'
+        if (job.noteAttempted) {
+          const found = await receipt(api, job, priorKey)
+          if (positive(found?.id)) {
+            job.noteId = found.id
+            job.noteDefiniteFailure = false
+          } else if (job.noteDefiniteFailure) {
+            job.deliveryRetrySeq = (job.deliveryRetrySeq ?? 0) + 1
+            job.noteKey = 'note-r' + job.deliveryRetrySeq
+            job.noteDefiniteFailure = false
+          } else {
+            throw new Fault('unconfirmed')
+          }
+        }
+      }
+      if (!job.noteId) {
+        const noteKey = job.noteKey || 'note'
+        job.noteKey = noteKey
+        job.noteAttempted = true
+        job.noteDefiniteFailure = false
+        await save(state)
+        let saved
+        try {
+          saved = await write(api, job, noteKey, 'notes', { content: note.content })
+        } catch (e) {
+          const c = safeErrorCode(e)
+          if (isDefiniteReject(c)) job.noteDefiniteFailure = true
+          throw e
+        }
+        check(positive(saved.id), 'note_create_failed')
+        job.noteId = saved.id
+        job.noteDefiniteFailure = false
+      }
+    }
+    stage = 'submit'
+    job.phase = 'submit'
+    if (isRetry && job.submitAttempted) {
+      const priorSubmitKey = job.submitKey || 'submit'
+      const found = await receipt(api, job, priorSubmitKey)
+      if (found) {
+        finish(state, found)
+        return
+      }
+      if (job.submitDefiniteFailure) {
+        job.deliveryRetrySeq = (job.deliveryRetrySeq ?? 0) + 1
+        job.submitKey = 'submit-r' + job.deliveryRetrySeq
+        job.submitDefiniteFailure = false
+      } else {
+        throw new Fault('unconfirmed')
+      }
+    }
+    const submitKey = job.submitKey || 'submit'
+    job.submitKey = submitKey
+    job.submitAttempted = true
+    job.submitDefiniteFailure = false
+    await save(state)
+    let submitted
+    try {
+      submitted = await write(api, job, submitKey, attemptPath(job) + '/submit', {
+        ...fence(job), resultNoteId: job.noteId, summary: note.summary,
+      })
+    } catch (e) {
+      const c = safeErrorCode(e)
+      if (isDefiniteReject(c)) job.submitDefiniteFailure = true
+      throw e
+    }
+    finish(state, submitted)
+  } catch (e) {
+    const code = safeErrorCode(e)
+    await reportDeliveryBlocked(api, job, stage, code)
+    const keepProof = proof && proof.operationId === job.operationId &&
+      Date.parse(job.leaseUntil) > Date.now() &&
+      !['http_401', 'paused', 'proof_lost', 'expired', 'settings_changed', 'redirect'].includes(code)
+    deliveryProof = keepProof ? proof : null
+    const err = new Fault(code)
+    err.deliveryBlocked = true
+    throw err
+  }
 }
 
 async function track(api, state) {
@@ -387,24 +537,15 @@ async function track(api, state) {
       ...fence(job), failureCode: 'kettu_failed', retryClass: 'none',
     }))
   } else if (status === 'completed' || status === 'delivered') {
-    const note = report(job, data)
-    job.phase = 'note'
-    await save(state)
-    const saved = await write(api, job, 'note', 'notes', { content: note.content })
-    check(positive(saved.id))
-    job.noteId = saved.id
-    job.phase = 'submit'
-    await save(state)
-    finish(state, await write(api, job, 'submit', attemptPath(job) + '/submit', {
-      ...fence(job), resultNoteId: job.noteId, summary: note.summary,
-    }))
+    await deliverReply(api, state, data, false)
   } else {
     check(!['cancelled', 'expired', 'approval_timeout'].includes(status), 'check_external_work')
   }
 }
 
-function unknown(state, reason) {
+function unknown(state, reason, keepDeliveryProof = false) {
   proof = null
+  if (!keepDeliveryProof) deliveryProof = null
   state.mode = 'paused'
   state.status = 'unknown'
   state.error = reason
@@ -436,16 +577,18 @@ async function reconcileQueue(api, state) {
     const claim = await receipt(api, job, 'claim')
     if (claim) recordLease(job, claim)
   }
-  if (job.phase === 'submit' || job.phase === 'fail') {
-    const result = await receipt(api, job, job.phase)
+  if (job.phase === 'submit' || job.phase === 'fail' || (job.phase === 'delivery_blocked' && job.submitAttempted)) {
+    const key = job.phase === 'fail' ? 'fail' : (job.submitKey || 'submit')
+    const result = await receipt(api, job, key)
     if (result) {
+      if (job.phase === 'delivery_blocked') job.phase = 'submit'
       finish(state, result)
       delete state.error
       return
     }
   }
-  if (job.phase === 'note') {
-    const note = await receipt(api, job, 'note')
+  if (job.phase === 'note' || (job.phase === 'delivery_blocked' && job.noteAttempted && !job.noteId)) {
+    const note = await receipt(api, job, job.noteKey || 'note')
     if (positive(note?.id)) job.noteId = note.id
   }
   if (job.attemptId) await inspectAttempt(api, job)
@@ -506,7 +649,7 @@ async function tick(state, turn, manual = false) {
     }
   } catch (e) {
     const code = e instanceof Fault ? e.message : 'unavailable'
-    if (state.active) unknown(state, code)
+    if (state.active) unknown(state, code, Boolean(e?.deliveryBlocked))
     else {
       state.status = 'stopped'
       state.error = code
@@ -539,6 +682,7 @@ function pause() {
   generation++
   clearTimeout(timer)
   proof = null
+  deliveryProof = null
   return serial(async () => {
     const state = await load()
     if (state.active) unknown(state, state.error || 'paused')
@@ -566,6 +710,29 @@ async function action({ action, values }) {
         state.support = 'unsupported'
       }
       await save(state)
+    } else if (action === 'deliver_retry') {
+      check(state.active && !proof && state.active.phase === 'delivery_blocked', 'busy')
+      const job = state.active
+      check(validId(job.externalRunId) && ['delivered', 'completed'].includes(job.lastConfirmedStatus), 'check_external_work')
+      check(deliveryProof && deliveryProof.operationId === job.operationId, 'proof_lost')
+      check(Date.parse(job.leaseUntil) > Date.now(), 'expired')
+      proof = deliveryProof
+      try {
+        const api = await client(turn)
+        check(api.workerId === job.workerId, 'settings_changed')
+        await probe()
+        const data = await readWork(job)
+        check(['delivered', 'completed'].includes(job.lastConfirmedStatus), 'check_external_work')
+        await deliverReply(api, state, data, true)
+        state.mode = 'paused'
+        state.nextCheck = null
+        await save(state)
+      } catch (e) {
+        const code = safeErrorCode(e)
+        unknown(state, code, Boolean(e?.deliveryBlocked))
+        await save(state)
+        throw e
+      }
     } else if (action === 'recover') {
       check(state.active && !proof, 'busy')
       unknown(state, 'proof_lost')
@@ -666,6 +833,11 @@ async function page({ locale }) {
       { label: 'Operation', value: job.operationId },
       { label: t('阶段', 'Phase'), value: job.phase },
       { label: t('最近确认', 'Last confirmed'), value: job.lastConfirmedStatus },
+      ...(job.deliveryStage || job.deliveryError ? [
+        { label: t('交付阻塞阶段', 'Delivery blocked stage'), value: job.deliveryStage ?? '—' },
+        { label: t('交付错误码', 'Delivery error'), value: job.deliveryError ?? '—' },
+        { label: t('Pinfolio 回报', 'Pinfolio report'), value: job.deliveryReportStatus ?? '—' },
+      ] : []),
       { label: t('尝试对账', 'Attempt check'), value: job.attemptState ?? '—' },
       { label: t('状态观测 UTC', 'Observed UTC'), value: job.observedAt ?? '—' },
       { label: t('最近心跳 UTC', 'Heartbeat UTC'), value: job.heartbeatAt ?? '—' },
@@ -673,6 +845,34 @@ async function page({ locale }) {
       { label: t('结果便签', 'Result note'), value: String(job.noteId ?? '—') },
     ] })
     blocks.push(links(job))
+  }
+  const canRetryDelivery = Boolean(
+    state.active && !proof && state.active.phase === 'delivery_blocked' &&
+    deliveryProof && deliveryProof.operationId === state.active.operationId &&
+    Date.parse(state.active.leaseUntil) > Date.now() &&
+    ['delivered', 'completed'].includes(state.active.lastConfirmedStatus) &&
+    validId(state.active.externalRunId),
+  )
+  if (job?.phase === 'delivery_blocked') {
+    blocks.push({ type: 'notice', tone: 'danger',
+      title: t('成果交付受阻 · 需人工核对（未重派）', 'Delivery blocked · reconciliation required (no replay)'),
+      text: t('阶段：', 'Stage: ') + (job.deliveryStage ?? '—') + ' · ' +
+        t('错误码：', 'Error: ') + (job.deliveryError ?? '—') + ' · ' +
+        t('Pinfolio 回报：', 'Pinfolio report: ') + (job.deliveryReportStatus ?? '—') + '。' +
+        (canRetryDelivery
+          ? t('原租约仍在有效期内，可在核对 Kettu 原回复后重试校验并执行一次便签+提交，绝不重新派发原任务。',
+            'The lease is still valid. After checking the original Kettu reply, you may retry validation and run one note+submit without re-dispatching the task.')
+          : t('内存租约证明已不可用或租约已到期，无法直接重提。请在 Kettu 核对原回复并在 Pinfolio 收回/处理租约。',
+            'In-memory lease proof is unavailable or the lease expired. Reconcile the reply in Kettu and handle the lease in Pinfolio.')),
+      ...(canRetryDelivery ? {
+        actions: [{
+          id: 'deliver_retry',
+          label: t('基于原回复重试交付', 'Retry delivery from reply'),
+          confirm: t('仅重新读取并校验 Kettu 原已确认回复，执行一次便签+提交，绝不重新执行原任务。确认？',
+            'Re-read and validate the confirmed Kettu reply and run one note+submit without re-dispatching the task. Continue?'),
+        }],
+      } : {}),
+    })
   }
   if (unknownJob) {
     blocks.push({ type: 'notice', tone: 'danger', title: t('外部工作可能仍在执行', 'External work may still be running'),

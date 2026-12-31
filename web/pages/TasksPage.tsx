@@ -1,4 +1,4 @@
-import { workId, workLabel, workStates, type WorkTrace, type WorkState } from '../../shared/kettu'
+import { deriveAttemptStage, workId, workLabel, workStates, type WorkTrace, type WorkState } from '../../shared/kettu'
 import { ProjectFilter } from '../components/ProjectFilter'
 import { Relations } from '../components/Relations'
 import { SavedViewsBar } from '../components/SavedViewsBar'
@@ -26,7 +26,7 @@ import {
 } from '../lib/task-sync'
 import { useVisibilityPoll } from '../lib/visibility-poll'
 import { Spinner } from '../components/ui'
-import { attemptState, confirmTaskApproval, eventSummary, queuePolicy, queueState, taskPriorities as priority, taskQuery, taskState as state, taskActivity as activity } from '../lib/workflow'
+import { attemptState, confirmTaskApproval, deliveryErrorHint, deliveryStageLabel, derivedWorkStageLabel, eventSummary, queuePolicy, queueState, taskPriorities as priority, taskQuery, taskState as state, taskActivity as activity } from '../lib/workflow'
 import { Picker, ProjectPicker, type Option } from './ProjectPicker'
 import '../styles/inbox.css'
 import '../styles/tasks.css'
@@ -212,10 +212,19 @@ function QueueSection({ row, queue, queueError, reason, onReasonChange, save }: 
   const latest = queue?.activeAttempt ?? queue?.attempts?.[0]
   const qState = queue?.queueState ?? row.queueState ?? 'idle'
   const closed = ['done', 'cancelled'].includes(row.status)
+  const latestStage = latest ? deriveAttemptStage(latest) : null
+  const isDeliveryIssue = latestStage === 'delivery_blocked' || latestStage === 'delivered_unconfirmed'
+  const isDelivering = latestStage === 'delivering'
+  const latestStateLabel = latest
+    ? (isDeliveryIssue || isDelivering ? derivedWorkStageLabel(latestStage!) : attemptState(latest.state))
+    : ''
+  const fmtUtc = (iso: string) => new Date(iso).toISOString().slice(0, 19).replace('T', ' ')
   return <section className="task-queue-section">
     <h4>{t('执行队列与租约')}</h4>
     <div className="ib-meta">
-      <span className={qState === 'unknown' || qState === 'failed' ? 'ib-high' : 'ib-source'}>{queueState(qState)}</span>
+      <span className={qState === 'unknown' || qState === 'failed' || isDeliveryIssue ? 'ib-high' : 'ib-source'}>
+        {isDeliveryIssue ? derivedWorkStageLabel(latestStage!) : queueState(qState)}
+      </span>
       <span>{queuePolicy(queue?.queuePolicy ?? row.queuePolicy ?? 'manual_only')}</span>
       <span>{t('租约时长（秒）')} {queue?.queueLeaseTtlS ?? row.queueLeaseTtlS ?? 300}s</span>
       <span>{t('隔离纪元')} #{queue?.queueFencingEpoch ?? row.queueFencingEpoch ?? 0}</span>
@@ -224,22 +233,30 @@ function QueueSection({ row, queue, queueError, reason, onReasonChange, save }: 
     {qState === 'unknown' && <div className="task-warning" role="alert">
       {t('执行状态未知 / 待恢复：租约已过期，原执行端已失去写入权。请核对结果后再收回、重试或取消。')}
     </div>}
+    {latestStage === 'delivery_blocked' && latest?.kettu?.deliveryError && <div className="task-warning" role="alert">
+      {t('交付阻塞（待对账）')} · {deliveryStageLabel(latest.kettu.deliveryStage ?? '')} · <code>{latest.kettu.deliveryError}</code> — {deliveryErrorHint(latest.kettu.deliveryError)}
+    </div>}
+    {latestStage === 'delivered_unconfirmed' && <div className="task-warning" role="alert">
+      {t('已收到外部回复但暂未提交验收，当前暂未确认 / 等待恢复。请先核对外部工作记录和调度器状态，不要盲目重派。')}
+    </div>}
     <p className="task-queue-notice">{t('取消、重派或撤销令牌会立即拒绝旧尝试的写入，但无法保证停止已在外部开始的操作。')}</p>
     {queueError && <div className="task-warning" role="alert">{t('队列信息加载失败')}</div>}
     {latest && <div className="task-queue-attempt">
       <div className="ib-meta">
-        <strong>#{latest.attemptNo} · {attemptState(latest.state)}</strong>
+        <strong className={isDeliveryIssue ? 'ib-high' : undefined}>#{latest.attemptNo} · {latestStateLabel}</strong>
         <span>{t('尝试版本')} v{latest.version}</span>
         <span>{latest.agentName || ('#' + latest.agentId)} / {latest.workerIdOpaque}</span>
         <span>{t('隔离纪元')} #{latest.fencingEpoch}</span>
       </div>
       {latest.progressSummary && <p>{latest.progressSummary}</p>}
       <div className="ib-meta">
-        <span>{t('租约截止')}: {new Date(latest.leaseUntil).toLocaleString()}</span>
+        <span>{t('最后成功观察')} (UTC): {fmtUtc(latest.lastHeartbeat)}</span>
+        <span>{t('租约截止')} (UTC): {fmtUtc(latest.leaseUntil)}</span>
         {latest.checkpointRef && <span>{t('检查点')}: <code>{latest.checkpointRef}</code></span>}
         {!latest.kettu && latest.externalRunId && <span>{t('外部运行 ID')}: <code>{latest.externalRunId}</code></span>}
         {!latest.kettu && latest.operationId && <span>{t('业务操作 ID')}: <code>{latest.operationId}</code></span>}
         {latest.failureCode && <span className="ib-high">{t('失败代码')}: <code>{latest.failureCode}</code></span>}
+        {latest.kettu?.deliveryError && <span className="ib-high">{t('阻塞代码')}: <code>{latest.kettu.deliveryError}</code></span>}
       </div>
     </div>}
     {!closed && <div className="task-queue-controls">
@@ -252,7 +269,7 @@ function QueueSection({ row, queue, queueError, reason, onReasonChange, save }: 
       </div>
     </div>}
     {!!queue?.attempts?.length && <ol className="task-queue-history">{queue.attempts.map(a => <li key={a.id}>
-      <span>#{a.attemptNo} · {attemptState(a.state)} · {a.workerIdOpaque} · e{a.fencingEpoch} · v{a.version}{a.failureCode ? ' · ' + a.failureCode : ''}</span>
+      <span>#{a.attemptNo} · {attemptState(a.state)} · {a.workerIdOpaque} · e{a.fencingEpoch} · v{a.version}{a.failureCode ? ' · ' + a.failureCode : ''}{a.kettu?.deliveryError ? ' · ' + a.kettu.deliveryError : ''}</span>
       {a.id !== latest?.id && <WorkLinks attempt={a} />}
       <time>{new Date(a.finishedAt ?? a.lastHeartbeat).toLocaleString()}</time>
     </li>)}</ol>}
@@ -309,7 +326,12 @@ function ExternalWork({ row, queue, queueError }: { row: Task; queue?: QueueSumm
   const trace = a?.kettu
   const active = a && ['leased', 'running'].includes(a.state)
   const stale = active && Date.parse(a.leaseUntil) <= Date.now()
+  const derivedStage = a ? deriveAttemptStage(a) : null
+  const deliveryBlocked = derivedStage === 'delivery_blocked'
+  const deliveredUnconfirmed = derivedStage === 'delivered_unconfirmed'
+  const delivering = derivedStage === 'delivering'
   const warning = stale || queueError || queue?.queueState === 'unknown' ||
+    deliveryBlocked || deliveredUnconfirmed ||
     ['failed', 'expired', 'cancelled'].includes(a?.state ?? '') ||
     ['failed', 'expired', 'cancelled', 'approval_timeout'].includes(trace?.status ?? '')
   const timeline: [string, string, string | undefined][] = [['created', t('任务创建'), row.createdAt]]
@@ -319,6 +341,7 @@ function ExternalWork({ row, queue, queueError }: { row: Task; queue?: QueueSumm
       for (const key of workStates) {
         if (trace.firstSeen[key]) timeline.push(['work:' + key, workState(key), trace.firstSeen[key]])
       }
+      if (trace.deliveryFailedAt) timeline.push(['delivery_blocked', t('交付阻塞（待对账）'), trace.deliveryFailedAt])
     }
     // claim 也初始化 last_heartbeat，只有续期后才把它展示为心跳。
     if (a.state === 'running' || a.lastHeartbeat !== a.createdAt) timeline.push(['heartbeat', t('最近心跳'), a.lastHeartbeat])
@@ -327,24 +350,53 @@ function ExternalWork({ row, queue, queueError }: { row: Task; queue?: QueueSumm
   const dates = timeline.filter(([, , date]) => date && Number.isFinite(Date.parse(date)))
     .sort((x, y) => Date.parse(x[2]!) - Date.parse(y[2]!))
   const hostLabel = trace && workLabel(trace.hostLabel) && trace.hostLabel.toLowerCase() !== 'local' ? trace.hostLabel : ''
+  const fmtUtc = (iso: string) => new Date(iso).toISOString().slice(0, 19).replace('T', ' ')
+  const lastObserved = a ? (a.state === 'running' || a.lastHeartbeat !== a.createdAt ? a.lastHeartbeat : a.createdAt) : null
   return <section className="task-work">
     <h4>{t('外部 Agent 执行')} · UTC</h4>
-    {warning && <div role="alert" className="task-warning">{t('执行失败、租约异常或状态未知，请核对工作和租约后人工处理。')}</div>}
+    {deliveryBlocked && trace?.deliveryError && <div role="alert" className="task-warning">
+      <strong>{t('交付阻塞（待对账）')}</strong> · {deliveryStageLabel(trace.deliveryStage ?? '')} · <code>{trace.deliveryError}</code>
+      <div className="task-queue-notice">{deliveryErrorHint(trace.deliveryError)}</div>
+      <div className="task-queue-notice">{t('建议下一步：在 Kettu 按请求/会话编号核对原回复；若租约仍有效且仅校验或回传受阻，可在调度器状态页执行「基于原回复重试交付」（不会重派）；否则请在 Pinfolio 收回或处理租约。')}</div>
+    </div>}
+    {deliveredUnconfirmed && <div role="alert" className="task-warning">
+      <strong>{t('暂未确认 / 等待恢复')}</strong> · {t('已收到外部回复，但尚未生成成果便签或提交验收。')}
+      <div className="task-queue-notice">{t('若调度器因网络不可达未能回传阻塞原因，系统不会伪造成功或失败；请在租约到期前核对调度器状态与 Kettu 工作记录，勿重复派发。')}</div>
+    </div>}
+    {delivering && <div role="status" className="task-queue-notice">
+      <strong>{t('回复已收 · 成果校验中')}</strong> · {t('正在校验回复、写入成果便签并提交验收。')}
+    </div>}
+    {warning && !deliveryBlocked && !deliveredUnconfirmed && <div role="alert" className="task-warning">{t('执行失败、租约异常或状态未知，请核对工作和租约后人工处理。')}</div>}
     {trace && <div className="ib-meta">
       <strong className={trace.status === 'waiting_user' || warning ? 'ib-high' : 'ib-source'}>
-        {t('最近确认')} · {workState(trace.status)}
+        {deliveryBlocked || deliveredUnconfirmed || delivering
+          ? derivedWorkStageLabel(derivedStage!)
+          : t('最近确认') + ' · ' + workState(trace.status)}
       </strong>
       <span>Bot · {[trace.botName, trace.handle, workId(trace.botId) ? trace.botId : ''].filter(v => workLabel(v) || workId(v)).filter(Boolean).join(' / ')}</span>
       <span>{t('执行主机')} · local{hostLabel ? ' · ' + hostLabel : ''}</span>
       <span>{t('选定项目')} · {workLabel(trace.project) ? trace.project : '—'}</span>
     </div>}
+    {a && <div className="ib-meta">
+      {lastObserved && <span>{t('最后成功观察')} · {fmtUtc(lastObserved)}</span>}
+      <span>{t('租约到期')} · {fmtUtc(a.leaseUntil)}</span>
+    </div>}
     {trace?.status === 'waiting_user' && active && <div role="alert" className="task-warning">{t('等待授权，请到 Kettu 核对请求。')}</div>}
-    {a && <div>Attempt #{a.id} · e{a.fencingEpoch} · {workId(a.workerIdOpaque) ? a.workerIdOpaque : '—'}
-      {workId(a.operationId) && <> · {a.operationId}</>}</div>}
     {a && <WorkLinks attempt={a} />}
     <ol>{dates.map(([id, name, date]) => <li key={id}>
-      <span>{name}</span><time dateTime={date}>{new Date(date!).toISOString().slice(0, 19).replace('T', ' ')}</time>
+      <span>{name}</span><time dateTime={date}>{fmtUtc(date!)}</time>
     </li>)}</ol>
+    {a && <details className="task-work-details">
+      <summary>{t('技术细节（脱敏）')}</summary>
+      <div className="ib-meta">
+        <span>Attempt #{a.id} · e{a.fencingEpoch} · v{a.version}</span>
+        <span>Worker: {workId(a.workerIdOpaque) ? a.workerIdOpaque : '—'}</span>
+        {workId(a.operationId) && <span>Operation: <code>{a.operationId}</code></span>}
+        {trace?.deliveryStage && <span>{t('阻塞阶段')}: <code>{trace.deliveryStage}</code></span>}
+        {trace?.deliveryError && <span>{t('阻塞代码')}: <code>{trace.deliveryError}</code></span>}
+        {trace?.deliveryFailedAt && <span>{t('阻塞时间')}: {fmtUtc(trace.deliveryFailedAt)}</span>}
+      </div>
+    </details>}
     {!trace && <p className="task-queue-notice">{t('暂无结构化工作回执，无法确认外部执行阶段。')}</p>}
     <p className="task-queue-notice">{t('时间来自任务和租约记录。工作阶段按调度器回报首次入库时间显示，心跳不代表 Bot 正在执行。')}</p>
     {(trace || a?.operationId?.startsWith('kd-')) && <p className="task-queue-notice">

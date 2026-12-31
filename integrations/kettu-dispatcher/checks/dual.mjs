@@ -147,6 +147,61 @@ async function contract(app, sql, expire) {
   a.verify()
   b.verify()
 
+  // Issue #52: delivery-blocked heartbeat metadata persists across SQLite/PG17, surfaces in Collab overview, and recovers once without re-dispatch
+  {
+    const d = worker('delivery-blocked')
+    await d.enable()
+    const blockedTask = await task('BlockedDelivery')
+    d.reply = 'not valid json'
+    await d.wake()
+    const bJob = d.state.active
+    assert.equal(bJob.taskId, blockedTask.id)
+    d.status = 'delivered'
+    await d.wake()
+    assert.equal(d.state.status, 'unknown')
+    assert.equal(d.state.active.phase, 'delivery_blocked')
+    assert.equal(d.state.active.deliveryStage, 'validating')
+    assert.equal(d.state.active.deliveryError, 'reply_invalid_json')
+    assert.equal(d.state.active.deliveryReportStatus, 'reported')
+    assert.equal(d.runs.length, 1)
+
+    const bAttempts = await owner('tasks/' + blockedTask.id + '/attempts')
+    assert.equal(bAttempts.taskVersion, bJob.taskVersion)
+    assert.equal(bAttempts.attempts[0].progressSummary, 'Kettu delivered')
+    assert.equal(bAttempts.attempts[0].kettu.deliveryStage, 'validating')
+    assert.equal(bAttempts.attempts[0].kettu.deliveryError, 'reply_invalid_json')
+    assert.ok(bAttempts.attempts[0].kettu.deliveryFailedAt)
+
+    const collab = await owner('collab/overview')
+    const issue = collab.deliveryIssues.find(x => x.taskId === blockedTask.id)
+    assert.ok(issue, 'expected delivery issue in collab overview')
+    assert.equal(issue.issueKind, 'delivery_blocked')
+    assert.equal(issue.deliveryStage, 'validating')
+    assert.equal(issue.deliveryError, 'reply_invalid_json')
+
+    // Reject invalid delivery-blocked combinations
+    const badProof = claimProofs.get(bJob.attemptId)
+    assert.equal((await rawHb({ fencingEpoch: bJob.fencingEpoch, leaseProof: badProof,
+      version: bJob.version, progress: 'Kettu delivered', externalRunId: bJob.externalRunId,
+      kettu: { ...baseKettu, status: 'delivered', deliveryStage: 'validating' } }, 'deliv-missing-err')).status, 400)
+    assert.equal((await rawHb({ fencingEpoch: bJob.fencingEpoch, leaseProof: badProof,
+      version: bJob.version, progress: 'Kettu delivered', externalRunId: bJob.externalRunId,
+      kettu: { ...baseKettu, status: 'delivered', deliveryStage: 'bad', deliveryError: 'reply_invalid_json' } }, 'deliv-bad-stage')).status, 400)
+    assert.equal((await rawHb({ fencingEpoch: bJob.fencingEpoch, leaseProof: badProof,
+      version: bJob.version, progress: 'Kettu running', externalRunId: bJob.externalRunId,
+      kettu: { ...baseKettu, status: 'running', deliveryStage: 'validating', deliveryError: 'reply_invalid_json' } }, 'deliv-wrong-status')).status, 400)
+
+    // Safe recovery: fix reply and retry delivery ONCE without re-dispatching
+    d.reply = JSON.stringify({ report: 'Recovered report', evidence: 'pinfolio-52-fixture' })
+    await d.action('deliver_retry')
+    assert.equal(d.state.status, 'in_review', d.state.error)
+    assert.equal(d.runs.length, 1)
+    assert.equal((await owner('tasks/' + blockedTask.id)).status, 'in_review')
+    const collabAfter = await owner('collab/overview')
+    assert.ok(!collabAfter.deliveryIssues.some(x => x.taskId === blockedTask.id))
+    d.verify()
+  }
+
   for (const scenario of ['failed', 'restart', 'cancel', 'reassign', 'expired', 'epoch', 'claim-lost', 'revoke']) {
     const c = worker(scenario)
     await c.enable()

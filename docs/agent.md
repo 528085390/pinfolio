@@ -204,7 +204,7 @@ PINFOLIO_LEASE_PROOF="pfl_..." node dist/pinfolio.mjs queue submit 1 --epoch 1 -
 | `queue_list` | `queue:claim` | List unblocked tasks enabled for auto-claim |
 | `queue_claim` | `queue:claim` | Atomically claim a lease and receive one-time `leaseProof` |
 | `queue_get` | `queue:claim` or `queue:report` | Read own attempt metadata (no hash or proof) |
-| `queue_heartbeat` | `queue:report` | Renew lease with redacted progress/checkpoint/external run ID |
+| `queue_heartbeat` | `queue:report` | Renew lease with redacted progress/checkpoint/external run ID; optional `kettu` metadata supports paired `deliveryStage`/`deliveryError` when `status` is `delivered`/`completed` to surface delivery blocks without re-dispatching |
 | `queue_fail` | `queue:report` | Report failure with explicit `retryClass` |
 | `queue_submit` | `queue:report` | Submit deliverable into `in_review` under lease fence and task version |
 

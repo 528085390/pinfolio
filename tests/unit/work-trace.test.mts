@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { workId, workLabel, type WorkObservation } from '../../shared/kettu.js'
+import { deriveAttemptStage, workErrorCode, workId, workLabel, type WorkObservation } from '../../shared/kettu.js'
 import { decodeTrace, nextProgress, workPrefix } from '../../server/contexts/queue/domain/work-trace.js'
 
 const base: WorkObservation = {
@@ -80,4 +80,58 @@ test('nextProgress records firstSeen timestamps, keeps sessionId immutable and b
   assert.equal(decodeTrace('plain progress'), null)
   assert.equal(decodeTrace(workPrefix + '{not-json'), null)
   assert.equal(decodeTrace(workPrefix + JSON.stringify({ ...base, firstSeen: {} })), null)
+})
+
+test('delivery-blocked metadata validates strictly, preserves deliveryFailedAt, and derives stage transitions', () => {
+  const t1 = '2026-12-31T16:59:37.000Z'
+  const t2 = '2026-12-31T17:00:08.000Z'
+  const t3 = '2026-12-31T17:00:09.000Z'
+  const t4 = '2026-12-31T17:00:20.000Z'
+  const leaseFuture = '2026-12-31T17:05:08.000Z'
+
+  assert.equal(workErrorCode('reply_invalid_json'), true)
+  assert.equal(workErrorCode('http_403'), true)
+  assert.equal(workErrorCode('Bad Code'), false)
+  assert.equal(workErrorCode('pfa_' + 'z'.repeat(43)), false)
+
+  const p1 = nextProgress({ progress_summary: '', external_run_id: null }, 'Kettu accepted', 'req-16', base, t1)
+  const p2 = nextProgress({ progress_summary: p1, external_run_id: 'req-16' }, 'Kettu delivered', 'req-16',
+    { ...base, status: 'delivered' }, t2)
+  const d2 = decodeTrace(p2)!
+  assert.equal(deriveAttemptStage({ state: 'running', lastHeartbeat: t2, leaseUntil: leaseFuture, kettu: d2 }, Date.parse(t2) + 5000), 'delivering')
+  assert.equal(deriveAttemptStage({ state: 'running', lastHeartbeat: t2, leaseUntil: leaseFuture, kettu: d2 }, Date.parse(t2) + 45000), 'delivered_unconfirmed')
+  assert.equal(deriveAttemptStage({ state: 'running', lastHeartbeat: t2, leaseUntil: leaseFuture, kettu: d2 }, Date.parse(leaseFuture) + 1), 'unknown')
+
+  // Reject incomplete pair, wrong status, invalid stage, invalid error code
+  assert.throws(() => nextProgress({ progress_summary: p2, external_run_id: 'req-16' }, 'Kettu delivered', 'req-16',
+    { ...base, status: 'delivered', deliveryStage: 'validating' }, t3))
+  assert.throws(() => nextProgress({ progress_summary: p2, external_run_id: 'req-16' }, 'Kettu delivered', 'req-16',
+    { ...base, status: 'delivered', deliveryError: 'reply_invalid_json' }, t3))
+  assert.throws(() => nextProgress({ progress_summary: p1, external_run_id: 'req-16' }, 'Kettu running', 'req-16',
+    { ...base, status: 'running', deliveryStage: 'validating', deliveryError: 'reply_invalid_json' }, t3))
+  assert.throws(() => nextProgress({ progress_summary: p2, external_run_id: 'req-16' }, 'Kettu delivered', 'req-16',
+    { ...base, status: 'delivered', deliveryStage: 'bad_stage' as any, deliveryError: 'reply_invalid_json' }, t3))
+  assert.throws(() => nextProgress({ progress_summary: p2, external_run_id: 'req-16' }, 'Kettu delivered', 'req-16',
+    { ...base, status: 'delivered', deliveryStage: 'validating', deliveryError: 'pfa_' + 'z'.repeat(43) }, t3))
+
+  // Record delivery block and keep deliveryFailedAt on repeat, update on new stage/error
+  const p3 = nextProgress({ progress_summary: p2, external_run_id: 'req-16' }, 'Kettu delivered', 'req-16',
+    { ...base, status: 'delivered', deliveryStage: 'validating', deliveryError: 'reply_invalid_json' }, t3)
+  const d3 = decodeTrace(p3)!
+  assert.equal(d3.deliveryStage, 'validating')
+  assert.equal(d3.deliveryError, 'reply_invalid_json')
+  assert.equal(d3.deliveryFailedAt, t3)
+  assert.equal(d3.firstSeen.delivered, t2)
+  assert.equal(deriveAttemptStage({ state: 'running', lastHeartbeat: t3, leaseUntil: leaseFuture, kettu: d3 }, Date.parse(t3) + 1000), 'delivery_blocked')
+  assert.equal(deriveAttemptStage({ state: 'submitted', lastHeartbeat: t3, leaseUntil: leaseFuture, kettu: d3 }, Date.parse(t3) + 1000), 'submitted')
+
+  const p4 = nextProgress({ progress_summary: p3, external_run_id: 'req-16' }, 'Kettu delivered', 'req-16',
+    { ...base, status: 'delivered', deliveryStage: 'validating', deliveryError: 'reply_invalid_json' }, t4)
+  assert.equal(decodeTrace(p4)?.deliveryFailedAt, t3)
+
+  const p5 = nextProgress({ progress_summary: p4, external_run_id: 'req-16' }, 'Kettu delivered', 'req-16',
+    { ...base, status: 'delivered', deliveryStage: 'note_create', deliveryError: 'http_403' }, t4)
+  assert.equal(decodeTrace(p5)?.deliveryStage, 'note_create')
+  assert.equal(decodeTrace(p5)?.deliveryError, 'http_403')
+  assert.equal(decodeTrace(p5)?.deliveryFailedAt, t4)
 })

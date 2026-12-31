@@ -204,7 +204,7 @@ PINFOLIO_LEASE_PROOF="pfl_..." node dist/pinfolio.mjs queue submit 1 --epoch 1 -
 | `queue_list` | `queue:claim` | 列出当前可自动领取的未阻塞任务 |
 | `queue_claim` | `queue:claim` | 原子领取任务租约，一次性返回 `leaseProof` |
 | `queue_get` | `queue:claim` 或 `queue:report` | 查询本人尝试详情（无哈希/明文凭证） |
-| `queue_heartbeat` | `queue:report` | 心跳续期并上报脱敏进展/检查点/外部运行 ID |
+| `queue_heartbeat` | `queue:report` | 心跳续期并上报脱敏进展/检查点/外部运行 ID；可选 `kettu` 元数据支持在 `delivered`/`completed` 时配对上报 `deliveryStage`/`deliveryError`，透出交付阻塞且不重派原任务 |
 | `queue_fail` | `queue:report` | 报告失败与显式 `retryClass` |
 | `queue_submit` | `queue:report` | 凭租约与任务版本原子交付至 `in_review` |
 

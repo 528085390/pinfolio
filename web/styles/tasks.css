@@ -92,3 +92,6 @@
 .task-work-link { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; max-width: 100%; }
 .task-work-links a { color: var(--accent-strong); user-select: all; }
 .task-work-copy { padding: 1px 6px; font-size: 12px; }
+.task-work-details { font-size: 12px; color: var(--muted); }
+.task-work-details summary { cursor: pointer; padding: 2px 0; color: var(--accent-strong); }
+.task-work-details code { word-break: break-all; }

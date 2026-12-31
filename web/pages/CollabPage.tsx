@@ -3,7 +3,7 @@ import { Check, RefreshCw, ShieldAlert, X } from 'lucide-react'
 import { request } from '../lib/api'
 import { Spinner } from '../components/ui'
 import { t } from '../lib/i18n'
-import { actionLabel, confirmTaskApproval, taskState } from '../lib/workflow'
+import { actionLabel, confirmTaskApproval, deliveryStageLabel, taskState } from '../lib/workflow'
 import '../styles/inbox.css'
 import '../styles/projects.css'
 
@@ -36,6 +36,26 @@ type Overview = {
     requestId: string
     version: number | null
     occurredAt: number
+  }>
+  deliveryIssues?: Array<{
+    attemptId: number
+    taskId: number
+    taskTitle: string
+    taskStatus: string
+    queueState: string
+    agentId: number | null
+    agentName: string
+    attemptNo: number
+    attemptState: string
+    externalRunId: string | null
+    operationId: string | null
+    kettuStatus: string
+    deliveryStage: string | null
+    deliveryError: string | null
+    deliveryFailedAt: string | null
+    lastHeartbeat: string
+    leaseUntil: string
+    issueKind: 'delivery_blocked' | 'delivered_unconfirmed'
   }>
   openProposalCount: number
 }
@@ -260,6 +280,28 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
           </div>
         </section>
       </div>
+
+      {!!overview.deliveryIssues?.length && <section className="proj-card" style={{ marginTop: 12 }}>
+        <h4 style={{ margin: 0 }}>{t('回传阻塞与待对账')} ({overview.deliveryIssues.length})</h4>
+        <div className="collab-scroll">
+          {overview.deliveryIssues.map(issue => <div className="collab-item" key={issue.attemptId}>
+            <div className="collab-row">
+              <button className="btn btn-ghost btn-sm" onClick={() => openTask(issue.taskId)}>
+                <strong>#{issue.taskId} · {issue.taskTitle}</strong>
+              </button>
+              <span className="proj-badge proj-badge-high">
+                {issue.issueKind === 'delivery_blocked' ? t('交付阻塞（待对账）') : t('暂未确认 / 等待恢复')}
+              </span>
+            </div>
+            <div className="collab-meta">
+              <span>{issue.agentName} · #{issue.attemptNo}</span>
+              {issue.deliveryStage && <span>{deliveryStageLabel(issue.deliveryStage)}</span>}
+              {issue.deliveryError && <code>{issue.deliveryError}</code>}
+              <span>{t('租约到期')} {new Date(issue.leaseUntil).toISOString().slice(0, 19).replace('T', ' ')} UTC</span>
+            </div>
+          </div>)}
+        </div>
+      </section>}
 
       <ProgressForm refresh={loadAll} />
 

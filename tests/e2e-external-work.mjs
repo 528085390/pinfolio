@@ -178,8 +178,87 @@ try {
   await badWork.getByText('Request ID unavailable').waitFor()
   assert.equal(await badWork.locator('a[href^="kettu://"]').count(), 0)
 
+  // Issue #52: delivery-blocked rendering in Task detail + CollabPage (zh/en, 1280/390, no leaks)
+  await page.evaluate(() => localStorage.setItem('pinboard-locale', 'zh'))
+  await page.setViewportSize({ width: 1280, height: 860 })
+  const blockedTitle = 'ExtWorkBlocked-' + Date.now()
+  const blockedTask = await ownerApi('tasks', {
+    title: blockedTitle,
+    description: 'Delivery blocked check',
+    assigneeKind: 'agent',
+    assigneeId: String(agent.id),
+    queueEnabled: true,
+    queuePolicy: 'manual_only',
+    queueLeaseTtlS: 300,
+    queueMaxAttempts: 1,
+  })
+  const blkOp = 'kd-' + blockedTask.id + '-blk52'
+  const blkClaim = await agentApi(agent.token, 'agent/queue/claim', {
+    taskId: blockedTask.id, workerId: 'kettu-e2e-worker', operationId: blkOp,
+  }, 'POST', 'ext-blk-claim-' + blockedTask.id)
+  const blkHb1 = await agentApi(agent.token, `agent/queue/attempts/${blkClaim.attemptId}/heartbeat`, {
+    fencingEpoch: blkClaim.fencingEpoch,
+    leaseProof: blkClaim.leaseProof,
+    version: blkClaim.version,
+    progress: 'Kettu accepted',
+    checkpointRef: blkOp,
+    externalRunId: 'req-e2e-52',
+    kettu: {
+      status: 'accepted', sessionId: 'sess-e2e-52', botId: 'bot-e2e', botName: 'E2E Bot',
+      handle: '@e2ebot', host: 'local', hostLabel: 'lab-host', project: 'Pinfolio',
+    },
+  }, 'POST', 'ext-blk-hb1-' + blockedTask.id)
+  await agentApi(agent.token, `agent/queue/attempts/${blkClaim.attemptId}/heartbeat`, {
+    fencingEpoch: blkClaim.fencingEpoch,
+    leaseProof: blkClaim.leaseProof,
+    version: blkHb1.version,
+    progress: 'Kettu delivered',
+    checkpointRef: blkOp,
+    externalRunId: 'req-e2e-52',
+    kettu: {
+      status: 'delivered', sessionId: 'sess-e2e-52', botId: 'bot-e2e', botName: 'E2E Bot',
+      handle: '@e2ebot', host: 'local', hostLabel: 'lab-host', project: 'Pinfolio',
+      deliveryStage: 'validating', deliveryError: 'reply_fence_invalid_json',
+    },
+  }, 'POST', 'ext-blk-hb2-' + blockedTask.id)
+
+  await page.goto(BASE + '/tasks')
+  await page.locator('.ib-row', { hasText: blockedTitle }).click()
+  const blkDialog = page.getByRole('dialog')
+  const blkWork = blkDialog.locator('.task-work')
+  await blkWork.getByText('交付阻塞（待对账）').first().waitFor()
+  await blkWork.getByText('reply_fence_invalid_json').first().waitFor()
+  await blkWork.getByText(/基于原回复重试交付/).waitFor()
+  await blkWork.getByText(/最后成功观察/).waitFor()
+  await blkWork.getByText(/租约到期/).waitFor()
+  const blkQueue = blkDialog.locator('.task-queue-section')
+  await blkQueue.getByText('交付阻塞（待对账）').first().waitFor()
+  assert.ok(!(await blkQueue.locator('.task-queue-attempt strong').innerText()).includes('运行中'))
+  const blkText = await blkDialog.innerText()
+  assert.ok(!blkText.includes('@kettu/1'))
+  assert.ok(!blkText.includes(blkClaim.leaseProof))
+  assert.ok(!blkText.includes(agent.token))
+  await fits(blkDialog)
+
+  // CollabPage displays the delivery issue
+  await page.goto(BASE + '/collab')
+  const issueCard = page.locator('section.proj-card', { hasText: '回传阻塞与待对账' })
+  await issueCard.waitFor()
+  await issueCard.getByText(blockedTitle).waitFor()
+  await issueCard.getByText('reply_fence_invalid_json').waitFor()
+
+  // Narrow viewport + English locale check for blocked delivery
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.evaluate(() => localStorage.setItem('pinboard-locale', 'en'))
+  await page.goto(BASE + '/tasks')
+  await page.locator('.ib-row', { hasText: blockedTitle }).click()
+  const enBlk = page.getByRole('dialog').locator('.task-work')
+  await enBlk.getByText('Delivery blocked (reconciliation needed)').first().waitFor()
+  await enBlk.getByText('Retry delivery from reply').waitFor()
+  await fits(page.getByRole('dialog'))
+
   assert.deepEqual(errors, [], 'unexpected console/page errors: ' + errors.join('; '))
-  console.log('PASS e2e-external-work (zh/en, 1280/390, links, null session, waiting_user, invalid id, no leaks)')
+  console.log('PASS e2e-external-work (zh/en, 1280/390, links, null session, waiting_user, invalid id, delivery_blocked, collab, no leaks)')
 } finally {
   await browser.close()
 }

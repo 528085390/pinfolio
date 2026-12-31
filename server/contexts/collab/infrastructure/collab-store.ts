@@ -3,6 +3,8 @@ import { ForbiddenError, NotFoundError, UnauthorizedError } from '../../../share
 import { redactSecrets } from '../../../secrets/crypto.js'
 import { authorize, type Agent } from '../../identity/domain/agent.js'
 import { identity, taskRange } from '../../identity/infrastructure/agent-store.js'
+import { decodeTrace, workPrefix } from '../../queue/domain/work-trace.js'
+import { deriveAttemptStage } from '../../../../shared/kettu.js'
 import {
   conflict,
   positiveId,
@@ -185,11 +187,61 @@ function* overview(): Steps<Row> {
 
   const [propCount] = yield query("SELECT COUNT(*) AS cnt FROM agent_proposals WHERE status='open'")
 
+  const issueRows = yield query(
+    `SELECT qa.id, qa.task_id, qa.agent_id, qa.attempt_no, qa.state, qa.progress_summary,
+            qa.external_run_id, qa.operation_id, qa.last_heartbeat, qa.lease_until,
+            t.title AS task_title, t.status AS task_status, t.queue_state,
+            a.name AS agent_name
+     FROM queue_attempts qa
+     JOIN tasks t ON t.id = qa.task_id
+     LEFT JOIN agent_tokens a ON a.id = qa.agent_id
+     WHERE qa.progress_summary LIKE ?
+       AND qa.state IN ('leased','running','expired','failed','cancelled')
+     ORDER BY qa.id DESC LIMIT 50`,
+    workPrefix + '%',
+  )
+  const deliveryIssues: Row[] = []
+  for (const r of issueRows) {
+    const trace = decodeTrace(String(r.progress_summary ?? ''))
+    if (!trace) continue
+    const state = String(r.state)
+    const lastHeartbeat = iso(r.last_heartbeat)
+    const leaseUntil = iso(r.lease_until)
+    const stage = deriveAttemptStage({ state, lastHeartbeat, leaseUntil, kettu: trace }, now)
+    const isBlocked = Boolean(trace.deliveryStage && trace.deliveryError)
+    const isUnconfirmed = (state === 'leased' || state === 'running')
+      && (trace.status === 'delivered' || trace.status === 'completed')
+      && (stage === 'delivered_unconfirmed' || stage === 'unknown')
+    if (!isBlocked && !isUnconfirmed) continue
+    deliveryIssues.push({
+      attemptId: positiveId(r.id),
+      taskId: positiveId(r.task_id),
+      taskTitle: String(r.task_title ?? ''),
+      taskStatus: String(r.task_status ?? ''),
+      queueState: String(r.queue_state ?? ''),
+      agentId: r.agent_id == null ? null : positiveId(r.agent_id),
+      agentName: r.agent_id == null ? 'agent' : String(r.agent_name ?? `agent#${r.agent_id}`),
+      attemptNo: Number(r.attempt_no),
+      attemptState: state,
+      externalRunId: r.external_run_id == null ? null : String(r.external_run_id),
+      operationId: r.operation_id == null ? null : String(r.operation_id),
+      kettuStatus: trace.status,
+      deliveryStage: trace.deliveryStage ?? null,
+      deliveryError: trace.deliveryError ?? null,
+      deliveryFailedAt: trace.deliveryFailedAt ?? null,
+      lastHeartbeat,
+      leaseUntil,
+      issueKind: isBlocked ? 'delivery_blocked' : 'delivered_unconfirmed',
+    })
+    if (deliveryIssues.length >= 20) break
+  }
+
   return {
     agents,
     ownerActiveTasks: unassignedTasks,
     reviewQueue,
     receipts,
+    deliveryIssues,
     openProposalCount: Number(propCount?.cnt ?? 0),
   }
 }

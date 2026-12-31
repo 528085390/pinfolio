@@ -31,6 +31,55 @@ export const attemptState = (key: string) => (({
   submitted: t('已提交验收'),
   cancelled: t('已取消/收回'),
 } as Record<string, string>)[key] ?? key)
+export const deliveryStageLabel = (stage: string) => (({
+  validating: t('成果校验'),
+  note_create: t('创建成果便签'),
+  submit: t('提交验收'),
+} as Record<string, string>)[stage] ?? stage)
+export const derivedWorkStageLabel = (stage: string) => (({
+  claimed: t('已领取'),
+  running: t('执行中'),
+  waiting_user: t('等待授权'),
+  delivering: t('回复已收 · 成果校验中'),
+  delivered_unconfirmed: t('暂未确认 / 等待恢复'),
+  delivery_blocked: t('交付阻塞（待对账）'),
+  submitted: t('已提交待验收'),
+  failed: t('执行失败'),
+  cancelled: t('已取消'),
+  unknown: t('状态未知 / 待恢复'),
+} as Record<string, string>)[stage] ?? stage)
+export const deliveryErrorHint = (code?: string | null): string => {
+  switch (code) {
+    case 'reply_invalid_json':
+    case 'reply_fence_invalid_json':
+      return t('Kettu 回复不是合法 JSON 对象（或代码围栏内仍非 JSON）。请核对原回复，不要盲目重派。')
+    case 'missing_evidence':
+      return t('Kettu 回复缺少非空的 report 或 evidence 字段。请核对原回复后补充或人工处理。')
+    case 'incomplete_reply':
+      return t('Kettu 回复被截断或不完整。请到 Kettu 检查完整工作记录，勿自动提交。')
+    case 'reply_too_long':
+      return t('Kettu 回复超出长度上限。请精简后人工处理，不要重复执行原任务。')
+    case 'unsafe_content':
+      return t('回复触发安全拦截（可能含凭据、本机绝对路径或控制字符）。原回复未入库，请人工脱敏核对。')
+    case 'http_403':
+      return t('权限被拒绝（HTTP 403）。请检查 Agent 令牌是否具备 notes:write / queue:report 及任务归属。')
+    case 'http_409':
+      return t('租约版本、纪元或任务状态冲突（HTTP 409）。请先核对队列尝试与任务版本，再决定是否恢复。')
+    case 'http_408':
+    case 'offline':
+    case 'unconfirmed':
+      return t('网络或回执暂未确认。请先查原幂等键回执与 Kettu 工作记录，避免重复写入或重派。')
+    case 'note_create_failed':
+      return t('成果便签创建失败。请检查便签权限与服务状态后重试交付。')
+    case 'submit_failed':
+      return t('队列提交验收失败。请核对结果便签是否已创建及租约状态。')
+    default:
+      if (code && /^http_5/.test(code)) {
+        return t('服务端异常（HTTP 5xx）。请核对原回执状态，确认未提交后再重试交付。')
+      }
+      return t('交付阶段受阻。请核对 Kettu 原回复与 Pinfolio 租约，勿盲目重派原任务。')
+  }
+}
 export const taskActivity = (key: string) => (({ create: t('创建任务'), update: t('更新任务'), submit: t('提交验收'),
   approve: t('验收通过'), reject: t('退回修改'), cancel: t('取消任务'), reopen: t('重新开启'),
   add_dependency: t('添加前置'), remove_dependency: t('移除前置'),

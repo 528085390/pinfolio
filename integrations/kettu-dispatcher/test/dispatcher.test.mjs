@@ -500,3 +500,235 @@ test('waiting_user notice is displayed and secret path in task.title never enter
   assert.ok(page.includes('waiting_user'))
   h.verify()
 })
+
+test('issue #52: reply validation codes, code fence stripping, bidi/path/length rejection, and blocked heartbeat', async () => {
+  // Valid single outer code fence succeeds without blocking
+  const hFenceOk = mock()
+  hFenceOk.reply = '```json\n' + JSON.stringify({ report: 'Fenced report ok', evidence: 'unit-test-pass' }) + '\n```'
+  await hFenceOk.enable()
+  await hFenceOk.wake()
+  hFenceOk.status = 'delivered'
+  await hFenceOk.wake()
+  assert.equal(hFenceOk.state.status, 'in_review', hFenceOk.state.error)
+  assert.equal(hFenceOk.runs.length, 1)
+  hFenceOk.verify()
+
+  const cases = [
+    ['bad json', 'not-json-at-all', 'reply_invalid_json'],
+    ['array json', '["a","b"]', 'reply_invalid_json'],
+    ['fenced bad json', '```json\n{bad json\n```', 'reply_fence_invalid_json'],
+    ['prose around json', 'Done! ' + reply, 'reply_invalid_json'],
+    ['missing report', JSON.stringify({ evidence: 'ok' }), 'missing_evidence'],
+    ['missing evidence', JSON.stringify({ report: 'ok' }), 'missing_evidence'],
+    ['placeholder evidence', JSON.stringify({ report: 'ok', evidence: 'done' }), 'missing_evidence'],
+    ['too long', JSON.stringify({ report: 'x'.repeat(16050), evidence: 'ok' }), 'reply_too_long'],
+    ['windows path', JSON.stringify({ report: 'ok', evidence: 'C:\\private\\file.txt' }), 'unsafe_content'],
+    ['unix path', JSON.stringify({ report: 'ok', evidence: '/etc/shadow' }), 'unsafe_content'],
+    ['bidi RLO', JSON.stringify({ report: 'ok \u202eabc', evidence: 'test-1' }), 'unsafe_content'],
+    ['bidi RLM', JSON.stringify({ report: 'ok \u200fabc', evidence: 'test-1' }), 'unsafe_content'],
+    ['arabic letter mark', JSON.stringify({ report: 'ok \u061cabc', evidence: 'test-1' }), 'unsafe_content'],
+    ['control esc', JSON.stringify({ report: 'ok \u001b[31m', evidence: 'test-1' }), 'unsafe_content'],
+    ['credential', JSON.stringify({ report: 'token=supersecret123', evidence: 'test-1' }), 'unsafe_content'],
+  ]
+
+  for (const [name, badReply, expectedCode] of cases) {
+    const sentHeartbeats = []
+    const h = mock()
+    h.intercept = (path, init) => {
+      if (path.endsWith('/heartbeat') && init.body) sentHeartbeats.push(JSON.parse(init.body))
+    }
+    await h.enable()
+    await h.wake()
+    h.status = 'delivered'
+    h.reply = badReply
+    await h.wake()
+    assert.equal(h.state.status, 'unknown', name)
+    assert.equal(h.state.mode, 'paused', name)
+    assert.equal(h.state.error, expectedCode, name)
+    assert.equal(h.state.active.phase, 'delivery_blocked', name)
+    assert.equal(h.state.active.deliveryStage, 'validating', name)
+    assert.equal(h.state.active.deliveryError, expectedCode, name)
+    assert.equal(h.state.active.deliveryReportStatus, 'reported', name)
+    assert.equal(h.state.active.externalRunId, 'request-1', name)
+    assert.equal(h.runs.length, 1, name)
+    assert.ok(!h.calls.some(c => c.path === 'notes' || c.path.endsWith('/submit')), name)
+    const lastHb = sentHeartbeats.at(-1)
+    assert.equal(lastHb.kettu.status, 'delivered', name)
+    assert.equal(lastHb.kettu.deliveryStage, 'validating', name)
+    assert.equal(lastHb.kettu.deliveryError, expectedCode, name)
+    // Raw reply must never appear in persisted state or status view
+    const stateText = JSON.stringify(h.state)
+    const viewText = JSON.stringify(await h.view())
+    assert.ok(viewText.includes('交付阻塞') && viewText.includes(expectedCode), name)
+    assert.ok(viewText.includes('deliver_retry'), name)
+    assert.ok(!stateText.includes('supersecret123') && !viewText.includes('supersecret123'), name)
+    assert.ok(!stateText.includes('not-json-at-all') && !viewText.includes('not-json-at-all'), name)
+    h.verify()
+  }
+
+  // Safe recovery: deliver_retry re-validates updated reply and submits ONCE without re-dispatching
+  const hr = mock()
+  await hr.enable()
+  await hr.wake()
+  hr.status = 'delivered'
+  hr.reply = 'invalid raw reply'
+  await hr.wake()
+  assert.equal(hr.state.active.phase, 'delivery_blocked')
+  assert.equal(hr.runs.length, 1)
+  hr.reply = reply
+  await hr.action('deliver_retry')
+  assert.equal(hr.state.status, 'in_review', hr.state.error)
+  assert.equal(hr.state.mode, 'paused')
+  assert.equal(hr.runs.length, 1)
+  assert.equal(hr.calls.filter(c => c.path === 'notes').length, 1)
+  assert.equal(hr.calls.filter(c => c.path.endsWith('/submit')).length, 1)
+  hr.verify()
+
+  // Restart loses in-memory deliveryProof -> deliver_retry must refuse cleanly
+  const hRestart = mock()
+  await hRestart.enable()
+  await hRestart.wake()
+  hRestart.status = 'delivered'
+  hRestart.reply = 'bad'
+  await hRestart.wake()
+  hRestart.restart()
+  assert.equal((await hRestart.action('deliver_retry')).error, 'proof_lost')
+  const restartView = JSON.stringify(await hRestart.view())
+  assert.ok(!restartView.includes('"id":"deliver_retry"'))
+  hRestart.verify()
+
+  // Pause clears deliveryProof -> deliver_retry refuses
+  const hPause = mock()
+  await hPause.enable()
+  await hPause.wake()
+  hPause.status = 'delivered'
+  hPause.reply = 'bad'
+  await hPause.wake()
+  await hPause.action('pause')
+  assert.equal((await hPause.action('deliver_retry')).error, 'proof_lost')
+  hPause.verify()
+})
+
+test('issue #52: note 403/5xx, submit 403/409/5xx/408, offline, and idempotent retry recovery', async () => {
+  // note 403 -> reports note_create/http_403; after fix, deliver_retry uses new key and submits ONCE
+  {
+    const h = mock()
+    let denyNote = true
+    const heartbeats = []
+    h.intercept = (path, init) => {
+      if (path.endsWith('/heartbeat') && init.body) heartbeats.push(JSON.parse(init.body))
+      if (path === 'notes' && denyNote) return { status: 403, body: JSON.stringify({ message: 'forbidden' }) }
+    }
+    await h.enable()
+    await h.wake()
+    h.status = 'delivered'
+    await h.wake()
+    assert.equal(h.state.active.deliveryStage, 'note_create')
+    assert.equal(h.state.active.deliveryError, 'http_403')
+    assert.equal(h.state.active.deliveryReportStatus, 'reported')
+    assert.equal(heartbeats.at(-1).kettu.deliveryError, 'http_403')
+    const firstNoteKey = h.calls.filter(c => c.path === 'notes')[0].key
+    denyNote = false
+    await h.action('deliver_retry')
+    assert.equal(h.state.status, 'in_review', h.state.error)
+    assert.equal(h.runs.length, 1)
+    const noteKeys = h.calls.filter(c => c.path === 'notes').map(c => c.key)
+    assert.equal(noteKeys.length, 2)
+    assert.notEqual(noteKeys[0], noteKeys[1])
+    assert.ok(noteKeys[1].endsWith(':note-r1'), firstNoteKey + ' vs ' + noteKeys[1])
+    assert.equal(h.calls.filter(c => c.path.endsWith('/submit')).length, 1)
+    h.verify()
+  }
+
+  // note 500 without committed receipt -> unconfirmed, retry refuses to duplicate note
+  {
+    const h = mock()
+    h.intercept = path => {
+      if (path === 'notes') return { status: 500, body: '{}' }
+    }
+    await h.enable()
+    await h.wake()
+    h.status = 'delivered'
+    await h.wake()
+    assert.equal(h.state.active.deliveryStage, 'note_create')
+    assert.equal(h.state.active.deliveryError, 'unconfirmed')
+    assert.equal((await h.action('deliver_retry')).error, 'unconfirmed')
+    assert.equal(h.calls.filter(c => c.path === 'notes').length, 1)
+    assert.equal(h.runs.length, 1)
+    h.verify()
+  }
+
+  // submit 403 / 409 -> keeps noteId, skips creating second note on deliver_retry
+  for (const status of [403, 409]) {
+    const h = mock()
+    let failSubmit = true
+    h.intercept = path => {
+      if (path.endsWith('/submit') && failSubmit) return { status, body: '{}' }
+    }
+    await h.enable()
+    await h.wake()
+    h.status = 'delivered'
+    await h.wake()
+    assert.equal(h.state.active.deliveryStage, 'submit')
+    assert.equal(h.state.active.deliveryError, 'http_' + status)
+    assert.equal(h.state.active.noteId, 5)
+    failSubmit = false
+    await h.action('deliver_retry')
+    assert.equal(h.state.status, 'in_review', h.state.error)
+    assert.equal(h.calls.filter(c => c.path === 'notes').length, 1)
+    assert.equal(h.calls.filter(c => c.path.endsWith('/submit')).length, 2)
+    assert.equal(h.runs.length, 1)
+    h.verify()
+  }
+
+  // submit 500 and timeout (408) -> unconfirmed, never blind double-submit
+  for (const status of [500, 408]) {
+    const h = mock()
+    h.intercept = path => {
+      if (path.endsWith('/submit')) return { status, body: '{}' }
+    }
+    await h.enable()
+    await h.wake()
+    h.status = 'delivered'
+    await h.wake()
+    assert.equal(h.state.active.deliveryStage, 'submit')
+    assert.equal(h.state.active.deliveryError, 'unconfirmed')
+    assert.equal(h.state.active.noteId, 5)
+    assert.equal((await h.action('deliver_retry')).error, 'unconfirmed')
+    assert.equal(h.calls.filter(c => c.path.endsWith('/submit')).length, 1)
+    h.verify()
+  }
+
+  // network unreachable during note create -> offline report status, does not fabricate success/failure
+  {
+    const h = mock()
+    h.intercept = path => {
+      if (path === 'notes') throw new Error('network down')
+    }
+    await h.enable()
+    await h.wake()
+    h.status = 'delivered'
+    await h.wake()
+    assert.equal(h.state.status, 'unknown')
+    assert.equal(h.state.active.deliveryStage, 'note_create')
+    assert.equal(h.state.active.deliveryError, 'unconfirmed')
+    assert.equal(h.state.active.deliveryReportStatus, 'reported')
+    h.verify()
+  }
+  {
+    const h = mock()
+    h.intercept = path => {
+      if (path === 'notes' || path === 'operation') throw new Error('network down')
+    }
+    await h.enable()
+    await h.wake()
+    h.status = 'delivered'
+    await h.wake()
+    assert.equal(h.state.status, 'unknown')
+    assert.equal(h.state.active.deliveryStage, 'note_create')
+    assert.equal(h.state.active.deliveryError, 'offline')
+    assert.equal(h.state.active.deliveryReportStatus, 'offline')
+    assert.equal(h.runs.length, 1)
+    h.verify()
+  }
+})
