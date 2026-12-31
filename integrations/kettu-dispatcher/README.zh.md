@@ -1,6 +1,6 @@
 # Pinfolio 本地 Kettu 调度器
 
-可选插件 0.1.0，适用于一台执行主机、一个 Pinfolio Agent、一个本机 Bot 和一个工作项目，并发固定为 1。默认暂停。Pinfolio 负责任务、授权、租约和最终验收。插件主动拉取，仅把任务标题、说明、项目名和关联编号交给 Bot，把报告和证据写回便签。无需开放端口、启用 Webhook 或新增数据库迁移（结构化 Kettu 元数据复用 `queue_attempts.progress_summary`）。
+可选插件 0.1.0，适用于一台执行主机、一个 Pinfolio Agent、一个本机 Bot 和一个工作项目，并发固定为 1。默认暂停。Pinfolio 负责任务、授权、租约和最终验收。插件主动拉取，仅把任务标题、说明、项目名和关联编号交给 Bot，把报告和证据写回便签。无需开放端口、启用 Webhook 或新增数据库迁移（结构化 Kettu 元数据复用 `queue_attempts.progress_summary`）。请勿在同一 Agent 令牌/队列上与 [`pinfolio-channel`](../kettu-channel/README.zh.md) 同时自动领取。
 
 **真实 Kettu 验收待执行。** 下文区分本机接口核对、隔离测试与试点条件。请先用无副作用的专用 Bot 和测试实例验证。
 

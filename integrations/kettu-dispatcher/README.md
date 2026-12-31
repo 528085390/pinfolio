@@ -2,7 +2,7 @@
 
 [中文说明](README.zh.md)
 
-Optional plugin 0.1.0 for one execution computer, one Pinfolio Agent, one local Bot and one project. Concurrency is one. Starts paused. Pinfolio owns tasks, leases and review. The plugin pulls over HTTPS, sends the task title, description, project name and correlation IDs to the Bot, and writes a report and evidence back for owner review. No inbound listener, Webhook or Pinfolio database migration is required (structured Kettu metadata reuses `queue_attempts.progress_summary`).
+Optional plugin 0.1.0 for one execution computer, one Pinfolio Agent, one local Bot and one project. Concurrency is one. Starts paused. Pinfolio owns tasks, leases and review. The plugin pulls over HTTPS, sends the task title, description, project name and correlation IDs to the Bot, and writes a report and evidence back for owner review. No inbound listener, Webhook or Pinfolio database migration is required (structured Kettu metadata reuses `queue_attempts.progress_summary`). Do not run automatically alongside [`pinfolio-channel`](../kettu-channel/README.md) on the same Agent token/queue.
 
 **Live Kettu acceptance is pending.** Use an isolated test instance and a dedicated Bot with no side effects first.
 
