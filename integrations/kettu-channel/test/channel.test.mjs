@@ -128,6 +128,57 @@ test('manifest declares minimal permissions and safe per-Bot connection schema',
   assert.equal(ext.views[0].page, true)
 })
 
+test('manifest botChannels texts and counts stay within Kettu 0.2.1 limits', () => {
+  // Mirrors Kettu 0.2.1 src/shared/plugin-bot-channels.ts PLUGIN_BOT_CHANNEL_LIMITS
+  const limits = {
+    channels: 8,
+    title: 80,
+    description: 300,
+    shortLabel: 8,
+    howToAsk: 120,
+    connectionFields: 8,
+    noun: 40,
+    help: 300,
+  }
+  const assertWithin = (value, max, label) => {
+    if (typeof value === 'string') {
+      assert.ok(value.length > 0, `${label} must be non-empty`)
+      assert.ok(value.length <= max, `${label} JS length ${value.length} > ${max}`)
+      const cp = [...value].length
+      assert.ok(cp <= max, `${label} code point length ${cp} > ${max}`)
+      return
+    }
+    assert.ok(value && typeof value === 'object' && !Array.isArray(value), `${label} must be string or locale map`)
+    const entries = Object.entries(value)
+    assert.ok(entries.length > 0, `${label} locale map must be non-empty`)
+    for (const [lang, text] of entries) {
+      assert.equal(typeof text, 'string', `${label}.${lang} must be string`)
+      assertWithin(text, max, `${label}.${lang}`)
+    }
+  }
+
+  const manifest = JSON.parse(readFileSync(new URL('../plugin.json', import.meta.url), 'utf8'))
+  const ext = manifest.extensions['sh.kettu']
+  assert.deepEqual(ext.permissions, ['bots.bridge', 'network:pinfolio.invalid'])
+  assert.ok(ext.botChannels.length >= 1 && ext.botChannels.length <= limits.channels)
+  assertWithin(ext.description, limits.description, 'extensions["sh.kettu"].description')
+
+  const ch = ext.botChannels[0]
+  assert.deepEqual(ch.capabilities, { direct: false, group: true, pairing: false, replyModes: ['full'] })
+  assert.equal(ch.roles.length, 1)
+  assert.equal(ch.roles[0].id, 'pinfolio-queue')
+  assert.equal(ch.roles[0].default, 'ask')
+  assert.deepEqual(ch.roles[0].choices, ['ignore', 'ask'])
+  assert.ok(ch.connection.fields.length <= limits.connectionFields)
+
+  assertWithin(ch.shortLabel, limits.shortLabel, 'botChannels[0].shortLabel')
+  assertWithin(ch.title, limits.title, 'botChannels[0].title')
+  assertWithin(ch.description, limits.description, 'botChannels[0].description')
+  assertWithin(ch.howToAsk, limits.howToAsk, 'botChannels[0].howToAsk')
+  assertWithin(ch.connection.noun, limits.noun, 'botChannels[0].connection.noun')
+  assertWithin(ch.connection.help, limits.help, 'botChannels[0].connection.help')
+})
+
 test('prepare.mjs pins HTTPS origin and rejects invalid origins', async () => {
   const root = mkdtempSync(join(tmpdir(), 'pf-ch-prep-'))
   try {

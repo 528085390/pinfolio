@@ -18,7 +18,7 @@
         "zh-CN": "Pinfolio 渠道"
       },
       "description": {
-        "en": "Bridges one fixed HTTPS Pinfolio Agent queue into a Kettu Bot through the official Bot Channel API. Sends task titles, descriptions, and correlation IDs to chatId \"pinfolio-queue\" and writes Bot replies back to Pinfolio result notes for owner review. Uses only bots.bridge and the pinned HTTPS origin.",
+        "en": "Bridges one fixed HTTPS Pinfolio Agent queue to a Kettu Bot via Bot Channel API. Sends task titles, descriptions, and IDs to chatId \"pinfolio-queue\" and writes replies to result notes for owner review. Uses only bots.bridge and the pinned HTTPS origin.",
         "zh-CN": "通过 Kettu 官方 Bot Channel API 将一个固定 HTTPS Pinfolio Agent 队列接入指定 Bot。任务标题、描述与关联编号仅投递到 chatId \"pinfolio-queue\"，Bot 回复写回 Pinfolio 结果便签供 owner 验收。仅申请 bots.bridge 与固定 HTTPS 域名网络权限。"
       },
       "script": "./sh.kettu/main.js",
@@ -64,8 +64,8 @@
               "zh-CN": "Pinfolio 连接"
             },
             "help": {
-              "en": "Add this connection in Bot Settings > Entries with a dedicated Pinfolio Agent token (tasks:read, tasks:write, queue:claim, queue:report, notes:read, notes:write) and Worker ID. Once connected, allow chatId \"pinfolio-queue\" in group access and approve the \"pinfolio-queue\" role (ask). Only reads queued tasks and writes results back; no public port is opened. Do not enable alongside pinfolio-dispatcher on the same token/queue.",
-              "zh-CN": "请在 Bot 设置 › 入口 添加此连接，填入专用 Pinfolio Agent 令牌（仅勾选 tasks:read/write、queue:claim/report、notes:read/write 六项）与 Worker ID。添加后允许来源 chatId \"pinfolio-queue\" 入群，并同意 \"pinfolio-queue\" 角色（ask）。仅拉取任务与回写结果，不开公网端口。请勿在同一令牌/队列上同时启用 pinfolio-dispatcher。"
+              "en": "Add in Bot Settings > Entries with a dedicated token (6 tasks/queue/notes scopes) & Worker ID. First allow chatId \"pinfolio-queue\" and approve role \"pinfolio-queue\" (ask). Only bots.bridge + fixed domain; no public port. Do not run with pinfolio-dispatcher on the same token/queue.",
+              "zh-CN": "请在 Bot 设置 › 入口 添加连接，填入专用 Pinfolio Agent 令牌（仅勾选 tasks:read/write、queue:claim/report、notes:read/write 六项）与 Worker ID。首次允许 chatId \"pinfolio-queue\" 入群并同意 \"pinfolio-queue\" 角色（ask）。仅用 bots.bridge 与固定域，不开公网端口。请勿与 pinfolio-dispatcher 在同一令牌/队列同时启用。"
             },
             "ownerIdentity": "connection",
             "fields": [
