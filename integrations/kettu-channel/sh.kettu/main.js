@@ -529,7 +529,7 @@ function buildInboundText(api, job, task) {
   job.taskTitle = label(task.title, 512) || '[redacted]'
 
   const rawDesc = task.description
-  check(!sensitive(rawDesc) && !api.hasSecret(rawDesc), 'unsafe_content')
+  check(!privateText(rawDesc) && !api.hasSecret(rawDesc), 'unsafe_content')
   const descText = rawDesc.length > MAX_DESC_IN_PROMPT
     ? clip(rawDesc, MAX_DESC_IN_PROMPT) + '\n[description truncated to ' + MAX_DESC_IN_PROMPT + ' chars]'
     : rawDesc
@@ -548,7 +548,7 @@ function buildInboundText(api, job, task) {
     descText || '(empty)',
   ].join('\n')
 
-  check(!sensitive(text) && !api.hasSecret(text) && !text.includes('\0'), 'unsafe_content')
+  check(!privateText(text) && !api.hasSecret(text) && !text.includes('\0'), 'unsafe_content')
   return text
 }
 
@@ -557,7 +557,7 @@ function buildNoteAndSummary(api, job, body) {
   check(trimmed.length > 0, 'empty_reply')
   const trunc = detectTruncation(body)
   check(!trunc.truncated, 'truncated_reply')
-  check(!sensitive(body) && !api.hasSecret(body) && !body.includes('\0'), 'unsafe_content')
+  check(!privateText(body) && !api.hasSecret(body) && !body.includes('\0'), 'unsafe_content')
 
   const botDisplay = job.botHandle
     ? (job.botName ? job.botName + ' (@' + job.botHandle + ')' : '@' + job.botHandle)
@@ -569,7 +569,7 @@ function buildNoteAndSummary(api, job, body) {
     'Session/Request ID: unavailable (Kettu Bot Channel does not expose sessionId/requestId)',
   ]
   const content = ['# ' + (job.taskTitle || '[redacted]'), ...header, '## Report', trimmed].join('\n\n')
-  check(content.length <= MAX_NOTE_CONTENT && !sensitive(content) && !api.hasSecret(content) && !content.includes('\0'), 'unsafe_content')
+  check(content.length <= MAX_NOTE_CONTENT && !privateText(content) && !api.hasSecret(content) && !content.includes('\0'), 'unsafe_content')
 
   const summary = [
     job.taskTitle || '[redacted]',
@@ -577,7 +577,7 @@ function buildNoteAndSummary(api, job, body) {
     'Report: ' + clip(trimmed, 3000),
   ].join('\n')
   const finalSummary = summary.length <= MAX_SUBMIT_SUMMARY ? summary : clip(summary, MAX_SUBMIT_SUMMARY)
-  check(!sensitive(finalSummary) && !api.hasSecret(finalSummary) && !finalSummary.includes('\0'), 'unsafe_content')
+  check(!privateText(finalSummary) && !api.hasSecret(finalSummary) && !finalSummary.includes('\0'), 'unsafe_content')
 
   return { content, summary: finalSummary }
 }
@@ -701,7 +701,7 @@ async function startClaimAndDispatch(api, state, conn, item) {
   const action = typeof inboundRes?.action === 'string' ? inboundRes.action : null
   if (action === 'ignored') throw new Fault('inbound_ignored')
   if (action === 'deduped') throw new Fault('inbound_deduped')
-  if (action !== 'routed' && inboundRes?.accepted !== true) throw new Fault('inbound_rejected')
+  if (action !== 'routed') throw new Fault('inbound_rejected')
 
   job.phase = 'tracking'
   job.lastConfirmedStatus = 'dispatched'
@@ -1207,6 +1207,18 @@ async function renderView({ view, locale }) {
     })
   }
 
+  if (isUnknown && state.error === 'inbound_ignored') {
+    blocks.push({
+      type: 'notice',
+      tone: 'warning',
+      title: t('等待主人允许群组与角色接入', 'Waiting for owner group and role approval'),
+      text: t(
+        'Kettu 返回 inbound_ignored：请打开目标 Bot 的「设置 › 入口」，允许来源 chatId "pinfolio-queue" 入群并同意角色 "pinfolio-queue"（ask）。完成后核对任务状态与 Pinfolio 租约，必要时先对账并解除锁定再恢复轮询。',
+        'Kettu returned inbound_ignored: open the target Bot Settings > Entries, allow chatId "pinfolio-queue" in group access, and approve role "pinfolio-queue" (ask). Then reconcile the lease and unlock before resuming.',
+      ),
+    })
+  }
+
   if (isUnknown) {
     blocks.push({
       type: 'notice',
@@ -1217,7 +1229,7 @@ async function renderView({ view, locale }) {
         'Restarting drops the in-memory lease proof, and interrupted/truncated/unsafe replies never auto-submit. Check the matching chat in Kettu, resolve the lease in Pinfolio, then unlock (remains paused).',
       ),
       actions: [
-        { id: 'check', label: t('只读对账', 'Reconcile') },
+        { id: 'check', label: t('对账（可清理已完成的本地锁）', 'Reconcile (clears finished local hold)') },
         {
           id: 'recover',
           label: t('解除锁定并保持暂停', 'Unlock and stay paused'),

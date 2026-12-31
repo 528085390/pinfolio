@@ -309,8 +309,16 @@ test('empty, truncated, and secret-bearing replies halt auto-submission', async 
   }
 })
 
-test('non-routed inbound halts without blind replay', async () => {
-  for (const outcome of [{ accepted: false, action: 'ignored' }, { accepted: false, action: 'deduped' }, 'throw']) {
+test('non-routed inbound (including accepted:true) halts without blind replay and ignored shows targeted notice', async () => {
+  const outcomes = [
+    [{ accepted: false, action: 'ignored', reason: 'Waiting for owner to let this group in' }, 'inbound_ignored'],
+    [{ accepted: true, action: 'ignored', reason: 'Waiting for owner to let this group in' }, 'inbound_ignored'],
+    [{ accepted: false, action: 'deduped' }, 'inbound_deduped'],
+    [{ accepted: true, action: 'paired' }, 'inbound_rejected'],
+    [{ accepted: true, action: 'command' }, 'inbound_rejected'],
+    ['throw', 'inbound_error'],
+  ]
+  for (const [outcome, expectedError] of outcomes) {
     const h = createMock()
     h.inboundHandler = () => {
       if (outcome === 'throw') throw new Error(sampleToken)
@@ -319,8 +327,66 @@ test('non-routed inbound halts without blind replay', async () => {
     await h.start()
     assert.equal(h.state.status, 'unknown')
     assert.equal(h.state.mode, 'paused')
+    assert.equal(h.state.error, expectedError)
     assert.equal(h.inbounds.length, 1)
     assert.equal(h.timers.length, 0)
+    if (expectedError === 'inbound_ignored') {
+      const zhPage = JSON.stringify(await h.view('zh-CN'))
+      const enPage = JSON.stringify(await h.view('en-US'))
+      assert.ok(zhPage.includes('设置 › 入口'))
+      assert.ok(zhPage.includes('pinfolio-queue'))
+      assert.ok(enPage.includes('Settings > Entries'))
+      assert.ok(enPage.includes('pinfolio-queue'))
+    }
+    h.verify()
+  }
+})
+
+test('submit lost response and 409 enter unknown, then check reconciles committed receipt to in_review', async () => {
+  for (const mode of ['lost', '409']) {
+    const h = createMock()
+    let submittedLease = null
+    let receiptReady = false
+    let submitKey = null
+    h.intercept = (path, init) => {
+      if (path.endsWith('/submit')) {
+        submitKey = init.headers['Idempotency-Key']
+        submittedLease = h.getLease()
+        if (mode === '409') {
+          receiptReady = true
+          return { status: 409, body: '{}' }
+        }
+        receiptReady = false
+        throw new Error('network lost')
+      }
+      if (path === 'operation' && submitKey && init.headers['Idempotency-Key'] === submitKey) {
+        if (!receiptReady) return ok({ state: 'unconfirmed' })
+        return ok({
+          state: 'committed',
+          action: 'queue_submit',
+          ...submittedLease,
+          attemptState: 'submitted',
+          status: 'in_review',
+          resultNoteId: 42,
+        })
+      }
+    }
+    await h.start()
+    await h.reply({ payload: { status: 'done', body: 'All checks green: server/app.ts' } })
+    assert.equal(h.state.status, 'unknown', 'expected unknown for submit ' + mode)
+    assert.equal(h.state.active.phase, 'submit')
+    assert.equal(h.state.error, mode === '409' ? 'http_409' : 'unconfirmed')
+
+    const page = JSON.stringify(await h.view('zh-CN'))
+    assert.ok(page.includes('对账（可清理已完成的本地锁）'))
+
+    receiptReady = true
+    await h.action('check')
+    assert.equal(h.state.status, 'in_review', 'expected reconcile finish for submit ' + mode)
+    assert.equal(h.state.active, null)
+    assert.equal(h.state.error, null)
+    assert.equal(h.state.history.length, 1)
+    assert.equal(h.state.history[0].phase, 'in_review')
     h.verify()
   }
 })
@@ -391,7 +457,7 @@ test('restart after dispatch_intent loses proof, enters unknown, never replays, 
   h.verify()
 })
 
-test('secret title/description fails closed and path title is redacted before inbound', async () => {
+test('secret or private path in description and done reply fails closed while relative paths and https pass', async () => {
   const h1 = createMock()
   h1.taskTitle = 'Rotate token=abc123'
   await h1.start()
@@ -399,12 +465,30 @@ test('secret title/description fails closed and path title is redacted before in
   assert.equal(h1.inbounds.length, 0)
   h1.verify()
 
-  const h2 = createMock()
-  h2.description = 'Here is ' + sampleToken
-  await h2.start()
-  assert.equal(h2.state.error, 'unsafe_content')
-  assert.equal(h2.inbounds.length, 0)
-  h2.verify()
+  for (const badDesc of ['Here is ' + sampleToken, 'Read C:\\Users\\alice\\notes.txt', 'Check /home/alice/secret', 'Bidi \u202e text']) {
+    const h2 = createMock()
+    h2.description = badDesc
+    await h2.start()
+    assert.equal(h2.state.error, 'unsafe_content', 'expected unsafe_content for desc: ' + badDesc)
+    assert.equal(h2.inbounds.length, 0)
+    h2.verify()
+  }
+
+  for (const badReply of ['Saved to C:\\Users\\alice\\out.txt', 'Read /home/alice/.env', 'Open file:///tmp/x', 'Check \u202e mark']) {
+    const hr = createMock()
+    await hr.start()
+    await hr.reply({ payload: { status: 'done', body: badReply } })
+    assert.equal(hr.state.status, 'unknown', 'expected unknown for reply: ' + badReply)
+    assert.equal(hr.state.error, 'unsafe_content', 'expected unsafe_content for reply: ' + badReply)
+    assert.ok(!hr.calls.some(c => c.path === 'notes' || c.path.endsWith('/submit')))
+    hr.verify()
+  }
+
+  const hOk = createMock()
+  await hOk.start()
+  await hOk.reply({ payload: { status: 'done', body: 'Verified server/app.ts and https://example.com/pr/49' } })
+  assert.equal(hOk.state.status, 'in_review')
+  hOk.verify()
 
   const h3 = createMock()
   h3.taskTitle = 'Inspect C:\\secret\\project\\file.txt'

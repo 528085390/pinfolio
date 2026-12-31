@@ -123,6 +123,12 @@ export function harness(network, options = {}) {
       if (init.headers.Authorization !== 'Bearer ' + token) leaks.push('bad_auth')
       const path = url.slice((origin + '/api/agent/').length)
       if (path === 'notes') safe(init.body)
+      if (init.body && (path.endsWith('/submit') || path.endsWith('/heartbeat'))) {
+        const parsed = JSON.parse(init.body)
+        // Strip the required top-level protocol field before checking no credentials leak into payload text.
+        delete parsed.leaseProof
+        safe(parsed)
+      }
       calls.push({ path, method: init.method, key: init.headers['Idempotency-Key'], body: init.body ? JSON.parse(init.body) : null })
       return network(path, init, api)
     }

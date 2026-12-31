@@ -82,12 +82,12 @@
   - `done`：校验回复非空、未命中截断启发式检测、不含凭据/token/`leaseProof`；写入 Pinfolio 结果便签（保留原任务标题、`taskId`、`attemptId`、`operationId`、`channel`、`connection`、`Bot`、`keyTitle`，明确注明无 `sessionId`/`requestId`，绝不伪造 `kettu://` 链接），再调用 `queue_submit` 推进至 `in_review`。便签与提交各自使用独立幂等键，遇断线/超时/5xx 仅按原键查询 `/api/agent/operation`。
   - `failed`：调用 `queue_fail`（`retryClass: "none"`，不自动重试）。
   - 截断、空回复、含凭据或未知状态一律**停止自动提交**并进入 `unknown` 待人工处理。
-- **重启 / `unknown` 恢复：** `leaseProof` 仅存于内存，重启后若存在未完成任务会立即进入 `unknown`，绝不盲目重派 `bots.inbound`。请先点 **只读对账**，在 Kettu 核对对应 `keyTitle` 会话（必要时手工停止），并在 Pinfolio 收回/取消租约，确认副作用已处理后再点 **解除锁定并保持暂停**。之后由 owner 手动恢复轮询。
+- **重启 / `unknown` 恢复：** `leaseProof` 仅存于内存，重启后若存在未完成任务会立即进入 `unknown`，绝不盲目重派 `bots.inbound`。请先点 **对账（可清理已完成的本地锁）**（查询尝试状态与 `submit`/`fail` 回执；若 Pinfolio 已确认终态则直接清理本地锁），在 Kettu 核对对应 `keyTitle` 会话（必要时手工停止），并在 Pinfolio 收回/取消租约，确认副作用已处理后再点 **解除锁定并保持暂停**。之后由 owner 手动恢复轮询。
 
 ## 已知限制
 
 - **无 `sessionId` / `requestId`：** Kettu Bot Channel API 的 `bots.inbound` 与 `botChannel.reply` 均不返回 `sessionId` 或 `requestId`。结果便签与提交摘要如实写明不可用，不伪造 `kettu://` 链接。
-- **长回复截断（约 3800 / 1200 字）：** 宿主回复格式器可能截断 `payload.body`（`summary` 约 1200、`full` 约 3800）。插件仅声明 `replyModes: ["full"]`，提示 Bot 尽量 ≤ 3000 字，并在检测到疑似截断时停止自动提交。
+- **长回复截断（约 3800 / 1200 字）：** 宿主回复格式器可能截断 `payload.body`（`summary` 约 1200、`full` 约 3800）。插件仅声明 `replyModes: ["full"]`，提示 Bot 尽量 ≤ 3000 字，并在检测到疑似截断（含接近 3800 字的回复）时 fail-closed 停止自动提交。
 - **取消回合无回调：** 用户在 Kettu 点击取消回合不会触发 `botChannel.reply`。请等待租约过期或在 Pinfolio 手动收回后，在 Status 页解除锁定。
 - **追问留在 Kettu：** 用户在 Kettu 原生会话里的直接追问不会回传到 `botChannel.reply` 或 Pinfolio。
 - **单活动任务（MVP）：** 每个插件实例同一时刻仅轮询一个目标连接、并发 1。
