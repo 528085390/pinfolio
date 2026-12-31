@@ -607,6 +607,53 @@ test('issue #52: reply validation codes, code fence stripping, bidi/path/length 
   await hPause.action('pause')
   assert.equal((await hPause.action('deliver_retry')).error, 'proof_lost')
   hPause.verify()
+
+  // Reconcile (check) during active delivery_blocked lease preserves deliveryProof so deliver_retry still works once
+  const hCheckKeep = mock()
+  await hCheckKeep.enable()
+  await hCheckKeep.wake()
+  hCheckKeep.status = 'delivered'
+  hCheckKeep.reply = 'bad'
+  await hCheckKeep.wake()
+  assert.equal(hCheckKeep.state.active.phase, 'delivery_blocked')
+  await hCheckKeep.action('check')
+  assert.equal(hCheckKeep.state.active.attemptState, 'running')
+  assert.ok(JSON.stringify(await hCheckKeep.view()).includes('"id":"deliver_retry"'))
+  hCheckKeep.reply = reply
+  await hCheckKeep.action('deliver_retry')
+  assert.equal(hCheckKeep.state.status, 'in_review', hCheckKeep.state.error)
+  assert.equal(hCheckKeep.runs.length, 1)
+  assert.equal(hCheckKeep.calls.filter(c => c.path === 'notes').length, 1)
+  assert.equal(hCheckKeep.calls.filter(c => c.path.endsWith('/submit')).length, 1)
+  hCheckKeep.verify()
+
+  // Reconcile (check) finding terminal attemptState clears deliveryProof
+  const hCheckTerm = mock()
+  await hCheckTerm.enable()
+  await hCheckTerm.wake()
+  hCheckTerm.status = 'delivered'
+  hCheckTerm.reply = 'bad'
+  await hCheckTerm.wake()
+  hCheckTerm.attempt = 'cancelled'
+  await hCheckTerm.action('check')
+  assert.equal(hCheckTerm.state.active.attemptState, 'cancelled')
+  assert.equal((await hCheckTerm.action('deliver_retry')).error, 'proof_lost')
+  assert.ok(!JSON.stringify(await hCheckTerm.view()).includes('"id":"deliver_retry"'))
+  hCheckTerm.verify()
+
+  // http_401 on note immediately clears deliveryProof (cannot deliver_retry)
+  const h401 = mock()
+  h401.intercept = path => {
+    if (path === 'notes') return { status: 401, body: '{}' }
+  }
+  await h401.enable()
+  await h401.wake()
+  h401.status = 'delivered'
+  await h401.wake()
+  assert.equal(h401.state.active.deliveryError, 'http_401')
+  assert.equal((await h401.action('deliver_retry')).error, 'proof_lost')
+  assert.ok(!JSON.stringify(await h401.view()).includes('"id":"deliver_retry"'))
+  h401.verify()
 })
 
 test('issue #52: note 403/5xx, submit 403/409/5xx/408, offline, and idempotent retry recovery', async () => {

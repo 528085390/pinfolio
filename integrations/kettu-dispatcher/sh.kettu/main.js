@@ -17,7 +17,7 @@ const safeErrorCode = err => {
   const raw = err instanceof Fault ? err.message : 'unavailable'
   return /^[a-z][a-z0-9_]{1,47}$/.test(raw) && !sensitive(raw) ? raw : 'delivery_blocked'
 }
-const isDefiniteReject = code => /^http_4(?:00|01|03|04|09|22)$/.test(code) || code === 'note_create_failed' || code === 'submit_failed'
+const isDefiniteReject = code => /^http_4(?:00|03|04|09|22)$/.test(code) || code === 'note_create_failed' || code === 'submit_failed'
 const validId = id => typeof id === 'string' && /^[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,127}$/.test(id) && !sensitive(id)
 const positive = n => Number.isSafeInteger(n) && n > 0
 const clip = (s, n) => s.length <= n ? s : s.slice(0, n - 1).replace(/[\uD800-\uDBFF]$/, '') + '…'
@@ -620,8 +620,18 @@ async function tick(state, turn, manual = false) {
   try {
     guard(turn)
     if (state.active && !proof) {
-      unknown(state, state.error || 'proof_lost')
+      const keepDeliveryProof = Boolean(
+        manual &&
+        state.active.phase === 'delivery_blocked' &&
+        deliveryProof &&
+        deliveryProof.operationId === state.active.operationId &&
+        Date.parse(state.active.leaseUntil) > Date.now(),
+      )
+      unknown(state, state.error || 'proof_lost', keepDeliveryProof)
       await reconcile(await client(turn), state)
+      if (!state.active || ['failed', 'expired', 'cancelled', 'submitted'].includes(state.active.attemptState)) {
+        deliveryProof = null
+      }
     } else {
       delete state.error
       const api = await client(turn)
@@ -649,7 +659,21 @@ async function tick(state, turn, manual = false) {
     }
   } catch (e) {
     const code = e instanceof Fault ? e.message : 'unavailable'
-    if (state.active) unknown(state, code, Boolean(e?.deliveryBlocked))
+    if (state.active) {
+      const terminalAttempt = ['failed', 'expired', 'cancelled', 'submitted'].includes(state.active.attemptState)
+      const keepDeliveryProof = Boolean(
+        e?.deliveryBlocked || (
+          manual &&
+          state.active.phase === 'delivery_blocked' &&
+          !terminalAttempt &&
+          deliveryProof &&
+          deliveryProof.operationId === state.active.operationId &&
+          Date.parse(state.active.leaseUntil) > Date.now() &&
+          !['http_401', 'paused', 'proof_lost', 'expired', 'settings_changed', 'redirect'].includes(code)
+        ),
+      )
+      unknown(state, code, keepDeliveryProof)
+    }
     else {
       state.status = 'stopped'
       state.error = code

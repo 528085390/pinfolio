@@ -170,6 +170,7 @@ export const tasks: Dict = {
   '暂未确认 / 等待恢复': 'Unconfirmed / awaiting recovery',
   '交付阻塞（待对账）': 'Delivery blocked (reconciliation needed)',
   '状态未知 / 待恢复': 'Status unknown / awaiting recovery',
+  '已提交待验收': 'Submitted for review',
   'Kettu 回复不是合法 JSON 对象（或代码围栏内仍非 JSON）。请核对原回复，不要盲目重派。': 'The Kettu reply is not a valid JSON object (even after stripping a code fence). Check the original reply; do not blindly re-dispatch.',
   'Kettu 回复缺少非空的 report 或 evidence 字段。请核对原回复后补充或人工处理。': 'The Kettu reply is missing a nonempty report or evidence field. Check the original reply and handle manually.',
   'Kettu 回复被截断或不完整。请到 Kettu 检查完整工作记录，勿自动提交。': 'The Kettu reply was truncated or incomplete. Inspect the full work record in Kettu; do not auto-submit.',
