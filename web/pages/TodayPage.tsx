@@ -209,7 +209,7 @@ const countNum = (v: CountState) => typeof v === 'number' ? v : 0
 const countText = (v: CountState) => v === 'loading' ? '…' : v === 'error' ? '!' : String(v)
 
 export default function TodayPage(props: Props) {
-  const { navigate, openTask, openEvent, openAsset, openRenewals } = props
+  const { openTask, openEvent, openAsset, openRenewals } = props
   const [revision, refresh] = useState(0)
   const [guide, showGuide] = useState(guideVisible)
   const [home, setHome] = useState(readHome)
@@ -314,7 +314,7 @@ export default function TodayPage(props: Props) {
     <div className="today-grid">
       <Queue title={t('逾期')} icon={Clock} {...queue('overdue')} onCount={s => reportCount('overdueTasks', revision, s)} />
       <Queue title={t('待我验收')} icon={CircleCheck} revision={revision} row={taskRow}
-        load={() => list<Task>('/tasks?view=in_review')} more={() => navigate('collab')}
+        load={() => list<Task>('/tasks?view=in_review')} more={() => openTask(undefined, 'in_review')}
         onLoaded={markLoaded} onCount={s => reportCount('inReview', revision, s)} />
       <Queue title={t('未处理的严重事件')} icon={BellRing} revision={revision}
         load={() => list<Incident>('/events?severity=critical&handlingStatus=new')} more={() => openEvent()}

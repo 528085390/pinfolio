@@ -731,10 +731,11 @@ function Review({ item, openTask, openNote, refresh, reload, silentReload, close
   const selectedAgent = taskAssignee !== 'owner'
     ? agents.find(a => String(a.id) === taskAssignee)
     : undefined
-  const selectedAgentUnavailable = taskAssignee !== 'owner' && !agentsLoading && !selectedAgent
-  const selectedAgentCanClaim = agentCanAutoClaim(selectedAgent)
   const isAgentTask = taskAssignee !== 'owner'
-  const canSubmitAutoClaim = isAgentTask && taskQueueEnabled && selectedAgentCanClaim && !selectedAgentUnavailable
+  const selectedAgentLoading = isAgentTask && agentsLoading
+  const selectedAgentUnavailable = isAgentTask && !agentsLoading && !selectedAgent
+  const selectedAgentCanClaim = agentCanAutoClaim(selectedAgent)
+  const canSubmitAutoClaim = isAgentTask && taskQueueEnabled && selectedAgentCanClaim && !selectedAgentUnavailable && !selectedAgentLoading
   const invalidDue = taskDueMode === 'date'
     ? !/^\d{4}-\d{2}-\d{2}$/.test(taskDueValue)
     : taskDueMode === 'time'
@@ -746,6 +747,22 @@ function Review({ item, openTask, openNote, refresh, reload, silentReload, close
       setTaskQueueEnabled(false)
     }
   }, [taskAssignee, selectedAgentCanClaim, taskQueueEnabled])
+
+  useEffect(() => {
+    setConvertingMode(null)
+    setConfirmCancelUploads(false)
+    setTaskDueMode('')
+    setTaskDueValue('')
+    setTaskAssignee('owner')
+    setTaskQueueEnabled(false)
+    setTaskQueuePolicy('manual_only')
+    setTaskQueueAutoRetry(false)
+    setTaskQueueLeaseTtlS(300)
+    setTaskQueueMaxAttempts(1)
+    setSelectedProjects([])
+    setNoteScope('normal')
+    setCandidateNotice('')
+  }, [item.id])
 
   useEffect(() => {
     setTitle(item.title)
@@ -846,7 +863,7 @@ function Review({ item, openTask, openNote, refresh, reload, silentReload, close
   }
 
   function handleConfirmTask() {
-    if (uploadBlocked || hasInvalidSelected || !taskTitle.trim() || invalidDue || selectedAgentUnavailable) return
+    if (uploadBlocked || hasInvalidSelected || !taskTitle.trim() || invalidDue || selectedAgentLoading || selectedAgentUnavailable) return
     if (isAgentTask && taskQueueEnabled && !selectedAgentCanClaim) return
     const payload: Record<string, unknown> = {
       version: item.version,
@@ -1195,7 +1212,7 @@ function Review({ item, openTask, openNote, refresh, reload, silentReload, close
             </button>
             <button className="btn" onClick={() => setConvertingMode(null)}>{t('取消')}</button>
           </> : convertingMode === 'task' ? <>
-            <button className="btn btn-primary" disabled={uploadBlocked || hasInvalidSelected || !taskTitle.trim() || invalidDue || selectedAgentUnavailable} onClick={handleConfirmTask}>
+            <button className="btn btn-primary" disabled={uploadBlocked || hasInvalidSelected || !taskTitle.trim() || invalidDue || selectedAgentLoading || selectedAgentUnavailable} onClick={handleConfirmTask}>
               {canSubmitAutoClaim ? t('创建并启用自动领取') : t('创建待办')}
             </button>
             <button className="btn" onClick={() => setConvertingMode(null)}>{t('取消')}</button>
