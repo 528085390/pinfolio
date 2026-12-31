@@ -44,6 +44,9 @@ async function load() {
       row.project = projectRef(row.project)
       row.projectRef = true
     }
+    if (row && typeof row.projectName === 'string' && row.projectName && !metaLabel(row.projectName)) {
+      row.projectName = row.project ? projectRef(row.project) : ''
+    }
   }
   return state
 }
@@ -300,7 +303,7 @@ async function start(api, state, item, limits) {
   const job = {
     ...binding, workerId: api.workerId, taskId: item.id, host: 'local',
     botName: project.botName || metaLabel(local.name), handle: project.handle || metaLabel(local.handle),
-    hostLabel: rawHost === 'local' ? '' : rawHost, projectName: project.projectName,
+    hostLabel: rawHost.toLowerCase() === 'local' ? '' : rawHost, projectName: project.projectName,
     startedAt: timestamp(),
     operationId: 'kd-' + item.id + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2),
     phase: 'claim', lastConfirmedStatus: 'candidate',
@@ -589,7 +592,7 @@ async function action({ action, values }) {
       if (action === 'bind') {
         const binding = { bot: values.bot, project: values.project, projectRef: true }
         const project = await target(binding, false)
-        binding.projectName = project.projectName
+        binding.projectName = metaLabel(project.projectName) || projectRef(binding.project)
         if (state.binding?.bot !== binding.bot) {
           delete state.last
           delete state.history

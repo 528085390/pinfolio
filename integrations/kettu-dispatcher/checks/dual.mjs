@@ -29,12 +29,17 @@ async function contract(app, sql, expire) {
   await task('Other', { assigneeId: other.id })
 
   const responses = []
+  const claimProofs = new Map()
   let drop, barrier
   const network = async (path, init) => {
     if (path === 'queue/claim' && barrier) await barrier()
     const res = await app.request('/api/agent/' + path, init)
     responses.push([path, res.status])
     const body = await res.text()
+    if (path === 'queue/claim' && res.status === 200) {
+      const parsed = JSON.parse(body)
+      if (parsed.attemptId && parsed.leaseProof) claimProofs.set(parsed.attemptId, parsed.leaseProof)
+    }
     if (drop?.test(path) && res.ok) {
       drop = null
       throw new Error('response lost')
@@ -90,19 +95,34 @@ async function contract(app, sql, expire) {
   assert.equal(waitingAttempts.attempts[0].kettu.status, 'waiting_user')
   assert.equal(waitingAttempts.attempts[0].kettu.firstSeen.accepted, acceptedAt)
   assert.ok(waitingAttempts.attempts[0].kettu.firstSeen.waiting_user)
-  // 伪造 @kettu/1 前缀、缺少 externalRunId 或篡改 botId/sessionId 都应被服务端拒绝。
+  // 伪造 @kettu/1 前缀、缺少 externalRunId、progress 与 status 不一致或篡改 botId/project/sessionId 都应被服务端拒绝。
   const rawHb = (body, key) => app.request('/api/agent/queue/attempts/' + job.attemptId + '/heartbeat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + agent.token, 'Idempotency-Key': key },
     body: JSON.stringify(body),
   })
+  const realProof = claimProofs.get(job.attemptId)
+  assert.ok(realProof)
+  const baseKettu = {
+    status: 'running', sessionId: 'session-1', botId: 'bot-test', botName: 'Trial', handle: '',
+    host: 'local', hostLabel: '', project: 'Trial',
+  }
   assert.equal((await rawHb({ fencingEpoch: job.fencingEpoch, leaseProof: 'pfl_' + '0'.repeat(43),
     version: win.state.active.version, progress: '@kettu/1 {}' }, 'forged-prefix')).status, 400)
   assert.equal((await rawHb({ fencingEpoch: job.fencingEpoch, leaseProof: 'pfl_' + '0'.repeat(43),
-    version: win.state.active.version, progress: 'Kettu running', kettu: {
-      status: 'running', sessionId: 'session-1', botId: 'bot-test', botName: 'Trial', handle: '',
-      host: 'local', hostLabel: '', project: 'Trial',
-    } }, 'missing-run-id')).status, 400)
+    version: win.state.active.version, progress: 'Kettu running', kettu: baseKettu }, 'missing-run-id')).status, 400)
+  assert.equal((await rawHb({ fencingEpoch: job.fencingEpoch, leaseProof: realProof,
+    version: win.state.active.version, progress: 'Kettu accepted', externalRunId: job.externalRunId,
+    kettu: baseKettu }, 'status-mismatch')).status, 400)
+  assert.equal((await rawHb({ fencingEpoch: job.fencingEpoch, leaseProof: realProof,
+    version: win.state.active.version, progress: 'Kettu running', externalRunId: job.externalRunId,
+    kettu: { ...baseKettu, botId: 'bot-other' } }, 'tamper-bot')).status, 400)
+  assert.equal((await rawHb({ fencingEpoch: job.fencingEpoch, leaseProof: realProof,
+    version: win.state.active.version, progress: 'Kettu running', externalRunId: job.externalRunId,
+    kettu: { ...baseKettu, project: 'Other' } }, 'tamper-project')).status, 400)
+  assert.equal((await rawHb({ fencingEpoch: job.fencingEpoch, leaseProof: realProof,
+    version: win.state.active.version, progress: 'Kettu running', externalRunId: job.externalRunId,
+    kettu: { ...baseKettu, sessionId: 'session-other' } }, 'tamper-session')).status, 400)
   win.status = 'delivered'
   drop = /\/submit$/
   await win.wake()

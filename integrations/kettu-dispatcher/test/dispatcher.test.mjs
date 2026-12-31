@@ -437,27 +437,41 @@ test('secret title fails closed, path title redacts, slash projectName stays saf
   assert.equal(h1.runs.length, 0)
   h1.verify()
 
-  // 2) Absolute path in task title is redacted; project key absolute path is hashed; slash in projectName does not break heartbeat
+  // 2) Absolute path in task title/projectName is redacted; project key absolute path is hashed; slash in projectName does not break heartbeat; hostLabel dedup is case-insensitive
   const h2 = mock()
   h2.taskTitle = 'Check C:\\private\\folder'
   h2.projectMeta = { projectKey: 'C:\\secret\\workspace', projectName: 'org/repo' }
-  h2.local = [{ id: 'bot-test', agentId: 'trial', hostName: 'local' }]
+  h2.local = [{ id: 'bot-test', agentId: 'trial', hostName: 'LOCAL' }]
   h2.reply = JSON.stringify({ report: 'Verified cleanly', evidence: 'See https://example.com/pr/49 and server/app.ts' })
   const form = (await h2.view()).blocks.find(b => b.type === 'form' && b.id === 'binding')
   const hashedProject = form.fields.find(f => f.key === 'project').options[0].value
   assert.ok(hashedProject.startsWith('ref-'))
   assert.ok(!hashedProject.includes('secret'))
   await h2.enable({ bot: 'bot-test', project: hashedProject })
+  assert.equal(h2.state.binding.projectName, hashedProject)
   await h2.wake()
   assert.equal(h2.state.status, 'accepted', h2.state.error)
   assert.ok(!JSON.stringify(h2.state).includes('C:\\secret\\workspace'))
   assert.ok(!JSON.stringify(h2.state).includes('C:\\private\\folder'))
   assert.ok(h2.state.active.project.startsWith('ref-'))
   assert.equal(h2.state.active.hostLabel, '')
+  assert.ok(!JSON.stringify(await h2.view()).includes('local · LOCAL'))
   h2.status = 'delivered'
   await h2.wake()
   assert.equal(h2.state.status, 'in_review', h2.state.error)
   h2.verify()
+
+  // 2b) projectName as absolute path never enters plugin storage during bind or wake
+  const hPathName = mock()
+  hPathName.projectMeta = { projectKey: 'scope', projectName: 'C:\\secret\\project-dir' }
+  hPathName.local = [{ id: 'bot-test', agentId: 'trial', hostName: 'Local' }]
+  await hPathName.enable({ bot: 'bot-test', project: 'scope' })
+  assert.equal(hPathName.state.binding.projectName, 'scope')
+  assert.ok(!JSON.stringify(hPathName.state).includes('C:\\secret\\project-dir'))
+  await hPathName.wake()
+  assert.equal(hPathName.state.active.hostLabel, '')
+  assert.ok(!JSON.stringify(hPathName.state).includes('C:\\secret\\project-dir'))
+  hPathName.verify()
 
   // 3) Evidence containing local path or URL with credentials is refused
   for (const badEvidence of ['See C:\\Users\\alice\\file.txt', 'Check /etc/passwd', 'Open file:///tmp/x', 'https://user:pass@example.com/a']) {

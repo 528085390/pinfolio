@@ -326,7 +326,7 @@ function ExternalWork({ row, queue, queueError }: { row: Task; queue?: QueueSumm
   }
   const dates = timeline.filter(([, , date]) => date && Number.isFinite(Date.parse(date)))
     .sort((x, y) => Date.parse(x[2]!) - Date.parse(y[2]!))
-  const hostLabel = trace && workLabel(trace.hostLabel) && trace.hostLabel !== 'local' ? trace.hostLabel : ''
+  const hostLabel = trace && workLabel(trace.hostLabel) && trace.hostLabel.toLowerCase() !== 'local' ? trace.hostLabel : ''
   return <section className="task-work">
     <h4>{t('外部 Agent 执行')} · UTC</h4>
     {warning && <div role="alert" className="task-warning">{t('执行失败、租约异常或状态未知，请核对工作和租约后人工处理。')}</div>}
