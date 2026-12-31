@@ -33,9 +33,16 @@
 .proj-badge-ok { color: var(--accent-strong); border-color: var(--accent); }
 .proj-warn { color: var(--danger); font-size: 13px; line-height: 1.5; }
 .collab-grid { display: grid; align-items: start; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-.collab-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.collab-feed-section { display: grid; gap: 0; min-width: 0; }
+.collab-filter-card { margin-top: 14px; gap: 8px; }
+.collab-scope-note { font-size: 12px; line-height: 1.4; }
+.collab-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .collab-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.collab-filters .input { width: auto; min-width: 110px; }
+.collab-filters .input { width: auto; min-width: 110px; flex: 1 1 160px; }
+.collab-applied { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--ink-2); }
+.collab-lease-list { display: grid; gap: 6px; padding-left: 8px; border-left: 2px solid var(--line); }
+.collab-lease { display: grid; gap: 4px; }
+.collab-task-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .collab-item { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 6px; font-size: 13px; }
 .collab-meta { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px; }
 .collab-scroll { max-height: 360px; overflow: auto; display: grid; gap: 8px; }
@@ -45,7 +52,7 @@
 }
 @media (max-width: 540px) {
   .proj-card .input, .collab-filters .input { font-size: 16px; }
-  .proj-toolbar .btn, .collab-tabs .btn { min-height: 40px; }
+  .proj-toolbar .btn, .collab-tabs .btn, .collab-filters .btn, .collab-applied .btn { min-height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .projects-page *, .collab-page * { animation: none; transition: none; }

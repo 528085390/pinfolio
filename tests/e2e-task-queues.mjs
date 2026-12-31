@@ -169,7 +169,166 @@ try {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   await checkStreams(full)
   await api('auth/agents/' + grant.id + '/revoke', {})
+
+  // Issue #51: verify filter scope separation, token validity vs lease state,
+  // approval target clarity, draft/refresh isolation, and EN localization at 1363x936 & 390x844.
+  const agentA = await api('auth/agents', {
+    name: prefix + '-AgentA',
+    scopes: ['tasks:read', 'tasks:write', 'queue:claim', 'queue:report'],
+    taskIds: '*',
+    expiresAt: new Date(Date.now() + 600000).toISOString(),
+  })
+  const agentB = await api('auth/agents', {
+    name: prefix + '-AgentB',
+    scopes: ['tasks:read', 'tasks:write'],
+    taskIds: '*',
+    expiresAt: new Date(Date.now() + 600000).toISOString(),
+  })
+  const taskA = await api('tasks', {
+    title: prefix + '-TaskA',
+    assigneeKind: 'agent',
+    assigneeId: agentA.id,
+    queueEnabled: true,
+  })
+  const taskBTitle = prefix + '-TaskB'
+  const taskB = await submit('-TaskB', { summary: 'Ready for review B' })
+  const agentPost = async (path, token, data, idemKey) => {
+    const res = await fetch(BASE + '/api/agent/' + path, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        authorization: 'Bearer ' + token,
+        ...(idemKey ? { 'Idempotency-Key': idemKey } : {}),
+      },
+      body: JSON.stringify(data),
+    })
+    assert.ok(res.ok, 'POST /agent/' + path + ' ' + res.status)
+    return res.json()
+  }
+  const claimRes = await agentPost('queue/claim', agentA.token, {
+    taskId: taskA.id,
+    workerId: 'e2e-collab-worker',
+    operationId: 'op-collab-' + Date.now(),
+  }, 'collab-claim-' + Date.now())
+  await agentPost('queue/attempts/' + claimRes.attemptId + '/heartbeat', agentA.token, {
+    fencingEpoch: claimRes.fencingEpoch,
+    leaseProof: claimRes.leaseProof,
+    version: claimRes.version,
+    progress: 'executing A',
+  }, 'collab-hb-' + Date.now())
+  await agentPost('proposals', agentA.token, {
+    taskId: taskA.id,
+    actionType: 'advisory',
+    riskLevel: 'low',
+    summary: prefix + '-proposal-A',
+    evidenceRefs: [],
+  })
+  await agentPost('proposals', agentB.token, {
+    taskId: taskB.id,
+    actionType: 'advisory',
+    riskLevel: 'low',
+    summary: prefix + '-proposal-B',
+    evidenceRefs: [],
+  })
+
+  await page.setViewportSize({ width: 1363, height: 936 })
+  await page.goto(BASE + '/collab')
+  await page.locator('.collab-grid').waitFor()
+  // Filter card must live inside the bottom feed section, below the global overview grid.
+  const filterBelowGrid = await page.evaluate(() => {
+    const grid = document.querySelector('.collab-grid')
+    const filter = document.querySelector('.collab-filter-card')
+    if (!grid || !filter) return false
+    return filter.getBoundingClientRect().top >= grid.getBoundingClientRect().bottom - 1
+  })
+  assert.ok(filterBelowGrid, 'Filter card must be placed below the global overview grid')
+  await page.getByText('全局汇总（不受下方记录筛选影响）').waitFor()
+  await page.getByText('全部待验收', { exact: true }).waitFor()
+  await page.getByText('全部 Agent', { exact: true }).waitFor()
+  await page.getByText('全部写入回执', { exact: true }).waitFor()
+  await page.getByText('全部未关闭任务', { exact: true }).waitFor()
+  await page.getByText('当前未筛选，显示全部记录').waitFor()
+
+  // Token validity labels must be explicit and paired with actual lease/heartbeat data.
+  const agentACard = page.locator('[data-agent-id="' + agentA.id + '"]')
+  await agentACard.getByText('令牌有效', { exact: true }).waitFor()
+  await agentACard.getByText(/租约 #1 · 运行中/).waitFor()
+  await agentACard.getByText(/最近心跳：/).waitFor()
+  const revokedCard = page.locator('[data-agent-id="' + grant.id + '"]')
+  await revokedCard.getByText('令牌已撤销', { exact: true }).waitFor()
+
+  // Filter by taskA exact ID: logs narrow to taskA, while review queue still shows taskB unfiltered.
+  await taskInput.fill(String(taskA.id))
+  const taskAActs = await refresh('筛选', '?taskId=' + taskA.id)
+  assert.ok(taskAActs[0] >= 1)
+  await page.locator('.collab-applied').getByText('任务 #' + taskA.id).waitFor()
+  await page.locator('.collab-applied').getByRole('button', { name: '一键清空', exact: true }).waitFor()
+  await card(taskB).waitFor()
+  const approveB = card(taskB).getByRole('button', { name: '通过验收', exact: true })
+  const approveTitle = await approveB.getAttribute('title')
+  assert.ok(approveTitle && approveTitle.includes('#' + taskB.id) && approveTitle.includes(taskBTitle) && approveTitle.includes('v' + taskB.version),
+    `Unexpected approve title: ${approveTitle}`)
+  const descId = await approveB.getAttribute('aria-describedby')
+  assert.ok(descId)
+  const descText = await page.locator('#' + descId).innerText()
+  assert.ok(descText.includes('#' + taskB.id) && descText.includes(taskBTitle) && descText.includes('v' + taskB.version),
+    `Unexpected approve description: ${descText}`)
+  // All visible progress history entries must belong to taskA.
+  const actTexts = await feed.locator('.collab-item strong').allTextContents()
+  assert.ok(actTexts.length >= 1 && actTexts.every(txt => txt.startsWith('#' + taskA.id + ' · ')))
+
+  // Unsubmitted draft filter edit shows pending hint and Refresh panel keeps applied filter.
+  await taskInput.fill(String(taskB.id))
+  await page.getByText('筛选输入尚未应用，点击「筛选」后生效。').waitFor()
+  const kept = await refresh('刷新面板', '?taskId=' + taskA.id)
+  assert.deepEqual(kept, taskAActs)
+  await page.locator('.collab-applied').getByText('任务 #' + taskA.id).waitFor()
+
+  // Approve taskB while filtered by taskA: targets taskB and keeps taskA log filter applied.
+  const approvePost = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/tasks/' + taskB.id + '/approve'))
+  await approveB.click()
+  assert.equal((await approvePost).postDataJSON().version, taskB.version)
+  await card(taskB).waitFor({ state: 'detached' })
+  assert.equal((await api('tasks/' + taskB.id)).status, 'done')
+  await page.locator('.collab-applied').getByText('任务 #' + taskA.id).waitFor()
+  await fits('.collab-page, .collab-grid, .collab-filter-card, .collab-filters, .collab-applied, .collab-tabs')
+
+  // One-click clear restores all streams.
+  const restored = await refresh('一键清空', '')
+  assert.ok(restored[2] >= 2)
+  assert.equal(await taskInput.inputValue(), '')
+  await page.getByText('当前未筛选，显示全部记录').waitFor()
+
+  // Invalid non-integer ID shows explicit validation error and recovers on Clear.
+  await taskInput.fill('abc')
+  await button('筛选').click()
+  await page.getByText('筛选条件须为正整数 ID。').waitFor()
+  await refresh('清空', '')
+  await page.getByText('当前未筛选，显示全部记录').waitFor()
+
+  // Verify 390px layout with active filter & lease metadata.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await taskInput.fill(String(taskA.id))
+  await refresh('筛选', '?taskId=' + taskA.id)
+  await fits('.collab-page, .collab-grid, .collab-filter-card, .collab-filters, .collab-applied, .collab-tabs, .collab-item')
+  await api('auth/agents/' + agentA.id + '/revoke', {})
+  await api('auth/agents/' + agentB.id + '/revoke', {})
+
+  // Verify English localization on /collab.
   await page.evaluate(() => localStorage.setItem('pinboard-locale', 'en'))
+  await page.setViewportSize({ width: 1363, height: 936 })
+  await page.goto(BASE + '/collab')
+  await page.getByText('Global overview (not affected by log filters)').waitFor()
+  await page.getByText('All pending review', { exact: true }).waitFor()
+  await page.getByText('All Agents', { exact: true }).waitFor()
+  await page.getByText('Token revoked', { exact: true }).first().waitFor()
+  await page.getByText('Filter logs', { exact: true }).waitFor()
+  await page.getByText('Applies only to Progress history, Security audit and Agent proposals below').waitFor()
+  await page.getByText('Unfiltered — showing all records').waitFor()
+  assert.deepEqual(errors, [])
+  console.log('PASS Issue #51 filter scope, token vs lease labels, approval clarity, refresh isolation and EN/390px')
+
+  await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(BASE + '/today')
   await queue('Overdue').getByText('2 more · View all').waitFor()
   assert.equal(await queue('Overdue').locator('.today-priority').first().innerText(), 'High priority')

@@ -2,20 +2,40 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, RefreshCw, ShieldAlert, X } from 'lucide-react'
 import { request } from '../lib/api'
 import { Spinner } from '../components/ui'
-import { t } from '../lib/i18n'
-import { actionLabel, confirmTaskApproval, deliveryStageLabel, taskState } from '../lib/workflow'
+import { localeTag, t } from '../lib/i18n'
+import { actionLabel, attemptState, confirmTaskApproval, deliveryStageLabel, queueState, taskState } from '../lib/workflow'
 import '../styles/inbox.css'
 import '../styles/projects.css'
+
+type OverviewTask = {
+  id: number
+  title: string
+  status: string
+  version: number
+  queueState?: string
+}
+
+type OverviewLease = {
+  id: number
+  taskId: number
+  taskTitle: string
+  attemptNo: number
+  state: 'leased' | 'running' | 'expired'
+  leaseUntil: string
+  lastHeartbeat: string
+}
 
 type Overview = {
   agents: Array<{
     id: number
     name: string
     state: 'active' | 'revoked' | 'expired'
+    lastUsedAt: number | null
     lastActivityAt: string | null
-    activeTasks: Array<{ id: number; title: string; status: string; version: number }>
+    activeLeases?: OverviewLease[]
+    activeTasks: OverviewTask[]
   }>
-  ownerActiveTasks: Array<{ id: number; title: string; status: string; version: number }>
+  ownerActiveTasks: OverviewTask[]
   reviewQueue: Array<{
     id: number
     title: string
@@ -117,49 +137,79 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
   const [proposals, setProposals] = useState<Page<Proposal>>()
   const [agentFilter, setAgentFilter] = useState('')
   const [taskFilter, setTaskFilter] = useState('')
-  const [filtered, setFiltered] = useState(false)
-  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [appliedFilter, setAppliedFilter] = useState({ agentId: '', taskId: '' })
+  const [overviewState, setOverviewState] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [feedsState, setFeedsState] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [feedError, setFeedError] = useState('')
   const applied = useRef('')
   const [rejectReasons, setRejectReasons] = useState<Record<number, string>>({})
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const serial = useRef(0)
+  const overviewSerial = useRef(0)
+  const feedSerial = useRef(0)
   const mounted = useRef(true)
 
-  function applyFilters(agentId: string, taskId: string) {
+  function buildSuffix(agentId: string, taskId: string) {
     const qs = new URLSearchParams()
-    if (agentId.trim()) qs.set('agentId', agentId.trim())
-    if (taskId.trim()) qs.set('taskId', taskId.trim())
-    setAgentFilter(agentId.trim())
-    setTaskFilter(taskId.trim())
-    setFiltered(qs.size > 0)
-    applied.current = qs.size ? '?' + qs.toString() : ''
-    void loadAll()
+    if (agentId) qs.set('agentId', agentId)
+    if (taskId) qs.set('taskId', taskId)
+    return qs.size ? '?' + qs.toString() : ''
   }
 
-  async function loadAll() {
+  function applyFilters(rawAgentId: string, rawTaskId: string) {
+    const agentId = rawAgentId.trim()
+    const taskId = rawTaskId.trim()
+    setAgentFilter(agentId)
+    setTaskFilter(taskId)
+    setAppliedFilter({ agentId, taskId })
+    applied.current = buildSuffix(agentId, taskId)
+    void loadFeeds()
+  }
+
+  async function loadOverview() {
     if (!mounted.current) return
-    const n = ++serial.current
-    // 异步写入完成后的刷新也只读最新已应用条件，避免带回清空前的输入。
-    const suffix = applied.current
-    setError('')
-    setLoadState('loading')
+    const n = ++overviewSerial.current
+    setOverviewState('loading')
     try {
-      const [ov, acts, aud, props] = await Promise.all([
-        request<Overview>('/collab/overview'),
+      const ov = await request<Overview>('/collab/overview')
+      if (n !== overviewSerial.current || !mounted.current) return
+      setOverview(ov)
+      setOverviewState('ready')
+    } catch {
+      if (n === overviewSerial.current && mounted.current) setOverviewState('failed')
+    }
+  }
+
+  async function loadFeeds() {
+    if (!mounted.current) return
+    const n = ++feedSerial.current
+    // 异步写入或刷新面板只读取最新已应用条件，避免带回清空前或未提交的输入。
+    const suffix = applied.current
+    setFeedError('')
+    setFeedsState('loading')
+    try {
+      const [acts, aud, props] = await Promise.all([
         request<Page<Activity>>('/collab/activities' + suffix),
         request<Page<AuditItem>>('/collab/audit' + suffix),
         request<Page<Proposal>>('/collab/proposals' + suffix),
       ])
-      if (n !== serial.current || !mounted.current) return
-      setOverview(ov)
+      if (n !== feedSerial.current || !mounted.current) return
       setActivities(acts)
       setAudit(aud)
       setProposals(props)
-      setLoadState('ready')
-    } catch {
-      if (n === serial.current && mounted.current) setLoadState('failed')
+      setFeedsState('ready')
+    } catch (e) {
+      if (n !== feedSerial.current || !mounted.current) return
+      const status = (e as { status?: number }).status
+      setFeedError(status === 400 ? t('筛选条件须为正整数 ID。') : '')
+      setFeedsState('failed')
     }
+  }
+
+  async function loadAll() {
+    if (!mounted.current) return
+    setError('')
+    await Promise.all([loadOverview(), loadFeeds()])
   }
 
   useEffect(() => {
@@ -167,7 +217,8 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
     void loadAll()
     return () => {
       mounted.current = false
-      serial.current += 1
+      overviewSerial.current += 1
+      feedSerial.current += 1
     }
   }, [])
 
@@ -184,35 +235,37 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
     } finally { if (mounted.current) setBusy(false) }
   }
 
+  const hasAppliedFilter = !!(appliedFilter.agentId || appliedFilter.taskId)
+  const hasPendingFilterEdit = agentFilter.trim() !== appliedFilter.agentId || taskFilter.trim() !== appliedFilter.taskId
+  const loc = localeTag()
+
   return <div className="page page-wide ib-page collab-page">
     <div className="proj-toolbar">
-      <div className="collab-filters">
-        <input className="input" placeholder={t('按 Agent ID 筛选')} value={agentFilter} onChange={e => setAgentFilter(e.target.value)} />
-        <input className="input" placeholder={t('按任务 ID 筛选')} value={taskFilter} onChange={e => setTaskFilter(e.target.value)} />
-        <button className="btn btn-sm" disabled={busy} onClick={() => applyFilters(agentFilter, taskFilter)}>{t('筛选')}</button>
-        {(filtered || agentFilter || taskFilter) && <button className="btn btn-ghost btn-sm" onClick={() => applyFilters('', '')}>{t('清空')}</button>}
-      </div>
-      <button className="btn btn-sm" disabled={busy} onClick={() => applyFilters(agentFilter, taskFilter)}><RefreshCw size={14} />{t('刷新面板')}</button>
+      <span className="collab-scope-note muted">{t('全局汇总（不受下方记录筛选影响）')}</span>
+      <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void loadAll()}><RefreshCw size={14} />{t('刷新面板')}</button>
     </div>
 
     {error && <div className="proj-warn" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
-    {loadState === 'failed' && <button className="btn btn-sm" onClick={() => void loadAll()}>{t('加载失败，重试')}</button>}
-    {!overview && loadState === 'loading' && <Spinner />}
+    {overviewState === 'failed' && <button type="button" className="btn btn-sm" onClick={() => void loadOverview()}>{t('加载失败，重试')}</button>}
+    {!overview && overviewState === 'loading' && <Spinner />}
     {overview && <>
       <div className="collab-grid">
-        <section className="proj-card">
-          <h4 style={{ margin: 0 }}>{t('哪些结果等我验收')} ({overview.reviewQueue.length})</h4>
+        <section className="proj-card" aria-label={t('全部待验收')}>
+          <div className="collab-row">
+            <h4 style={{ margin: 0 }}>{t('哪些结果等我验收')} ({overview.reviewQueue.length})</h4>
+            <span className="proj-badge">{t('全部待验收')}</span>
+          </div>
           <div className="collab-scroll">
             {!overview.reviewQueue.length ? <div className="muted">{t('暂无待验收任务')}</div> :
-              overview.reviewQueue.map(item => <div className="collab-item" key={item.id}>
-                <div className="collab-row">
-                  <button className="btn btn-ghost btn-sm" onClick={() => openTask(item.id)}><strong>#{item.id} · {item.title}</strong></button>
+              overview.reviewQueue.map(item => <div className="collab-item" key={item.id} data-task-id={item.id}>
+                <div className="collab-row" id={`collab-review-target-${item.id}`}>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => openTask(item.id)}><strong>#{item.id} · {item.title}</strong></button>
                   <span className="proj-badge">v{item.version}</span>
                 </div>
                 <div className="collab-meta">
                   <span>{item.assigneeName}</span>
                   {item.resultNote.status === 'available' && item.resultNote.id ? (
-                    <button className="btn btn-ghost btn-sm" onClick={() => openNote(item.resultNote.id!)}>#{item.resultNote.id}</button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => openNote(item.resultNote.id!)}>#{item.resultNote.id}</button>
                   ) : item.resultNote.status === 'unavailable'
                     ? <span className="proj-warn" role="alert">{t('成果便签不可用，请在验收前核实交付内容。')}</span>
                     : <span>{t('无成果便签')}</span>}
@@ -221,46 +274,92 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
                 <div className="proj-form-inline">
                   <input className="input" placeholder={t('退回理由（必填）')} value={rejectReasons[item.id] ?? ''}
                     onChange={e => setRejectReasons(old => ({ ...old, [item.id]: e.target.value }))} />
-                  <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => {
-                    if (!confirmTaskApproval(item.resultNote)) return
-                    void act(async () => {
-                      await request('/tasks/' + item.id + '/approve', { method: 'POST', body: JSON.stringify({ version: item.version }) })
-                    })
-                  }}><Check size={14} />{t('通过验收')}</button>
-                  <button className="btn btn-sm" disabled={busy || !(rejectReasons[item.id] ?? '').trim()} onClick={() => void act(async () => {
-                    await request('/tasks/' + item.id + '/reject', { method: 'POST', body: JSON.stringify({ version: item.version, reason: rejectReasons[item.id] }) })
-                    setRejectReasons(old => ({ ...old, [item.id]: '' }))
-                  })}><X size={14} />{t('退回修改')}</button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={busy}
+                    aria-describedby={`collab-review-target-${item.id}`}
+                    title={t('通过验收 #{id} · {title}（v{version}）', { id: item.id, title: item.title, version: item.version })}
+                    onClick={() => {
+                      if (!confirmTaskApproval(item.resultNote)) return
+                      void act(async () => {
+                        await request('/tasks/' + item.id + '/approve', { method: 'POST', body: JSON.stringify({ version: item.version }) })
+                      })
+                    }}><Check size={14} />{t('通过验收')}</button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={busy || !(rejectReasons[item.id] ?? '').trim()}
+                    aria-describedby={`collab-review-target-${item.id}`}
+                    title={t('退回修改 #{id} · {title}（v{version}）', { id: item.id, title: item.title, version: item.version })}
+                    onClick={() => void act(async () => {
+                      await request('/tasks/' + item.id + '/reject', { method: 'POST', body: JSON.stringify({ version: item.version, reason: rejectReasons[item.id] }) })
+                      setRejectReasons(old => ({ ...old, [item.id]: '' }))
+                    })}><X size={14} />{t('退回修改')}</button>
                 </div>
               </div>)}
           </div>
         </section>
 
-        <section className="proj-card">
-          <h4 style={{ margin: 0 }}>{t('谁在做什么')}</h4>
+        <section className="proj-card" aria-label={t('全部 Agent')}>
+          <div className="collab-row">
+            <h4 style={{ margin: 0 }}>{t('谁在做什么')}</h4>
+            <span className="proj-badge">{t('全部 Agent')}</span>
+          </div>
           <div className="collab-scroll">
-            {!overview.agents.length ? <div className="muted">{t('暂无活跃 Agent')}</div> :
-              overview.agents.map(a => <div className="collab-item" key={a.id}>
-                <div className="collab-row">
-                  <strong>{a.name} #{a.id}</strong>
-                  <span className={'proj-badge ' + (a.state === 'active' ? 'proj-badge-ok' : 'proj-badge-high')}>
-                    {a.state === 'active' ? t('活跃') : a.state === 'revoked' ? t('已撤销') : t('已过期')}
-                  </span>
+            {!overview.agents.length ? <div className="muted">{t('暂无 Agent 令牌')}</div> :
+              overview.agents.map(a => {
+                const leases = a.activeLeases ?? []
+                return <div className="collab-item" key={a.id} data-agent-id={a.id}>
+                  <div className="collab-row">
+                    <strong>{a.name} #{a.id}</strong>
+                    <span className={'proj-badge ' + (a.state === 'active' ? 'proj-badge-ok' : 'proj-badge-high')}>
+                      {a.state === 'active' ? t('令牌有效') : a.state === 'revoked' ? t('令牌已撤销') : t('令牌已过期')}
+                    </span>
+                  </div>
+                  {!!leases.length && <div className="collab-lease-list">
+                    {leases.map(lease => <div className="collab-lease" key={lease.id}>
+                      <div className="collab-row">
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => openTask(lease.taskId)}>
+                          #{lease.taskId} · {lease.taskTitle}
+                        </button>
+                        <span className={'proj-badge ' + (lease.state === 'expired' ? 'proj-badge-high' : 'proj-badge-ok')}>
+                          {t('租约 #{attempt}', { attempt: lease.attemptNo })} · {attemptState(lease.state)}
+                        </span>
+                      </div>
+                      <div className="collab-meta">
+                        <span>{t('最近心跳：{time}', { time: new Date(lease.lastHeartbeat).toLocaleString(loc) })}</span>
+                        <span>{t('租约至：{time}', { time: new Date(lease.leaseUntil).toLocaleString(loc) })}</span>
+                      </div>
+                    </div>)}
+                  </div>}
+                  {a.activeTasks.map(tk => <div className="collab-task-row" key={tk.id}>
+                    <button type="button" className="btn btn-ghost btn-sm" style={{ justifyContent: 'flex-start' }}
+                      onClick={() => openTask(tk.id)}>#{tk.id} · {tk.title} ({taskState(tk.status)})</button>
+                    {tk.queueState && tk.queueState !== 'idle' && <span className="proj-badge">{queueState(tk.queueState)}</span>}
+                  </div>)}
+                  <div className="collab-meta">
+                    {a.lastActivityAt && <span>{t('最近活动：{time}', { time: new Date(a.lastActivityAt).toLocaleString(loc) })}</span>}
+                    {a.lastUsedAt != null && <span>{t('最近调用：{time}', { time: new Date(a.lastUsedAt).toLocaleString(loc) })}</span>}
+                    {!a.lastActivityAt && a.lastUsedAt == null && !a.activeTasks.length && !leases.length && (
+                      <span>{t('暂无租约或活动记录')}</span>
+                    )}
+                  </div>
                 </div>
-                {a.activeTasks.map(tk => <button key={tk.id} className="btn btn-ghost btn-sm" style={{ justifyContent: 'flex-start' }}
-                  onClick={() => openTask(tk.id)}>#{tk.id} · {tk.title} ({taskState(tk.status)})</button>)}
-                {a.lastActivityAt && <div className="collab-meta">{new Date(a.lastActivityAt).toLocaleString()}</div>}
-              </div>)}
+              })}
             {!!overview.ownerActiveTasks.length && <div className="collab-item">
               <strong>{t('所有者当前任务')} ({overview.ownerActiveTasks.length})</strong>
-              {overview.ownerActiveTasks.slice(0, 5).map(tk => <button key={tk.id} className="btn btn-ghost btn-sm" style={{ justifyContent: 'flex-start' }}
+              {overview.ownerActiveTasks.slice(0, 5).map(tk => <button type="button" key={tk.id} className="btn btn-ghost btn-sm" style={{ justifyContent: 'flex-start' }}
                 onClick={() => openTask(tk.id)}>#{tk.id} · {tk.title}</button>)}
             </div>}
           </div>
         </section>
 
-        <section className="proj-card">
-          <h4 style={{ margin: 0 }}>{t('上一次写入究竟成功没有')}</h4>
+        <section className="proj-card" aria-label={t('全部写入回执')}>
+          <div className="collab-row">
+            <h4 style={{ margin: 0 }}>{t('上一次写入究竟成功没有')}</h4>
+            <span className="proj-badge">{t('全部写入回执')}</span>
+          </div>
           <div className="collab-scroll">
             {!overview.receipts.length ? <div className="muted">{t('暂无写入回执')}</div> :
               overview.receipts.map(r => <div className="collab-item" key={r.id}>
@@ -274,7 +373,7 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
                   <span>{r.agentName}</span><details><summary>{t('审计字段')}</summary><code>{r.action} · {r.requestId}</code></details>
                   {r.resourceId && <span>#{r.resourceId}</span>}
                   {r.version && <span>v{r.version}</span>}
-                  <span>{new Date(r.occurredAt).toLocaleString()}</span>
+                  <span>{new Date(r.occurredAt).toLocaleString(loc)}</span>
                 </div>
               </div>)}
           </div>
@@ -305,76 +404,109 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
 
       <ProgressForm refresh={loadAll} />
 
-      <div className="collab-tabs">
-        <button className="btn btn-sm" aria-pressed={tab === 'activities'} onClick={() => setTab('activities')}>{t('业务进度流')}</button>
-        <button className="btn btn-sm" aria-pressed={tab === 'audit'} onClick={() => setTab('audit')}>{t('安全审计流')}</button>
-        <button className="btn btn-sm" aria-pressed={tab === 'proposals'} onClick={() => setTab('proposals')}>{t('结构化建议')} ({overview.openProposalCount})</button>
-      </div>
+      <section className="collab-feed-section" aria-label={t('筛选记录')}>
+        <div className="proj-card collab-filter-card">
+          <div className="collab-row">
+            <strong>{t('筛选记录')}</strong>
+            <span className="collab-scope-note muted">{t('仅作用于下方业务进度流、安全审计流和结构化建议')}</span>
+          </div>
+          <form className="collab-filters" onSubmit={e => { e.preventDefault(); applyFilters(agentFilter, taskFilter) }}>
+            <input className="input" placeholder={t('按 Agent ID 筛选')} value={agentFilter} onChange={e => setAgentFilter(e.target.value)} />
+            <input className="input" placeholder={t('按任务 ID 筛选')} value={taskFilter} onChange={e => setTaskFilter(e.target.value)} />
+            <button type="submit" className="btn btn-sm" disabled={busy}>{t('筛选')}</button>
+            {(hasAppliedFilter || agentFilter || taskFilter) && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => applyFilters('', '')}>{t('清空')}</button>
+            )}
+          </form>
+          {hasAppliedFilter ? (
+            <div className="collab-applied" role="status" aria-live="polite">
+              <span>{t('当前筛选条件：')}</span>
+              {appliedFilter.agentId && <span className="proj-badge proj-badge-ok">Agent #{appliedFilter.agentId}</span>}
+              {appliedFilter.taskId && <span className="proj-badge proj-badge-ok">{t('任务 #{id}', { id: appliedFilter.taskId })}</span>}
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => applyFilters('', '')}>{t('一键清空')}</button>
+            </div>
+          ) : (
+            <div className="collab-meta">{t('当前未筛选，显示全部记录')}</div>
+          )}
+          {hasPendingFilterEdit && (
+            <div className="collab-meta">{t('筛选输入尚未应用，点击「筛选」后生效。')}</div>
+          )}
+          {feedError && <div className="proj-warn" role="alert">{feedError}</div>}
+        </div>
 
-      {loadState === 'loading' ? <Spinner /> : loadState === 'ready' && <div className="proj-card" style={{ marginTop: 10 }}>
-        {tab === 'activities' && (!activities?.items.length ? <div className="muted">{t('暂无进度记录')}</div> :
-          <div className="collab-scroll">
-            {activities.items.map(a => <div className="collab-item" key={a.id}>
-              <div className="collab-row">
-                <strong>#{a.taskId} · {a.taskTitle} · {actionLabel(a.action)}</strong>
-                <span className="proj-badge">v{a.taskVersion}</span>
-              </div>
-              <div className="collab-meta">
-                <span>{a.actorKind === 'owner' ? t('自己') : a.actorName}</span>
-                <details><summary>{t('审计字段')}</summary><code>{a.action} · {a.requestId}</code></details>
-                <span>{taskState(a.toStatus)}</span>
-                <span>{new Date(a.createdAt).toLocaleString()}</span>
-                <button className="btn btn-ghost btn-sm" onClick={() => openTask(a.taskId)}>{t('打开任务')}</button>
-              </div>
-              {a.summary && <div>{a.summary}</div>}
-            </div>)}
-          </div>)}
+        <div className="collab-tabs">
+          <button type="button" className="btn btn-sm" aria-pressed={tab === 'activities'} onClick={() => setTab('activities')}>{t('业务进度流')}</button>
+          <button type="button" className="btn btn-sm" aria-pressed={tab === 'audit'} onClick={() => setTab('audit')}>{t('安全审计流')}</button>
+          <button type="button" className="btn btn-sm" aria-pressed={tab === 'proposals'} onClick={() => setTab('proposals')}>{t('结构化建议')} ({overview.openProposalCount})</button>
+        </div>
 
-        {tab === 'audit' && (!audit?.items.length ? <div className="muted">{t('暂无审计记录')}</div> :
-          <div className="collab-scroll">
-            {audit.items.map(a => <div className="collab-item" key={a.id}>
-              <div className="collab-row">
-                <strong>{actionLabel(a.action)}</strong>
-                <span className={'proj-badge ' + (a.status < 400 ? 'proj-badge-ok' : 'proj-badge-high')}>{a.status}</span>
-              </div>
-              <div className="collab-meta">
-                <span>{a.agentName}</span>
-                {a.resourceId && <span>#{a.resourceId}</span>}
-                {a.version && <span>v{a.version}</span>}
-                <code>{a.action}</code><span>{a.requestId}</span>
-                <span>{new Date(a.occurredAt).toLocaleString()}</span>
-              </div>
+        {feedsState === 'failed' ? <div className="proj-card" style={{ marginTop: 10 }}>
+          <button type="button" className="btn btn-sm" onClick={() => void loadFeeds()}>{t('加载失败，重试')}</button>
+        </div> : feedsState === 'loading' ? <Spinner /> : <div className="proj-card" style={{ marginTop: 10 }}>
+          {tab === 'activities' && (!activities?.items.length ? <div className="muted">{t('暂无进度记录')}</div> :
+            <div className="collab-scroll">
+              {activities.items.map(a => <div className="collab-item" key={a.id}>
+                <div className="collab-row">
+                  <strong>#{a.taskId} · {a.taskTitle} · {actionLabel(a.action)}</strong>
+                  <span className="proj-badge">v{a.taskVersion}</span>
+                </div>
+                <div className="collab-meta">
+                  <span>{a.actorKind === 'owner' ? t('自己') : a.actorName}</span>
+                  <details><summary>{t('审计字段')}</summary><code>{a.action} · {a.requestId}</code></details>
+                  <span>{taskState(a.toStatus)}</span>
+                  <span>{new Date(a.createdAt).toLocaleString(loc)}</span>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => openTask(a.taskId)}>{t('打开任务')}</button>
+                </div>
+                {a.summary && <div>{a.summary}</div>}
+              </div>)}
             </div>)}
-          </div>)}
 
-        {tab === 'proposals' && (!proposals?.items.length ? <div className="muted">{t('暂无建议')}</div> :
-          <div className="collab-scroll">
-            {proposals.items.map(p => <div className="collab-item" key={p.id}>
-              <div className="collab-row">
-                <strong><ShieldAlert size={14} /> #{p.id} · {actionLabel(p.actionType)}</strong>
-                <span className={'proj-badge ' + (p.riskLevel === 'high' ? 'proj-badge-high' : '')}>
-                  {({ low: t('低风险'), medium: t('中风险'), high: t('高风险') })[p.riskLevel]} · {({ open: t('待处理'), acknowledged: t('已知悉'), dismissed: t('已忽略') })[p.status]}
-                </span>
-              </div>
-              <div>{p.summary}</div>
-              <div className="collab-meta">
-                <span>{p.actorName}</span>
-                <details><summary>{t('审计字段')}</summary><code>{p.actionType}</code></details>
-                {p.taskId && <button className="btn btn-ghost btn-sm" onClick={() => openTask(p.taskId!)}>#{p.taskId}</button>}
-                {p.evidenceRefs.map((ref, idx) => <span key={idx} className="proj-badge">{ref.kind}:{ref.id}</span>)}
-                <span>{new Date(p.createdAt).toLocaleString()}</span>
-              </div>
-              {p.status === 'open' && <div className="proj-form-inline">
-                <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => void act(async () => {
-                  await request('/collab/proposals/' + p.id + '/acknowledge', { method: 'POST', body: JSON.stringify({ version: p.version }) })
-                })}>{t('已知悉')}</button>
-                <button className="btn btn-sm" disabled={busy} onClick={() => void act(async () => {
-                  await request('/collab/proposals/' + p.id + '/dismiss', { method: 'POST', body: JSON.stringify({ version: p.version }) })
-                })}>{t('忽略建议')}</button>
-              </div>}
+          {tab === 'audit' && (!audit?.items.length ? <div className="muted">{t('暂无审计记录')}</div> :
+            <div className="collab-scroll">
+              {audit.items.map(a => <div className="collab-item" key={a.id}>
+                <div className="collab-row">
+                  <strong>{actionLabel(a.action)}</strong>
+                  <span className={'proj-badge ' + (a.status < 400 ? 'proj-badge-ok' : 'proj-badge-high')}>{a.status}</span>
+                </div>
+                <div className="collab-meta">
+                  <span>{a.agentName}</span>
+                  {a.resourceId && <span>#{a.resourceId}</span>}
+                  {a.version && <span>v{a.version}</span>}
+                  <code>{a.action}</code><span>{a.requestId}</span>
+                  <span>{new Date(a.occurredAt).toLocaleString(loc)}</span>
+                </div>
+              </div>)}
             </div>)}
-          </div>)}
-      </div>}
+
+          {tab === 'proposals' && (!proposals?.items.length ? <div className="muted">{t('暂无建议')}</div> :
+            <div className="collab-scroll">
+              {proposals.items.map(p => <div className="collab-item" key={p.id}>
+                <div className="collab-row">
+                  <strong><ShieldAlert size={14} /> #{p.id} · {actionLabel(p.actionType)}</strong>
+                  <span className={'proj-badge ' + (p.riskLevel === 'high' ? 'proj-badge-high' : '')}>
+                    {({ low: t('低风险'), medium: t('中风险'), high: t('高风险') })[p.riskLevel]} · {({ open: t('待处理'), acknowledged: t('已知悉'), dismissed: t('已忽略') })[p.status]}
+                  </span>
+                </div>
+                <div>{p.summary}</div>
+                <div className="collab-meta">
+                  <span>{p.actorName}</span>
+                  <details><summary>{t('审计字段')}</summary><code>{p.actionType}</code></details>
+                  {p.taskId && <button type="button" className="btn btn-ghost btn-sm" onClick={() => openTask(p.taskId!)}>#{p.taskId}</button>}
+                  {p.evidenceRefs.map((ref, idx) => <span key={idx} className="proj-badge">{ref.kind}:{ref.id}</span>)}
+                  <span>{new Date(p.createdAt).toLocaleString(loc)}</span>
+                </div>
+                {p.status === 'open' && <div className="proj-form-inline">
+                  <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void act(async () => {
+                    await request('/collab/proposals/' + p.id + '/acknowledge', { method: 'POST', body: JSON.stringify({ version: p.version }) })
+                  })}>{t('已知悉')}</button>
+                  <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void act(async () => {
+                    await request('/collab/proposals/' + p.id + '/dismiss', { method: 'POST', body: JSON.stringify({ version: p.version }) })
+                  })}>{t('忽略建议')}</button>
+                </div>}
+              </div>)}
+            </div>)}
+        </div>}
+      </section>
     </>}
   </div>
 }
@@ -394,24 +526,28 @@ function ProgressForm({ refresh }: { refresh: () => Promise<void> }) {
   const [conflict, setConflict] = useState(false)
   const [pending, setPending] = useState<RequestInit>()
   const [saved, setSaved] = useState(false)
+  const loadSerial = useRef(0)
   const closed = task?.status === 'done' || task?.status === 'cancelled'
   const locked = busy || !!pending
 
   async function load(cursor?: string, id?: number) {
+    const n = ++loadSerial.current
     setBusy(true)
     setError('')
     try {
       if (id) {
         const latest = await request<TaskChoice>('/tasks/' + id)
+        if (n !== loadSerial.current) return
         select(latest)
         setPage(old => old && { ...old, items: old.items.map(t => t.id === id ? latest : t) })
         setConflict(false)
       } else {
         const data = await request<Page<TaskChoice>>('/tasks?limit=50' + (cursor ? '&cursor=' + cursor : ''))
+        if (n !== loadSerial.current) return
         setPage(old => cursor && old ? { ...data, items: old.items.concat(data.items) } : data)
       }
-    } catch { setError(t('加载失败，重试')) }
-    finally { setBusy(false) }
+    } catch { if (n === loadSerial.current) setError(t('加载失败，重试')) }
+    finally { if (n === loadSerial.current) setBusy(false) }
   }
   useEffect(() => { void load() }, [])
 
@@ -439,8 +575,11 @@ function ProgressForm({ refresh }: { refresh: () => Promise<void> }) {
     } finally { setBusy(false) }
   }
 
-  return <section className="proj-card">
-    <strong>{t('追加进度备注')}</strong>
+  return <section className="proj-card" aria-label={t('全部未关闭任务')}>
+    <div className="collab-row">
+      <strong>{t('追加进度备注')}</strong>
+      <span className="proj-badge">{t('全部未关闭任务')}</span>
+    </div>
     <form className="proj-form-inline" onSubmit={e => {
       e.preventDefault()
       if (!task || locked || conflict || closed || !body.trim()) return

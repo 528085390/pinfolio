@@ -65,8 +65,15 @@ function* overview(): Steps<Row> {
     'SELECT id,name,description,scopes,created_at,expires_at,revoked_at,last_used_at FROM agent_tokens ORDER BY id DESC LIMIT 50',
   )
   const activeTaskRows = yield query(
-    `SELECT id,title,status,priority,assignee_kind,assignee_id,assignee_name,due_date,due_at,updated_at,version
+    `SELECT id,title,status,priority,assignee_kind,assignee_id,assignee_name,due_date,due_at,updated_at,version,queue_state
      FROM tasks WHERE status IN ('todo','doing') ORDER BY updated_at DESC, id DESC LIMIT 100`,
+  )
+  const activeAttemptRows = yield query(
+    `SELECT q.id, q.task_id, t.title AS task_title, q.agent_id, q.attempt_no, q.state, q.lease_until, q.last_heartbeat
+     FROM queue_attempts q
+     JOIN tasks t ON t.id = q.task_id
+     WHERE q.state IN ('leased','running')
+     ORDER BY q.last_heartbeat DESC, q.id DESC LIMIT 100`,
   )
   const lastActRows = yield query(
     `SELECT actor_kind, actor_id, MAX(created_at) AS last_at
@@ -75,6 +82,23 @@ function* overview(): Steps<Row> {
   const lastActivityByActor = new Map<string, string>()
   for (const r of lastActRows) {
     lastActivityByActor.set(`${r.actor_kind}:${r.actor_id}`, iso(r.last_at))
+  }
+  const activeLeasesByAgent = new Map<number, Row[]>()
+  for (const r of activeAttemptRows) {
+    const agentId = positiveId(r.agent_id)
+    const leaseUntil = iso(r.lease_until)
+    const leaseState = Date.parse(leaseUntil) <= now ? 'expired' : String(r.state)
+    const list = activeLeasesByAgent.get(agentId) ?? []
+    list.push({
+      id: positiveId(r.id),
+      taskId: positiveId(r.task_id),
+      taskTitle: String(r.task_title ?? ''),
+      attemptNo: Number(r.attempt_no),
+      state: leaseState,
+      leaseUntil,
+      lastHeartbeat: iso(r.last_heartbeat),
+    })
+    activeLeasesByAgent.set(agentId, list)
   }
 
   const agents = tokenRows.map(r => {
@@ -91,6 +115,7 @@ function* overview(): Steps<Row> {
         status: String(t.status),
         priority: String(t.priority),
         version: Number(t.version),
+        queueState: String(t.queue_state ?? 'idle'),
         updatedAt: iso(t.updated_at),
       }))
     return {
@@ -100,6 +125,7 @@ function* overview(): Steps<Row> {
       scopes: parsed.scopes,
       lastUsedAt: r.last_used_at == null ? null : Number(r.last_used_at),
       lastActivityAt: lastActivityByActor.get(`agent:${id}`) ?? null,
+      activeLeases: activeLeasesByAgent.get(id) ?? [],
       activeTasks: tasks,
     }
   })
@@ -112,6 +138,7 @@ function* overview(): Steps<Row> {
       status: String(t.status),
       priority: String(t.priority),
       version: Number(t.version),
+      queueState: String(t.queue_state ?? 'idle'),
       updatedAt: iso(t.updated_at),
     }))
 

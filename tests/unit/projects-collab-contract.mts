@@ -389,6 +389,16 @@ export async function sliceCContract(
   assert.ok(Array.isArray(ov.body.agents))
   assert.ok(Array.isArray(ov.body.reviewQueue))
   assert.ok(Array.isArray(ov.body.receipts))
+  const restrictedOverview = ov.body.agents.find((a: any) => a.id === restricted.id)
+  assert.ok(restrictedOverview)
+  assert.equal(restrictedOverview.state, 'active')
+  assert.ok(Array.isArray(restrictedOverview.activeLeases))
+  for (const tk of restrictedOverview.activeTasks) {
+    assert.equal(typeof tk.queueState, 'string')
+  }
+  const ovRaw = JSON.stringify(ov.body)
+  assert.ok(!ovRaw.includes('lease_id_hash'))
+  assert.ok(!ovRaw.includes('worker_id_opaque'))
 
   const ack = await json(await ownerReq('POST', `/collab/proposals/${propId}/acknowledge`, { version: 1 }))
   assert.equal(ack.status, 200)
