@@ -84,9 +84,11 @@ try {
     'Idempotency-Key': `i50-claim-${stamp}`,
   })
 
-  // 待领取任务
+  // 待领取任务（设高优先级与早期截止日期，避免共享 CI 实例中排在 5 条预览之外）
   const queuedTask = await api('/tasks', {
     title: `队列待领取-${stamp}`,
+    priority: 'high',
+    dueDate: '2019-01-01',
     assigneeKind: 'agent',
     assigneeId: workerAgent.id,
     queueEnabled: true,
