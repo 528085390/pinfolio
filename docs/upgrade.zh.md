@@ -2,29 +2,29 @@
 
 [总控台](README.md) · [部署](deploy.zh.md) · [恢复](backup-restore.zh.md)
 
-## 升级到 0.13.1
+## 升级到 0.14.0
 
 **升级前先备份**。先按下文检查归档保留规则，再停写并按[恢复手册](backup-restore.zh.md)备份数据库、配置和附件，单独保管主密钥和旧镜像。在隔离环境阻断通知投递和 Agent 访问，用与备份迁移记录匹配的代码验证恢复，再在副本上演练升级。
 
-**从 0.13.0 升级**到 `pinfolio:0.13.1-ssh` **无新增迁移**（PG17 仍为 `0018_db_perf_indexes`，0001–0018 共 18 项；SQLite 仍为 `v28`），升级后核对 **64 张业务表、40 条 `IDENTITY` 序列及其中 28 张高水位表**（与 0.11.0–0.13.0 及 0.10.1–0.10.3 计数相同；历史 0.10.0 基线保持 63 / 39 / 27，0.9.0 保持 52 / 31 / 17）。0.13.1 仅修复独立可选插件 [Pinfolio 本地 Kettu 调度器](../integrations/kettu-dispatcher/README.zh.md) 在较慢代理握手下的请求超时（Issue #48、`fd9353e`：单次 `network.fetch` 超时 5 秒 → 20 秒，空闲轮询仍每分钟一次，不改服务端、依赖与数据库，不随服务端镜像自动启用；真实验收进展与待补测分支见 [CHANGELOG](../CHANGELOG.md)）。
+**从 0.13.1 升级**到 `pinfolio:0.14.0-ssh` **无新增迁移**（PG17 仍为 `0018_db_perf_indexes`，0001–0018 共 18 项；SQLite 仍为 `v28`），升级后核对 **64 张业务表、40 条 `IDENTITY` 序列及其中 28 张高水位表**（与 0.11.0–0.13.1 及 0.10.1–0.10.3 计数相同；历史 0.10.0 基线保持 63 / 39 / 27，0.9.0 保持 52 / 31 / 17）。0.14.0 为 Issue #49（`f4f6866`、`0ba7dd9`）：更新独立可选插件 [Pinfolio 本地 Kettu 调度器](../integrations/kettu-dispatcher/README.zh.md)（可读唯一派发标题、最近 8 条脱敏历史、隐私脱敏与会话可见性说明），并在 Pinfolio 新增复用 `queue_attempts.progress_summary` `@kettu/1 ` 的外部 Agent 执行追踪与任务详情「外部 Agent 执行 · UTC」区块；真实 Kettu UI 可见性验收待 0.14.0 部署后复测，#49 暂不关闭，详见 [CHANGELOG](../CHANGELOG.md)。
 
-**从 0.12.1 升级**到 0.13.1 同样**无新增迁移**（0.13.0 新增上述可选插件，0.13.1 仅补丁修复该插件的慢代理请求超时）。
+**从 0.13.0 或 0.12.1 升级**到 0.14.0 同样**无新增迁移**（0.13.0 新增上述可选插件，0.13.1 修复该插件的慢代理请求超时，0.14.0 增加上述执行追踪与标题/历史/脱敏增强）。
 
-**从 0.12.0 升级**至 0.13.1 需应用 PG17 `0018_db_perf_indexes`（0001–0018 共 18 项）或 SQLite `v28`（删除冗余索引 `idx_host_metrics_host_ts`、新增 5 个查询/部分索引，并设置 PG17 `host_metrics`/`background_jobs`/`incident_cursor` 表级 `autovacuum` 参数；同时包含 0.12.1 的热查询与队列热路径优化）。
+**从 0.12.0 升级**至 0.14.0 需应用 PG17 `0018_db_perf_indexes`（0001–0018 共 18 项）或 SQLite `v28`（删除冗余索引 `idx_host_metrics_host_ts`、新增 5 个查询/部分索引，并设置 PG17 `host_metrics`/`background_jobs`/`incident_cursor` 表级 `autovacuum` 参数；同时包含 0.12.1 的热查询与队列热路径优化）。
 
-**从 0.11.1 或 0.11.0 升级**至 0.13.1 会在 `0017_note_scope` / `v27` 之上应用 PG17 `0018_db_perf_indexes` 或 SQLite `v28`。
+**从 0.11.1 或 0.11.0 升级**至 0.14.0 会在 `0017_note_scope` / `v27` 之上应用 PG17 `0018_db_perf_indexes` 或 SQLite `v28`。
 
-**从 0.10.3、0.10.2 或 0.10.1 升级**至 0.13.1 会从 `0016_inbox_upload_intents` / `v26` 应用 PG17 `0017–0018` 或 SQLite `v27–v28`（Issue #39：仅向 `notes` 追加 `scope` 列与索引 `idx_notes_scope_archived`）。0.11.0 安全默认保持严格：`notes.scope` 不授予或撤销 Agent 权限、Web 签发令牌须显式勾选资源且不因项目成员关系自动扩权、事件订阅 `reset` 须显式指定 `startMode`。
+**从 0.10.3、0.10.2 或 0.10.1 升级**至 0.14.0 会从 `0016_inbox_upload_intents` / `v26` 应用 PG17 `0017–0018` 或 SQLite `v27–v28`（Issue #39：仅向 `notes` 追加 `scope` 列与索引 `idx_notes_scope_archived`）。0.11.0 安全默认保持严格：`notes.scope` 不授予或撤销 Agent 权限、Web 签发令牌须显式勾选资源且不因项目成员关系自动扩权、事件订阅 `reset` 须显式指定 `startMode`。
 
 **从 0.10.0 升级**时，启动会自动应用 PG17 `0016–0018`（`0016_inbox_upload_intents`、`0017_note_scope` 与 `0018_db_perf_indexes`）或 SQLite `v26–v28`。
 
-**从 0.9.0、0.8.0、0.7.1 或 0.7.0 升级**同样先核验既有基线，再应用 PG17 `0011–0018` 或 SQLite `v21–v28`。0.7.1 修复了 PG17 恢复演练中的 `event_publish_state` 种子行冲突。演练 `0018` 备份（0001–0018）使用 0.12.1、0.13.0 或 0.13.1 代码；因 `restore-drill` 严格校验完整迁移清单与摘要，演练 0.11.0–0.12.0 的 `0017` 旧包须使用匹配的 0.12.0 源码（`0018` 代码演练会报 `migration-mismatch`），更早归档请使用对应版本代码。`restorePgBackup` 仍兼容将 `0017` 快照恢复到已迁移至 `0018` 的目标库。生产清库恢复行为不变。
+**从 0.9.0、0.8.0、0.7.1 或 0.7.0 升级**同样先核验既有基线，再应用 PG17 `0011–0018` 或 SQLite `v21–v28`。0.7.1 修复了 PG17 恢复演练中的 `event_publish_state` 种子行冲突。演练 `0018` 备份（0001–0018）使用 0.12.1、0.13.0、0.13.1 或 0.14.0 代码；因 `restore-drill` 严格校验完整迁移清单与摘要，演练 0.11.0–0.12.0 的 `0017` 旧包须使用匹配的 0.12.0 源码（`0018` 代码演练会报 `migration-mismatch`），更早归档请使用对应版本代码。`restorePgBackup` 仍兼容将 `0017` 快照恢复到已迁移至 `0018` 的目标库。生产清库恢复行为不变。
 
 **SQLite 恢复**。按[恢复手册](backup-restore.zh.md#恢复)加 `--data-dir`，将数据库、本地附件、密钥和台账还原到同一独立空目录。默认仅校验解包，暂存目录不能用作 `PINBOARD_DATA`。仅在启动隔离实例时将 `PINBOARD_DATA` 指向还原目录，登录并核对便签、附件和台账后再切换。
 
 **从 0.6.6 或更早版本直接升级**时，启动先补齐更早的未执行迁移，再执行 PG17 `0006–0018` 或 SQLite `v16–v28`。旧 Agent 令牌不会自动获得新增权限。授权前核对任务、项目、关联和队列范围。事件 Webhook 和自动化规则默认关闭，启用 Webhook 前核对接收端和签名密钥。主机告警只按已启用的规则触发。
 
-启动后按[数据库演进](#数据库演进)核对 `/api/system/status` 的 `schemaVersion`。用首份新 PG17 逻辑备份[演练恢复](backup-restore.zh.md#pg17-恢复演练)，核对 64 张业务表、40 条序列及其中 28 张 `IDENTITY` 表的 ID 高水位。回滚前暂停写入和投递，保留队列、订阅游标和回执；从 0.13.1 回滚至 0.13.0 须将 0.13.0 SSH 镜像（pinfolio:0.13.0-ssh）与对应升级前备份一并恢复；从 0.13.1 或 0.13.0 回滚至 0.12.1 须将 0.12.1 SSH 镜像（pinfolio:0.12.1-ssh）与对应升级前备份一并恢复；从 0.12.1–0.13.1 回滚至 0.12.0 须将 0.12.0 SSH 镜像（pinfolio:0.12.0-ssh）与对应升级前备份一并恢复（数据库推进至 `0018`/`v28` 后不能仅切回镜像）。回滚至 0.11.1 或 0.11.0 须将对应 SSH 镜像与升级前备份一并恢复。数据库推进至 `0017`/`v27` 后回滚至 0.10.3 不能仅切回镜像，须将 0.10.3 SSH 镜像与对应升级前备份一并恢复。回滚至 0.10.0 同样须将 0.10.0 SSH 镜像与对应升级前数据一并恢复。
+启动后按[数据库演进](#数据库演进)核对 `/api/system/status` 的 `schemaVersion`。用首份新 PG17 逻辑备份[演练恢复](backup-restore.zh.md#pg17-恢复演练)，核对 64 张业务表、40 条序列及其中 28 张 `IDENTITY` 表的 ID 高水位。回滚前暂停写入和投递，保留队列、订阅游标和回执；从 0.14.0 回滚至 0.13.1 须将 0.13.1 SSH 镜像（pinfolio:0.13.1-ssh）与对应升级前备份一并恢复；从 0.13.1 回滚至 0.13.0 须将 0.13.0 SSH 镜像（pinfolio:0.13.0-ssh）与对应升级前备份一并恢复；从 0.13.0–0.14.0 回滚至 0.12.1 须将 0.12.1 SSH 镜像（pinfolio:0.12.1-ssh）与对应升级前备份一并恢复；从 0.12.1–0.14.0 回滚至 0.12.0 须将 0.12.0 SSH 镜像（pinfolio:0.12.0-ssh）与对应升级前备份一并恢复（数据库推进至 `0018`/`v28` 后不能仅切回镜像）。回滚至 0.11.1 或 0.11.0 须将对应 SSH 镜像与升级前备份一并恢复。数据库推进至 `0017`/`v27` 后回滚至 0.10.3 不能仅切回镜像，须将 0.10.3 SSH 镜像与对应升级前备份一并恢复。回滚至 0.10.0 同样须将 0.10.0 SSH 镜像与对应升级前数据一并恢复。
 
 ## 历史升级至 0.6.6
 
@@ -60,7 +60,7 @@
 
 ## 数据库演进
 
-0.6.2 和 0.6.3 的基线均为 PG17 `0003` 或 SQLite v13。0.6.4 和 0.6.5 均要求 PG17 `0004` 或 SQLite v14。0.6.6 要求 PG17 `0005_agent_access` 或 SQLite v15。0.7.0、0.7.1、0.8.0 和 0.9.0 均要求 PG17 `0010_event_webhooks_sources` 或 SQLite v20（52 表 / 31 序列 / 17 高水位）；历史基线 `0011_relations`（v21）为 54 / 32 / 20，`0012_inbox_enrichment`（v22）为 56 / 34 / 22，`0013_automation_rules` + `0014_saved_views`（v23–v24）为 61 / 38 / 26。**0.10.0** 历史基线要求 PG17 `0015_queue_attempts`（0001–0015 共 15 项迁移）或 SQLite `v25`，合计 63 张业务表（新增 `queue_attempts`、`queue_receipts`）、39 条序列及 27 张高水位 `IDENTITY` 表（新增 `queue_attempts`）。**0.10.1–0.10.3**（0.10.2 / 0.10.3 无新增迁移）基线要求 PG17 `0016_inbox_upload_intents`（0001–0016 共 16 项迁移）或 SQLite `v26`（Issue #32），合计 **64 张业务表、40 条序列及 28 张高水位表**（新增 `inbox_upload_intents`）。**0.11.0–0.12.0** 发布基线（0.11.1 与 0.12.0 均无新增迁移）要求 PG17 `0017_note_scope`（0001–0017 共 17 项迁移）或 SQLite `v27`（Issue #39：仅向 `notes` 追加 `scope` 列与索引，计数保持 **64 / 40 / 28**）。**0.12.1–0.13.1** 发布基线（0.13.0 与 0.13.1 均无新增迁移）将迁移终点推进至 PG17 `0018_db_perf_indexes`（0001–0018 共 18 项迁移）或 SQLite `v28`（删除冗余 `idx_host_metrics_host_ts`、新增 5 个查询/部分索引，并设置 PG17 `host_metrics`/`background_jobs`/`incident_cursor` 表级 `autovacuum` 参数；计数保持 **64 / 40 / 28**）。`restore-drill` 严格要求迁移清单与摘要一致，故 `0017` 旧包需用匹配的 `0.12.0` 源码演练（`0.12.1`/`0.13.0`/`0.13.1` / `0018` 代码演练会报 `migration-mismatch`）；`restorePgBackup` 仍兼容将 `0017` 旧包恢复到已迁移至 `0018` 的目标库。
+0.6.2 和 0.6.3 的基线均为 PG17 `0003` 或 SQLite v13。0.6.4 和 0.6.5 均要求 PG17 `0004` 或 SQLite v14。0.6.6 要求 PG17 `0005_agent_access` 或 SQLite v15。0.7.0、0.7.1、0.8.0 和 0.9.0 均要求 PG17 `0010_event_webhooks_sources` 或 SQLite v20（52 表 / 31 序列 / 17 高水位）；历史基线 `0011_relations`（v21）为 54 / 32 / 20，`0012_inbox_enrichment`（v22）为 56 / 34 / 22，`0013_automation_rules` + `0014_saved_views`（v23–v24）为 61 / 38 / 26。**0.10.0** 历史基线要求 PG17 `0015_queue_attempts`（0001–0015 共 15 项迁移）或 SQLite `v25`，合计 63 张业务表（新增 `queue_attempts`、`queue_receipts`）、39 条序列及 27 张高水位 `IDENTITY` 表（新增 `queue_attempts`）。**0.10.1–0.10.3**（0.10.2 / 0.10.3 无新增迁移）基线要求 PG17 `0016_inbox_upload_intents`（0001–0016 共 16 项迁移）或 SQLite `v26`（Issue #32），合计 **64 张业务表、40 条序列及 28 张高水位表**（新增 `inbox_upload_intents`）。**0.11.0–0.12.0** 发布基线（0.11.1 与 0.12.0 均无新增迁移）要求 PG17 `0017_note_scope`（0001–0017 共 17 项迁移）或 SQLite `v27`（Issue #39：仅向 `notes` 追加 `scope` 列与索引，计数保持 **64 / 40 / 28**）。**0.12.1–0.14.0** 发布基线（0.13.0、0.13.1 与 0.14.0 均无新增迁移）将迁移终点推进至 PG17 `0018_db_perf_indexes`（0001–0018 共 18 项迁移）或 SQLite `v28`（删除冗余 `idx_host_metrics_host_ts`、新增 5 个查询/部分索引，并设置 PG17 `host_metrics`/`background_jobs`/`incident_cursor` 表级 `autovacuum` 参数；计数保持 **64 / 40 / 28**）。`restore-drill` 严格要求迁移清单与摘要一致，故 `0017` 旧包需用匹配的 `0.12.0` 源码演练（`0.12.1–0.14.0` / `0018` 代码演练会报 `migration-mismatch`）；`restorePgBackup` 仍兼容将 `0017` 旧包恢复到已迁移至 `0018` 的目标库。
 
 [db.ts](../server/db.ts) 打开 SQLite 后设置 WAL、外键、busy_timeout=5000，并调用 [migrate](../server/migrations.ts)。版本保存在 `PRAGMA user_version`。迁移按版本递增，单步失败回滚当前事务。只追加迁移，同时检查新库建表和旧库升级。
 
