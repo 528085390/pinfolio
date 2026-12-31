@@ -68,6 +68,7 @@ function* overview(): Steps<Row> {
     `SELECT id,title,status,priority,assignee_kind,assignee_id,assignee_name,due_date,due_at,updated_at,version,queue_state
      FROM tasks WHERE status IN ('todo','doing') ORDER BY updated_at DESC, id DESC LIMIT 100`,
   )
+  // 活跃租约上限 100，与令牌（LIMIT 50）及活跃任务（LIMIT 100）保持同口径的汇总容量边界。
   const activeAttemptRows = yield query(
     `SELECT q.id, q.task_id, t.title AS task_title, q.agent_id, q.attempt_no, q.state, q.lease_until, q.last_heartbeat
      FROM queue_attempts q

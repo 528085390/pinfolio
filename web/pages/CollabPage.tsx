@@ -141,7 +141,7 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
   const [overviewState, setOverviewState] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [feedsState, setFeedsState] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [feedError, setFeedError] = useState('')
-  const applied = useRef('')
+  const appliedFilterRef = useRef({ agentId: '', taskId: '' })
   const [rejectReasons, setRejectReasons] = useState<Record<number, string>>({})
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -161,9 +161,7 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
     const taskId = rawTaskId.trim()
     setAgentFilter(agentId)
     setTaskFilter(taskId)
-    setAppliedFilter({ agentId, taskId })
-    applied.current = buildSuffix(agentId, taskId)
-    void loadFeeds()
+    void loadFeeds({ agentId, taskId })
   }
 
   async function loadOverview() {
@@ -180,11 +178,12 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
     }
   }
 
-  async function loadFeeds() {
+  async function loadFeeds(next?: { agentId: string; taskId: string }) {
     if (!mounted.current) return
     const n = ++feedSerial.current
-    // 异步写入或刷新面板只读取最新已应用条件，避免带回清空前或未提交的输入。
-    const suffix = applied.current
+    // 异步写入或刷新面板只读取最新已应用条件；仅在 2xx 成功后提交新条件，避免 400/失败污染已应用状态。
+    const target = next ?? appliedFilterRef.current
+    const suffix = buildSuffix(target.agentId, target.taskId)
     setFeedError('')
     setFeedsState('loading')
     try {
@@ -194,6 +193,8 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
         request<Page<Proposal>>('/collab/proposals' + suffix),
       ])
       if (n !== feedSerial.current || !mounted.current) return
+      appliedFilterRef.current = target
+      setAppliedFilter(target)
       setActivities(acts)
       setAudit(aud)
       setProposals(props)
@@ -201,7 +202,7 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
     } catch (e) {
       if (n !== feedSerial.current || !mounted.current) return
       const status = (e as { status?: number }).status
-      setFeedError(status === 400 ? t('筛选条件须为正整数 ID。') : '')
+      setFeedError(status === 400 ? t('筛选条件须为正整数 ID。') : t('记录加载失败，请稍后重试。'))
       setFeedsState('failed')
     }
   }

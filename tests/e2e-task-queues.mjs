@@ -299,12 +299,35 @@ try {
   assert.equal(await taskInput.inputValue(), '')
   await page.getByText('当前未筛选，显示全部记录').waitFor()
 
-  // Invalid non-integer ID shows explicit validation error and recovers on Clear.
+  // Invalid non-integer ID (400) must NOT update appliedFilter and recovers cleanly on Clear.
   await taskInput.fill('abc')
   await button('筛选').click()
   await page.getByText('筛选条件须为正整数 ID。').waitFor()
+  assert.equal(await page.locator('.collab-applied').count(), 0, '400 filter must not populate appliedFilter')
+  await page.getByText('当前未筛选，显示全部记录').waitFor()
   await refresh('清空', '')
   await page.getByText('当前未筛选，显示全部记录').waitFor()
+
+  // With valid taskA filter active, rejected 400 and non-400 (500) errors keep previous appliedFilter
+  // and display a readable error message.
+  await taskInput.fill(String(taskA.id))
+  await refresh('筛选', '?taskId=' + taskA.id)
+  await page.locator('.collab-applied').getByText('任务 #' + taskA.id).waitFor()
+  await taskInput.fill('abc')
+  await button('筛选').click()
+  await page.getByText('筛选条件须为正整数 ID。').waitFor()
+  await page.locator('.collab-applied').getByText('任务 #' + taskA.id).waitFor()
+  assert.equal(await page.locator('.collab-applied').getByText('abc').count(), 0)
+
+  const failUrl = BASE + '/api/collab/activities?taskId=' + taskB.id
+  await page.route(failUrl, route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }), { times: 1 })
+  await taskInput.fill(String(taskB.id))
+  await button('筛选').click()
+  await page.getByText('记录加载失败，请稍后重试。').waitFor()
+  await page.locator('.collab-applied').getByText('任务 #' + taskA.id).waitFor()
+  assert.equal(await page.locator('.collab-applied').getByText('任务 #' + taskB.id).count(), 0)
+  await refresh('加载失败，重试', '?taskId=' + taskA.id)
+  await page.locator('.collab-applied').getByText('任务 #' + taskA.id).waitFor()
 
   // Verify 390px layout with active filter & lease metadata.
   await page.setViewportSize({ width: 390, height: 844 })

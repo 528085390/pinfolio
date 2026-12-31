@@ -126,6 +126,7 @@ export const projects: Dict = {
   '当前未筛选，显示全部记录': 'Unfiltered — showing all records',
   '筛选输入尚未应用，点击「筛选」后生效。': 'Filter edits are not applied yet. Click Filter to apply.',
   '筛选条件须为正整数 ID。': 'Filter IDs must be positive integers.',
+  '记录加载失败，请稍后重试。': 'Failed to load logs. Please try again.',
   '暂无进度记录': 'No activity records',
   '暂无审计记录': 'No audit records',
   '暂无建议': 'No proposals',
