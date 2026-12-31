@@ -33,9 +33,14 @@ const SENSITIVE_RE = /pf[al]_[\w-]+|pb_(?:push_|\w{20})|enc:v\d+:|(?:Bearer|Basi
 const call = (method, ...args) => kettu.call(method, ...args)
 const timestamp = () => new Date().toISOString()
 const sensitive = value => typeof value === 'string' && SENSITIVE_RE.test(value)
-const privateText = value => typeof value !== 'string'
-  || sensitive(value)
-  || /[a-z]:[\\/](?!\/)|\\\\|(?:^|[\s"'（(=：:])(?:~?\/(?!\/)|\/\/[^/])|(?<!https?):\/\/|file:|[\u0000-\u0008\u202a-\u202e\u2066-\u2069]/i.test(value.replace(/https?:\/\/[^\s"'<>()]+/gi, ' '))
+const CONTROL_BIDI_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/
+const PRIVATE_PATH_RE = /[a-z]:[\\/](?!\/)|\\\\|(?<![A-Za-z0-9_.-])(?:~\/|\/\/[^/\s]|\/(?=[A-Za-z0-9_.-]))|(?<!https?):\/\/|file:\/\//i
+const privateText = value => {
+  if (typeof value !== 'string') return true
+  if (sensitive(value) || CONTROL_BIDI_RE.test(value)) return true
+  const stripped = value.replace(/https?:\/\/[^\s"'<>()]+/gi, ' ')
+  return PRIVATE_PATH_RE.test(stripped)
+}
 const validId = id => typeof id === 'string' && /^[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,127}$/.test(id) && !sensitive(id)
 const positive = n => Number.isSafeInteger(n) && n > 0
 const clip = (s, n) => s.length <= n ? s : s.slice(0, Math.max(0, n - 1)).replace(/[\uD800-\uDBFF]$/, '') + '…'
@@ -43,8 +48,14 @@ const label = (s, n = 64) => typeof s === 'string' && !privateText(s) ? clip(s.r
 const metaLabel = (s, n = 64) => {
   if (typeof s !== 'string') return ''
   const clean = s.replace(/\s+/g, ' ').trim()
-  if (!clean || sensitive(clean) || /[\\/]|[\u0000-\u001f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/u.test(clean)) return ''
+  if (!clean || sensitive(clean) || /[\\/]|[\u0000-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\uD800-\uDFFF]/u.test(clean)) return ''
   return clip(clean, n)
+}
+function sanitizeReason(raw) {
+  if (typeof raw !== 'string') return ''
+  const clean = raw.replace(/\s+/g, ' ').trim()
+  if (!clean || privateText(clean)) return ''
+  return clip(clean, 120)
 }
 const isZh = locale => typeof locale === 'string' ? locale.toLowerCase().startsWith('zh') : true
 const keyOf = (job, action) => job.operationId + ':' + action
@@ -251,6 +262,7 @@ async function loadState() {
           lastReplyStatus: typeof a.lastReplyStatus === 'string' && /^[a-z_]{1,32}$/.test(a.lastReplyStatus) ? a.lastReplyStatus : null,
           lastReplyAt: typeof a.lastReplyAt === 'string' ? a.lastReplyAt : null,
           lastReplyLength: Number.isSafeInteger(a.lastReplyLength) && a.lastReplyLength >= 0 ? a.lastReplyLength : null,
+          lastReason: sanitizeReason(a.lastReason) || null,
           attemptState: typeof a.attemptState === 'string' && /^[a-z_]{1,32}$/.test(a.attemptState) ? a.attemptState : null,
           noteId: positive(a.noteId) ? a.noteId : null,
           checked: a.checked === true,
@@ -301,6 +313,7 @@ async function saveState(state) {
       lastReplyStatus: state.active.lastReplyStatus ?? null,
       lastReplyAt: state.active.lastReplyAt ?? null,
       lastReplyLength: state.active.lastReplyLength ?? null,
+      lastReason: sanitizeReason(state.active.lastReason) || null,
       attemptState: state.active.attemptState ?? null,
       noteId: state.active.noteId ?? null,
       checked: state.active.checked === true,
@@ -699,10 +712,15 @@ async function startClaimAndDispatch(api, state, conn, item) {
   }
 
   const action = typeof inboundRes?.action === 'string' ? inboundRes.action : null
-  if (action === 'ignored') throw new Fault('inbound_ignored')
+  if (action === 'ignored') {
+    const safeReason = sanitizeReason(inboundRes?.reason)
+    job.lastReason = safeReason || null
+    throw new Fault('inbound_ignored')
+  }
   if (action === 'deduped') throw new Fault('inbound_deduped')
   if (action !== 'routed') throw new Fault('inbound_rejected')
 
+  job.lastReason = null
   job.phase = 'tracking'
   job.lastConfirmedStatus = 'dispatched'
   job.observedAt = timestamp()
@@ -1208,6 +1226,7 @@ async function renderView({ view, locale }) {
   }
 
   if (isUnknown && state.error === 'inbound_ignored') {
+    const safeReason = state.active?.lastReason ? sanitizeReason(state.active.lastReason) : ''
     blocks.push({
       type: 'notice',
       tone: 'warning',
@@ -1215,7 +1234,7 @@ async function renderView({ view, locale }) {
       text: t(
         'Kettu 返回 inbound_ignored：请打开目标 Bot 的「设置 › 入口」，允许来源 chatId "pinfolio-queue" 入群并同意角色 "pinfolio-queue"（ask）。完成后核对任务状态与 Pinfolio 租约，必要时先对账并解除锁定再恢复轮询。',
         'Kettu returned inbound_ignored: open the target Bot Settings > Entries, allow chatId "pinfolio-queue" in group access, and approve role "pinfolio-queue" (ask). Then reconcile the lease and unlock before resuming.',
-      ),
+      ) + (safeReason ? t('（脱敏原因：', ' (Sanitized reason: ') + safeReason + t('）', ')') : ''),
     })
   }
 

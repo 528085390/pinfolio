@@ -331,15 +331,27 @@ test('non-routed inbound (including accepted:true) halts without blind replay an
     assert.equal(h.inbounds.length, 1)
     assert.equal(h.timers.length, 0)
     if (expectedError === 'inbound_ignored') {
+      assert.equal(h.state.active.lastReason, 'Waiting for owner to let this group in')
       const zhPage = JSON.stringify(await h.view('zh-CN'))
       const enPage = JSON.stringify(await h.view('en-US'))
       assert.ok(zhPage.includes('设置 › 入口'))
       assert.ok(zhPage.includes('pinfolio-queue'))
+      assert.ok(zhPage.includes('Waiting for owner to let this group in'))
       assert.ok(enPage.includes('Settings > Entries'))
       assert.ok(enPage.includes('pinfolio-queue'))
+      assert.ok(enPage.includes('Waiting for owner to let this group in'))
     }
     h.verify()
   }
+
+  // Unsafe reason containing credentials or path is dropped before storage/display
+  const hs = createMock()
+  hs.inboundHandler = () => ({ accepted: false, action: 'ignored', reason: 'Denied token=' + sampleToken + ' /etc/passwd' })
+  await hs.start()
+  assert.equal(hs.state.error, 'inbound_ignored')
+  assert.equal(hs.state.active.lastReason, null)
+  assert.ok(!JSON.stringify(await hs.view('zh-CN')).includes('/etc/passwd'))
+  hs.verify()
 })
 
 test('submit lost response and 409 enter unknown, then check reconciles committed receipt to in_review', async () => {
@@ -465,29 +477,53 @@ test('secret or private path in description and done reply fails closed while re
   assert.equal(h1.inbounds.length, 0)
   h1.verify()
 
-  for (const badDesc of ['Here is ' + sampleToken, 'Read C:\\Users\\alice\\notes.txt', 'Check /home/alice/secret', 'Bidi \u202e text']) {
+  const unsafeSamples = [
+    'Here is ' + sampleToken,
+    'Read C:\\Users\\alice\\notes.txt',
+    'Check /home/alice/secret',
+    '见/home/alice/secret',
+    '路径/etc/passwd',
+    '报告见/opt/app/config',
+    'Open file:///tmp/x',
+    'Bidi \u202e text',
+    'Alm \u061c text',
+    'Lrm \u200e text',
+    'Rlm \u200f text',
+    'Vtab \u000b text',
+    'Del \u007f text',
+    'FF \u000c text',
+    'Ctrl \u001b text',
+  ]
+  for (const badDesc of unsafeSamples) {
     const h2 = createMock()
     h2.description = badDesc
     await h2.start()
-    assert.equal(h2.state.error, 'unsafe_content', 'expected unsafe_content for desc: ' + badDesc)
+    assert.equal(h2.state.error, 'unsafe_content', 'expected unsafe_content for desc: ' + JSON.stringify(badDesc))
     assert.equal(h2.inbounds.length, 0)
     h2.verify()
   }
 
-  for (const badReply of ['Saved to C:\\Users\\alice\\out.txt', 'Read /home/alice/.env', 'Open file:///tmp/x', 'Check \u202e mark']) {
+  for (const badReply of unsafeSamples) {
     const hr = createMock()
     await hr.start()
     await hr.reply({ payload: { status: 'done', body: badReply } })
-    assert.equal(hr.state.status, 'unknown', 'expected unknown for reply: ' + badReply)
-    assert.equal(hr.state.error, 'unsafe_content', 'expected unsafe_content for reply: ' + badReply)
+    assert.equal(hr.state.status, 'unknown', 'expected unknown for reply: ' + JSON.stringify(badReply))
+    assert.equal(hr.state.error, 'unsafe_content', 'expected unsafe_content for reply: ' + JSON.stringify(badReply))
     assert.ok(!hr.calls.some(c => c.path === 'notes' || c.path.endsWith('/submit')))
     hr.verify()
   }
 
+  const safeText = [
+    'Verified server/app.ts, ./server/app.ts, ../shared/util.ts, docs/adding-assets.md',
+    '正常中文、比例 3/4、时间 12:30、风险/变更/消费/上线、file: not found',
+    'PR: https://example.com/pr/49\t(ok)\r\nDone.',
+  ].join('\n')
   const hOk = createMock()
+  hOk.description = safeText
   await hOk.start()
-  await hOk.reply({ payload: { status: 'done', body: 'Verified server/app.ts and https://example.com/pr/49' } })
-  assert.equal(hOk.state.status, 'in_review')
+  assert.equal(hOk.inbounds.length, 1, 'safe description should dispatch')
+  await hOk.reply({ payload: { status: 'done', body: safeText } })
+  assert.equal(hOk.state.status, 'in_review', 'safe reply should submit')
   hOk.verify()
 
   const h3 = createMock()
