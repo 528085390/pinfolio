@@ -26,6 +26,7 @@ import {
 } from '../lib/task-sync'
 import { useVisibilityPoll } from '../lib/visibility-poll'
 import { Spinner } from '../components/ui'
+import { TaskQueuePolicyFields, toLocalDateTime as local, useAssignees } from '../components/TaskDispatchFields'
 import { attemptState, confirmTaskApproval, deliveryErrorHint, deliveryStageLabel, derivedWorkStageLabel, eventSummary, queuePolicy, queueState, taskPriorities as priority, taskQuery, taskState as state, taskActivity as activity } from '../lib/workflow'
 import { Picker, ProjectPicker, type Option } from './ProjectPicker'
 import '../styles/inbox.css'
@@ -60,7 +61,6 @@ export type Task = Link & {
   progressNotes?: { id: number; actorKind: string; actorName: string; body: string; revertedById: number | null; revertsNoteId: number | null; taskVersion: number; createdAt: string }[]
   sourceEvents?: { id: number; publishSeq: number; type: string; source: string; resourceKind: string; resourceId: string; severity: string; summary: string; occurredAt: string; recordedAt: string }[]
 }
-type Agent = { id: number; name: string; scopes: string[]; revokedAt: number | null; expiresAt: number }
 type Page<T> = { items: T[]; nextCursor: string | null }
 type Props = {
   clearTarget?: () => void
@@ -72,11 +72,7 @@ type Props = {
 }
 type Save = (path: string, data: object, method?: string) => void
 
-const views = () => ({ today: t('今天'), overdue: t('逾期'), todo: t('待办'), in_review: t('待我验收'), done: t('已完成'), all: t('全部') })
-const local = (iso: string) => {
-  const value = new Date(iso)
-  return new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0,23)
-}
+const views = () => ({ today: t('今天'), overdue: t('逾期'), todo: t('待办'), doing: t('进行中'), in_review: t('待我验收'), done: t('已完成'), all: t('全部') })
 export const deadline = (row: Task) => row.dueAt ? new Date(row.dueAt).toLocaleString() : row.dueDate
 export const assignee = (row: Task) => row.assigneeKind === 'owner' ? t('自己') : row.assigneeName + ' #' + row.assigneeId
 
@@ -100,26 +96,7 @@ function TaskPicker({ taskId, note, selected, choose }: {
   </details>
 }
 
-export function useAssignees(activeOnly: boolean) {
-  const [agents, setAgents] = useState<Agent[]>([])
-  const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    let active = true
-    async function load() {
-      const list: Agent[] = []
-      let cursor: string | null = null
-      do {
-        const page: Page<Agent> = await request('/auth/agents?limit=50' + (cursor ? '&cursor=' + cursor : ''))
-        list.push(...page.items.filter(a => a.scopes.includes('tasks:read') && (!activeOnly || (!a.revokedAt && a.expiresAt > Date.now()))))
-        cursor = page.nextCursor
-      } while (active && cursor)
-      if (active) setAgents(list)
-    }
-    load().catch(() => { if (active) setFailed(true) })
-    return () => { active = false }
-  }, [activeOnly])
-  return { agents, failed }
-}
+export { useAssignees }
 
 export function Editor({ row, save, inProject, onDirtyChange }: { row?: Task; save: Save; inProject?: boolean; onDirtyChange?: (dirty: boolean) => void }) {
   const { agents, failed } = useAssignees(true)
@@ -129,6 +106,8 @@ export function Editor({ row, save, inProject, onDirtyChange }: { row?: Task; sa
   const [queueEnabled, setQueueEnabled] = useState(Boolean(row?.queueEnabled))
   const [policy, setPolicy] = useState(row?.queuePolicy ?? 'manual_only')
   const [autoRetry, setAutoRetry] = useState(Boolean(row?.queueAutoRetry))
+  const [leaseTtlS, setLeaseTtlS] = useState(row?.queueLeaseTtlS ?? 300)
+  const [maxAttempts, setMaxAttempts] = useState(row?.queueMaxAttempts ?? 1)
   const dirtyRef = useRef(false)
   const markDirty = () => {
     if (!dirtyRef.current) {
@@ -144,8 +123,8 @@ export function Editor({ row, save, inProject, onDirtyChange }: { row?: Task; sa
     const who = String(data.get('assignee'))
     const due = String(data.get('due'))
     const enableQueue = who !== 'owner' && queueEnabled
-    const ttl = Number(data.get('queueLeaseTtlS') || row?.queueLeaseTtlS || 300)
-    const maxAttempts = Number(data.get('queueMaxAttempts') || row?.queueMaxAttempts || 1)
+    const ttl = Number(leaseTtlS || row?.queueLeaseTtlS || 300)
+    const attempts = Number(maxAttempts || row?.queueMaxAttempts || 1)
     save(row ? '/tasks/' + row.id : '/tasks', {
       title: data.get('title'), description: data.get('description'), priority: data.get('priority'),
       ...(row ? { version: row.version } : dependency ? { dependsOnTaskId: Number(dependency.id) } : {}), ...(who === row?.assigneeId ? {} :
@@ -155,7 +134,7 @@ export function Editor({ row, save, inProject, onDirtyChange }: { row?: Task; sa
         queueEnabled: enableQueue,
         queuePolicy: policy,
         queueLeaseTtlS: Number.isFinite(ttl) ? Math.min(86400, Math.max(30, Math.round(ttl))) : 300,
-        queueMaxAttempts: Number.isFinite(maxAttempts) ? Math.min(20, Math.max(1, Math.round(maxAttempts))) : 1,
+        queueMaxAttempts: Number.isFinite(attempts) ? Math.min(20, Math.max(1, Math.round(attempts))) : 1,
         queueAutoRetry: canAutoRetry && autoRetry,
       } : {}),
     }, row ? 'PATCH' : 'POST')
@@ -182,22 +161,12 @@ export function Editor({ row, save, inProject, onDirtyChange }: { row?: Task; sa
     {isAgent && <div className="task-queue-config">
       <label className="task-queue-check"><input type="checkbox" checked={queueEnabled} onChange={e => setQueueEnabled(e.target.checked)} />
         <span>{t('允许该 Agent 自动领取')}</span></label>
-      {queueEnabled && <div className="task-pair">
-        <label>{t('重试策略')}<select className="input" value={policy} onChange={e => {
-          const next = e.target.value
-          setPolicy(next)
-          if (next === 'manual_only') setAutoRetry(false)
-        }}>
-          <option value="manual_only">{queuePolicy('manual_only')}</option>
-          <option value="safe_readonly">{queuePolicy('safe_readonly')}</option>
-          <option value="idempotent">{queuePolicy('idempotent')}</option>
-        </select></label>
-        <label>{t('租约时长（秒）')}<input className="input" name="queueLeaseTtlS" type="number" min={30} max={86400} defaultValue={row?.queueLeaseTtlS ?? 300} /></label>
-        <label>{t('自动重试上限')}<input className="input" name="queueMaxAttempts" type="number" min={1} max={20} defaultValue={row?.queueMaxAttempts ?? 1} /></label>
-        <label className="task-queue-check"><input type="checkbox" disabled={!canAutoRetry} checked={canAutoRetry && autoRetry}
-          onChange={e => setAutoRetry(e.target.checked)} />
-          <span>{t('租约过期后允许有限自动重领')}</span></label>
-      </div>}
+      {queueEnabled && <TaskQueuePolicyFields
+        policy={policy} onPolicyChange={setPolicy}
+        autoRetry={autoRetry} onAutoRetryChange={setAutoRetry}
+        leaseTtlS={leaseTtlS} onLeaseTtlSChange={setLeaseTtlS}
+        maxAttempts={maxAttempts} onMaxAttemptsChange={setMaxAttempts}
+      />}
     </div>}
     {!row && !inProject && <TaskPicker selected={dependency} choose={item => { markDirty(); setDependency(item) }} />}
     {failed && <div role="alert">{t('负责人列表加载失败')}</div>}
@@ -856,7 +825,7 @@ export function Panel({ target, open, close, changed, openNote, onCreated }: Pro
 }
 
 const defaults = { projectId: '', blocked: '', q: '', assignee: '', priority: '', status: '' }
-const fixedStatus = (view: string) => ['todo','in_review','done'].includes(view) ? view : ''
+const fixedStatus = (view: string) => ['todo','doing','in_review','done'].includes(view) ? view : ''
 
 export default function TasksPage({ target, openNote, initialView, initialSavedView, onClearInitialSavedView, clearTarget }: Props) {
   const [selected, select] = useState(target)

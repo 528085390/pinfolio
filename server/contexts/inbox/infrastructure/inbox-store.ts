@@ -1,5 +1,5 @@
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
-import { ConflictError, NotFoundError, UnauthorizedError } from '../../../shared/domain/errors.js'
+import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError } from '../../../shared/domain/errors.js'
 import { authorize } from '../../identity/domain/agent.js'
 import { fromInbox } from '../../tasks/infrastructure/task-store.js'
 import { identity } from '../../identity/infrastructure/agent-store.js'
@@ -57,6 +57,24 @@ function repository(pg: boolean, run: (stmt: Statement) => Promise<Rows>, write:
           const [noteRow] = await run(query('SELECT scope FROM notes WHERE id = ?', targetId))
           if (noteRow) {
             base.targetScope = String(noteRow.scope) === 'project_only' ? 'project_only' : 'normal'
+          }
+        } else {
+          const [taskRow] = await run(query(
+            'SELECT id, status, assignee_kind, assignee_id, assignee_name, queue_enabled, queue_state, due_date, due_at FROM tasks WHERE id = ?',
+            targetId,
+          ))
+          if (taskRow) {
+            base.targetTask = {
+              id: id(taskRow.id),
+              status: String(taskRow.status),
+              assigneeKind: String(taskRow.assignee_kind) === 'agent' ? 'agent' : 'owner',
+              assigneeId: String(taskRow.assignee_id),
+              assigneeName: String(taskRow.assignee_name),
+              queueEnabled: Boolean(taskRow.queue_enabled),
+              queueState: String(taskRow.queue_state ?? 'idle'),
+              dueDate: taskRow.due_date == null ? null : String(taskRow.due_date),
+              dueAt: taskRow.due_at == null ? null : iso(taskRow.due_at),
+            }
           }
         }
       }
@@ -143,6 +161,21 @@ function* mutate(cmd: Mutation, pg: boolean): Generator<Step, { result: Receipt;
           const [noteRow] = yield query('SELECT scope FROM notes WHERE id=?', targetId)
           result.scope = noteRow && String(noteRow.scope) === 'project_only' ? 'project_only' : cmd.edit.scope
         }
+        if (!agentId && cmd.action === 'inbox_convert' && targetKind === 'task' &&
+            (cmd.edit.assigneeKind !== undefined || cmd.edit.queueEnabled !== undefined ||
+             cmd.edit.dueDate !== undefined || cmd.edit.dueAt !== undefined)) {
+          const [taskRow] = yield query(
+            'SELECT assignee_kind, assignee_id, assignee_name, queue_enabled, queue_state FROM tasks WHERE id=?',
+            targetId,
+          )
+          if (taskRow) {
+            result.assigneeKind = String(taskRow.assignee_kind) === 'agent' ? 'agent' : 'owner'
+            result.assigneeId = String(taskRow.assignee_id)
+            result.assigneeName = String(taskRow.assignee_name)
+            result.queueEnabled = Boolean(taskRow.queue_enabled)
+            result.queueState = String(taskRow.queue_state ?? 'idle')
+          }
+        }
       }
       return { result, replayed: true }
     }
@@ -151,6 +184,7 @@ function* mutate(cmd: Mutation, pg: boolean): Generator<Step, { result: Receipt;
   const now = new Date().toISOString()
   let row: Input
   let deduplicated: boolean | undefined
+  let createdTaskMeta: Pick<Receipt, 'assigneeKind' | 'assigneeId' | 'assigneeName' | 'queueEnabled' | 'queueState'> | undefined
   if (cmd.action === 'inbox_capture') {
     const c = cmd.capture
     const [existing] = yield query('SELECT id,version,updated_at FROM inbox_items WHERE space_key=? AND content_fingerprint=?' +
@@ -234,11 +268,53 @@ function* mutate(cmd: Mutation, pg: boolean): Generator<Step, { result: Receipt;
         const content = edit.content ?? String(current.content)
         const description = [content, current.source_url === content.trim() ? null : current.source_url].filter(Boolean).join('\n\n')
         const projectId = selectedProjects[0]?.id ?? null
-        target = id((yield* fromInbox(current, description, cmd.requestId, now, {
+        let assigneeName = 'owner'
+        if (edit.assigneeKind === 'agent') {
+          const [assignee] = yield query(
+            'SELECT id,name,scopes,expires_at,revoked_at FROM agent_tokens WHERE id=?' + lock,
+            id(edit.assigneeId),
+          )
+          if (!assignee) {
+            throw new NotFoundError('Assignee unavailable', { code: 'assignee_unavailable', includeCode: true })
+          }
+          if (assignee.revoked_at != null || Number(assignee.expires_at) <= Date.now()) {
+            throw new ConflictError('Assignee token is revoked or expired', { code: 'assignee_unavailable', includeCode: true })
+          }
+          const agentScopes = identity(assignee).scopes
+          if (!agentScopes.includes('tasks:read')) {
+            throw new ForbiddenError('Assignee lacks tasks:read scope', { code: 'assignee_forbidden', includeCode: true })
+          }
+          if (edit.queueEnabled && (!agentScopes.includes('tasks:write') || !agentScopes.includes('queue:claim'))) {
+            throw new ForbiddenError('Assignee lacks queue claim scopes', { code: 'assignee_queue_forbidden', includeCode: true })
+          }
+          assigneeName = String(assignee.name)
+        }
+        const createdTask = yield* fromInbox(current, description, cmd.requestId, now, {
           title: edit.title,
           priority: edit.priority,
           projectId,
-        })).id)
+          assigneeKind: edit.assigneeKind,
+          assigneeId: edit.assigneeId,
+          assigneeName,
+          dueDate: edit.dueDate,
+          dueAt: edit.dueAt,
+          queueEnabled: edit.queueEnabled,
+          queuePolicy: edit.queuePolicy,
+          queueMaxAttempts: edit.queueMaxAttempts,
+          queueLeaseTtlS: edit.queueLeaseTtlS,
+          queueAutoRetry: edit.queueAutoRetry,
+        })
+        target = id(createdTask.id)
+        if (edit.assigneeKind !== undefined || edit.queueEnabled !== undefined ||
+            edit.dueDate !== undefined || edit.dueAt !== undefined) {
+          createdTaskMeta = {
+            assigneeKind: String(createdTask.assignee_kind) === 'agent' ? 'agent' : 'owner',
+            assigneeId: String(createdTask.assignee_id),
+            assigneeName: String(createdTask.assignee_name),
+            queueEnabled: Boolean(createdTask.queue_enabled),
+            queueState: String(createdTask.queue_state ?? 'idle'),
+          }
+        }
         if (projectId != null) {
           yield query(
             pg
@@ -330,6 +406,7 @@ function* mutate(cmd: Mutation, pg: boolean): Generator<Step, { result: Receipt;
     if (cmd.action === 'inbox_convert') {
       if (cmd.edit.projects?.length) result.projectIds = cmd.edit.projects.map(p => p.id)
       if (row.target_kind === 'note' && cmd.edit.scope !== undefined) result.scope = cmd.edit.scope
+      if (row.target_kind === 'task' && createdTaskMeta) Object.assign(result, createdTaskMeta)
     }
   }
   yield query(`INSERT INTO agent_audit(agent_id,action,resource_id,occurred_at,status,request_id,

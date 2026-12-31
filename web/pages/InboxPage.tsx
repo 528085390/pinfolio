@@ -9,7 +9,8 @@ import { request } from '../lib/api'
 import { humanBytes, uploadPercent } from '../lib/images'
 import { t } from '../lib/i18n'
 import { navigateProject } from '../lib/router'
-import { taskState } from '../lib/workflow'
+import { taskState, queueState, queuePolicy } from '../lib/workflow'
+import { agentCanAutoClaim, TaskQueuePolicyFields, useAssignees } from '../components/TaskDispatchFields'
 import { Spinner } from '../components/ui'
 import { EnrichmentPanel, EnrichmentStatusBadge } from './inbox/EnrichmentPanel'
 import { ProjectTargetPicker } from './inbox/ProjectTargetPicker'
@@ -39,12 +40,21 @@ const NON_ITEM_CONFLICT_CODES = new Set([
   'target_unlinked',
   'no_active_project',
   'single_project_only',
+  'assignee_unavailable',
+  'assignee_forbidden',
+  'assignee_queue_forbidden',
 ])
 
 const PROJECT_REFRESH_CODES = new Set([
   'project_archived',
   'project_conflict',
   'project_unavailable',
+])
+
+const ASSIGNEE_REFRESH_CODES = new Set([
+  'assignee_unavailable',
+  'assignee_forbidden',
+  'assignee_queue_forbidden',
 ])
 
 function formatWriteError(status?: number, code?: string): string {
@@ -54,6 +64,9 @@ function formatWriteError(status?: number, code?: string): string {
   if (code === 'project_unavailable') return t('所选项目已删除或不可用，未执行转换。请移除或改选其他活跃项目。')
   if (code === 'no_active_project') return t('至少关联一个活跃项目才能设为项目资料。')
   if (code === 'single_project_only') return t('任务仅可归属一个项目，请只保留一个项目。')
+  if (code === 'assignee_unavailable') return t('所选 Agent 已失效、撤销或不可用，未执行转换。请刷新负责人列表后重选。')
+  if (code === 'assignee_forbidden') return t('所选 Agent 缺少任务读取权限（tasks:read），未执行转换。')
+  if (code === 'assignee_queue_forbidden') return t('所选 Agent 缺少队列领取权限（tasks:write / queue:claim），未启用自动领取且未执行转换。')
   if (code === 'target_unlinked') return t('记录已转换，但原项目关联已被解除。请直接打开目标记录核对，不会重复创建。')
   if (status === 409) return t('记录已变更，请刷新后核对。')
   return t('未能保存，请检查输入和权限。')
@@ -63,7 +76,7 @@ function formatWriteError(status?: number, code?: string): string {
 function useWrite(
   slot: string,
   done: (result: Receipt, attempt: Attempt) => void,
-  opts?: { onProjectError?: () => void; onTargetUnlinked?: () => void },
+  opts?: { onProjectError?: () => void; onAssigneeError?: () => void; onTargetUnlinked?: () => void },
 ) {
   const [busy, setBusy] = useState(false)
   const inFlightRef = useRef(false)
@@ -83,14 +96,20 @@ function useWrite(
       const r = await request<Receipt>(a.path, { method: a.method, body: a.body,
         headers: { 'Idempotency-Key': a.key }, signal: AbortSignal.timeout(15000) })
       let expectedProjects = false
+      let expectedDispatch = false
+      let expectedQueue = false
       if (a.path.endsWith('/convert')) {
         try {
-          const parsed = JSON.parse(a.body) as { projects?: unknown[] }
+          const parsed = JSON.parse(a.body) as { projects?: unknown[]; assigneeKind?: string; queueEnabled?: boolean }
           expectedProjects = Array.isArray(parsed.projects) && parsed.projects.length > 0
+          expectedDispatch = parsed.assigneeKind === 'agent'
+          expectedQueue = parsed.queueEnabled === true
         } catch { /* ignore */ }
       }
       if (!r?.id || !r.version || (a.path.endsWith('/convert') && (!r.noteId && !r.taskId)) ||
           (expectedProjects && !Array.isArray(r.projectIds)) ||
+          (expectedDispatch && !r.assigneeKind) ||
+          (expectedQueue && typeof r.queueEnabled !== 'boolean') ||
           (a.path === '/inbox' && typeof r.deduplicated !== 'boolean')) throw new Error()
       attempts.delete(slot)
       setPending(undefined)
@@ -107,11 +126,13 @@ function useWrite(
         setConflict(status === 409 && !NON_ITEM_CONFLICT_CODES.has(code))
         setError(formatWriteError(status, code))
         if (PROJECT_REFRESH_CODES.has(code)) opts?.onProjectError?.()
+        if (ASSIGNEE_REFRESH_CODES.has(code)) opts?.onAssigneeError?.()
         if (code === 'target_unlinked') opts?.onTargetUnlinked?.()
       }
     } finally { inFlightRef.current = false; setBusy(false) }
   }
   const showProjectRefresh = PROJECT_REFRESH_CODES.has(errorCode) && !!opts?.onProjectError
+  const showAssigneeRefresh = ASSIGNEE_REFRESH_CODES.has(errorCode) && !!opts?.onAssigneeError
   const notice = pending ? <div className="ib-feedback" role="status">
     {t('待核对，已保留本次请求。')}
     <button className="btn btn-sm" disabled={busy} onClick={() => submit(pending)}>{t('用原键重试')}</button>
@@ -120,6 +141,11 @@ function useWrite(
     {showProjectRefresh && (
       <button type="button" className="btn btn-sm" onClick={() => opts!.onProjectError!()}>
         <RefreshCw size={13} /> {t('刷新项目列表')}
+      </button>
+    )}
+    {showAssigneeRefresh && (
+      <button type="button" className="btn btn-sm" onClick={() => opts!.onAssigneeError!()}>
+        <RefreshCw size={13} /> {t('刷新负责人列表')}
       </button>
     )}
   </div>
@@ -608,6 +634,24 @@ function ConvertedTargetBanner({ item, openProject, onLinked }: {
           ))
         )}
       </div>
+      {!isNote && item.targetTask && (
+        <div className="ib-target-dispatch" role="status">
+          <span className="ib-proj-sub">{t('负责人')}：</span>
+          <span>
+            {item.targetTask.assigneeKind === 'agent'
+              ? `${item.targetTask.assigneeName} #${item.targetTask.assigneeId}`
+              : t('由我处理')}
+          </span>
+          <span className="ib-badge">
+            {item.targetTask.queueEnabled ? queueState(item.targetTask.queueState) : t('未启用自动领取')}
+          </span>
+          {(item.targetTask.dueAt || item.targetTask.dueDate) && (
+            <span className="ib-grant-muted">
+              {t('截止时间')}：{item.targetTask.dueAt ? new Date(item.targetTask.dueAt).toLocaleString() : item.targetTask.dueDate}
+            </span>
+          )}
+        </div>
+      )}
       {linkMsg && <div className="ib-feedback" role="status">{linkMsg}</div>}
       {linkErr && <div className="alert" role="alert">{linkErr}</div>}
       {canLink ? (
@@ -664,6 +708,15 @@ function Review({ item, openTask, openNote, refresh, reload, silentReload, close
   const [taskTitle, setTaskTitle] = useState(item.title)
   const [taskDesc, setTaskDesc] = useState(item.content)
   const [taskPriority, setTaskPriority] = useState(item.priority)
+  const [taskDueMode, setTaskDueMode] = useState<'' | 'date' | 'time'>('')
+  const [taskDueValue, setTaskDueValue] = useState('')
+  const [taskAssignee, setTaskAssignee] = useState('owner')
+  const [taskQueueEnabled, setTaskQueueEnabled] = useState(false)
+  const [taskQueuePolicy, setTaskQueuePolicy] = useState('manual_only')
+  const [taskQueueAutoRetry, setTaskQueueAutoRetry] = useState(false)
+  const [taskQueueLeaseTtlS, setTaskQueueLeaseTtlS] = useState(300)
+  const [taskQueueMaxAttempts, setTaskQueueMaxAttempts] = useState(1)
+  const { agents, failed: agentsFailed, loading: agentsLoading, reload: reloadAgents } = useAssignees(true)
   const [selectedProjects, setSelectedProjects] = useState<ProjectOption[]>([])
   const [noteScope, setNoteScope] = useState<NoteScope>('normal')
   const [candidates, setCandidates] = useState<CandidateProject[]>([])
@@ -674,6 +727,25 @@ function Review({ item, openTask, openNote, refresh, reload, silentReload, close
   const [uploadErr, setUploadErr] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
   const path = '/inbox/' + item.id
+
+  const selectedAgent = taskAssignee !== 'owner'
+    ? agents.find(a => String(a.id) === taskAssignee)
+    : undefined
+  const selectedAgentUnavailable = taskAssignee !== 'owner' && !agentsLoading && !selectedAgent
+  const selectedAgentCanClaim = agentCanAutoClaim(selectedAgent)
+  const isAgentTask = taskAssignee !== 'owner'
+  const canSubmitAutoClaim = isAgentTask && taskQueueEnabled && selectedAgentCanClaim && !selectedAgentUnavailable
+  const invalidDue = taskDueMode === 'date'
+    ? !/^\d{4}-\d{2}-\d{2}$/.test(taskDueValue)
+    : taskDueMode === 'time'
+      ? !taskDueValue || !Number.isFinite(Date.parse(taskDueValue))
+      : false
+
+  useEffect(() => {
+    if (taskAssignee !== 'owner' && !selectedAgentCanClaim && taskQueueEnabled) {
+      setTaskQueueEnabled(false)
+    }
+  }, [taskAssignee, selectedAgentCanClaim, taskQueueEnabled])
 
   useEffect(() => {
     setTitle(item.title)
@@ -709,6 +781,7 @@ function Review({ item, openTask, openNote, refresh, reload, silentReload, close
 
   const write = useWrite(path, () => { refresh(); reload() }, {
     onProjectError: () => setProjRefreshToken(n => n + 1),
+    onAssigneeError: () => reloadAgents(),
     onTargetUnlinked: () => { refresh(); reload() },
   })
   const patch = (fields: object) => write.submit(intent(path, { version: item.version, ...fields }, 'PATCH'))
@@ -744,7 +817,16 @@ function Review({ item, openTask, openNote, refresh, reload, silentReload, close
       setTaskTitle(item.title)
       setTaskDesc(item.content)
       setTaskPriority(item.priority)
+      setTaskDueMode('')
+      setTaskDueValue('')
+      setTaskAssignee('owner')
+      setTaskQueueEnabled(false)
+      setTaskQueuePolicy('manual_only')
+      setTaskQueueAutoRetry(false)
+      setTaskQueueLeaseTtlS(300)
+      setTaskQueueMaxAttempts(1)
       if (selectedProjects.length > 1) setSelectedProjects([selectedProjects[0]])
+      reloadAgents()
     }
     setConvertingMode(mode)
   }
@@ -764,7 +846,8 @@ function Review({ item, openTask, openNote, refresh, reload, silentReload, close
   }
 
   function handleConfirmTask() {
-    if (uploadBlocked || hasInvalidSelected || !taskTitle.trim()) return
+    if (uploadBlocked || hasInvalidSelected || !taskTitle.trim() || invalidDue || selectedAgentUnavailable) return
+    if (isAgentTask && taskQueueEnabled && !selectedAgentCanClaim) return
     const payload: Record<string, unknown> = {
       version: item.version,
       targetKind: 'task',
@@ -774,6 +857,26 @@ function Review({ item, openTask, openNote, refresh, reload, silentReload, close
     if (taskPriority !== item.priority) payload.priority = taskPriority
     if (activeSelectedProjects.length === 1) {
       payload.projects = [{ id: activeSelectedProjects[0].id, version: activeSelectedProjects[0].version }]
+    }
+    if (taskDueMode === 'date') payload.dueDate = taskDueValue
+    else if (taskDueMode === 'time') payload.dueAt = new Date(taskDueValue).toISOString()
+    if (isAgentTask) {
+      payload.assigneeKind = 'agent'
+      payload.assigneeId = Number(taskAssignee)
+      if (taskQueueEnabled) {
+        payload.queueEnabled = true
+        payload.queuePolicy = taskQueuePolicy
+        payload.queueLeaseTtlS = Number.isFinite(taskQueueLeaseTtlS)
+          ? Math.min(86400, Math.max(30, Math.round(taskQueueLeaseTtlS)))
+          : 300
+        payload.queueMaxAttempts = Number.isFinite(taskQueueMaxAttempts)
+          ? Math.min(20, Math.max(1, Math.round(taskQueueMaxAttempts)))
+          : 1
+        const canAutoRetry = taskQueuePolicy === 'safe_readonly' || taskQueuePolicy === 'idempotent'
+        payload.queueAutoRetry = canAutoRetry && taskQueueAutoRetry
+      } else {
+        payload.queueEnabled = false
+      }
     }
     void write.submit(intent(path + '/convert', payload))
   }
@@ -820,7 +923,14 @@ function Review({ item, openTask, openNote, refresh, reload, silentReload, close
     <Meta item={item} />
     <h3>{item.title}</h3>
     {item.originItemId && <p>{t('原箱项')} #{item.originItemId}</p>}
-    <pre>{item.content}</pre>
+    {convertingMode ? (
+      <details className="ib-origin-preview">
+        <summary>{t('查看原始正文')}</summary>
+        <pre>{item.content}</pre>
+      </details>
+    ) : (
+      <pre>{item.content}</pre>
+    )}
     {item.sourceUrl && /^https?:\/\//i.test(item.sourceUrl) && <a href={item.sourceUrl} target="_blank" rel="noopener noreferrer">
       {item.sourceUrl} <ArrowUpRight size={14} /></a>}
 
@@ -950,7 +1060,90 @@ function Review({ item, openTask, openNote, refresh, reload, silentReload, close
         </> : convertingMode === 'task' ? <>
           <label>{t('任务标题')}<input className="input" maxLength={200} autoFocus value={taskTitle} onChange={e => setTaskTitle(e.target.value)} /></label>
           <label>{t('任务描述')}<textarea className="input" rows={4} maxLength={16000} value={taskDesc} onChange={e => setTaskDesc(e.target.value)} /></label>
-          <label>{t('优先级')}<select className="input" value={taskPriority} onChange={e => setTaskPriority(e.target.value)}>{options(priorities())}</select></label>
+          <div className="ib-task-grid">
+            <label>{t('优先级')}<select className="input" value={taskPriority} onChange={e => setTaskPriority(e.target.value)}>{options(priorities())}</select></label>
+            <label>{t('负责人')}
+              <select className="input" value={taskAssignee} onChange={e => {
+                const next = e.target.value
+                setTaskAssignee(next)
+                if (next === 'owner') setTaskQueueEnabled(false)
+                else {
+                  const found = agents.find(a => String(a.id) === next)
+                  if (!agentCanAutoClaim(found)) setTaskQueueEnabled(false)
+                }
+              }}>
+                <option value="owner">{t('由我处理')}</option>
+                {selectedAgentUnavailable && <option value={taskAssignee}>{t('已失效 Agent #{id}', { id: taskAssignee })}</option>}
+                {agents.map(a => <option key={a.id} value={String(a.id)}>{a.name} #{a.id}</option>)}
+              </select>
+            </label>
+            <label>{t('截止方式')}
+              <select className="input" value={taskDueMode} onChange={e => {
+                setTaskDueMode(e.target.value as '' | 'date' | 'time')
+                setTaskDueValue('')
+              }}>
+                <option value="">{t('无截止时间')}</option>
+                <option value="date">{t('自然日（上海）')}</option>
+                <option value="time">{t('精确时刻（本地）')}</option>
+              </select>
+            </label>
+            {taskDueMode && (
+              <label>{t('截止时间')}
+                <input key={taskDueMode} className="input" required
+                  type={taskDueMode === 'date' ? 'date' : 'datetime-local'}
+                  step={taskDueMode === 'date' ? 1 : 'any'}
+                  value={taskDueValue}
+                  onChange={e => setTaskDueValue(e.target.value)} />
+              </label>
+            )}
+          </div>
+          {agentsFailed && (
+            <div className="alert ib-write-alert" role="alert">
+              <span>{t('负责人列表加载失败')}</span>
+              <button type="button" className="btn btn-sm" onClick={reloadAgents}>{t('重试')}</button>
+            </div>
+          )}
+          {selectedAgentUnavailable && (
+            <div className="alert" role="alert">{t('所选 Agent 已失效或不可用，请改选其他负责人。')}</div>
+          )}
+          {isAgentTask && !selectedAgentUnavailable && (
+            <div className="ib-dispatch-box">
+              <div className="ib-dispatch-scopes">
+                <span className="ib-proj-sub">{t('权限')}：</span>
+                {selectedAgent?.scopes.filter(s => s.startsWith('tasks:') || s.startsWith('queue:')).map(s => (
+                  <span key={s} className="ib-scope-pill">{s}</span>
+                ))}
+              </div>
+              <label className={'ib-scope-opt' + (!selectedAgentCanClaim ? ' is-disabled' : '')}>
+                <input
+                  type="checkbox"
+                  checked={selectedAgentCanClaim && taskQueueEnabled}
+                  disabled={write.locked || write.conflict || !selectedAgentCanClaim}
+                  onChange={e => setTaskQueueEnabled(e.target.checked)}
+                />
+                <span>
+                  <strong>{t('允许该 Agent 自动领取')}</strong>
+                  <small>
+                    {selectedAgentCanClaim
+                      ? t('默认关闭。开启后任务创建即进入待领取队列，Agent 可按租约自动领取并提交验收。')
+                      : t('该 Agent 缺少 tasks:write 或 queue:claim 权限，仅可手动指派，不可启用自动领取。')}
+                  </small>
+                </span>
+              </label>
+              {selectedAgentCanClaim && taskQueueEnabled && (
+                <details className="ib-advanced-policy">
+                  <summary>{t('高级重试与租约设置')}</summary>
+                  <TaskQueuePolicyFields
+                    policy={taskQueuePolicy} onPolicyChange={setTaskQueuePolicy}
+                    autoRetry={taskQueueAutoRetry} onAutoRetryChange={setTaskQueueAutoRetry}
+                    leaseTtlS={taskQueueLeaseTtlS} onLeaseTtlSChange={setTaskQueueLeaseTtlS}
+                    maxAttempts={taskQueueMaxAttempts} onMaxAttemptsChange={setTaskQueueMaxAttempts}
+                    disabled={write.locked || write.conflict}
+                  />
+                </details>
+              )}
+            </div>
+          )}
           <ProjectTargetPicker
             mode="single"
             selected={selectedProjects}
@@ -959,21 +1152,51 @@ function Review({ item, openTask, openNote, refresh, reload, silentReload, close
             disabled={write.locked || write.conflict}
             refreshToken={projRefreshToken}
           />
-          <div className="ib-target-preview" role="status">{taskTargetPreview}</div>
+          <div className="ib-target-preview" role="status">
+            <div>{taskTargetPreview}</div>
+            <dl className="ib-dispatch-summary">
+              <div>
+                <dt>{t('指派')}</dt>
+                <dd>{isAgentTask ? (selectedAgent ? `${selectedAgent.name} #${selectedAgent.id}` : `#${taskAssignee}`) : t('由我处理')}</dd>
+              </div>
+              {isAgentTask && selectedAgent && (
+                <div>
+                  <dt>{t('权限')}</dt>
+                  <dd>{selectedAgent.scopes.filter(s => s.startsWith('tasks:') || s.startsWith('queue:')).join(', ') || t('仅 tasks:read')}</dd>
+                </div>
+              )}
+              <div>
+                <dt>{t('执行队列')}</dt>
+                <dd>{canSubmitAutoClaim
+                  ? t('启用自动领取 · {policy} · 租约 {ttl}s · 上限 {max}', {
+                      policy: queuePolicy(taskQueuePolicy),
+                      ttl: Number.isFinite(taskQueueLeaseTtlS) ? Math.min(86400, Math.max(30, Math.round(taskQueueLeaseTtlS))) : 300,
+                      max: Number.isFinite(taskQueueMaxAttempts) ? Math.min(20, Math.max(1, Math.round(taskQueueMaxAttempts))) : 1,
+                    })
+                  : t('未启用自动领取')}</dd>
+              </div>
+              {taskDueMode && !invalidDue && (
+                <div>
+                  <dt>{t('截止时间')}</dt>
+                  <dd>{taskDueMode === 'date' ? taskDueValue : new Date(taskDueValue).toLocaleString()}</dd>
+                </div>
+              )}
+            </dl>
+          </div>
         </> : <>
           <label>{t('标题')}<input className="input" maxLength={200} value={title} onChange={e => setTitle(e.target.value)} /></label>
           <label>{t('标签，用逗号分隔')}<input className="input" value={labels} onChange={e => setLabels(e.target.value)} /></label>
           <label>{t('优先级')}<select className="input" value={priority} onChange={e => setPriority(e.target.value)}>{options(priorities())}</select></label>
         </>}
-        <div className="ib-actions">
+        <div className={'ib-actions' + (convertingMode ? ' is-sticky' : '')}>
           {convertingMode === 'note' ? <>
             <button className="btn btn-primary" disabled={uploadBlocked || hasInvalidSelected} onClick={handleConfirmNote}>
               {t('确认转为便签')}
             </button>
             <button className="btn" onClick={() => setConvertingMode(null)}>{t('取消')}</button>
           </> : convertingMode === 'task' ? <>
-            <button className="btn btn-primary" disabled={uploadBlocked || hasInvalidSelected || !taskTitle.trim()} onClick={handleConfirmTask}>
-              {t('确认转为待办')}
+            <button className="btn btn-primary" disabled={uploadBlocked || hasInvalidSelected || !taskTitle.trim() || invalidDue || selectedAgentUnavailable} onClick={handleConfirmTask}>
+              {canSubmitAutoClaim ? t('创建并启用自动领取') : t('创建待办')}
             </button>
             <button className="btn" onClick={() => setConvertingMode(null)}>{t('取消')}</button>
           </> : <>

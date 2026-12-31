@@ -21,7 +21,7 @@ try {
   assert.equal(await dialog.getByLabel('任务标题').inputValue(), title)
   assert.equal(await dialog.getByLabel('任务描述').inputValue(), title)
   assert.equal(await dialog.getByLabel('优先级').inputValue(), 'normal')
-  await dialog.getByRole('button', { name: '确认转为待办', exact: true }).click()
+  await dialog.getByRole('button', { name: '创建待办', exact: true }).click()
   await dialog.locator('.ib-target-receipt').getByText('未归入项目').waitFor()
   await dialog.getByText('打开任务').click()
   await page.waitForURL(BASE + '/tasks')

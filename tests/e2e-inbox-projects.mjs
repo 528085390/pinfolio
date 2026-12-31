@@ -154,14 +154,14 @@ try {
 
   // 后台变更项目版本触发 409 project_conflict，草稿与已选项目必须保留！
   await api(`/projects/${pShop.id}`, { version: pShop.version, description: 'Bumped' }, 'PATCH')
-  await dialog.getByRole('button', { name: '确认转为待办', exact: true }).click()
+  await dialog.getByRole('button', { name: '创建待办', exact: true }).click()
   await dialog.getByText(/所选项目版本已变更/).waitFor()
   assert.equal(await dialog.getByLabel('任务标题').inputValue(), 'QA Shop 上线核对')
   assert.equal(await dialog.locator('.ib-proj-chip.is-selected', { hasText: `#${pShop.id}` }).count(), 1)
 
   // 等待自动刷新完成拿到 v2 后再次确认成功
   await dialog.locator('.ib-proj-chip.is-selected', { hasText: 'v2' }).waitFor()
-  await dialog.getByRole('button', { name: '确认转为待办', exact: true }).click()
+  await dialog.getByRole('button', { name: '创建待办', exact: true }).click()
   await dialog.locator('.ib-target-receipt').getByText(/已转为任务/).waitFor()
   await dialog.locator('.ib-open-proj-btn', { hasText: `#${pShop.id}` }).waitFor()
   assert.equal(await dialog.getByRole('button', { name: /补关联项目/ }).count(), 0)

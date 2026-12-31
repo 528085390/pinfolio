@@ -257,15 +257,49 @@ export function* fromInbox(
   description: string,
   requestId: string,
   now: string,
-  opts?: { title?: string; priority?: string; projectId?: number | null },
+  opts?: {
+    title?: string
+    priority?: string
+    projectId?: number | null
+    assigneeKind?: 'owner' | 'agent'
+    assigneeId?: string
+    assigneeName?: string
+    dueDate?: string | null
+    dueAt?: string | null
+    queueEnabled?: boolean
+    queuePolicy?: string
+    queueMaxAttempts?: number
+    queueLeaseTtlS?: number
+    queueAutoRetry?: boolean
+  },
 ): Steps<Row> {
+  const assigneeKind = opts?.assigneeKind === 'agent' ? 'agent' : 'owner'
+  const queueEnabled = assigneeKind === 'agent' && opts?.queueEnabled === true
+  const extra: Fields = {}
+  if (assigneeKind === 'agent' && opts?.assigneeId) {
+    extra.assignee_kind = 'agent'
+    extra.assignee_id = opts.assigneeId
+    extra.assignee_name = opts.assigneeName ?? opts.assigneeId
+  } else {
+    extra.assignee_name = 'owner'
+  }
+  if (opts?.dueDate) extra.due_date = opts.dueDate
+  if (opts?.dueAt) extra.due_at = opts.dueAt
+  if (queueEnabled) {
+    extra.queue_enabled = 1
+    extra.queue_state = 'queued'
+    if (opts?.queuePolicy) extra.queue_policy = opts.queuePolicy
+    if (opts?.queueMaxAttempts !== undefined) extra.queue_max_attempts = opts.queueMaxAttempts
+    if (opts?.queueLeaseTtlS !== undefined) extra.queue_lease_ttl_s = opts.queueLeaseTtlS
+    if (opts?.queueAutoRetry !== undefined) extra.queue_auto_retry = opts.queueAutoRetry ? 1 : 0
+  }
   return yield* insert({
     title: opts?.title ?? String(item.title),
     priority: opts?.priority ?? String(item.priority),
     description,
     source_kind: 'inbox',
     source_id: id(item.id),
-    assignee_name: 'owner',
+    ...extra,
     ...(opts?.projectId ? { project_id: opts.projectId } : {}),
   }, owner, requestId, now)
 }

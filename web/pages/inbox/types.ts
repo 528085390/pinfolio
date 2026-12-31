@@ -18,6 +18,18 @@ export type CandidateProject = {
   name: string
 }
 
+export type TargetTask = {
+  id: number
+  status: string
+  assigneeKind: 'owner' | 'agent'
+  assigneeId: string
+  assigneeName: string
+  queueEnabled: boolean
+  queueState: string
+  dueDate: string | null
+  dueAt: string | null
+}
+
 export type NoteScope = 'normal' | 'project_only'
 
 export type Item = {
@@ -39,6 +51,7 @@ export type Item = {
   originItemId: number | null
   targetProjects?: TargetProject[]
   targetScope?: NoteScope
+  targetTask?: TargetTask
 }
 
 export type Page = { items: Item[]; nextCursor: string | null }
@@ -50,6 +63,11 @@ export type Receipt = {
   taskId?: number
   projectIds?: number[]
   scope?: NoteScope
+  assigneeKind?: 'owner' | 'agent'
+  assigneeId?: string
+  assigneeName?: string
+  queueEnabled?: boolean
+  queueState?: string
 }
 export type Attempt = { path: string; method: string; body: string; key: string }
 
