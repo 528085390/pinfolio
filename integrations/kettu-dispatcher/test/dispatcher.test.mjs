@@ -24,7 +24,7 @@ const mock = () => {
       return ok({ ...lease, leaseProof: 'pfl_' + 'x'.repeat(43) })
     }
     if (path === 'tasks/1') return ok({ id: 1, version: 2, queueEnabled: true, queueFencingEpoch: 4,
-      status: 'doing', blocked: false, assigneeKind: 'agent', title: 'Fixture', description: h.description || 'Test only' })
+      status: 'doing', blocked: false, assigneeKind: 'agent', title: h.taskTitle, description: h.description || 'Test only' })
     if (path === 'queue/attempts/3') return ok({ ...lease, id: 3, state: h.attempt ?? 'running' })
     if (path.endsWith('/heartbeat')) {
       if (payload.version !== lease.version || payload.taskVersion !== 2 || payload.fencingEpoch !== 4 ||
@@ -298,5 +298,191 @@ test('network requests use a 20s timeout for slow proxy handshakes', async () =>
   assert.ok(timeouts.some(([, method]) => method === 'GET'))
   assert.ok(timeouts.some(([, method]) => method === 'POST'))
   assert.deepEqual(timeouts.filter(([, , ms]) => ms !== 20000), [])
+  h.verify()
+})
+
+test('readable unique dispatchTitle respects maxLength, persists before handoff, and distinguishes same-name tasks', async () => {
+  const h = mock()
+  h.taskTitle = 'Verify billing invoice reconciliation across weekly exports with very long summary text'
+  h.tools[1].inputSchema.properties.title.maxLength = 72
+  const seen = []
+  h.handoff = () => {
+    seen.push({ phase: h.state.active.phase, persistedTitle: h.state.active.title, runTitle: h.runs.at(-1).title })
+    return { failed: false, data: { requestId: 'request-' + h.runs.length, botSessionId: 'session-' + h.runs.length } }
+  }
+  await h.enable()
+  await h.wake()
+  const firstOp = h.state.active.operationId
+  const firstTitle = h.state.active.title
+  assert.equal(seen[0].phase, 'dispatch_intent')
+  assert.equal(seen[0].persistedTitle, seen[0].runTitle)
+  assert.ok(firstTitle.length <= 72, 'title exceeds maxLength: ' + firstTitle.length)
+  assert.ok(firstTitle.startsWith('Pinfolio #1 · '))
+  assert.ok(firstTitle.endsWith(' · ' + firstOp))
+  assert.ok(firstTitle.includes('…'))
+
+  h.status = 'delivered'
+  await h.wake()
+  assert.equal(h.state.status, 'in_review')
+
+  // Second task with identical title gets a distinct operationId and title
+  await h.wake()
+  assert.equal(h.runs.length, 2)
+  assert.notEqual(h.state.active.operationId, firstOp)
+  assert.notEqual(h.state.active.title, firstTitle)
+  assert.ok(h.state.active.title.endsWith(' · ' + h.state.active.operationId))
+  h.verify()
+})
+
+test('title maxLength too short refuses before claim', async () => {
+  const h = mock()
+  h.tools[1].inputSchema.properties.title.maxLength = 30
+  await h.enable()
+  await h.wake()
+  assert.equal(h.state.error, 'title_too_short')
+  assert.equal(h.calls.filter(c => c.path === 'queue/claim').length, 0)
+  assert.equal(h.runs.length, 0)
+  h.verify()
+})
+
+test('legacy Pinfolio <operationId> title reconciles cleanly without replay', async () => {
+  const h = mock()
+  await h.enable()
+  h.handoff = () => {
+    const op = h.state.active.operationId
+    // Simulate an older dispatcher record with legacy title format
+    h.runs.at(-1).title = 'Pinfolio ' + op
+    delete h.state.active.title
+    throw new Error('lost')
+  }
+  await h.wake()
+  assert.equal(h.state.status, 'unknown')
+  assert.equal(h.state.active.phase, 'dispatch_intent')
+  h.restart()
+  await h.action('check')
+  assert.equal(h.state.active.externalRunId, 'request-1')
+  assert.equal(h.runs.length, 1)
+  h.verify()
+})
+
+test('null sessionId shows unavailable notice and omits kettu://session link in page, note and submit', async () => {
+  let noteContent = ''
+  let submitSummary = ''
+  const h = mock()
+  h.botSessionId = null
+  h.readSessionId = null
+  h.intercept = (path, init) => {
+    if (path === 'notes') noteContent = JSON.parse(init.body).content
+    if (path.endsWith('/submit')) submitSummary = JSON.parse(init.body).summary
+  }
+  await h.enable()
+  await h.wake()
+  const activePage = JSON.stringify(await h.view())
+  assert.ok(activePage.includes('kettu://request/request-1'))
+  assert.ok(!activePage.includes('kettu://session/'))
+  assert.ok(activePage.includes('未建立或 Kettu 未返回可验证的工作会话 ID'))
+  assert.ok(activePage.includes('如何找到工作会话'))
+  h.status = 'delivered'
+  await h.wake()
+  assert.equal(h.state.status, 'in_review')
+  assert.ok(noteContent.includes('kettu://request/request-1'))
+  assert.ok(!noteContent.includes('kettu://session/'))
+  assert.ok(noteContent.includes('Session unavailable'))
+  assert.ok(submitSummary.includes('kettu://request/request-1'))
+  assert.ok(!submitSummary.includes('kettu://session/'))
+  h.verify()
+})
+
+test('history keeps last 8 records across restart, filters by taskId, rejects invalid filter, and clears on bot switch', async () => {
+  const h = mock()
+  await h.enable()
+  for (let i = 0; i < 9; i++) {
+    h.status = 'running'
+    await h.wake()
+    h.status = 'delivered'
+    await h.wake()
+  }
+  assert.equal(h.state.history.length, 8)
+  const oldest = h.state.history.at(-1).operationId
+  assert.ok(h.state.history.every(r => r.operationId !== 'kd-1-missing'))
+  h.restart()
+  const allView = JSON.stringify(await h.view())
+  assert.ok(allView.includes(oldest))
+  assert.ok(allView.includes('Task / Attempt / Operation'))
+
+  assert.equal((await h.action('history', { taskId: 'abc' })).error, 'invalid_task_id')
+  assert.equal((await h.action('history', { taskId: '0' })).error, 'invalid_task_id')
+  await h.action('history', { taskId: '999' })
+  assert.ok(JSON.stringify(await h.view()).includes('本机近期记录未命中'))
+  await h.action('history', { taskId: '1' })
+  assert.ok(JSON.stringify(await h.view()).includes(oldest))
+  await h.action('history', { taskId: '' })
+
+  // Switching to a different Bot clears previous Bot history
+  h.botMeta = { id: 'bot-other', name: 'Other' }
+  h.local = [{ id: 'bot-other', agentId: 'trial' }]
+  await h.action('bind', { bot: 'bot-other', project: 'scope' })
+  assert.equal(h.state.history, undefined)
+  assert.equal(h.state.last, undefined)
+  h.verify()
+})
+
+test('secret title fails closed, path title redacts, slash projectName stays safe, https evidence passes, path evidence fails', async () => {
+  // 1) Secret in task title must be refused before handoff
+  const h1 = mock()
+  h1.taskTitle = 'Rotate token=topsecret-123'
+  await h1.enable()
+  await h1.wake()
+  assert.equal(h1.state.error, 'unsafe_content')
+  assert.equal(h1.runs.length, 0)
+  h1.verify()
+
+  // 2) Absolute path in task title is redacted; project key absolute path is hashed; slash in projectName does not break heartbeat
+  const h2 = mock()
+  h2.taskTitle = 'Check C:\\private\\folder'
+  h2.projectMeta = { projectKey: 'C:\\secret\\workspace', projectName: 'org/repo' }
+  h2.local = [{ id: 'bot-test', agentId: 'trial', hostName: 'local' }]
+  h2.reply = JSON.stringify({ report: 'Verified cleanly', evidence: 'See https://example.com/pr/49 and server/app.ts' })
+  const form = (await h2.view()).blocks.find(b => b.type === 'form' && b.id === 'binding')
+  const hashedProject = form.fields.find(f => f.key === 'project').options[0].value
+  assert.ok(hashedProject.startsWith('ref-'))
+  assert.ok(!hashedProject.includes('secret'))
+  await h2.enable({ bot: 'bot-test', project: hashedProject })
+  await h2.wake()
+  assert.equal(h2.state.status, 'accepted', h2.state.error)
+  assert.ok(!JSON.stringify(h2.state).includes('C:\\secret\\workspace'))
+  assert.ok(!JSON.stringify(h2.state).includes('C:\\private\\folder'))
+  assert.ok(h2.state.active.project.startsWith('ref-'))
+  assert.equal(h2.state.active.hostLabel, '')
+  h2.status = 'delivered'
+  await h2.wake()
+  assert.equal(h2.state.status, 'in_review', h2.state.error)
+  h2.verify()
+
+  // 3) Evidence containing local path or URL with credentials is refused
+  for (const badEvidence of ['See C:\\Users\\alice\\file.txt', 'Check /etc/passwd', 'Open file:///tmp/x', 'https://user:pass@example.com/a']) {
+    const h3 = mock()
+    h3.reply = JSON.stringify({ report: 'Verified cleanly', evidence: badEvidence })
+    await h3.enable()
+    await h3.wake()
+    h3.status = 'delivered'
+    await h3.wake()
+    assert.equal(h3.state.status, 'unknown', 'should reject evidence: ' + badEvidence)
+    assert.equal(h3.state.error, 'unsafe_content')
+    h3.verify()
+  }
+})
+
+test('waiting_user notice is displayed and secret path in task.title never enters handoff title', async () => {
+  const h = mock()
+  h.taskTitle = 'Fix /Users/private/repo issue'
+  await h.enable()
+  await h.wake()
+  assert.ok(!h.runs[0].title.includes('/Users/private/repo'))
+  h.status = 'waiting_user'
+  await h.wake()
+  const page = JSON.stringify(await h.view())
+  assert.ok(page.includes('需人工核对'))
+  assert.ok(page.includes('waiting_user'))
   h.verify()
 })

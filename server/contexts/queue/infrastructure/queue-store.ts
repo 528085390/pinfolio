@@ -1,3 +1,4 @@
+import { decodeTrace, nextProgress, workPrefix } from '../domain/work-trace.js'
 import { timingSafeEqual } from 'node:crypto'
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
 import { ForbiddenError, NotFoundError, UnauthorizedError } from '../../../shared/domain/errors.js'
@@ -112,6 +113,8 @@ function* recordAudit(
 }
 
 function presentAttempt(row: Row, includeAgent = true): Row {
+  const progress = String(row.progress_summary ?? '')
+  const kettu = decodeTrace(progress)
   return {
     id: positive(row.id),
     taskId: positive(row.task_id),
@@ -123,7 +126,8 @@ function presentAttempt(row: Row, includeAgent = true): Row {
     lastHeartbeat: iso(row.last_heartbeat),
     checkpointRef: row.checkpoint_ref == null ? null : String(row.checkpoint_ref),
     externalRunId: row.external_run_id == null ? null : String(row.external_run_id),
-    progressSummary: String(row.progress_summary ?? ''),
+    progressSummary: kettu ? 'Kettu ' + kettu.status : progress.startsWith(workPrefix) ? '' : progress,
+    ...(kettu ? { kettu } : {}),
     operationId: row.operation_id == null ? null : String(row.operation_id),
     state: String(row.state),
     version: num(row.version),
@@ -512,15 +516,15 @@ function* heartbeatGen(cmd: HeartbeatCommand, pg: boolean): Steps<{ result: Row;
   const taskId = positive(task.id)
   const ttlS = num(task.queue_lease_ttl_s ?? 300)
   const leaseUntil = new Date(Date.parse(now) + ttlS * 1000).toISOString()
-  const nextProgress = cmd.progress !== undefined ? cmd.progress : String(attempt.progress_summary ?? '')
   const nextCheckpoint = cmd.checkpointRef !== undefined ? cmd.checkpointRef : (attempt.checkpoint_ref == null ? null : String(attempt.checkpoint_ref))
   const nextExternalRunId = cmd.externalRunId !== undefined ? cmd.externalRunId : (attempt.external_run_id == null ? null : String(attempt.external_run_id))
 
+  const progress = nextProgress(attempt, cmd.progress, nextExternalRunId, cmd.kettu, now)
   const [saved] = yield q(
     `UPDATE queue_attempts SET state='running', last_heartbeat=?, lease_until=?,
        progress_summary=?, checkpoint_ref=?, external_run_id=?, version=version+1
      WHERE id=? AND version=? AND fencing_epoch=? AND state IN ('leased','running') RETURNING *`,
-    now, leaseUntil, nextProgress, nextCheckpoint, nextExternalRunId, cmd.attemptId, cmd.version, cmd.fencingEpoch,
+    now, leaseUntil, progress, nextCheckpoint, nextExternalRunId, cmd.attemptId, cmd.version, cmd.fencingEpoch,
   )
   if (!saved) queueConflict('Attempt changed concurrently', 'version_conflict')
   // 纯心跳不递增 tasks.version，保持交付阶段 taskVersion 稳定；状态已为 running 时跳过无变化写入。

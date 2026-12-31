@@ -1,3 +1,4 @@
+import { observation, workPrefix } from './work-trace.js'
 import { ConflictError, ValidationError } from '../../../shared/domain/errors.js'
 
 export type Row = Record<string, unknown>
@@ -138,7 +139,7 @@ export type ClaimCommand = ReturnType<typeof parseClaimCommand> & {
 }
 
 export function parseHeartbeatCommand(input: Row) {
-  allowKeys(input, ['fencingEpoch', 'leaseProof', 'version', 'taskVersion', 'progress', 'checkpointRef', 'externalRunId'])
+  allowKeys(input, ['fencingEpoch', 'leaseProof', 'version', 'taskVersion', 'progress', 'checkpointRef', 'externalRunId', 'kettu'])
   const fencingEpoch = positive(input.fencingEpoch, 'Invalid fencingEpoch')
   const version = positive(input.version, 'Invalid version')
   const leaseProof = cleanText(input.leaseProof, 128, true)
@@ -151,10 +152,15 @@ export function parseHeartbeatCommand(input: Row) {
   const externalRunId = input.externalRunId === undefined
     ? undefined
     : (input.externalRunId === null ? null : assertNoRawSecret(cleanText(input.externalRunId, 128, true), 'externalRunId'))
-  return { fencingEpoch, leaseProof, version, taskVersion, progress, checkpointRef, externalRunId }
+  const kettu = input.kettu === undefined ? undefined : observation(input.kettu)
+  if (progress?.startsWith(workPrefix) || (kettu && (!externalRunId || progress !== 'Kettu ' + kettu.status))) {
+    invalid('Invalid Kettu progress')
+  }
+  return { fencingEpoch, leaseProof, version, taskVersion, progress, checkpointRef, externalRunId, kettu }
 }
 
-export type HeartbeatCommand = ReturnType<typeof parseHeartbeatCommand> & {
+export type HeartbeatCommand = Omit<ReturnType<typeof parseHeartbeatCommand>, 'kettu'> & {
+  kettu?: ReturnType<typeof observation>
   attemptId: number
   agentId: number
   requestId: string

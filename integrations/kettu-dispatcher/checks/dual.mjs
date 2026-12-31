@@ -72,11 +72,37 @@ async function contract(app, sql, expire) {
   const attempts = await owner('tasks/' + first.id + '/attempts')
   assert.equal(attempts.attempts[0].externalRunId, job.externalRunId)
   assert.equal(attempts.attempts[0].checkpointRef, job.operationId)
+  assert.equal(attempts.attempts[0].progressSummary, 'Kettu accepted')
+  assert.equal(attempts.attempts[0].kettu.status, 'accepted')
+  assert.equal(attempts.attempts[0].kettu.sessionId, 'session-1')
+  assert.equal(attempts.attempts[0].kettu.botId, 'bot-test')
+  assert.equal(attempts.attempts[0].kettu.host, 'local')
+  assert.equal(attempts.attempts[0].kettu.project, 'Trial')
+  assert.ok(attempts.attempts[0].kettu.firstSeen.accepted)
+  const acceptedAt = attempts.attempts[0].kettu.firstSeen.accepted
   win.status = 'waiting_user'
   await win.wake()
   assert.equal(win.state.status, 'waiting_user')
   assert.ok(win.state.active.version > job.version)
   assert.equal(win.calls.filter(r => r.path === 'notes').length, 0)
+  const waitingAttempts = await owner('tasks/' + first.id + '/attempts')
+  assert.equal(waitingAttempts.attempts[0].progressSummary, 'Kettu waiting_user')
+  assert.equal(waitingAttempts.attempts[0].kettu.status, 'waiting_user')
+  assert.equal(waitingAttempts.attempts[0].kettu.firstSeen.accepted, acceptedAt)
+  assert.ok(waitingAttempts.attempts[0].kettu.firstSeen.waiting_user)
+  // 伪造 @kettu/1 前缀、缺少 externalRunId 或篡改 botId/sessionId 都应被服务端拒绝。
+  const rawHb = (body, key) => app.request('/api/agent/queue/attempts/' + job.attemptId + '/heartbeat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + agent.token, 'Idempotency-Key': key },
+    body: JSON.stringify(body),
+  })
+  assert.equal((await rawHb({ fencingEpoch: job.fencingEpoch, leaseProof: 'pfl_' + '0'.repeat(43),
+    version: win.state.active.version, progress: '@kettu/1 {}' }, 'forged-prefix')).status, 400)
+  assert.equal((await rawHb({ fencingEpoch: job.fencingEpoch, leaseProof: 'pfl_' + '0'.repeat(43),
+    version: win.state.active.version, progress: 'Kettu running', kettu: {
+      status: 'running', sessionId: 'session-1', botId: 'bot-test', botName: 'Trial', handle: '',
+      host: 'local', hostLabel: '', project: 'Trial',
+    } }, 'missing-run-id')).status, 400)
   win.status = 'delivered'
   drop = /\/submit$/
   await win.wake()
@@ -84,8 +110,14 @@ async function contract(app, sql, expire) {
   const reviewed = await owner('tasks/' + first.id)
   assert.equal(reviewed.status, 'in_review')
   assert.equal(reviewed.resultNote.id, win.state.last.noteId)
+  assert.ok(reviewed.deliverySummary.includes(job.externalRunId))
+  assert.ok(reviewed.deliverySummary.includes('session-1'))
+  assert.ok(reviewed.deliverySummary.includes(job.operationId))
   const rows = await sql('SELECT content FROM notes WHERE id=' + win.state.last.noteId)
   assert.ok(rows[0].content.includes('pinfolio-48-fixture'))
+  assert.ok(rows[0].content.includes('kettu://request/' + job.externalRunId))
+  assert.ok(rows[0].content.includes('kettu://session/session-1'))
+  assert.ok(rows[0].content.includes(job.operationId))
   const submit = win.calls.filter(r => r.path.endsWith('/submit'))
   assert.equal(submit.length, 1)
   assert.equal(win.calls.at(-1).path, 'operation')

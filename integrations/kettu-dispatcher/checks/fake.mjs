@@ -17,6 +17,10 @@ export function harness(network, token = sample, worker = 'worker') {
   const leaks = []
   const api = {
     calls, runs: [], settings: { origin, worker }, status: 'running', reply, botState: 'idle',
+    botSessionId: 'session-1', readSessionId: undefined,
+    botMeta: { id: binding.bot, name: 'Trial' },
+    projectMeta: { projectKey: binding.project, projectName: 'Trial' },
+    taskTitle: 'Fixture',
     tools: [
       { name: 'list_bots', inputSchema: { properties: fields(['host']) } },
       { name: 'handoff_to_bot', inputSchema: { properties: fields(['bot', 'text', 'host', 'title']), required: ['bot', 'text'] } },
@@ -32,10 +36,10 @@ export function harness(network, token = sample, worker = 'worker') {
       return page
     },
     action: (action, values = binding) => hooks['view.action']({ view: 'dispatcher', action, values }),
-    async enable() {
-      await api.action('bind')
+    async enable(values = binding) {
+      await api.action('bind', values)
       assert.equal(state.mode, 'dry_run')
-      await api.action('enable')
+      await api.action('enable', values)
       assert.equal(state.mode, 'auto')
     },
     verify() { assert.equal(leaks.length, 0, 'sensitive output or invalid calls') },
@@ -58,8 +62,8 @@ export function harness(network, token = sample, worker = 'worker') {
     if (name === 'settings.get') return api.settings[args[0]]
     if (name === 'settings.secret') return token
     if (name === 'views.refresh') return
-    if (name === 'workspace.bots') return { bots: [{ id: binding.bot, name: 'Trial', state: api.botState, working: 0, needsUser: 0 }] }
-    if (name === 'workspace.projects') return { projects: [{ projectKey: binding.project, projectName: 'Trial' }] }
+    if (name === 'workspace.bots') return { bots: [{ ...api.botMeta, state: api.botState, working: 0, needsUser: 0 }] }
+    if (name === 'workspace.projects') return { projects: [api.projectMeta] }
     if (name === 'tools.list') return { tools: api.tools }
     if (name === 'network.fetch') {
       const [url, init] = args
@@ -73,20 +77,21 @@ export function harness(network, token = sample, worker = 'worker') {
     if (name === 'tools.call') {
       safe(args)
       const [tool, input, options] = args
-      if (options.project !== binding.project || 'session' in options) leaks.push(true)
-      if (tool === 'list_bots') return { failed: false, data: { bots: api.local ?? [{ id: binding.bot, agentId: 'trial' }] } }
+      if (options.project !== api.projectMeta.projectKey || 'session' in options) leaks.push(true)
+      if (tool === 'list_bots') return { failed: false, data: { bots: api.local ?? [{ id: api.botMeta.id, agentId: 'trial' }] } }
       if (tool === 'handoff_to_bot') {
-        if (state.active?.phase !== 'dispatch_intent' || input.host !== 'local' || input.bot !== binding.bot ||
+        if (state.active?.phase !== 'dispatch_intent' || input.host !== 'local' || input.bot !== api.botMeta.id ||
           !['taskId=', 'attemptId=', 'operationId=', '审批'].every(k => input.text.includes(k))) leaks.push(true)
         const id = 'request-' + (api.runs.length + 1)
         api.runs.push({ id, title: input.title, botId: input.bot })
         if (api.handoff) return api.handoff()
-        return { failed: false, data: { requestId: id, botSessionId: 'session-1' } }
+        return { failed: false, data: { requestId: id, botSessionId: api.botSessionId } }
       }
-      if (tool !== 'read_bot_work' || input.botId !== binding.bot) leaks.push(true)
+      if (tool !== 'read_bot_work' || input.botId !== api.botMeta.id) leaks.push(true)
       if (!input.requestId) return { failed: false, data: { requests: api.runs } }
       const r = api.runs.find(r => r.id === input.requestId)
-      return { failed: !r, data: { request: { ...r, status: api.status }, reply: api.reply, reply_cut: api.cut } }
+      const sessionId = api.readSessionId !== undefined ? api.readSessionId : undefined
+      return { failed: !r, data: { request: { ...r, status: api.status, ...(sessionId !== undefined ? { sessionId } : {}) }, reply: api.reply, reply_cut: api.cut } }
     }
     leaks.push(true)
     throw new Error('unexpected call')

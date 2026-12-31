@@ -78,6 +78,7 @@ export class Queue {
     const inputHash = this.deps.hashKey(token, 'input', JSON.stringify([
       'queue_heartbeat', id, parsed.fencingEpoch, leaseIdHash, parsed.version,
       parsed.taskVersion ?? null, parsed.progress ?? null, parsed.checkpointRef ?? null, parsed.externalRunId ?? null,
+      ...(parsed.kettu ? [parsed.kettu] : []),
     ]))
     return this.deps.store.heartbeat({
       ...parsed,

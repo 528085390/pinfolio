@@ -187,7 +187,7 @@ The owner must explicitly enable `relations:read`. Use an Agent Bearer with `GET
 
 ## Durable Work Queue (CLI / MCP / Bridge Example)
 
-The optional [local Kettu dispatcher](../integrations/kettu-dispatcher/README.md) starts paused. Review the dedicated Bot's grants and complete live host acceptance before use. Delivering a result note also requires `notes:read` and `notes:write`.
+The optional [local Kettu dispatcher](../integrations/kettu-dispatcher/README.md) starts paused. Review the dedicated Bot's grants and complete live host acceptance before use. Delivering a result note also requires `notes:read` and `notes:write`. Dispatched jobs are separate Kettu work requests (they do not post to the Bot's main chat); see the plugin guide for finding `bot_private` or archived sessions.
 
 `queue:claim` and `queue:report` default to off and require both `tasks:read` and `tasks:write`. The short-lived `leaseProof` (`pfl_...`) is returned once on initial `claim` and stored only as a SHA-256 hash. Replays and `operation_status` never return plaintext proofs, never extend expired leases, and never resurrect revoked scopes. Pass `PINFOLIO_LEASE_PROOF` via environment variable to keep proofs out of shell history.
 

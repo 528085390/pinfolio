@@ -1,3 +1,4 @@
+import { workId, workLabel, workStates, type WorkTrace, type WorkState } from '../../shared/kettu'
 import { ProjectFilter } from '../components/ProjectFilter'
 import { Relations } from '../components/Relations'
 import { SavedViewsBar } from '../components/SavedViewsBar'
@@ -5,6 +6,7 @@ import { useSavedView, ViewResultsPanel } from '../components/ViewResultsPanel'
 import type { SavedViewDto, TaskViewFilter } from '../../shared/views'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, CircleCheck, ListChecks, Plus, RefreshCw, X } from 'lucide-react'
+import { copyText } from '../lib/clipboard'
 import { request } from '../lib/api'
 import { stamp } from '../lib/format'
 import { t } from '../lib/i18n'
@@ -31,6 +33,7 @@ import '../styles/tasks.css'
 
 type Link = { id: number; title: string; status: string }
 type QueueAttempt = {
+  kettu?: WorkTrace
   id: number; taskId: number; agentId: number; agentName?: string; workerIdOpaque: string
   attemptNo: number; fencingEpoch: number; leaseUntil: string; lastHeartbeat: string
   checkpointRef: string | null; externalRunId: string | null; progressSummary: string
@@ -44,6 +47,7 @@ type QueueSummary = {
   activeAttempt: QueueAttempt | null; attempts: QueueAttempt[]
 }
 export type Task = Link & {
+  createdAt?: string
   blocker?: string
   projectId?: number; projectName?: string
   version: number; description: string; blocked: boolean; overdue: boolean; priority: string
@@ -231,11 +235,10 @@ function QueueSection({ row, queue, queueError, reason, onReasonChange, save }: 
       </div>
       {latest.progressSummary && <p>{latest.progressSummary}</p>}
       <div className="ib-meta">
-        <span>{t('最近心跳')}: {new Date(latest.lastHeartbeat).toLocaleString()}</span>
         <span>{t('租约截止')}: {new Date(latest.leaseUntil).toLocaleString()}</span>
         {latest.checkpointRef && <span>{t('检查点')}: <code>{latest.checkpointRef}</code></span>}
-        {latest.externalRunId && <span>{t('外部运行 ID')}: <code>{latest.externalRunId}</code></span>}
-        {latest.operationId && <span>{t('业务操作 ID')}: <code>{latest.operationId}</code></span>}
+        {!latest.kettu && latest.externalRunId && <span>{t('外部运行 ID')}: <code>{latest.externalRunId}</code></span>}
+        {!latest.kettu && latest.operationId && <span>{t('业务操作 ID')}: <code>{latest.operationId}</code></span>}
         {latest.failureCode && <span className="ib-high">{t('失败代码')}: <code>{latest.failureCode}</code></span>}
       </div>
     </div>}
@@ -250,8 +253,103 @@ function QueueSection({ row, queue, queueError, reason, onReasonChange, save }: 
     </div>}
     {!!queue?.attempts?.length && <ol className="task-queue-history">{queue.attempts.map(a => <li key={a.id}>
       <span>#{a.attemptNo} · {attemptState(a.state)} · {a.workerIdOpaque} · e{a.fencingEpoch} · v{a.version}{a.failureCode ? ' · ' + a.failureCode : ''}</span>
-      <time>{new Date(a.lastHeartbeat).toLocaleString()}</time>
+      {a.id !== latest?.id && <WorkLinks attempt={a} />}
+      <time>{new Date(a.finishedAt ?? a.lastHeartbeat).toLocaleString()}</time>
     </li>)}</ol>}
+  </section>
+}
+
+function workState(status: WorkState) {
+  switch (status) {
+    case 'accepted': return t('已接单')
+    case 'received': return t('已收到请求')
+    case 'queued': return t('等待 Bot 接收')
+    case 'running': return t('执行中')
+    case 'waiting_user': return t('等待授权')
+    case 'approval_timeout': return t('授权超时')
+    case 'delivered': return t('已交付回复')
+    case 'completed': return t('已完成执行')
+    case 'failed': return t('执行失败')
+    case 'cancelled': return t('已取消')
+    case 'expired': return t('已过期')
+  }
+}
+
+function CopyId({ value, label }: { value: string; label: string }) {
+  const [copied, setCopied] = useState(false)
+  return <button type="button" className="btn btn-sm task-work-copy"
+    onClick={async () => {
+      if (await copyText(value)) {
+        setCopied(true)
+        window.setTimeout(() => setCopied(false), 1500)
+      }
+    }}>{copied ? t('已复制') : label}</button>
+}
+
+function WorkLinks({ attempt }: { attempt: QueueAttempt }) {
+  const { externalRunId, kettu, checkpointRef, operationId, progressSummary } = attempt
+  const legacy = operationId?.startsWith('kd-') && checkpointRef === operationId &&
+    workStates.some(state => progressSummary === 'Kettu ' + state)
+  if (!kettu && !legacy) return null
+  if (!workId(externalRunId)) return <span>{t('请求编号不可用')}</span>
+  const sessionId = kettu?.sessionId
+  return <div className="task-work-links">
+    <span className="task-work-link">Request <a href={'kettu://request/' + externalRunId}>{externalRunId}</a>
+      <CopyId value={externalRunId} label={t('复制')} /></span>
+    {workId(sessionId)
+      ? <span className="task-work-link">Session <a href={'kettu://session/' + sessionId}>{sessionId}</a>
+        <CopyId value={sessionId} label={t('复制')} /></span>
+      : <span>{t('会话未建立或未返回有效编号')}</span>}
+  </div>
+}
+
+function ExternalWork({ row, queue, queueError }: { row: Task; queue?: QueueSummary; queueError: boolean }) {
+  const a = queue?.activeAttempt ?? queue?.attempts[0]
+  if (!a && !shouldLoadTaskQueue(row)) return null
+  const trace = a?.kettu
+  const active = a && ['leased', 'running'].includes(a.state)
+  const stale = active && Date.parse(a.leaseUntil) <= Date.now()
+  const warning = stale || queueError || queue?.queueState === 'unknown' ||
+    ['failed', 'expired', 'cancelled'].includes(a?.state ?? '') ||
+    ['failed', 'expired', 'cancelled', 'approval_timeout'].includes(trace?.status ?? '')
+  const timeline: [string, string, string | undefined][] = [['created', t('任务创建'), row.createdAt]]
+  if (a) {
+    timeline.push(['claimed', t('领取时间'), a.createdAt])
+    if (trace) {
+      for (const key of workStates) {
+        if (trace.firstSeen[key]) timeline.push(['work:' + key, workState(key), trace.firstSeen[key]])
+      }
+    }
+    // claim 也初始化 last_heartbeat，只有续期后才把它展示为心跳。
+    if (a.state === 'running' || a.lastHeartbeat !== a.createdAt) timeline.push(['heartbeat', t('最近心跳'), a.lastHeartbeat])
+    if (a.finishedAt) timeline.push(['finished', a.state === 'submitted' ? t('已回传待验收') : attemptState(a.state), a.finishedAt])
+  }
+  const dates = timeline.filter(([, , date]) => date && Number.isFinite(Date.parse(date)))
+    .sort((x, y) => Date.parse(x[2]!) - Date.parse(y[2]!))
+  const hostLabel = trace && workLabel(trace.hostLabel) && trace.hostLabel !== 'local' ? trace.hostLabel : ''
+  return <section className="task-work">
+    <h4>{t('外部 Agent 执行')} · UTC</h4>
+    {warning && <div role="alert" className="task-warning">{t('执行失败、租约异常或状态未知，请核对工作和租约后人工处理。')}</div>}
+    {trace && <div className="ib-meta">
+      <strong className={trace.status === 'waiting_user' || warning ? 'ib-high' : 'ib-source'}>
+        {t('最近确认')} · {workState(trace.status)}
+      </strong>
+      <span>Bot · {[trace.botName, trace.handle, workId(trace.botId) ? trace.botId : ''].filter(v => workLabel(v) || workId(v)).filter(Boolean).join(' / ')}</span>
+      <span>{t('执行主机')} · local{hostLabel ? ' · ' + hostLabel : ''}</span>
+      <span>{t('选定项目')} · {workLabel(trace.project) ? trace.project : '—'}</span>
+    </div>}
+    {trace?.status === 'waiting_user' && active && <div role="alert" className="task-warning">{t('等待授权，请到 Kettu 核对请求。')}</div>}
+    {a && <div>Attempt #{a.id} · e{a.fencingEpoch} · {workId(a.workerIdOpaque) ? a.workerIdOpaque : '—'}
+      {workId(a.operationId) && <> · {a.operationId}</>}</div>}
+    {a && <WorkLinks attempt={a} />}
+    <ol>{dates.map(([id, name, date]) => <li key={id}>
+      <span>{name}</span><time dateTime={date}>{new Date(date!).toISOString().slice(0, 19).replace('T', ' ')}</time>
+    </li>)}</ol>
+    {!trace && <p className="task-queue-notice">{t('暂无结构化工作回执，无法确认外部执行阶段。')}</p>}
+    <p className="task-queue-notice">{t('时间来自任务和租约记录。工作阶段按调度器回报首次入库时间显示，心跳不代表 Bot 正在执行。')}</p>
+    {(trace || a?.operationId?.startsWith('kd-')) && <p className="task-queue-notice">
+      {t('主机在线状态不可用。请在执行主机或配对客户端打开绑定 Bot → 右侧任务 / 工作记录。链接不可用时复制编号。独立请求不进入主聊天，私有会话请查 Bot 工作区和归档。缺项不能证明未执行。')}
+    </p>}
   </section>
 }
 
@@ -288,6 +386,7 @@ function Details({ row, queue, queueError, editorResetSeq, onDraftChange, save, 
     <div className="ib-meta"><span className="ib-source">{state(row.status)}</span>{assignee(row)} · {priority()[row.priority]}
       <span className={row.overdue ? 'ib-high' : ''}>{deadline(row) || t('无截止时间')}</span></div>
     <h3>{row.title}</h3>
+    <ExternalWork row={row} queue={queue} queueError={queueError} />
     <Relations kind="task" id={row.id} />
     {row.blocked && <div className="task-warning" role="status">{t('前置任务尚未完成。取消前置任务后仍需移除依赖。')}</div>}
     <section><h4>{t('要求')}</h4>

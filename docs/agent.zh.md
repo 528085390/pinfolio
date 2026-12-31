@@ -187,7 +187,7 @@ MCP 调用 `relation_list`，传 `{"kind":"project","id":7,"direction":"both","l
 
 ## 持久工作队列（CLI / MCP / 可选桥接示例）
 
-[Kettu 本地调度器](../integrations/kettu-dispatcher/README.zh.md)是独立可选插件，默认暂停。使用前请核对专用 Bot 的权限并完成真实主机验收。交付结果便签还需要 `notes:read` 和 `notes:write`。
+[Kettu 本地调度器](../integrations/kettu-dispatcher/README.zh.md)是独立可选插件，默认暂停。使用前请核对专用 Bot 的权限并完成真实主机验收。交付结果便签还需要 `notes:read` 和 `notes:write`。派发属于独立工作请求（不进入 Bot 主聊天），`bot_private` 与已归档会话查找方式见插件说明。
 
 `queue:claim` 与 `queue:report` 默认关闭，均需同时授权 `tasks:read` 与 `tasks:write`。租约凭证 `leaseProof`（`pfl_...`）仅在首次 `claim` 时返回一次，库内仅存 SHA-256 哈希；重放与 `operation_status` 不返回明文 proof、不续签过期租约、不复活旧权限。建议通过环境变量 `PINFOLIO_LEASE_PROOF` 传入 CLI 以避免进入 shell 历史。
 

@@ -454,7 +454,7 @@ ResourceRef 示例为 `{"kind":"service","id":"api-1"}`。service、host 用字�
 | GET | `/agent/queue/available` | `queue:claim`（需配套 `tasks:read`+`tasks:write`）。分页列出指派给自己、启用自动领取、未阻塞且无活跃租约的任务 |
 | POST | `/agent/queue/claim` | `queue:claim` + `Idempotency-Key`。传 `{workerId,taskId?,version?,operationId?}`，原子递增 `fencingEpoch`、写 attempt 与回执，一次性返回 `leaseProof`（库内仅存 SHA-256）。并发领取仅一方成功，其余返回 409 |
 | GET | `/agent/queue/attempts/:id` | `queue:claim` 或 `queue:report`。仅限本人且仍可见的尝试，不返回 `lease_id_hash` 或明文 proof |
-| POST | `/agent/queue/attempts/:id/heartbeat` | `queue:report` + `Idempotency-Key`。传 `{fencingEpoch,leaseProof,version,taskVersion?,progress?,checkpointRef?,externalRunId?}`。校验活跃租约与纪元，续期而不递增 `tasks.version`；脱敏进展并拒绝含明文凭证的检查点/外部运行 ID |
+| POST | `/agent/queue/attempts/:id/heartbeat` | `queue:report` + `Idempotency-Key`。传 `{fencingEpoch,leaseProof,version,taskVersion?,progress?,checkpointRef?,externalRunId?,kettu?}`。校验活跃租约与纪元，续期而不递增 `tasks.version`；脱敏进展并拒绝含明文凭证的检查点/外部运行 ID。可选 `kettu` 结构化元数据复用 `queue_attempts.progress_summary`（服务端 `@kettu/1 ` 前缀，无新增迁移），拒绝伪造前缀、缺 `externalRunId`、敏感/路径字符及 `botId`/`project`/`sessionId` 篡改；响应保持 `progressSummary: "Kettu <status>"` 并附加 `kettu`（含各阶段 `firstSeen` UTC 时间） |
 | POST | `/agent/queue/attempts/:id/fail` | `queue:report` + `Idempotency-Key`。传 `{fencingEpoch,leaseProof,version,failureCode?,reason?,retryClass?}`。仅安全策略匹配且未达上限时自动重入队，否则转 `failed` 待人工处理 |
 | POST | `/agent/queue/attempts/:id/submit` | `queue:report` + `Idempotency-Key`。传 `{fencingEpoch,leaseProof,version,taskVersion,summary?,resultNoteId?}`。复用成果便签可见性与未归档校验，原子进入 `in_review` 并结束尝试 |
 | GET | `/tasks/:id/attempts` | 仅所有者同源 Cookie。返回任务队列配置、活跃尝试、只追加尝试历史与 `externalExecutionStopGuaranteed: false` |

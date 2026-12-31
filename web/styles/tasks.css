@@ -80,3 +80,15 @@
 @media (prefers-reduced-motion: reduce) {
   .task-panel *, .tasks-page * { animation: none; transition: none; }
 }
+
+.task-work {
+  display: grid; gap: 8px; padding: 12px; font-size: 13px; border: 1px solid var(--line);
+  background: var(--surface); border-radius: 10px; overflow-wrap: anywhere;
+}
+.task-work h4, .task-work ol { margin: 0; padding: 0; }
+.task-work li { padding: 3px 0; }
+.task-work time { font-variant-numeric: tabular-nums; }
+.task-work-links { display: flex; gap: 6px 16px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.task-work-link { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; max-width: 100%; }
+.task-work-links a { color: var(--accent-strong); user-select: all; }
+.task-work-copy { padding: 1px 6px; font-size: 12px; }
