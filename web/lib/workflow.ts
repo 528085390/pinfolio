@@ -1,6 +1,6 @@
 import { t } from './i18n'
 
-export const taskQuery = (view: string) => view === 'todo' ? 'status=todo' : 'view=' + view
+export const taskQuery = (view: string) => view === 'todo' || view === 'doing' ? 'status=' + view : 'view=' + view
 export const taskPriorities = (): Record<string,string> => ({ normal: t('普通优先级'), high: t('高优先级'), low: t('低优先级') })
 
 export function confirmTaskApproval(resultNote?: { status: string }) {

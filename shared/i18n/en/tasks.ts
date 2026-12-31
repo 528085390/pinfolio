@@ -195,4 +195,7 @@ export const tasks: Dict = {
   '正在校验回复、写入成果便签并提交验收。': 'Validating the reply, saving the result note, and submitting for review.',
   '技术细节（脱敏）': 'Technical details (redacted)',
   '回传阻塞与待对账': 'Delivery issues & reconciliation',
+  '任务状态概览': 'Task status overview',
+  '待执行': 'To do',
+  '部分状态加载失败，重试': 'Some counts failed to load. Retry',
 }
