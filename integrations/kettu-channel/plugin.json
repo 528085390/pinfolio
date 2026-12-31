@@ -1,0 +1,135 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "pinfolio-channel",
+  "displayName": "Pinfolio Channel",
+  "version": "0.1.0",
+  "description": "Per-Bot Kettu Channel bridge for one HTTPS Pinfolio queue. Pulls eligible tasks, routes them to chatId \"pinfolio-queue\" as native group chats, and writes final replies back to Pinfolio notes for owner review.",
+  "license": "MIT",
+  "category": "bots",
+  "keywords": ["kettu", "bot", "bot-channel", "pinfolio", "queue"],
+  "extensions": {
+    "sh.kettu": {
+      "format": 1,
+      "api": 1,
+      "kettu": ">=0.1.102",
+      "category": "bots",
+      "title": {
+        "en": "Pinfolio Channel",
+        "zh-CN": "Pinfolio 渠道"
+      },
+      "description": {
+        "en": "Bridges one fixed HTTPS Pinfolio Agent queue into a Kettu Bot through the official Bot Channel API. Sends task titles, descriptions, and correlation IDs to chatId \"pinfolio-queue\" and writes Bot replies back to Pinfolio result notes for owner review. Uses only bots.bridge and the pinned HTTPS origin.",
+        "zh-CN": "通过 Kettu 官方 Bot Channel API 将一个固定 HTTPS Pinfolio Agent 队列接入指定 Bot。任务标题、描述与关联编号仅投递到 chatId \"pinfolio-queue\"，Bot 回复写回 Pinfolio 结果便签供 owner 验收。仅申请 bots.bridge 与固定 HTTPS 域名网络权限。"
+      },
+      "script": "./sh.kettu/main.js",
+      "permissions": ["bots.bridge", "network:pinfolio.invalid"],
+      "botChannels": [
+        {
+          "id": "pinfolio-channel",
+          "shortLabel": "PF",
+          "title": {
+            "en": "Pinfolio Channel",
+            "zh-CN": "Pinfolio 渠道"
+          },
+          "description": {
+            "en": "Queue-backed Bot Channel that routes Pinfolio tasks as visible Bot chats and submits final replies for owner review.",
+            "zh-CN": "基于 Pinfolio 队列的 Bot 渠道：将任务投递为 Bot 顶部可见的独立对话，并将最终回复提交至 in_review 供 owner 验收。"
+          },
+          "howToAsk": "Tasks pulled from the bound Pinfolio queue are routed to chatId \"pinfolio-queue\"",
+          "capabilities": {
+            "direct": false,
+            "group": true,
+            "pairing": false,
+            "replyModes": ["full"]
+          },
+          "roles": [
+            {
+              "id": "pinfolio-queue",
+              "title": {
+                "en": "Pinfolio Queue",
+                "zh-CN": "Pinfolio 队列"
+              },
+              "description": {
+                "en": "Tasks pulled from Pinfolio. Can ask only; risky changes wait for owner approval in Kettu.",
+                "zh-CN": "从 Pinfolio 拉取的队列任务。仅允许提问，任何改动须由主人在 Kettu 内审批。"
+              },
+              "default": "ask",
+              "choices": ["ignore", "ask"]
+            }
+          ],
+          "replyReview": false,
+          "connection": {
+            "noun": {
+              "en": "Pinfolio connection",
+              "zh-CN": "Pinfolio 连接"
+            },
+            "help": {
+              "en": "Add this connection in Bot Settings > Entries with a dedicated Pinfolio Agent token (tasks:read, tasks:write, queue:claim, queue:report, notes:read, notes:write) and Worker ID. Once connected, allow chatId \"pinfolio-queue\" in group access and approve the \"pinfolio-queue\" role (ask). Only reads queued tasks and writes results back; no public port is opened. Do not enable alongside pinfolio-dispatcher on the same token/queue.",
+              "zh-CN": "请在 Bot 设置 › 入口 添加此连接，填入专用 Pinfolio Agent 令牌（仅勾选 tasks:read/write、queue:claim/report、notes:read/write 六项）与 Worker ID。添加后允许来源 chatId \"pinfolio-queue\" 入群，并同意 \"pinfolio-queue\" 角色（ask）。仅拉取任务与回写结果，不开公网端口。请勿在同一令牌/队列上同时启用 pinfolio-dispatcher。"
+            },
+            "ownerIdentity": "connection",
+            "fields": [
+              {
+                "key": "token",
+                "type": "secret",
+                "required": true,
+                "title": {
+                  "en": "Pinfolio Agent token",
+                  "zh-CN": "Pinfolio Agent 令牌"
+                },
+                "description": {
+                  "en": "Dedicated pfa_ token with only tasks:read/write, queue:claim/report, and notes:read/write scopes. Stored in Kettu's secret store and never echoed.",
+                  "zh-CN": "专用 pfa_ 令牌，仅勾选 tasks:read/write、queue:claim/report、notes:read/write。保存在 Kettu 密钥存储中，不设默认值且不会回显。"
+                }
+              },
+              {
+                "key": "worker",
+                "type": "string",
+                "required": false,
+                "default": "kettu-channel",
+                "title": {
+                  "en": "Worker ID",
+                  "zh-CN": "Worker ID"
+                },
+                "description": {
+                  "en": "Identifier sent when claiming tasks (1-128 ASCII letters, digits, dots, underscores, colons, or hyphens).",
+                  "zh-CN": "领取任务时上报的 Worker 标识（1-128 位 ASCII 字母、数字、点、下划线、冒号或短横线）。"
+                }
+              },
+              {
+                "key": "note",
+                "type": "string",
+                "required": false,
+                "default": "",
+                "title": {
+                  "en": "Connection note (optional)",
+                  "zh-CN": "连接备注（可选）"
+                },
+                "description": {
+                  "en": "Optional display label for this connection only.",
+                  "zh-CN": "可选的显示备注，仅用于区分连接。"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "views": [
+        {
+          "id": "status",
+          "kind": "page",
+          "title": {
+            "en": "Pinfolio Channel",
+            "zh-CN": "Pinfolio 渠道"
+          },
+          "description": {
+            "en": "View connection status, active task lease, recent redacted history, and pause/recovery controls.",
+            "zh-CN": "查看连接状态、当前活动任务租约、最近脱敏历史与暂停/恢复/对账操作。"
+          },
+          "icon": "comment",
+          "page": true
+        }
+      ]
+    }
+  }
+}
