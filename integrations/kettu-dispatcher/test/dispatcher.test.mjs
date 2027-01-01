@@ -313,6 +313,8 @@ test('readable unique dispatchTitle respects maxLength, persists before handoff,
   await h.enable()
   await h.wake()
   const firstOp = h.state.active.operationId
+  assert.match(firstOp, /^kd-1-[0-9a-f]+-[0-9a-f]{13}$/)
+  assert.doesNotMatch(firstOp.slice(3), /[sk]/i)
   const firstTitle = h.state.active.title
   assert.equal(seen[0].phase, 'dispatch_intent')
   assert.equal(seen[0].persistedTitle, seen[0].runTitle)

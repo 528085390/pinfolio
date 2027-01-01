@@ -268,6 +268,8 @@ test('claim persists dispatch_intent before bots.inbound with exact PoC paramete
   assert.equal(payload.senderId, 'pinfolio')
   assert.equal(payload.senderLabel, 'Pinfolio')
   const op = h.state.active.operationId
+  assert.match(op, /^pc-1-[0-9a-f]+-[0-9a-f]{13}$/)
+  assert.doesNotMatch(op.slice(3), /[sk]/i)
   assert.equal(payload.deliveryId, op)
   assert.equal(payload.messageId, op)
   assert.equal(payload.dedupId, 'pf:' + op)
@@ -284,6 +286,7 @@ test('claim persists dispatch_intent before bots.inbound with exact PoC paramete
   // Heartbeat did not fake kettu metadata or externalRunId
   const hbCall = h.calls.find(c => c.path.endsWith('/heartbeat'))
   assert.ok(hbCall)
+  assert.equal(hbCall.body.checkpointRef, op)
   assert.equal(hbCall.body.externalRunId, undefined)
   assert.equal(hbCall.body.kettu, undefined)
 

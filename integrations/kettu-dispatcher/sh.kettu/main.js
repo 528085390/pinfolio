@@ -342,7 +342,8 @@ async function start(api, state, item, limits) {
     botName: project.botName || metaLabel(local.name), handle: project.handle || metaLabel(local.handle),
     hostLabel: rawHost.toLowerCase() === 'local' ? '' : rawHost, projectName: project.projectName,
     startedAt: timestamp(),
-    operationId: 'kd-' + item.id + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2),
+    // 十六进制避免时间戳尾部与分隔符拼出 sk- 等密钥前缀。
+    operationId: 'kd-' + item.id + '-' + Date.now().toString(16) + '-' + Math.floor(Math.random() * 2 ** 52).toString(16).padStart(13, '0'),
     phase: 'claim', lastConfirmedStatus: 'candidate',
   }
   dispatchTitle({ ...job, taskTitle: 'OK' }, limits.title)
