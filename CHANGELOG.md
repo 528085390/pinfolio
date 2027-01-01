@@ -84,6 +84,20 @@
 
 - 在线演示站换到 `https://pinfolio.raylx.xyz`（原 `https://raylxpj.us.ci` 随 az 退役失效）：README 两版、`docs/release.md`、CI 的 `edge` job 注释同步。
 
+## [0.16.2] - 待发布 / Pending
+
+- **Today 优先展示有内容的队列（#55，`a09fca4`）**。有待恢复任务时，首屏的 `RecoveryAlert` 警示卡位于队列之前，点击即可查看待恢复任务。队列为空或没有近期续费时，Today 隐藏对应卡片。逾期、未处理的严重事件、今日截止和近期续费仍可从下方的紧凑入口打开。
+- **Today prioritizes non-empty queues (#55, `a09fca4`)**. When tasks need recovery, the `RecoveryAlert` card appears above the queues and links directly to those tasks. Today hides cards for empty queues and for renewals when none are due soon. Compact links below the queues still open the empty lists for overdue tasks, unhandled critical incidents, tasks due today and upcoming renewals.
+
+- **修正 Agent 成果便签的数字标签（#56，`ab672d8`）**。服务端和桌面随手记都将 `Task #19` 或 `Attempt #11` 识别为编号引用，单独的 `#11` 仍可用作数字标签。Kettu Dispatcher 和 Channel 生成的成果便签改用 `Task: 19 · Attempt: 11` 格式。新建便签或编辑正文时同步标签，升级不回写旧便签或批量清理既有标签。
+- **Fixed numeric tags in Agent result notes (#56, `ab672d8`)**. The server and desktop Quick Note recognize `Task #19` and `Attempt #11` as references. A standalone `#11` still works as a numeric tag. Kettu Dispatcher and Channel now write `Task: 19 · Attempt: 11` in result notes. Tags sync when you create a note or edit its body. The upgrade leaves existing notes and tags untouched.
+
+- **便签标签栏支持搜索、键盘和移动端操作（#56）**。标签按关联便签数从多到少排列，同频时按当前界面语言的名称顺序排列。输入标签名或 `#标签名` 即可筛选，按 Esc 清空搜索。
+- **Search and navigate the note tag bar with a keyboard or on mobile (#56)**. Tags appear in descending order of note count, with ties sorted by name in the interface language. Search by name with or without a leading `#` and press Esc to clear the search.
+
+- **升级与回滚**。从 `0.16.1` 升级到 `0.16.2` **无新增迁移**。PG17 仍为 `0018_db_perf_indexes`（0001–0018 共 18 项），SQLite 仍为 `v28`。恢复时核对 **64 张业务表、40 条 `IDENTITY` 序列、28 张高水位表**。升级前先备份并验证恢复。回滚时暂停写入和投递，将 `pinfolio:0.16.1-ssh` 与对应的升级前备份一并恢复。更早版本见 `docs/upgrade.zh.md`。
+- **Upgrade and rollback**. Upgrading from `0.16.1` to `0.16.2` requires **no new migrations**. PG17 remains at `0018_db_perf_indexes` (0001–0018, 18 migrations) and SQLite at `v28`. Verify **64 application tables, 40 `IDENTITY` sequences and 28 high-water tables** on restore. Back up and verify recovery before upgrading. To roll back, pause writes and deliveries and restore `pinfolio:0.16.1-ssh` with its matching pre-upgrade backup. For earlier versions, see `docs/upgrade.md`.
+
 ## [0.16.1] - 待发布 / Pending
 
 - **Today「执行中」口径修正与执行阶段拆分（#54；`079d22c`、`87af94e`；范围 `735fa20..87af94e`，21 文件 `+1227/-89`）**。`shared/kettu.ts` 新增纯只读分类函数 `classifyTaskExecution` 与 `taskExecutionStates` / `TaskExecutionState` / `TaskExecutionStage` / `TaskExecutionHint` / `TaskExecutionInfo`：仅开放任务且存在有效活跃租约（`queue_attempts.state IN ('leased','running')`、`lease_until > now`、派生阶段为 `claimed` / `running` / `waiting_user` / `delivering`）归为 `running`；租约已过期（即使定时清理尚未运行）、无活跃租约却停留在 `leased`/`running`、`queue_state` 为 `unknown`/`failed`、或 `@kettu/1` 回执处于 `delivery_blocked`/`delivered_unconfirmed`/`unknown`/`failed`/`cancelled` 均归为 `recovery`；其余 `queued`、`manual`、`awaiting_review`、`todo`、`closed` 互斥。不新增数据库迁移，不修改任务状态机、租约或自动重派策略。
