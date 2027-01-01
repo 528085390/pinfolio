@@ -80,6 +80,13 @@ Send an `Idempotency-Key` for both creation paths. Notes accept `{content,pinned
 
 Owner `GET /api/tasks` supports positive `projectId` and `blocked=true`. Counts and pages share the intersection with status, priority, assignee, text and due filters. Project queries also accept `view=undated` or `view=next` (open tasks ordered by priority, deadline and ID). Blocked rows include the first unfinished prerequisite title in `blocker`. Saved task views reuse version 1 `projectId` and accept optional boolean `blocked` (true restricts results to blocked tasks). Existing filters retain their shape and `sv1` still binds the entire filter, sort and matching set. Agent task requests cannot use the new fields.
 
+Owner `GET /api/tasks` also supports read-only `execution` (`running`, `recovery`, `queued`, `manual`) to separate real execution stage from business `status` (`todo`/`doing`) without mutating task or queue state:
+- `running`: open tasks with an active `queue_attempts` row (`leased`/`running`) whose `lease_until` is still in the future and whose derived work stage is active (`claimed`, `running`, `waiting_user`, or `delivering` within the grace window).
+- `recovery`: open tasks with `queue_state` in `unknown`/`failed`, orphan `leased`/`running` without an active attempt, expired active lease (`lease_until <= now` even before the expiry sweeper runs), or active trace in `delivery_blocked`/`delivered_unconfirmed`/`unknown`/`failed`/`cancelled`.
+- `queued`: open tasks with `queue_state='queued'` and no active attempt.
+- `manual`: tasks with `status='doing'`, `queue_state` in `idle`/`submitted`, and no active attempt.
+Task list/detail responses include additive read-only `executionState` (`running`, `recovery`, `queued`, `manual`, `awaiting_review`, `todo`, `closed`) and `executionStage`. Owner responses also include redacted `executionHint` (`leaseUntil`, `attemptState`, `failureCode`, `deliveryStage`, `deliveryError`, `lastWorkStatus`) for active attempts or recovery tasks (never `leaseProof`, hashes, or opaque worker IDs). Agent task requests reject `execution` with 400.
+
 ### Routes
 
 Paths are relative to `/api`. Owners require a same-origin session cookie. Agents are restricted to explicit grants with zero-leakage filtering.

@@ -1,5 +1,6 @@
 import { ConflictError, ForbiddenError, ValidationError } from '../../../shared/domain/errors.js'
 import { shanghaiDay } from '../../../../shared/expiry.js'
+import { taskExecutionStates, type TaskExecutionState } from '../../../../shared/kettu.js'
 
 export type Row = Record<string, unknown>
 export type Fields = Record<string, number | string | null>
@@ -47,13 +48,14 @@ function queueCursor(value: unknown) {
   return { rank: Number(parts[1]), deadline: Number(parts[2]), id: id(parts[3]) }
 }
 export function filters(input: Row, agentId?: number) {
-  fields(input, ['view','status','assignee','priority','q','limit','cursor',...(!agentId ? ['projectId','blocked'] : [])])
+  fields(input, ['view','status','assignee','priority','q','limit','cursor',...(!agentId ? ['projectId','blocked','execution'] : [])])
   const limit = id(input.limit ?? 20)
   if (limit > 50) invalid()
   const view = one(input.view ?? 'all', ['today','overdue','in_review','done','all', ...(!agentId && input.projectId !== undefined ? ['next','undated'] : [])])
   const status = input.status === undefined ? undefined : one(input.status, statuses)
+  const execution = input.execution === undefined ? undefined : one(input.execution, [...taskExecutionStates]) as TaskExecutionState
   const queue = view === 'next' || view === 'today' || view === 'overdue' || (view === 'all' && status === 'todo')
-  return { agentId, limit, view, status, queue,
+  return { agentId, limit, view, status, execution, queue,
     projectId: input.projectId === undefined ? undefined : id(input.projectId),
     blocked: input.blocked === undefined ? undefined : one(input.blocked, ['true']),
     q: text(input.q ?? '', 200),

@@ -101,6 +101,14 @@ if (requested.length === 1 && requested[0] === 'backup') {
   process.exit(0)
 }
 
+if (requested.length === 1 && requested[0] === 'recovery') {
+  const child = spawn(process.execPath, ['tests/e2e-today-recovery.mjs'], {
+    cwd: ROOT, stdio: 'inherit', windowsHide: true,
+  })
+  const code = await new Promise(resolve => child.once('exit', resolve))
+  process.exit(code ?? 1)
+}
+
 // 旧的 outbound 段会直连真实 Kuma 并改它的全局设置；Kuma 已退役，整段移除，
 // 出站校验改由隔离实例的本地替身单测覆盖（tests/unit/probe-http.test.mts 等）。
 const groups = requested.includes('all') || requested.includes('default')

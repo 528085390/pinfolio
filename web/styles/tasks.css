@@ -4,8 +4,19 @@
 .task-toolbar .ib-actions { justify-content: flex-start; gap: 6px; }
 .task-toolbar [aria-pressed="true"] { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent); }
 .task-filters {
-  display: grid; gap: 8px; grid-template-columns: minmax(180px, 2fr) repeat(4, minmax(0, 1fr)) auto;
+  display: grid; gap: 8px; grid-template-columns: minmax(180px, 2fr) repeat(5, minmax(0, 1fr)) auto;
 }
+.task-execution-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line-strong);
+  background: var(--surface); font-size: 13px; color: var(--ink);
+}
+.task-execution-banner.is-danger {
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--line-strong));
+  background: var(--danger-soft); color: var(--danger);
+}
+.task-execution-banner .btn { flex-shrink: 0; }
+.task-queue-badge.is-neutral { color: var(--ink-2); background: var(--surface-2); }
 .task-filters .input, .task-picker { min-width: 0; }
 .task-picker summary { color: var(--accent-strong); padding: 6px 0; }
 .task-picker .proj-picker { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }

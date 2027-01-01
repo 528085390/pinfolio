@@ -323,6 +323,13 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 
 所有者 `GET /api/tasks` 新增正整数 `projectId` 和 `blocked=true`。与状态、优先级、负责人、关键词和截止队列取交集，同一集合计数和分页。指定项目还支持 `view=undated`（无截止）及 `view=next`（排除完成和取消，按既有优先级、截止、ID 排序）。受阻任务带首个未完成前置标题 `blocker`。任务保存视图复用版本 1 的 `projectId`，增加可选布尔值 `blocked`（true 时仅受阻）。旧筛选不补默认字段，`sv1` 仍绑定完整筛选、排序和命中集合。Agent 任务接口不接收新字段。
 
+所有者 `GET /api/tasks` 新增只读参数 `execution`（`running` / `recovery` / `queued` / `manual`），用于在不改变业务状态机与租约的前提下将真实执行阶段与业务状态（`todo`/`doing`）分开呈现（#54）：
+- `running`：开放任务且存在有效活跃租约（`queue_attempts.state IN ('leased','running')`、`lease_until > now`、派生阶段为 `claimed`/`running`/`waiting_user`/`delivering`）。
+- `recovery`：开放任务且满足其一：`queue_state` 为 `unknown`/`failed`、无活跃租约却停留在 `leased`/`running`、活跃租约已过期（即使定时清理尚未运行）、或 `@kettu/1` 回执处于 `delivery_blocked`/`delivered_unconfirmed`/`unknown`/`failed`/`cancelled`。
+- `queued`：开放任务且 `queue_state='queued'`、无活跃租约。
+- `manual`：`status='doing'` 且 `queue_state IN ('idle','submitted')`、无活跃租约。
+列表与详情返回只读派生字段 `executionState`（`running`/`recovery`/`queued`/`manual`/`awaiting_review`/`todo`/`closed`）和 `executionStage`；所有者视图在存在活跃租约或待恢复任务时附带脱敏 `executionHint`（`leaseUntil`/`attemptState`/`failureCode`/`deliveryStage`/`deliveryError`/`lastWorkStatus`，绝不含 `leaseProof`、哈希或内部 worker ID）。Agent 任务接口传 `execution` 返回 400。
+
 ### 路由
 
 以下路径相对 `/api`。所有者需同源 Cookie，Agent 仅限显式授权范围且默认零泄露。

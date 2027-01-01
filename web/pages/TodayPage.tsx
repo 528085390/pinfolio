@@ -1,11 +1,12 @@
-import { taskState, taskQuery, taskPriorities, queueState, eventSummary } from '../lib/workflow'
+import { taskState, taskQuery, taskPriorities, taskExecutionBadge, eventSummary } from '../lib/workflow'
 import { useCallback, useEffect, useState } from 'react'
-import { Activity, AlertTriangle, ArrowUpRight, BellRing, CalendarClock, CalendarDays, CircleCheck, Clock, ListChecks, RefreshCw } from 'lucide-react'
+import { Activity, AlertTriangle, ArrowUpRight, BellRing, CalendarClock, CalendarDays, CircleCheck, Clock, ListChecks, RefreshCw, User } from 'lucide-react'
 import { request } from '../lib/api'
 import { t } from '../lib/i18n'
 import { stamp } from '../lib/format'
 import { HOME_KEY, readHome, type Page } from '../lib/paths'
 import { combineUpcomingRenewals, type RenewalCounts, type RenewalFilter } from '../../shared/renewals'
+import type { TaskExecutionHint } from '../../shared/kettu'
 import { QuickCapture, type Attempt } from './InboxPage'
 import type { InboxUploadStore } from './inbox/useInboxUpload'
 import { MyViewsSection } from '../components/MyViewsSection'
@@ -17,7 +18,7 @@ type Props = {
   uploads: InboxUploadStore
   refreshMeta: () => void
   navigate: (page: Page) => void
-  openTask: (id?: number, view?: string) => void
+  openTask: (id?: number, view?: string, execution?: string) => void
   openEvent: (id?: number) => void
   openAsset: (id: number) => void
   openRenewals: (bucket?: RenewalFilter) => void
@@ -33,6 +34,9 @@ type Task = {
   blocked?: boolean
   queueEnabled?: boolean
   queueState?: string
+  executionState?: string
+  executionStage?: string | null
+  executionHint?: TaskExecutionHint
   assigneeKind?: string
   assigneeName?: string
   dueAt?: string
@@ -49,7 +53,8 @@ type Row = {
   priority?: string
   blocked?: boolean
   queueBadge?: string
-  queueTone?: 'accent' | 'danger'
+  queueTone?: 'accent' | 'danger' | 'neutral'
+  queueDetails?: string[]
   open: () => void
 }
 type Preview<T> = { items: T[]; total?: number }
@@ -65,7 +70,10 @@ type StatusCounts = {
   incidents: CountState
   overdueAssets: CountState
   todo: CountState
-  doing: CountState
+  queued: CountState
+  running: CountState
+  recovery: CountState
+  manual: CountState
   inReview: CountState
 }
 
@@ -103,10 +111,74 @@ function Queue<T>({ title, icon: Icon, load, row, more, revision, onCount, onLoa
         <span className="today-entry-title" title={item.label}>{item.label}</span><small>
           {item.priority && <span className="today-priority" data-priority={item.priority}>{taskPriorities()[item.priority]}</span>}
           {item.blocked && <span className="today-state-pill is-danger">{t('受阻')}</span>}
-          {item.queueBadge && <span className={'today-state-pill' + (item.queueTone === 'danger' ? ' is-danger' : ' is-accent')}>{item.queueBadge}</span>}
+          {item.queueBadge && <span className={'today-state-pill ' + (item.queueTone === 'danger' ? 'is-danger' : item.queueTone === 'neutral' ? 'is-neutral' : 'is-accent')}>{item.queueBadge}</span>}
+          {item.queueDetails?.map(d => <span key={d} className="today-state-pill is-danger">{d}</span>)}
           <span className="today-entry-meta">#{item.id}{item.meta ? ' ' + item.meta : ''}</span></small>
       </button>)}
     {remaining > 0 && <button className="btn btn-ghost today-more" onClick={more}>{t('还有 {n} 条 · 查看更多', { n: remaining })}</button>}
+  </section>
+}
+
+// 待恢复 / 异常任务首屏警示卡：与顶部计数共用同一请求，仅在存在待恢复项时占首屏位置。
+function RecoveryAlert({ revision, openTask, onCount, onLoaded }: {
+  revision: number
+  openTask: Props['openTask']
+  onCount: (state: CountState) => void
+  onLoaded: () => void
+}) {
+  const [page, setPage] = useState<Preview<Task>>()
+  const [failed, setFailed] = useState(false)
+  const [retry, refresh] = useState(0)
+  useEffect(() => {
+    let active = true
+    setFailed(false)
+    setPage(undefined)
+    onCount('loading')
+    list<Task>('/tasks?execution=recovery').then(result => {
+      if (!active) return
+      setPage(result)
+      onLoaded()
+      onCount(result.total ?? result.items.length)
+    }).catch(() => {
+      if (!active) return
+      setFailed(true)
+      onCount('error')
+    })
+    return () => { active = false }
+  }, [revision, retry])
+
+  if (failed) {
+    return <section className="card today-queue today-recovery" role="alert">
+      <button className="btn btn-sm" onClick={() => refresh(n => n + 1)}>{t('加载失败，重试')}</button>
+    </section>
+  }
+  if (!page?.items.length) return null
+  const items = page.items.slice(0, 5)
+  const total = page.total ?? items.length
+  const remaining = total - items.length
+  return <section className="card today-queue today-recovery" role="region" aria-label={t('待恢复 / 需确认')}>
+    <h3>
+      <button type="button" onClick={() => openTask(undefined, undefined, 'recovery')}>
+        <AlertTriangle size={17} />{t('待恢复 / 需确认')}<ArrowUpRight size={15} />
+      </button>
+      <span className="today-count">{total}</span>
+    </h3>
+    <p className="today-recovery-note">{t('以下任务没有有效执行租约或结果未确认，未计入「执行中」。请核对后人工恢复，勿盲目重派。')}</p>
+    {items.map(task => {
+      const badge = taskExecutionBadge(task)
+      return <button key={task.id} type="button" className="today-entry today-recovery-entry" onClick={() => openTask(task.id)}>
+        <span className="today-entry-title" title={task.title}>{task.title}</span>
+        <small>
+          {badge && <span className="today-state-pill is-danger">{badge.label}</span>}
+          {badge?.details.map(d => <span key={d} className="today-state-pill is-danger">{d}</span>)}
+          <span className="today-entry-meta">#{task.id} {taskState(task.status)}</span>
+          <span className="today-recovery-action">{t('查看异常详情')}</span>
+        </small>
+      </button>
+    })}
+    {remaining > 0 && <button type="button" className="btn btn-ghost today-more" onClick={() => openTask(undefined, undefined, 'recovery')}>
+      {t('还有 {n} 条 · 查看更多', { n: remaining })}
+    </button>}
   </section>
 }
 
@@ -201,7 +273,10 @@ const emptyCounts = (rev: number): StatusCounts => ({
   incidents: 'loading',
   overdueAssets: 'loading',
   todo: 'loading',
-  doing: 'loading',
+  queued: 'loading',
+  running: 'loading',
+  recovery: 'loading',
+  manual: 'loading',
   inReview: 'loading',
 })
 
@@ -223,28 +298,48 @@ export default function TodayPage(props: Props) {
   const markLoaded = useCallback(() => {
     setSyncedAt(new Date().toISOString())
   }, [])
+  useEffect(() => {
+    let active = true
+    reportCount('queued', revision, 'loading')
+    request<Preview<Task>>('/tasks?execution=queued&limit=1').then(result => {
+      if (!active) return
+      reportCount('queued', revision, result.total ?? result.items.length)
+    }).catch(() => {
+      if (!active) return
+      reportCount('queued', revision, 'error')
+    })
+    return () => { active = false }
+  }, [revision, reportCount])
   const current = counts.rev === revision ? counts : emptyCounts(revision)
   const hasUrgent = countNum(current.today) > 0 || countNum(current.overdueTasks) > 0 ||
     countNum(current.incidents) > 0 || countNum(current.overdueAssets) > 0
-  const hasStatusError = current.todo === 'error' || current.doing === 'error' || current.inReview === 'error'
+  const hasStatusError = current.todo === 'error' || current.queued === 'error' ||
+    current.running === 'error' || current.recovery === 'error' ||
+    current.manual === 'error' || current.inReview === 'error'
 
   const taskRow = (task: Task): Row => {
-    const qState = task.queueState && task.queueState !== 'idle' ? task.queueState : undefined
-    const showQueue = Boolean(qState && (qState !== 'submitted' || task.status !== 'done'))
-    const queueTone = qState === 'unknown' || qState === 'failed' ? 'danger' : 'accent'
+    const badge = taskExecutionBadge(task)
     return {
       id: task.id,
       label: task.title,
       priority: task.priority,
       blocked: Boolean(task.blocked),
-      queueBadge: showQueue ? queueState(qState!) : undefined,
-      queueTone,
+      queueBadge: badge?.label,
+      queueTone: badge?.tone,
+      queueDetails: badge?.details,
       open: () => openTask(task.id),
       meta: taskState(task.status) + ' · ' + (task.dueAt ? new Date(task.dueAt).toLocaleString() : task.dueDate || t('无截止时间')),
     }
   }
-  const queue = (view: 'today' | 'overdue' | 'todo' | 'doing') => ({
+  const queue = (view: 'today' | 'overdue' | 'todo') => ({
     load: () => list<Task>('/tasks?' + taskQuery(view)), more: () => openTask(undefined, view), row: taskRow, revision,
+    onLoaded: markLoaded,
+  })
+  const execQueue = (execution: 'running' | 'manual') => ({
+    load: () => list<Task>('/tasks?execution=' + execution),
+    more: () => openTask(undefined, undefined, execution),
+    row: taskRow,
+    revision,
     onLoaded: markLoaded,
   })
   return <div className="page page-wide ib-page today-page">
@@ -284,11 +379,33 @@ export default function TodayPage(props: Props) {
         <span>{t('待执行')}</span>
         <strong>{countText(current.todo)}</strong>
       </button>
-      <button type="button" className={'today-status-pill is-active' + (current.doing === 'error' ? ' is-error' : '')}
-        onClick={() => openTask(undefined, 'doing')}>
+      <button type="button" className={'today-status-pill' + (current.queued === 'error' ? ' is-error' : '')}
+        title={t('等待 Agent 领取的队列任务')}
+        onClick={() => openTask(undefined, undefined, 'queued')}>
+        <Clock size={14} />
+        <span>{t('待领取')}</span>
+        <strong>{countText(current.queued)}</strong>
+      </button>
+      <button type="button" className={'today-status-pill is-active' + (current.running === 'error' ? ' is-error' : '')}
+        title={t('仅统计持有有效执行租约的任务')}
+        onClick={() => openTask(undefined, undefined, 'running')}>
         <Activity size={14} />
         <span>{t('执行中')}</span>
-        <strong>{countText(current.doing)}</strong>
+        <strong>{countText(current.running)}</strong>
+      </button>
+      <button type="button" className={'today-status-pill' + (countNum(current.recovery) > 0 ? ' is-danger' : '') + (current.recovery === 'error' ? ' is-error' : '')}
+        title={t('租约已过期、状态未知或交付受阻，需人工核对恢复')}
+        onClick={() => openTask(undefined, undefined, 'recovery')}>
+        <AlertTriangle size={14} />
+        <span>{t('待恢复')}</span>
+        <strong>{countText(current.recovery)}</strong>
+      </button>
+      <button type="button" className={'today-status-pill is-neutral' + (current.manual === 'error' ? ' is-error' : '')}
+        title={t('无有效队列租约的进行中任务')}
+        onClick={() => openTask(undefined, undefined, 'manual')}>
+        <User size={14} />
+        <span>{t('人工处理中')}</span>
+        <strong>{countText(current.manual)}</strong>
       </button>
       <button type="button" className={'today-status-pill' + (countNum(current.inReview) > 0 ? ' is-review' : '') + (current.inReview === 'error' ? ' is-error' : '')}
         onClick={() => openTask(undefined, 'in_review')}>
@@ -300,6 +417,8 @@ export default function TodayPage(props: Props) {
         {t('部分状态加载失败，重试')}
       </button>}
     </nav>
+    <RecoveryAlert revision={revision} openTask={openTask}
+      onLoaded={markLoaded} onCount={s => reportCount('recovery', revision, s)} />
     {guide && <section className="card today-guide">
       <div className="today-guide-head">
         <strong>{t('试一试：收录 → 任务 → 交付 → 验收')}</strong>
@@ -320,7 +439,8 @@ export default function TodayPage(props: Props) {
         load={() => list<Incident>('/events?severity=critical&handlingStatus=new')} more={() => openEvent()}
         onLoaded={markLoaded} onCount={s => reportCount('incidents', revision, s)}
         row={ev => ({ id: ev.id, label: eventSummary(ev), open: () => openEvent(ev.id) })} />
-      <Queue title={t('执行中')} icon={Activity} {...queue('doing')} onCount={s => reportCount('doing', revision, s)} />
+      <Queue title={t('执行中')} icon={Activity} {...execQueue('running')} onCount={s => reportCount('running', revision, s)} />
+      <Queue title={t('人工处理中')} icon={User} {...execQueue('manual')} onCount={s => reportCount('manual', revision, s)} />
       <Queue title={t('今日截止')} icon={CalendarDays} {...queue('today')} onCount={s => reportCount('today', revision, s)} />
       <Queue title={t('待办')} icon={ListChecks} {...queue('todo')} onCount={s => reportCount('todo', revision, s)} />
       <RenewalsQueue revision={revision} openAsset={openAsset} openRenewals={openRenewals}

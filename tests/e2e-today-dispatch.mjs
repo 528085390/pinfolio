@@ -98,9 +98,12 @@ try {
   const cancelledTask = await api('/tasks', { title: `已取消-${stamp}` })
   await api(`/tasks/${cancelledTask.id}/cancel`, { version: cancelledTask.version })
 
-  const [todoRes, doingRes, reviewRes] = await Promise.all([
+  const [todoRes, runningRes, recoveryRes, manualRes, queuedRes, reviewRes] = await Promise.all([
     api('/tasks?status=todo&limit=1'),
-    api('/tasks?status=doing&limit=1'),
+    api('/tasks?execution=running&limit=1'),
+    api('/tasks?execution=recovery&limit=1'),
+    api('/tasks?execution=manual&limit=1'),
+    api('/tasks?execution=queued&limit=1'),
     api('/tasks?view=in_review&limit=1'),
   ])
 
@@ -120,7 +123,10 @@ try {
   ]) {
     await page.setViewportSize({ width: vp.width, height: vp.height })
     await page.goto(BASE + '/today')
-    await page.locator('.today-status-pill', { hasText: '执行中' }).locator('strong', { hasText: String(doingRes.total) }).waitFor()
+    await page.locator('.today-status-pill', { hasText: '执行中' }).locator('strong', { hasText: String(runningRes.total) }).waitFor()
+    await page.locator('.today-status-pill', { hasText: '待恢复' }).locator('strong', { hasText: String(recoveryRes.total) }).waitFor()
+    await page.locator('.today-status-pill', { hasText: '人工处理中' }).locator('strong', { hasText: String(manualRes.total) }).waitFor()
+    await page.locator('.today-status-pill', { hasText: '待领取' }).locator('strong', { hasText: String(queuedRes.total) }).waitFor()
     await page.locator('.today-status-pill', { hasText: '待执行' }).locator('strong', { hasText: String(todoRes.total) }).waitFor()
     await page.locator('.today-status-pill', { hasText: '待我验收' }).locator('strong', { hasText: String(reviewRes.total) }).waitFor()
 
@@ -148,11 +154,11 @@ try {
     await assertNoOverflow(vp.label, todaySelectors)
   }
 
-  // 点击顶部「执行中」直达 /tasks 过滤列表，含无截止日期任务、不含已取消
+  // 点击顶部「执行中」直达 /tasks?execution=running 过滤列表，含有效租约无截止日期任务、不含已取消
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.locator('.today-status-pill', { hasText: '执行中' }).click()
-  await page.waitForURL(BASE + '/tasks')
-  assert.equal(await page.locator('.task-toolbar').getByRole('button', { name: '进行中', exact: true }).getAttribute('aria-pressed'), 'true')
+  await page.waitForURL(BASE + '/tasks?execution=running')
+  assert.equal(await page.getByLabel('执行阶段').inputValue(), 'running')
   await page.locator('.tasks-page .ib-row', { hasText: `Agent执行中无截止-${stamp}` }).waitFor()
   assert.equal(await page.locator('.tasks-page .ib-row', { hasText: `已取消-${stamp}` }).count(), 0)
 

@@ -29,9 +29,29 @@
 }
 .today-status-pill.is-active { border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong)); }
 .today-status-pill.is-review { border-color: color-mix(in srgb, var(--warn) 45%, var(--line-strong)); }
+.today-status-pill.is-danger {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line-strong));
+  background: var(--danger-soft); color: var(--danger);
+}
+.today-status-pill.is-danger svg { color: var(--danger); }
+.today-status-pill.is-danger strong { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); }
+.today-status-pill.is-neutral strong { background: var(--surface-2); color: var(--ink-2); }
 .today-status-pill.is-error { border-color: var(--danger); color: var(--danger); }
 .today-status-pill.is-error strong { background: var(--danger-soft); color: var(--danger); }
 .today-status-pill:is(:hover, :focus-visible) { border-color: var(--accent); background: var(--surface-2); }
+.today-status-pill.is-danger:is(:hover, :focus-visible) { border-color: var(--danger); background: var(--danger-soft); }
+.today-recovery {
+  border-left: 3px solid var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--line-strong));
+  background: color-mix(in srgb, var(--danger-soft) 55%, var(--surface));
+}
+.today-recovery h3 svg { color: var(--danger); }
+.today-recovery .today-count { color: var(--danger); background: var(--danger-soft); }
+.today-recovery-note { margin: 0 0 6px; font-size: 12.5px; line-height: 1.5; color: var(--danger); }
+.today-recovery-entry { align-items: stretch; }
+.today-recovery-action {
+  margin-left: auto; font-size: 11.5px; font-weight: 600; color: var(--danger); white-space: nowrap;
+}
 .today-guide { border-left: 3px solid var(--accent); padding: 12px 14px; font-size: 13px; }
 .today-guide-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .today-guide p { line-height: 1.6; margin: 4px 0 0; color: var(--ink-2); }
@@ -67,6 +87,7 @@
 .today-priority[data-priority="low"] { color: var(--ink-2); }
 .today-state-pill.is-accent { color: var(--accent-strong); background: var(--accent-soft); }
 .today-state-pill.is-danger { color: var(--danger); background: var(--danger-soft); }
+.today-state-pill.is-neutral { color: var(--ink-2); background: var(--surface-2); }
 .today-queue .today-more { width: 100%; min-height: 36px; margin-top: 4px; color: var(--accent-strong); font-size: 13px; }
 .today-renewal-scopes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .today-scope-chip {

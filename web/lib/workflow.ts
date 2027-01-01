@@ -1,7 +1,99 @@
 import { t } from './i18n'
+import type { TaskExecutionHint, WorkState } from '../../shared/kettu'
 
 export const taskQuery = (view: string) => view === 'todo' || view === 'doing' ? 'status=' + view : 'view=' + view
 export const taskPriorities = (): Record<string,string> => ({ normal: t('普通优先级'), high: t('高优先级'), low: t('低优先级') })
+
+export const workStateLabel = (status: WorkState) => {
+  switch (status) {
+    case 'accepted': return t('已接单')
+    case 'received': return t('已收到请求')
+    case 'queued': return t('等待 Bot 接收')
+    case 'running': return t('执行中')
+    case 'waiting_user': return t('等待授权')
+    case 'approval_timeout': return t('授权超时')
+    case 'delivered': return t('已交付回复')
+    case 'completed': return t('已完成执行')
+    case 'failed': return t('执行失败')
+    case 'cancelled': return t('已取消')
+    case 'expired': return t('已过期')
+  }
+}
+
+export const executionStateLabel = (key: string) => (({
+  running: t('有效租约执行中'),
+  recovery: t('待恢复 / 需确认'),
+  queued: t('待领取'),
+  manual: t('人工处理中'),
+} as Record<string, string>)[key] ?? key)
+
+export type TaskExecutionBadge = {
+  label: string
+  tone: 'accent' | 'danger' | 'neutral'
+  details: string[]
+}
+
+export function taskExecutionBadge(task: {
+  status: string
+  queueState?: string
+  queueEnabled?: boolean
+  executionState?: string
+  executionStage?: string | null
+  executionHint?: TaskExecutionHint
+}): TaskExecutionBadge | null {
+  const exec = task.executionState
+  const stage = task.executionStage
+  const hint = task.executionHint
+  if (exec === 'recovery') {
+    const details: string[] = []
+    if (stage === 'delivery_blocked') {
+      if (hint?.deliveryError) details.push(hint.deliveryError)
+      if (hint?.lastWorkStatus) details.push(workStateLabel(hint.lastWorkStatus))
+      return { label: t('交付阻塞（待对账）'), tone: 'danger', details }
+    }
+    if (stage === 'delivered_unconfirmed') {
+      if (hint?.lastWorkStatus) details.push(workStateLabel(hint.lastWorkStatus))
+      return { label: t('暂未确认 / 等待恢复'), tone: 'danger', details }
+    }
+    if (stage === 'failed') {
+      if (hint?.failureCode) details.push(hint.failureCode)
+      return { label: t('队列执行失败'), tone: 'danger', details }
+    }
+    const leaseExpired = hint?.failureCode === 'lease_expired'
+      || hint?.attemptState === 'expired'
+      || Boolean(hint?.leaseUntil && Date.parse(hint.leaseUntil) <= Date.now())
+    if (leaseExpired) details.push(t('租约已过期'))
+    if (hint?.lastWorkStatus) details.push(workStateLabel(hint.lastWorkStatus))
+    return { label: t('状态未知 / 待恢复'), tone: 'danger', details }
+  }
+  if (exec === 'running') {
+    const details: string[] = []
+    if (stage === 'waiting_user') return { label: t('等待授权'), tone: 'accent', details }
+    if (stage === 'delivering') return { label: t('回复已收 · 成果校验中'), tone: 'accent', details }
+    if (stage === 'claimed') return { label: t('已领取'), tone: 'accent', details }
+    return { label: t('执行中'), tone: 'accent', details }
+  }
+  if (exec === 'queued') {
+    return { label: t('待领取'), tone: 'accent', details: [] }
+  }
+  if (exec === 'manual') {
+    return { label: t('人工处理中'), tone: 'neutral', details: [] }
+  }
+  if (exec === 'awaiting_review' || exec === 'closed' || exec === 'todo') {
+    if (task.status === 'in_review' && task.queueState === 'unknown') {
+      return { label: t('状态未知 / 待恢复'), tone: 'danger', details: [] }
+    }
+    return null
+  }
+  // 兼容未携带 executionState 的旧响应
+  const qState = task.queueState && task.queueState !== 'idle' ? task.queueState : undefined
+  if (!qState || (qState === 'submitted' && task.status === 'done')) return null
+  return {
+    label: queueState(qState),
+    tone: qState === 'unknown' || qState === 'failed' ? 'danger' : 'accent',
+    details: [],
+  }
+}
 
 export function confirmTaskApproval(resultNote?: { status: string }) {
   return resultNote?.status !== 'unavailable' || window.confirm(t('成果便签不可用，仍然验收？'))

@@ -73,3 +73,63 @@ export function deriveAttemptStage(attempt: {
   }
   return 'running'
 }
+
+export const taskExecutionStates = ['running', 'recovery', 'queued', 'manual'] as const
+export type TaskExecutionState = typeof taskExecutionStates[number]
+export type TaskExecutionBucket = TaskExecutionState | 'awaiting_review' | 'todo' | 'closed'
+export type TaskExecutionStage = DerivedWorkStage | 'queued' | 'manual' | 'awaiting_review' | null
+
+export type TaskExecutionHint = {
+  leaseUntil: string | null
+  attemptState: string | null
+  failureCode: string | null
+  deliveryStage: DeliveryStage | null
+  deliveryError: string | null
+  lastWorkStatus: WorkState | null
+}
+
+export type TaskExecutionInfo = {
+  executionState: TaskExecutionBucket
+  executionStage: TaskExecutionStage
+}
+
+/**
+ * Classifies a task's real execution bucket separately from its business status (todo/doing/in_review).
+ * Never mutates state: expired leases, missing active attempts for leased/running queue states,
+ * delivery blocks, and unconfirmed deliveries are always grouped under `recovery`.
+ */
+export function classifyTaskExecution(
+  task: { status: string; queueState?: string | null },
+  activeAttempt?: {
+    state: string
+    lastHeartbeat?: string | null
+    leaseUntil?: string | null
+    kettu?: WorkTrace | null
+  } | null,
+  nowMs = Date.now(),
+): TaskExecutionInfo {
+  if (task.status === 'in_review') {
+    return { executionState: 'awaiting_review', executionStage: 'awaiting_review' }
+  }
+  if (task.status === 'done' || task.status === 'cancelled') {
+    return { executionState: 'closed', executionStage: null }
+  }
+  if (activeAttempt) {
+    const stage = deriveAttemptStage(activeAttempt, nowMs)
+    if (stage === 'claimed' || stage === 'running' || stage === 'waiting_user' || stage === 'delivering') {
+      return { executionState: 'running', executionStage: stage }
+    }
+    return { executionState: 'recovery', executionStage: stage }
+  }
+  const qState = task.queueState ?? 'idle'
+  if (qState === 'unknown' || qState === 'failed' || qState === 'leased' || qState === 'running') {
+    return { executionState: 'recovery', executionStage: qState === 'failed' ? 'failed' : 'unknown' }
+  }
+  if (qState === 'queued') {
+    return { executionState: 'queued', executionStage: 'queued' }
+  }
+  if (task.status === 'doing') {
+    return { executionState: 'manual', executionStage: 'manual' }
+  }
+  return { executionState: 'todo', executionStage: null }
+}

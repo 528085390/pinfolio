@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { deriveAttemptStage, workErrorCode, workId, workLabel, type WorkObservation } from '../../shared/kettu.js'
+import { classifyTaskExecution, deriveAttemptStage, workErrorCode, workId, workLabel, type WorkObservation } from '../../shared/kettu.js'
 import { decodeTrace, nextProgress, workPrefix } from '../../server/contexts/queue/domain/work-trace.js'
 
 const base: WorkObservation = {
@@ -134,4 +134,67 @@ test('delivery-blocked metadata validates strictly, preserves deliveryFailedAt, 
   assert.equal(decodeTrace(p5)?.deliveryStage, 'note_create')
   assert.equal(decodeTrace(p5)?.deliveryError, 'http_403')
   assert.equal(decodeTrace(p5)?.deliveryFailedAt, t4)
+})
+
+test('classifyTaskExecution separates running, recovery, queued, manual, awaiting_review, todo and closed', () => {
+  const nowMs = Date.parse('2027-01-01T12:00:00.000Z')
+  const future = '2027-01-01T12:05:00.000Z'
+  const past = '2027-01-01T11:59:59.000Z'
+  const recentDelivered = '2027-01-01T11:59:45.000Z'
+  const staleDelivered = '2027-01-01T11:59:00.000Z'
+  const trace = (status: WorkObservation['status'], extra: Partial<WorkObservation> = {}, seenAt = staleDelivered) => ({
+    ...base,
+    status,
+    ...extra,
+    firstSeen: { accepted: '2027-01-01T11:58:00.000Z', [status]: seenAt },
+  })
+
+  // Active valid leases count as running
+  assert.equal(classifyTaskExecution({ status: 'doing', queueState: 'leased' }, { state: 'leased', leaseUntil: future }, nowMs).executionState, 'running')
+  assert.equal(classifyTaskExecution({ status: 'doing', queueState: 'running' }, { state: 'running', leaseUntil: future, kettu: trace('running') }, nowMs).executionState, 'running')
+  assert.equal(classifyTaskExecution({ status: 'doing', queueState: 'running' }, { state: 'running', leaseUntil: future, kettu: trace('waiting_user') }, nowMs).executionState, 'running')
+  assert.equal(classifyTaskExecution({ status: 'doing', queueState: 'running' }, { state: 'running', leaseUntil: future, lastHeartbeat: recentDelivered, kettu: trace('delivered', {}, recentDelivered) }, nowMs).executionState, 'running')
+
+  // Expired lease (even before sweeper flips tasks.queue_state) counts as recovery, never running
+  const staleLease = classifyTaskExecution({ status: 'doing', queueState: 'running' }, { state: 'running', leaseUntil: past, kettu: trace('delivered') }, nowMs)
+  assert.equal(staleLease.executionState, 'recovery')
+  assert.equal(staleLease.executionStage, 'unknown')
+
+  // Swept unknown/failed states without active attempt count as recovery
+  const sweptUnknown = classifyTaskExecution({ status: 'doing', queueState: 'unknown' }, null, nowMs)
+  assert.equal(sweptUnknown.executionState, 'recovery')
+  assert.equal(sweptUnknown.executionStage, 'unknown')
+  const sweptFailed = classifyTaskExecution({ status: 'doing', queueState: 'failed' }, null, nowMs)
+  assert.equal(sweptFailed.executionState, 'recovery')
+  assert.equal(sweptFailed.executionStage, 'failed')
+
+  // Orphan leased/running without active attempt row is treated as recovery, not running
+  assert.equal(classifyTaskExecution({ status: 'doing', queueState: 'running' }, null, nowMs).executionState, 'recovery')
+  assert.equal(classifyTaskExecution({ status: 'doing', queueState: 'leased' }, null, nowMs).executionState, 'recovery')
+
+  // Delivery blocked and delivered_unconfirmed count as recovery
+  const blocked = classifyTaskExecution({ status: 'doing', queueState: 'running' }, {
+    state: 'running',
+    leaseUntil: future,
+    kettu: trace('delivered', { deliveryStage: 'validating', deliveryError: 'reply_invalid_json' }, recentDelivered),
+  }, nowMs)
+  assert.equal(blocked.executionState, 'recovery')
+  assert.equal(blocked.executionStage, 'delivery_blocked')
+  const unconfirmed = classifyTaskExecution({ status: 'doing', queueState: 'running' }, {
+    state: 'running',
+    leaseUntil: future,
+    lastHeartbeat: staleDelivered,
+    kettu: trace('delivered', {}, staleDelivered),
+  }, nowMs)
+  assert.equal(unconfirmed.executionState, 'recovery')
+  assert.equal(unconfirmed.executionStage, 'delivered_unconfirmed')
+
+  // Queued, manual, awaiting_review, todo and closed
+  assert.equal(classifyTaskExecution({ status: 'todo', queueState: 'queued' }, null, nowMs).executionState, 'queued')
+  assert.equal(classifyTaskExecution({ status: 'doing', queueState: 'queued' }, null, nowMs).executionState, 'queued')
+  assert.equal(classifyTaskExecution({ status: 'doing', queueState: 'idle' }, null, nowMs).executionState, 'manual')
+  assert.equal(classifyTaskExecution({ status: 'todo', queueState: 'idle' }, null, nowMs).executionState, 'todo')
+  assert.equal(classifyTaskExecution({ status: 'in_review', queueState: 'unknown' }, null, nowMs).executionState, 'awaiting_review')
+  assert.equal(classifyTaskExecution({ status: 'done', queueState: 'unknown' }, null, nowMs).executionState, 'closed')
+  assert.equal(classifyTaskExecution({ status: 'cancelled', queueState: 'unknown' }, null, nowMs).executionState, 'closed')
 })

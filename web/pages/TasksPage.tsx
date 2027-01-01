@@ -1,4 +1,6 @@
-import { deriveAttemptStage, workId, workLabel, workStates, type WorkTrace, type WorkState } from '../../shared/kettu'
+import { deriveAttemptStage, taskExecutionStates, workId, workLabel, workStates, type TaskExecutionHint, type WorkTrace } from '../../shared/kettu'
+import { BASE } from '../lib/base'
+import { pathForPage } from '../lib/paths'
 import { ProjectFilter } from '../components/ProjectFilter'
 import { Relations } from '../components/Relations'
 import { SavedViewsBar } from '../components/SavedViewsBar'
@@ -27,7 +29,7 @@ import {
 import { useVisibilityPoll } from '../lib/visibility-poll'
 import { Spinner } from '../components/ui'
 import { TaskQueuePolicyFields, toLocalDateTime as local, useAssignees } from '../components/TaskDispatchFields'
-import { attemptState, confirmTaskApproval, deliveryErrorHint, deliveryStageLabel, derivedWorkStageLabel, eventSummary, queuePolicy, queueState, taskPriorities as priority, taskQuery, taskState as state, taskActivity as activity } from '../lib/workflow'
+import { attemptState, confirmTaskApproval, deliveryErrorHint, deliveryStageLabel, derivedWorkStageLabel, eventSummary, executionStateLabel, queuePolicy, queueState, taskExecutionBadge, taskPriorities as priority, taskQuery, taskState as state, taskActivity as activity, workStateLabel as workState } from '../lib/workflow'
 import { Picker, ProjectPicker, type Option } from './ProjectPicker'
 import '../styles/inbox.css'
 import '../styles/tasks.css'
@@ -55,6 +57,7 @@ export type Task = Link & {
   assigneeKind: string; assigneeId: string; assigneeName: string; dueDate?: string; dueAt?: string
   queueEnabled?: boolean; queuePolicy?: string; queueMaxAttempts?: number; queueLeaseTtlS?: number
   queueFencingEpoch?: number; queueState?: string; queueAutoRetry?: boolean
+  executionState?: string; executionStage?: string | null; executionHint?: TaskExecutionHint
   createdByName: string; sourceKind: string; sourceId?: number; resultNote?: { status: string; id?: number }
   dependencies: Link[]; dependents: Link[]; deliverySummary?: string; reviewNote?: string
   activities: { id: number; action: string; actorKind: string; actorName: string; createdAt: string; taskVersion: number }[]
@@ -65,6 +68,7 @@ type Page<T> = { items: T[]; nextCursor: string | null }
 type Props = {
   clearTarget?: () => void
   initialView?: string
+  initialExecution?: string
   initialSavedView?: SavedViewDto | null
   onClearInitialSavedView?: () => void
   target?: number
@@ -245,22 +249,6 @@ function QueueSection({ row, queue, queueError, reason, onReasonChange, save }: 
   </section>
 }
 
-function workState(status: WorkState) {
-  switch (status) {
-    case 'accepted': return t('已接单')
-    case 'received': return t('已收到请求')
-    case 'queued': return t('等待 Bot 接收')
-    case 'running': return t('执行中')
-    case 'waiting_user': return t('等待授权')
-    case 'approval_timeout': return t('授权超时')
-    case 'delivered': return t('已交付回复')
-    case 'completed': return t('已完成执行')
-    case 'failed': return t('执行失败')
-    case 'cancelled': return t('已取消')
-    case 'expired': return t('已过期')
-  }
-}
-
 function CopyId({ value, label }: { value: string; label: string }) {
   const [copied, setCopied] = useState(false)
   return <button type="button" className="btn btn-sm task-work-copy"
@@ -321,6 +309,7 @@ function ExternalWork({ row, queue, queueError }: { row: Task; queue?: QueueSumm
   const hostLabel = trace && workLabel(trace.hostLabel) && trace.hostLabel.toLowerCase() !== 'local' ? trace.hostLabel : ''
   const fmtUtc = (iso: string) => new Date(iso).toISOString().slice(0, 19).replace('T', ' ')
   const lastObserved = a ? (a.state === 'running' || a.lastHeartbeat !== a.createdAt ? a.lastHeartbeat : a.createdAt) : null
+  const leaseExpired = stale || a?.state === 'expired' || row.executionHint?.failureCode === 'lease_expired'
   return <section className="task-work">
     <h4>{t('外部 Agent 执行')} · UTC</h4>
     {deliveryBlocked && trace?.deliveryError && <div role="alert" className="task-warning">
@@ -335,7 +324,8 @@ function ExternalWork({ row, queue, queueError }: { row: Task; queue?: QueueSumm
     {delivering && <div role="status" className="task-queue-notice">
       <strong>{t('回复已收 · 成果校验中')}</strong> · {t('正在校验回复、写入成果便签并提交验收。')}
     </div>}
-    {warning && !deliveryBlocked && !deliveredUnconfirmed && <div role="alert" className="task-warning">{t('执行失败、租约异常或状态未知，请核对工作和租约后人工处理。')}</div>}
+    {leaseExpired && !deliveryBlocked && !deliveredUnconfirmed && <div role="alert" className="task-warning">{t('租约已过期 · 状态未知 / 待恢复：原执行端租约已失效，未计入「执行中」。请核对外部工作记录后再收回、重试或取消。')}</div>}
+    {!leaseExpired && warning && !deliveryBlocked && !deliveredUnconfirmed && <div role="alert" className="task-warning">{t('执行失败、租约异常或状态未知，请核对工作和租约后人工处理。')}</div>}
     {trace && <div className="ib-meta">
       <strong className={trace.status === 'waiting_user' || warning ? 'ib-high' : 'ib-source'}>
         {deliveryBlocked || deliveredUnconfirmed || delivering
@@ -824,12 +814,43 @@ export function Panel({ target, open, close, changed, openNote, onCreated }: Pro
   </dialog>
 }
 
-const defaults = { projectId: '', blocked: '', q: '', assignee: '', priority: '', status: '' }
+const defaults = { projectId: '', blocked: '', q: '', assignee: '', priority: '', status: '', execution: '' }
 const fixedStatus = (view: string) => ['todo','doing','in_review','done'].includes(view) ? view : ''
+const validViews = new Set(['today', 'overdue', 'todo', 'doing', 'in_review', 'done', 'all'])
+const validExecutions = new Set<string>(taskExecutionStates)
 
-export default function TasksPage({ target, openNote, initialView, initialSavedView, onClearInitialSavedView, clearTarget }: Props) {
+function readTaskSearch() {
+  try {
+    const sp = new URLSearchParams(window.location.search)
+    const v = sp.get('view') ?? ''
+    const e = sp.get('execution') ?? ''
+    return {
+      view: validViews.has(v) ? v : undefined,
+      execution: validExecutions.has(e) ? e : undefined,
+    }
+  } catch {
+    return { view: undefined, execution: undefined }
+  }
+}
+
+function executionBannerText(execution: string) {
+  switch (execution) {
+    case 'running': return t('当前仅显示：有效租约执行中（排除过期、未知与人工任务）')
+    case 'recovery': return t('当前仅显示：待恢复 / 需确认（租约失效、结果未知或交付阻塞，未计入「执行中」）')
+    case 'queued': return t('当前仅显示：待领取（等待 Agent 领取的队列任务）')
+    case 'manual': return t('当前仅显示：人工处理中（无有效队列租约的进行中任务）')
+    default: return ''
+  }
+}
+
+export default function TasksPage({ target, openNote, initialView, initialExecution, initialSavedView, onClearInitialSavedView, clearTarget }: Props) {
   const [selected, select] = useState(target)
-  const [view, setView] = useState(initialView ?? 'all')
+  const [view, setView] = useState(() => {
+    if (initialExecution) return 'all'
+    if (initialView) return initialView
+    const url = readTaskSearch()
+    return url.execution ? 'all' : (url.view ?? 'all')
+  })
   const [editView, setEditView] = useState<SavedViewDto | null>(null)
   const { savedView, setSavedView, syncView, revision, createdId, refreshView } = useSavedView()
   useEffect(() => {
@@ -839,7 +860,31 @@ export default function TasksPage({ target, openNote, initialView, initialSavedV
     }
   }, [initialSavedView, onClearInitialSavedView])
   useEffect(() => { if (target !== undefined) select(target) }, [target])
-  const [filters, setFilters] = useState(defaults)
+  const [filters, setFilters] = useState(() => ({
+    ...defaults,
+    execution: initialExecution ?? (initialView ? '' : (readTaskSearch().execution ?? '')),
+  }))
+  useEffect(() => {
+    if (initialExecution) {
+      setView('all')
+      setFilters(prev => ({ ...prev, status: '', execution: initialExecution }))
+    } else if (initialView) {
+      setView(initialView)
+      setFilters(prev => ({ ...prev, execution: '' }))
+    }
+  }, [initialView, initialExecution])
+  useEffect(() => {
+    const tasksPath = pathForPage('tasks', BASE)
+    if (window.location.pathname !== tasksPath) return
+    const sp = new URLSearchParams()
+    if (filters.execution) sp.set('execution', filters.execution)
+    else if (view && view !== 'all') sp.set('view', view)
+    const qs = sp.toString()
+    const nextUrl = tasksPath + (qs ? '?' + qs : '')
+    if (window.location.pathname + window.location.search !== nextUrl) {
+      window.history.replaceState(null, '', nextUrl)
+    }
+  }, [view, filters.execution])
   const { agents, failed: agentsFailed } = useAssignees(false)
   const params = new URLSearchParams(taskQuery(view))
   for (const [key,value] of Object.entries(filters)) if (value.trim()) params.set(key, value.trim())
@@ -865,11 +910,15 @@ export default function TasksPage({ target, openNote, initialView, initialSavedV
   function chooseView(key: string) {
     setView(key)
     const compatible = !fixedStatus(key) && (key === 'all' || !['done','cancelled'].includes(filters.status))
-    setFilters({ ...filters, status: compatible ? filters.status : '' })
+    setFilters({ ...filters, status: compatible ? filters.status : '', execution: '' })
   }
   function changeStatus(status: string) {
     if (fixedStatus(view) || status === 'done' || status === 'cancelled') setView('all')
     setFilters({ ...filters, status })
+  }
+  function changeExecution(execution: string) {
+    if (execution) setView('all')
+    setFilters({ ...filters, execution, ...(execution ? { status: '' } : {}) })
   }
   return <div className="page page-wide ib-page tasks-page">
     <SavedViewsBar
@@ -896,7 +945,7 @@ export default function TasksPage({ target, openNote, initialView, initialSavedV
       }}
     />
     <div className="task-toolbar"><div className="ib-actions">
-      {!savedView && Object.entries(views()).map(([key,label]) => <button key={key} className="btn btn-sm" aria-pressed={key === view}
+      {!savedView && Object.entries(views()).map(([key,label]) => <button key={key} className="btn btn-sm" aria-pressed={!filters.execution && key === view}
         onClick={() => chooseView(key)}>{label}</button>)}
     </div><button className="btn btn-primary" onClick={() => select(0)}><Plus size={16}/>{t('新建任务')}</button></div>
     {savedView ? (
@@ -923,6 +972,11 @@ export default function TasksPage({ target, openNote, initialView, initialSavedV
         <option value="">{t('全部状态')}</option>
         {Object.entries(taskStatuses()).map(([k,v]) => <option key={k} value={k}>{v}</option>)}
       </select>
+      <select className="input" aria-label={t('执行阶段')} value={filters.execution}
+        onChange={e => changeExecution(e.target.value)}>
+        <option value="">{t('全部执行阶段')}</option>
+        {taskExecutionStates.map(k => <option key={k} value={k}>{executionStateLabel(k)}</option>)}
+      </select>
       <select className="input" aria-label={t('优先级')} value={filters.priority}
         onChange={e => setFilters({ ...filters, priority: e.target.value })}>
         <option value="">{t('全部优先级')}</option>
@@ -930,22 +984,29 @@ export default function TasksPage({ target, openNote, initialView, initialSavedV
       </select>
       <button className="btn" onClick={() => { setView('all'); setFilters(defaults) }}>{t('清空筛选')}</button>
     </div>
+    {filters.execution && <div className={'task-execution-banner' + (filters.execution === 'recovery' ? ' is-danger' : '')} role="status">
+      <span>{executionBannerText(filters.execution)}</span>
+      <button type="button" className="btn btn-sm" onClick={() => changeExecution('')}>{t('清除阶段筛选')}</button>
+    </div>}
     <label className="task-queue-check"><input type="checkbox" checked={!!filters.blocked}
       onChange={e => setFilters({ ...filters, blocked: e.target.checked ? 'true' : '' })} />{t('仅受阻任务')}</label>
     {agentsFailed && <div role="alert">{t('负责人列表加载失败')}</div>}
     {page && <span className="ib-meta" role="status">{t('共 {n} 项任务', { n: page.total })}</span>}
     {failed ? <button className="btn" onClick={() => load()}>{t('加载失败，重试')}</button> : !page ? <Spinner/> :
       !page.items.length ? <div className="empty"><ListChecks size={24}/>{t('此视图暂无任务')}</div> :
-      <div className="ib-list">{page.items.map(item => <button key={item.id} className="ib-row" onClick={() => select(item.id)}>
-        <span><strong>#{item.id} · {item.title}</strong><span className="ib-meta">
-          <span className="ib-source">{state(item.status)}</span>{assignee(item)}
-          <span className={item.priority === 'high' ? 'ib-high' : ''}>{priority()[item.priority]}</span>
-          {item.projectName && <span>#{item.projectId} · {item.projectName}</span>}
-          {item.blocked && <span className="ib-high">{t('受阻')}</span>}
-          {(item.queueEnabled || (item.queueState && item.queueState !== 'idle')) &&
-            <span className={item.queueState === 'unknown' || item.queueState === 'failed' ? 'ib-high' : 'task-queue-badge'}>{queueState(item.queueState ?? 'idle')}</span>}
-          <span className={item.overdue ? 'ib-high' : ''}>{item.overdue && t('逾期')} {deadline(item)}</span>
-        </span></span><ChevronRight size={16}/></button>)}</div>}
+      <div className="ib-list">{page.items.map(item => {
+        const badge = taskExecutionBadge(item)
+        return <button key={item.id} className="ib-row" onClick={() => select(item.id)}>
+          <span><strong>#{item.id} · {item.title}</strong><span className="ib-meta">
+            <span className="ib-source">{state(item.status)}</span>{assignee(item)}
+            <span className={item.priority === 'high' ? 'ib-high' : ''}>{priority()[item.priority]}</span>
+            {item.projectName && <span>#{item.projectId} · {item.projectName}</span>}
+            {item.blocked && <span className="ib-high">{t('受阻')}</span>}
+            {badge && <span className={badge.tone === 'danger' ? 'ib-high' : badge.tone === 'neutral' ? 'task-queue-badge is-neutral' : 'task-queue-badge'}>{badge.label}</span>}
+            {badge?.details.map(d => <span key={d} className="ib-high">{d}</span>)}
+            <span className={item.overdue ? 'ib-high' : ''}>{item.overdue && t('逾期')} {deadline(item)}</span>
+          </span></span><ChevronRight size={16}/></button>
+      })}</div>}
     {page?.nextCursor && <button className="btn" onClick={() => load(page.nextCursor!)}>{t('加载更多')}</button>}
     </>}
     {selected !== undefined && <Panel key={selected} target={selected} open={select} openNote={openNote}

@@ -46,6 +46,7 @@ export function App() {
   const [inboxAttempts] = useState(() => new Map<string, Attempt>())
   const [inboxUploads] = useState(() => new InboxUploadStore())
   const [taskView, setTaskView] = useState<string>()
+  const [taskExecution, setTaskExecution] = useState<string>()
   const [eventTarget, setEventTarget] = useState<{ id?: number }>()
   const [taskTarget, setTaskTarget] = useState<number>()
   const [inboxTarget, setInboxTarget] = useState<{ id?: number }>()
@@ -54,7 +55,7 @@ export function App() {
   const [mailTarget, setMailTarget] = useState<{ key: number; message: MailTarget }>()
   const [incidentTarget, setIncidentTarget] = useState<{ monitorId: number; id?: number }>()
   useEffect(() => {
-    if (s.page !== 'tasks') { setTaskTarget(undefined); setTaskView(undefined) }
+    if (s.page !== 'tasks') { setTaskTarget(undefined); setTaskView(undefined); setTaskExecution(undefined) }
     if (s.page !== 'inbox') setInboxTarget(undefined)
     if (s.page !== 'events') setEventTarget(undefined)
     if (s.page !== 'notes') setNoteTarget(undefined)
@@ -200,7 +201,22 @@ export function App() {
               {s.page === 'today' ? (
             <TodayPage attempts={inboxAttempts} uploads={inboxUploads} refreshMeta={s.refreshMeta} openAsset={s.openAsset}
               openRenewals={openRenewals}
-              openTask={(id, view) => { setTaskTarget(id); setTaskView(view); s.setPage('tasks') }}
+              openTask={(id, view, execution) => {
+                setTaskTarget(id)
+                setTaskView(view)
+                setTaskExecution(execution)
+                s.setPage('tasks')
+                if (id === undefined) {
+                  const sp = new URLSearchParams()
+                  if (execution) sp.set('execution', execution)
+                  else if (view && view !== 'all') sp.set('view', view)
+                  const qs = sp.toString()
+                  const url = pathForPage('tasks', BASE) + (qs ? '?' + qs : '')
+                  if (window.location.pathname + window.location.search !== url) {
+                    window.history.replaceState(null, '', url)
+                  }
+                }
+              }}
               openEvent={id => { setEventTarget({ id }); s.setPage('events') }}
               openNote={id => { setNoteTarget(id); s.setPage('notes') }}
               openView={openSavedView}
@@ -213,6 +229,7 @@ export function App() {
               openTask={id => { setTaskTarget(id); s.setPage('tasks') }} attempts={inboxAttempts} uploads={inboxUploads} refreshMeta={s.refreshMeta} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
           ) : s.page === 'tasks' ? (
             <TasksPage clearTarget={() => setTaskTarget(undefined)} initialView={taskView}
+              initialExecution={taskExecution}
               initialSavedView={savedViewTarget?.resourceKind === 'task' ? savedViewTarget : null}
               onClearInitialSavedView={() => setSavedViewTarget(null)}
               target={taskTarget} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />

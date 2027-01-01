@@ -3,6 +3,8 @@ import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError } from 
 import { authorize, type Agent } from '../../identity/domain/agent.js'
 import { identity, taskRange, visible } from '../../identity/infrastructure/agent-store.js'
 import { calendar, conflict, id, transition, type Command, type Fields, type Receipt, type Row, type TaskStore } from '../domain/task.js'
+import { decodeTrace } from '../../queue/domain/work-trace.js'
+import { classifyTaskExecution, type TaskExecutionHint } from '../../../../shared/kettu.js'
 
 type Value = string | number | null
 type Statement = { sql: string; args: Value[] }
@@ -15,10 +17,62 @@ const blocked = `EXISTS(SELECT 1 FROM task_dependencies d JOIN tasks p ON p.id=d
   WHERE d.task_id=tasks.id AND p.status<>'done')`
 const columns = `tasks.*, ${blocked} AS blocked`
 const select = 'SELECT ' + columns + ' FROM tasks'
+const attemptJoins = `LEFT JOIN queue_attempts active_qa
+    ON active_qa.task_id = tasks.id AND active_qa.state IN ('leased','running')
+  LEFT JOIN queue_attempts latest_qa
+    ON latest_qa.id = (
+      SELECT qa2.id FROM queue_attempts qa2
+      WHERE qa2.task_id = tasks.id
+      ORDER BY qa2.attempt_no DESC, qa2.id DESC
+      LIMIT 1
+    )`
+const attemptColumns = `active_qa.id AS active_attempt_id,
+  active_qa.state AS active_attempt_state,
+  active_qa.lease_until AS active_lease_until,
+  active_qa.last_heartbeat AS active_last_heartbeat,
+  active_qa.progress_summary AS active_progress_summary,
+  active_qa.failure_code AS active_failure_code,
+  latest_qa.state AS latest_attempt_state,
+  latest_qa.lease_until AS latest_lease_until,
+  latest_qa.last_heartbeat AS latest_last_heartbeat,
+  latest_qa.progress_summary AS latest_progress_summary,
+  latest_qa.failure_code AS latest_failure_code`
+const selectWithAttempt = `SELECT ${columns}, ${attemptColumns} FROM tasks ${attemptJoins}`
 
-function present(row: Row, now: ReturnType<typeof calendar>, detail = false) {
+function present(row: Row, now: ReturnType<typeof calendar>, detail = false, includeHint = false) {
+  const nowMs = Date.parse(now.now)
   const dueAt = row.due_at ? iso(row.due_at) : null
   const active = row.status !== 'done' && row.status !== 'cancelled'
+  const queueState = String(row.queue_state ?? 'idle')
+  const hasActiveAttempt = row.active_attempt_id != null
+  const activeTrace = hasActiveAttempt ? decodeTrace(String(row.active_progress_summary ?? '')) : null
+  const activeAttempt = hasActiveAttempt ? {
+    state: String(row.active_attempt_state),
+    leaseUntil: row.active_lease_until ? iso(row.active_lease_until) : null,
+    lastHeartbeat: row.active_last_heartbeat ? iso(row.active_last_heartbeat) : null,
+    kettu: activeTrace,
+  } : null
+  const execution = classifyTaskExecution({ status: String(row.status), queueState }, activeAttempt, nowMs)
+  let executionHint: TaskExecutionHint | undefined
+  if (includeHint && (hasActiveAttempt || execution.executionState === 'recovery')) {
+    const useLatest = !hasActiveAttempt && row.latest_attempt_state != null
+    const trace = hasActiveAttempt
+      ? activeTrace
+      : (useLatest ? decodeTrace(String(row.latest_progress_summary ?? '')) : null)
+    const leaseUntilRaw = hasActiveAttempt ? row.active_lease_until : (useLatest ? row.latest_lease_until : null)
+    const failureRaw = hasActiveAttempt ? row.active_failure_code : (useLatest ? row.latest_failure_code : null)
+    const attemptStateRaw = hasActiveAttempt ? row.active_attempt_state : (useLatest ? row.latest_attempt_state : null)
+    if (leaseUntilRaw != null || attemptStateRaw != null || failureRaw != null || trace) {
+      executionHint = {
+        leaseUntil: leaseUntilRaw ? iso(leaseUntilRaw) : null,
+        attemptState: attemptStateRaw == null ? null : String(attemptStateRaw),
+        failureCode: failureRaw == null ? null : String(failureRaw),
+        deliveryStage: trace?.deliveryStage ?? null,
+        deliveryError: trace?.deliveryError ?? null,
+        lastWorkStatus: trace?.status ?? null,
+      }
+    }
+  }
   return { id: id(row.id), title: row.title, priority: row.priority, status: row.status, version: row.version,
     dueDate: row.due_date, dueAt, blocked: !!row.blocked,
     overdue: active && (dueAt ? dueAt < now.now : !!row.due_date && String(row.due_date) < now.today),
@@ -28,8 +82,11 @@ function present(row: Row, now: ReturnType<typeof calendar>, detail = false) {
     queueMaxAttempts: Number(row.queue_max_attempts ?? 1),
     queueLeaseTtlS: Number(row.queue_lease_ttl_s ?? 300),
     queueFencingEpoch: Number(row.queue_fencing_epoch ?? 0),
-    queueState: String(row.queue_state ?? 'idle'),
+    queueState,
     queueAutoRetry: Boolean(row.queue_auto_retry),
+    executionState: execution.executionState,
+    executionStage: execution.executionStage,
+    ...(executionHint ? { executionHint } : {}),
     createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
     ...(detail ? { description: row.description, createdByKind: row.created_by_kind, createdById: row.created_by_id,
       createdByName: row.created_by_name, deliverySummary: row.delivery_summary, reviewNote: row.review_note,
@@ -86,48 +143,105 @@ function* list(filter: Parameters<TaskStore['list']>[0], pg: boolean): Steps<Awa
   const args: Value[] = [...range.args]
   const add = (sql: string, ...values: Value[]) => { where.push(sql); args.push(...values) }
   const now = calendar(new Date())
-  if (filter.q) add('(' + match('title', pg) + ' OR ' + match('description', pg) + ')', pattern(filter.q), pattern(filter.q))
-  if (filter.projectId) add('project_id=?', filter.projectId)
+  const includeHint = !filter.agentId
+  if (filter.q) add('(' + match('tasks.title', pg) + ' OR ' + match('tasks.description', pg) + ')', pattern(filter.q), pattern(filter.q))
+  if (filter.projectId) add('tasks.project_id=?', filter.projectId)
   if (filter.blocked) add(blocked)
-  if (filter.priority) add('priority=?', filter.priority)
-  if (filter.status) add('status=?', filter.status)
-  if (filter.assignee) add('assignee_id=?', filter.assignee)
+  if (filter.priority) add('tasks.priority=?', filter.priority)
+  if (filter.status) add('tasks.status=?', filter.status)
+  if (filter.assignee) add('tasks.assignee_id=?', filter.assignee)
   if (filter.view === 'today' || filter.view === 'overdue') {
-    add("status NOT IN ('done','cancelled')")
-    if (filter.view === 'today') add('(due_date=? OR (due_at>=? AND due_at<?))', now.today, now.start, now.end)
-    else add('(due_date<? OR due_at<?)', now.today, now.now)
-  } else if (filter.view === 'next') add("status NOT IN ('done','cancelled')")
-  else if (filter.view === 'undated') add('due_at IS NULL AND due_date IS NULL')
-  else if (filter.view !== 'all') add('status=?', filter.view)
+    add("tasks.status NOT IN ('done','cancelled')")
+    if (filter.view === 'today') add('(tasks.due_date=? OR (tasks.due_at>=? AND tasks.due_at<?))', now.today, now.start, now.end)
+    else add('(tasks.due_date<? OR tasks.due_at<?)', now.today, now.now)
+  } else if (filter.view === 'next') add("tasks.status NOT IN ('done','cancelled')")
+  else if (filter.view === 'undated') add('tasks.due_at IS NULL AND tasks.due_date IS NULL')
+  else if (filter.view !== 'all') add('tasks.status=?', filter.view)
+  if (filter.execution === 'queued') {
+    add("tasks.status IN ('todo','doing') AND tasks.queue_state = 'queued' AND active_qa.id IS NULL")
+  } else if (filter.execution === 'manual') {
+    add("tasks.status = 'doing' AND tasks.queue_state IN ('idle','submitted') AND active_qa.id IS NULL")
+  } else if (filter.execution === 'running' || filter.execution === 'recovery') {
+    add("tasks.status IN ('todo','doing') AND (active_qa.id IS NOT NULL OR tasks.queue_state IN ('unknown','failed','leased','running'))")
+  }
   const { limit, cursor } = filter
 
   // 上海自然日按当日最后一毫秒排序。两个驱动统一为 UTC 毫秒，无截止排在同级最后。
   const deadline = pg
-    ? `CAST(EXTRACT(EPOCH FROM COALESCE(due_at, (due_date || 'T15:59:59.999Z')::timestamptz)) * 1000 AS BIGINT)`
-    : `CAST(ROUND(unixepoch(COALESCE(due_at, due_date || 'T15:59:59.999Z'), 'subsec') * 1000) AS INTEGER)`
-  const sortColumns = filter.queue ? `, CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END AS urgency,
+    ? `CAST(EXTRACT(EPOCH FROM COALESCE(tasks.due_at, (tasks.due_date || 'T15:59:59.999Z')::timestamptz)) * 1000 AS BIGINT)`
+    : `CAST(ROUND(unixepoch(COALESCE(tasks.due_at, tasks.due_date || 'T15:59:59.999Z'), 'subsec') * 1000) AS INTEGER)`
+  const sortColumns = filter.queue ? `, CASE tasks.priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END AS urgency,
       COALESCE(${deadline}, 8640000000000000) AS deadline` : ''
   const order = filter.queue ? 'page.urgency, page.deadline, page.id DESC' : 'page.id DESC'
+  const needsAttemptJoinInWhere = Boolean(filter.execution)
+
+  // running / recovery 需结合 active_qa 的租约过期时间与 @kettu/1 工作回执派生，
+  // 在 SQLite 与 PG17 间共用同一只读分类逻辑，保证双端 100% 一致且准确计数与翻页。
+  if (filter.execution === 'running' || filter.execution === 'recovery') {
+    const candOrder = filter.queue ? 'urgency, deadline, id DESC' : 'id DESC'
+    const candidates = yield query(`SELECT ${columns}, ${attemptColumns}
+        ${filter.projectId ? `, (SELECT p.title FROM task_dependencies d JOIN tasks p ON p.id=d.depends_on_task_id
+          WHERE d.task_id=tasks.id AND p.status<>'done' ORDER BY p.id LIMIT 1) AS blocker` : ''}${sortColumns}
+        ${filter.agentId ? '' : ', (SELECT name FROM projects WHERE id=tasks.project_id) AS project_name'}
+      FROM tasks ${attemptJoins}
+      WHERE ${where.join(' AND ')}
+      ORDER BY ${candOrder}`, ...args)
+    const matched: Array<{ row: Row; presented: ReturnType<typeof present> }> = []
+    for (const r of candidates) {
+      const p = present(r, now, false, includeHint)
+      if (p.executionState !== filter.execution) continue
+      matched.push({
+        row: r,
+        presented: {
+          ...p,
+          ...(r.blocker ? { blocker: r.blocker } : {}),
+          ...(r.project_name ? { projectId: id(r.project_id), projectName: r.project_name } : {}),
+        },
+      })
+    }
+    const afterCursor = matched.filter(({ row }) => {
+      if (!cursor) return true
+      if (typeof cursor === 'object') {
+        const u = Number(row.urgency), d = Number(row.deadline), rid = -Number(row.id)
+        const cu = cursor.rank, cd = cursor.deadline, cid = -cursor.id
+        return u > cu || (u === cu && d > cd) || (u === cu && d === cd && rid > cid)
+      }
+      return Number(row.id) < cursor
+    })
+    const slice = afterCursor.slice(0, limit)
+    const last = slice.at(-1)?.row
+    return {
+      total: matched.length,
+      items: slice.map(x => x.presented),
+      nextCursor: afterCursor.length <= limit ? null : filter.queue ? [last!.urgency, last!.deadline, last!.id].join('_') : String(last!.id),
+    }
+  }
+
   const after = typeof cursor === 'object' ? 'WHERE (urgency, deadline, -id) > (?, ?, ?)' : cursor ? 'WHERE id<?' : ''
   if (typeof cursor === 'object') args.push(cursor.rank, cursor.deadline, -cursor.id)
   else if (cursor) args.push(cursor)
+  const eligibleJoin = needsAttemptJoinInWhere
+    ? `LEFT JOIN queue_attempts active_qa ON active_qa.task_id = tasks.id AND active_qa.state IN ('leased','running')`
+    : ''
   // 先限定可见集合，再计数和按完整排序键翻页。项目名只在所有者列表读取。
   const rows = yield query(`WITH eligible AS (
-    SELECT id${sortColumns} FROM tasks WHERE ${where.join(' AND ')}
+    SELECT tasks.id${sortColumns} FROM tasks ${eligibleJoin} WHERE ${where.join(' AND ')}
   ), page AS (
     SELECT * FROM eligible page ${after} ORDER BY ${order} LIMIT ?
   )
-  SELECT ${columns}, totals.total
+  SELECT ${columns}, totals.total, ${attemptColumns}
     ${filter.projectId ? `, (SELECT p.title FROM task_dependencies d JOIN tasks p ON p.id=d.depends_on_task_id
       WHERE d.task_id=tasks.id AND p.status<>'done' ORDER BY p.id LIMIT 1) AS blocker` : ''}${filter.queue ? ', page.urgency, page.deadline' : ''}
     ${filter.agentId ? '' : ', (SELECT name FROM projects WHERE id=tasks.project_id) AS project_name'}
   FROM (SELECT COUNT(*) AS total FROM eligible) totals
-  LEFT JOIN page ON TRUE LEFT JOIN tasks ON tasks.id=page.id
+  LEFT JOIN page ON TRUE
+  LEFT JOIN tasks ON tasks.id=page.id
+  ${attemptJoins}
   ORDER BY ${order}`, ...args, limit + 1)
   const last = rows[limit-1]
   return {
     total: Number(rows[0].total),
-    items: rows[0].id == null ? [] : rows.slice(0, limit).map(r => ({ ...present(r, now), ...(r.blocker ? { blocker: r.blocker } : {}),
+    items: rows[0].id == null ? [] : rows.slice(0, limit).map(r => ({ ...present(r, now, false, includeHint), ...(r.blocker ? { blocker: r.blocker } : {}),
       ...(r.project_name ? { projectId: id(r.project_id), projectName: r.project_name } : {}) })),
     nextCursor: rows.length <= limit ? null : filter.queue ? [last.urgency, last.deadline, last.id].join('_') : String(last.id),
   }
@@ -136,9 +250,9 @@ function* list(filter: Parameters<TaskStore['list']>[0], pg: boolean): Steps<Awa
 function* get(target: number, agentId?: number): Steps<Row> {
   const agent = yield* reader(agentId)
   const range = taskRange(agent)
-  const [row] = yield query(select + ' WHERE id=? AND ' + range.sql, target, ...range.args)
+  const [row] = yield query(selectWithAttempt + ' WHERE tasks.id=? AND ' + range.sql, target, ...range.args)
   if (!row) throw unavailable()
-  const result: Row = present(row, calendar(new Date()), true)
+  const result: Row = present(row, calendar(new Date()), true, !agentId)
   if (!agent || (row.source_kind === 'note' && (yield* noteAvailable(id(row.source_id), agent)))) {
     result.sourceKind = row.source_kind
     result.sourceId = row.source_id && id(row.source_id)
