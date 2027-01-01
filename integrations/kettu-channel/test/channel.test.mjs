@@ -275,6 +275,8 @@ test('claim persists dispatch_intent before bots.inbound with exact PoC paramete
   assert.ok(payload.keyTitle.length <= 120)
   assert.ok(payload.keyTitle.startsWith('Pinfolio #1 · '))
   assert.ok(payload.keyTitle.endsWith(' · ' + op))
+  const ref = 'Task: 1 · Attempt: 7 · ' + op
+  assert.ok(payload.text.includes('[Pinfolio ' + ref + ']'))
   assert.ok(payload.text.includes('≤ 3000'))
   assert.ok(!payload.text.includes(sampleProof))
   assert.ok(!payload.text.includes(sampleToken))
@@ -309,6 +311,9 @@ test('claim persists dispatch_intent before bots.inbound with exact PoC paramete
   assert.ok(submitCall)
   assert.ok(opLookup)
   assert.notEqual(noteCall.key, submitCall.key)
+  assert.ok(noteCall.body.content.includes(ref))
+  assert.ok(submitCall.body.summary.includes(ref))
+  assert.doesNotMatch(noteCall.body.content, /#\d+/)
   assert.ok(noteCall.body.content.includes(h.state.history[0].taskTitle))
   assert.ok(noteCall.body.content.includes('Line 1: all green\nLine 2: evidence tests/ok.mjs'))
   assert.ok(noteCall.body.content.includes('Session/Request ID: unavailable'))

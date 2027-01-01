@@ -5,6 +5,8 @@ export const notes: Dict = {
   // 空态
   '没有匹配的归档便签': 'No archived notes match',
   '还没有归档的便签': 'No archived notes yet',
+  '搜索标签': 'Search tags',
+  '没有匹配的标签': 'No matching tags',
   '没有匹配的便签': 'No notes match',
   '还没有便签': 'No notes yet',
   '换个关键词试试。': 'Try a different keyword.',

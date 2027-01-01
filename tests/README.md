@@ -24,6 +24,12 @@
 3. 显式传入 `E2E_BASE` 时仅允许回环地址，且目标实例必须在 `/api/health` 声明 `isolated:true` 或 `testMode:true`，同时必须自带 `PINBOARD_TOKEN`；runner 绝不回退到本地库发令牌。避免遗留 `ALERT_E2E_BASE`、`E2E_ONLY` 等覆盖。
 4. 检查最终通过数和失败项，另看浏览器日志。结束后确认只清理了本次临时数据。
 
+## Agent 成果与便签标签
+
+构建后运行 `node tests/run.mjs --only=agent-tags`。[成果用例](e2e-agent-result-tags.mjs) 也随 `ci` 运行。它通过[模拟 Kettu](../integrations/kettu-dispatcher/checks/fake.mjs) 驱动仓库内的 Dispatcher，仅访问隔离实例，核对 20 个任务的尝试、成果引用、领取与建签及提交回执、历史关联和数字标签增量。在 1280×800 和 390×800 下验证标签排序、搜索、键盘或点击筛选与横向溢出。
+
+运行 `node --test integrations/kettu-dispatcher/test/dispatcher.test.mjs integrations/kettu-channel/test/channel.test.mjs` 核对两个插件的引用格式。设置 `PG_BIN_DIR` 后执行 `node --import tsx --test integrations/kettu-dispatcher/checks/dual.mjs` 核对 SQLite / PG17 成果落库与回执。
+
 ## Agent 队列桥接示例
 
 `node --test tests/queue-bridge.test.mjs` 可单独运行[进程测试](queue-bridge.test.mjs)。它只用 Node 内置模块、回环 HTTP 替身和合成令牌，验证短连接与长连接上的空队列轮询、503 退避与恢复、等待时停止、`--once` 和 `--dry-run`。POSIX 发送 SIGINT 和 SIGTERM，Windows 通过不保持子进程存活的 IPC 触发同一组信号处理器。

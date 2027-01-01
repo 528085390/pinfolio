@@ -1,3 +1,5 @@
+import { NOTE_TAG_RE } from '../shared/note-tags.js'
+
 /** 沙盒随手记。数据只经本窗口的预加载桥接传给主进程。 */
 export function getQuickNoteHtml(_targetUrl: string): string {
   return `<!DOCTYPE html>
@@ -204,14 +206,12 @@ export function getQuickNoteHtml(_targetUrl: string): string {
     const statusFeedback = document.getElementById('statusFeedback');
     const saveBtn = document.getElementById('saveBtn');
 
-    // 标签解析正则：行首或空格标点前导的 #标签
-    const TAG_RE = /(?:^|[\\s(（\\[【,，、。．！!？?；;：:>"'“”‘’《》「」『』])#([\\p{L}\\p{N}_\\-\\/]+)/gu;
+    const TAG_RE = ${NOTE_TAG_RE};
 
     function extractTags(text) {
       const out = new Set();
       for (const m of text.matchAll(TAG_RE)) {
-        const t = m[1].replace(/[.,;:!?]+$/, '');
-        if (t) out.add(t);
+        if (m[1]) out.add(m[1]);
       }
       return Array.from(out);
     }

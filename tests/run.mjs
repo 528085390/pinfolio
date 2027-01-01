@@ -56,8 +56,10 @@ const CORE = [
   // e2e-services 已按当前服务台账 UI 重写，在 --only=services 与 CI 独立步骤中运行。
 ]
 
+const AGENT_TAGS = [['e2e-agent-result-tags', 'e2e-agent-result-tags.mjs']]
 const SUITES = {
   core: CORE,
+  'agent-tags': AGENT_TAGS,
   services: [['e2e-services', 'e2e-services.mjs']],
   automation: [['e2e-automation', 'e2e-automation.mjs']],
   // CI 只跑「不依赖外部服务」的那批：core 全部 + 影响查询 + 空观测页 + 首次工作流。
@@ -73,7 +75,7 @@ const SUITES = {
     ['e2e-project-board', 'e2e-project-board.mjs'],
     ['e2e-inbox-projects', 'e2e-inbox-projects.mjs'],
     ['e2e-today-dispatch', 'e2e-today-dispatch.mjs'],
-    ['e2e-today-recovery', 'e2e-today-recovery.mjs']],
+    ['e2e-today-recovery', 'e2e-today-recovery.mjs'], ...AGENT_TAGS],
   monitor: [
     ['e2e-monitor-note', 'e2e-monitor-note.mjs'],
     ['e2e-monitor-beat-tip', 'e2e-monitor-beat-tip.mjs'],
@@ -123,7 +125,7 @@ const pickS = (list) => (PICK.length ? list.filter(([name]) => PICK.includes(nam
 
 const unknown = groups.filter((g) => !SUITES[g])
 if (unknown.length) {
-  console.error('[run] 不认识的套件：' + unknown.join(', ') + '（可选 core / services / ci / monitor / mail / all）')
+  console.error('[run] 不认识的套件：' + unknown.join(', ') + '（可选 core / agent-tags / services / ci / monitor / mail / all）')
   process.exit(2)
 }
 

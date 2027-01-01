@@ -250,7 +250,7 @@ function report(job, data) {
   const parsed = parseReplyJson(data.reply)
   const fields = [parsed?.report, parsed?.evidence]
   check(fields.every(v => typeof v === 'string' && v.trim() && !/^(?:n\/?a|none|null|todo|done|无|完成|待补)$/i.test(v.trim())), 'missing_evidence')
-  const header = ['Task #' + job.taskId + ' · Attempt #' + job.attemptId + ' · ' + job.operationId,
+  const header = ['Task: ' + job.taskId + ' · Attempt: ' + job.attemptId + ' · ' + job.operationId,
     'kettu://request/' + job.externalRunId,
     job.sessionId ? 'kettu://session/' + job.sessionId : 'Session unavailable · no verified ID from Kettu']
   const content = ['# ' + job.taskTitle, ...header, '## Report', parsed.report.trim(), '## Evidence', parsed.evidence.trim()].join('\n\n')

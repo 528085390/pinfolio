@@ -26,6 +26,14 @@ test('extractTags：允许连字符、下划线、斜杠', () => {
   assert.deepEqual(extractTags('#node-js/v2 #a_b'), ['node-js/v2', 'a_b'])
 })
 
+test('extractTags：任务和尝试引用不产生标签，独立数字与同名标签仍保留', () => {
+  assert.deepEqual(extractTags('Task #19 · Attempt #11 · op'), [])
+  assert.deepEqual(extractTags('Task: 19 · Attempt: 11 · op'), [])
+  assert.deepEqual(extractTags('[Pinfolio Task #1 · attempt\t#2] #11 #2024 #标签'), ['11', '2024', '标签'])
+  assert.deepEqual(extractTags('Task #11 #11 Attempt #11 #11'), ['11'])
+  assert.deepEqual(extractTags('subtask #3 Task #4a Attempt #5/6 Task\n#7 https://example.org/a#8'), ['3', '4a', '5/6', '7'])
+})
+
 test('extractTags：空文本', () => {
   assert.deepEqual(extractTags(''), [])
 })

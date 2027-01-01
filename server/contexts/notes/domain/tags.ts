@@ -1,18 +1,15 @@
 /**
  * 标签的纯函数：配色、正文里的 #标签 解析、预设标签（纯领域层，零 DB / HTTP / FS 依赖）。
  */
+import { NOTE_TAG_RE } from '../../../../shared/note-tags.js'
 import { TAG_COLORS, tagColor } from '../../../shared/domain/tag-color.js'
 
 export { TAG_COLORS, tagColor }
 
-// 前面必须是行首或空白/标点，避免把 URL 里的 #anchor 当成标签。
-const TAG_RE = /(?:^|[\s(（\[【,，、。．！!？?；;：:>"'“”‘’《》「」『』])#([\p{L}\p{N}_\-\/]+)/gu
-
 export function extractTags(text: string): string[] {
   const out = new Set<string>()
-  for (const m of text.matchAll(TAG_RE)) {
-    const t = m[1].replace(/[.,;:!?]+$/, '')
-    if (t) out.add(t)
+  for (const m of text.matchAll(NOTE_TAG_RE)) {
+    if (m[1]) out.add(m[1])
   }
   return [...out]
 }
