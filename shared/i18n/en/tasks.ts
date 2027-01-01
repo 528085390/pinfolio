@@ -216,4 +216,5 @@ export const tasks: Dict = {
   '当前仅显示：待领取（等待 Agent 领取的队列任务）': 'Showing only queued tasks awaiting Agent claim.',
   '当前仅显示：人工处理中（无有效队列租约的进行中任务）': 'Showing only in-progress tasks without an active queue lease.',
   '查看异常详情': 'Inspect issue',
+  '队列状态未知（待验收）': 'Queue outcome unknown (in review)',
 }

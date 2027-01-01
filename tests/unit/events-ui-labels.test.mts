@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { pageSubtitle } from '../../web/app/titles.js'
 import { setLocale } from '../../web/lib/i18n/index.js'
-import { eventSourceLabel, eventSummary, eventTypes } from '../../web/lib/workflow.js'
+import { eventSourceLabel, eventSummary, eventTypes, taskExecutionBadge } from '../../web/lib/workflow.js'
 
 function withLocale(locale: 'zh' | 'en', fn: () => void) {
   const prevDoc = (globalThis as { document?: unknown }).document
@@ -31,6 +31,19 @@ test('eventSourceLabel: task source uses Task events in zh and en (never Task ov
     assert.equal(eventSourceLabel('backup'), 'Backups')
     assert.equal(eventSourceLabel('asset'), 'Asset expiry')
     assert.equal(eventSourceLabel('host'), 'Host metrics')
+  })
+})
+
+test('taskExecutionBadge: in_review with unknown queueState does not claim awaiting recovery', () => {
+  withLocale('zh', () => {
+    const badge = taskExecutionBadge({ status: 'in_review', queueState: 'unknown', executionState: 'awaiting_review' })
+    assert.equal(badge?.label, '队列状态未知（待验收）')
+    assert.ok(!badge?.label.includes('待恢复'))
+  })
+  withLocale('en', () => {
+    const badge = taskExecutionBadge({ status: 'in_review', queueState: 'unknown', executionState: 'awaiting_review' })
+    assert.equal(badge?.label, 'Queue outcome unknown (in review)')
+    assert.ok(!badge?.label.toLowerCase().includes('recovery'))
   })
 })
 

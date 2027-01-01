@@ -4,7 +4,7 @@ import { authorize, type Agent } from '../../identity/domain/agent.js'
 import { identity, taskRange, visible } from '../../identity/infrastructure/agent-store.js'
 import { calendar, conflict, id, transition, type Command, type Fields, type Receipt, type Row, type TaskStore } from '../domain/task.js'
 import { decodeTrace } from '../../queue/domain/work-trace.js'
-import { classifyTaskExecution, type TaskExecutionHint } from '../../../../shared/kettu.js'
+import { classifyTaskExecution, workErrorCode, type TaskExecutionHint } from '../../../../shared/kettu.js'
 
 type Value = string | number | null
 type Statement = { sql: string; args: Value[] }
@@ -61,12 +61,13 @@ function present(row: Row, now: ReturnType<typeof calendar>, detail = false, inc
       : (useLatest ? decodeTrace(String(row.latest_progress_summary ?? '')) : null)
     const leaseUntilRaw = hasActiveAttempt ? row.active_lease_until : (useLatest ? row.latest_lease_until : null)
     const failureRaw = hasActiveAttempt ? row.active_failure_code : (useLatest ? row.latest_failure_code : null)
+    const failureCode = workErrorCode(failureRaw) ? failureRaw : null
     const attemptStateRaw = hasActiveAttempt ? row.active_attempt_state : (useLatest ? row.latest_attempt_state : null)
-    if (leaseUntilRaw != null || attemptStateRaw != null || failureRaw != null || trace) {
+    if (leaseUntilRaw != null || attemptStateRaw != null || failureCode != null || trace) {
       executionHint = {
         leaseUntil: leaseUntilRaw ? iso(leaseUntilRaw) : null,
         attemptState: attemptStateRaw == null ? null : String(attemptStateRaw),
-        failureCode: failureRaw == null ? null : String(failureRaw),
+        failureCode,
         deliveryStage: trace?.deliveryStage ?? null,
         deliveryError: trace?.deliveryError ?? null,
         lastWorkStatus: trace?.status ?? null,

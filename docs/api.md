@@ -85,7 +85,7 @@ Owner `GET /api/tasks` also supports read-only `execution` (`running`, `recovery
 - `recovery`: open tasks with `queue_state` in `unknown`/`failed`, orphan `leased`/`running` without an active attempt, expired active lease (`lease_until <= now` even before the expiry sweeper runs), or active trace in `delivery_blocked`/`delivered_unconfirmed`/`unknown`/`failed`/`cancelled`.
 - `queued`: open tasks with `queue_state='queued'` and no active attempt.
 - `manual`: tasks with `status='doing'`, `queue_state` in `idle`/`submitted`, and no active attempt.
-Task list/detail responses include additive read-only `executionState` (`running`, `recovery`, `queued`, `manual`, `awaiting_review`, `todo`, `closed`) and `executionStage`. Owner responses also include redacted `executionHint` (`leaseUntil`, `attemptState`, `failureCode`, `deliveryStage`, `deliveryError`, `lastWorkStatus`) for active attempts or recovery tasks (never `leaseProof`, hashes, or opaque worker IDs). Agent task requests reject `execution` with 400.
+Task list/detail responses include additive read-only `executionState` (`running`, `recovery`, `queued`, `manual`, `awaiting_review`, `todo`, `closed`) and `executionStage`. Owner responses also include redacted `executionHint` (`leaseUntil`, `attemptState`, `failureCode`, `deliveryStage`, `deliveryError`, `lastWorkStatus`) only when an active attempt or recovery task has attempt or trace metadata (omitted when none exists). `failureCode` is included only if it passes `workErrorCode` validation (otherwise `null`); `leaseProof`, hashes, and opaque worker IDs are never returned. Agent task requests reject `execution` with 400.
 
 ### Routes
 

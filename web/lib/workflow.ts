@@ -81,7 +81,7 @@ export function taskExecutionBadge(task: {
   }
   if (exec === 'awaiting_review' || exec === 'closed' || exec === 'todo') {
     if (task.status === 'in_review' && task.queueState === 'unknown') {
-      return { label: t('状态未知 / 待恢复'), tone: 'danger', details: [] }
+      return { label: t('队列状态未知（待验收）'), tone: 'danger', details: [] }
     }
     return null
   }

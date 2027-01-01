@@ -71,7 +71,8 @@ const SUITES = {
     ['e2e-agent-grants', 'e2e-agent-grants.mjs'],
     ['e2e-project-board', 'e2e-project-board.mjs'],
     ['e2e-inbox-projects', 'e2e-inbox-projects.mjs'],
-    ['e2e-today-dispatch', 'e2e-today-dispatch.mjs']],
+    ['e2e-today-dispatch', 'e2e-today-dispatch.mjs'],
+    ['e2e-today-recovery', 'e2e-today-recovery.mjs']],
   monitor: [
     ['e2e-monitor-note', 'e2e-monitor-note.mjs'],
     ['e2e-monitor-beat-tip', 'e2e-monitor-beat-tip.mjs'],

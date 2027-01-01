@@ -28,9 +28,15 @@ const dataDir = mkdtempSync(join(tmpdir(), 'pinfolio-i54-'))
 const port = await freePort()
 const logPath = join(dataDir, 'server.log')
 const fd = openSync(logPath, 'a')
+const cleanEnv = { ...process.env }
+delete cleanEnv.PINBOARD_TOKEN
+delete cleanEnv.E2E_BASE
+delete cleanEnv.E2E_ONLY
+delete cleanEnv.ALERT_E2E_BASE
+delete cleanEnv.MAIL_E2E_BASE
 const child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
   cwd: process.cwd(),
-  env: { ...process.env, ...isolatedEnv({ dataDir, port, password: PASSWORD }),
+  env: { ...cleanEnv, ...isolatedEnv({ dataDir, port, password: PASSWORD }),
     SERVICES_FILE: join(dataDir, 'services.json'),
     MONITOR_ACTIONS: join(dataDir, 'actions.json'),
     MONITOR_SNAPSHOT: join(dataDir, 'monitor-snapshot.md') },

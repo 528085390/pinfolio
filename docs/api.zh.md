@@ -328,7 +328,7 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 - `recovery`：开放任务且满足其一：`queue_state` 为 `unknown`/`failed`、无活跃租约却停留在 `leased`/`running`、活跃租约已过期（即使定时清理尚未运行）、或 `@kettu/1` 回执处于 `delivery_blocked`/`delivered_unconfirmed`/`unknown`/`failed`/`cancelled`。
 - `queued`：开放任务且 `queue_state='queued'`、无活跃租约。
 - `manual`：`status='doing'` 且 `queue_state IN ('idle','submitted')`、无活跃租约。
-列表与详情返回只读派生字段 `executionState`（`running`/`recovery`/`queued`/`manual`/`awaiting_review`/`todo`/`closed`）和 `executionStage`；所有者视图在存在活跃租约或待恢复任务时附带脱敏 `executionHint`（`leaseUntil`/`attemptState`/`failureCode`/`deliveryStage`/`deliveryError`/`lastWorkStatus`，绝不含 `leaseProof`、哈希或内部 worker ID）。Agent 任务接口传 `execution` 返回 400。
+列表与详情返回只读派生字段 `executionState`（`running`/`recovery`/`queued`/`manual`/`awaiting_review`/`todo`/`closed`）和 `executionStage`；所有者视图仅在存在活跃租约或待恢复任务且具备 attempt/trace 元数据时附带脱敏 `executionHint`（无 attempt/trace 时省略该字段；含 `leaseUntil`/`attemptState`/`failureCode`/`deliveryStage`/`deliveryError`/`lastWorkStatus`，其中 `failureCode` 仅在通过 `workErrorCode` 校验时返回，否则为 `null`；绝不含 `leaseProof`、哈希或内部 worker ID）。Agent 任务接口传 `execution` 返回 400。
 
 ### 路由
 

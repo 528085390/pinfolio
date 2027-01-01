@@ -196,7 +196,24 @@ export async function executionContract(
   assert.equal(checkExpired.executionStage, 'unknown')
   assert.equal(checkExpired.executionHint.failureCode, 'lease_expired')
 
+  // Unsafe / invalid failure_code must be dropped from executionHint (whitelist via workErrorCode)
+  const badFailure = await req('tasks', {
+    title: 'BadFailureCode',
+    assigneeKind: 'agent',
+    assigneeId: agent.id,
+    queueEnabled: true,
+  })
+  const cBad = await req('agent/queue/claim', { taskId: badFailure.id, workerId: 'w-bad' }, 'POST', agentHeaders('c-bad'))
+  const fakeSecret = 'pfa_' + 'x'.repeat(43)
+  await sql(`UPDATE queue_attempts SET state='failed', failure_code='${fakeSecret}', finished_at='${t2}', lease_until='${t2}' WHERE id=${cBad.attemptId}`)
+  await sql(`UPDATE tasks SET queue_state='failed' WHERE id=${badFailure.id}`)
+  const badRow = (await req('tasks?execution=recovery')).items.find((x: any) => x.id === badFailure.id)
+  assert.ok(badRow)
+  assert.equal(badRow.executionHint.failureCode, null)
+  assert.equal(badRow.executionHint.attemptState, 'failed')
+  assert.doesNotMatch(JSON.stringify(badRow), new RegExp(fakeSecret))
+
   // Verify no sensitive leaseProof / lease_id_hash leaked
-  const serialized = JSON.stringify({ runningList, recoveryList, queuedList, manualList, checkExpired })
+  const serialized = JSON.stringify({ runningList, recoveryList, queuedList, manualList, checkExpired, badRow })
   assert.doesNotMatch(serialized, /leaseProof|lease_id_hash|worker_id_opaque/)
 }
