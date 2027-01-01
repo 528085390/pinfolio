@@ -49,13 +49,11 @@ try {
   // 仅空库时验证 0/0 空态
   if (baseNext30 === 0 && baseOverdue === 0 && baseRen.counts.invalid === 0) {
     await page.goto(BASE + '/today')
-    const card = page.locator('.today-renewals')
-    await card.locator('.today-count').waitFor()
-    assert.equal(await card.locator('.today-count').innerText(), '0')
-    assert.equal(await card.locator('.today-more').count(), 0)
-    assert.equal(await card.locator('.today-overdue-link').count(), 0)
-    await card.getByText('暂无事项').waitFor()
-    console.log('PASS empty renewal card shows 0 without overflow or overdue link')
+    const empty = page.locator('.today-empty')
+    await empty.getByText('暂无事项').waitFor()
+    await empty.getByRole('button', { name: '近期续费（30 天内）' }).click()
+    await page.waitForURL(BASE + '/assets?renewals=next30')
+    console.log('PASS empty renewals keep a compact link to the next 30 days')
   }
 
   // 2. 注入 Issue #38 复现夹具：未来 1..8 天共 8 项 + 逾期 2 天 1 项 + 31 天后 1 项（不应计入）

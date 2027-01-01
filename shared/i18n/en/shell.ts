@@ -17,6 +17,7 @@ export const shell: Dict = {
   '严重事件 {n}': (v) => `${v.n} critical ${Number(v.n) === 1 ? 'event' : 'events'}`,
   '未处理的严重事件': 'New critical events',
   '近期续费（30 天内）': 'Renewals in the next 30 days',
+  '快速收录': 'Quick capture',
   '跳过示例': 'Skip example',
   '查看示例': 'Show example',
   '试一试：收录 → 任务 → 交付 → 验收': 'Try it out · Capture → Task → Delivery → Review',

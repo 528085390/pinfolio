@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Activity, AlertTriangle, ArrowUpRight, BellRing, CalendarClock, CalendarDays, CircleCheck, Clock, ListChecks, RefreshCw, User } from 'lucide-react'
 import { request } from '../lib/api'
 import { t } from '../lib/i18n'
+import { useVisibilityPoll } from '../lib/visibility-poll'
 import { stamp } from '../lib/format'
 import { HOME_KEY, readHome, type Page } from '../lib/paths'
 import { combineUpcomingRenewals, type RenewalCounts, type RenewalFilter } from '../../shared/renewals'
@@ -69,6 +70,7 @@ type StatusCounts = {
   overdueTasks: CountState
   incidents: CountState
   overdueAssets: CountState
+  renewals: CountState
   todo: CountState
   queued: CountState
   running: CountState
@@ -85,28 +87,27 @@ function Queue<T>({ title, icon: Icon, load, row, more, revision, onCount, onLoa
   useEffect(() => {
     let active = true
     setFailed(false)
-    setPage(undefined)
-    onCount?.('loading')
     load().then(result => {
       if (!active) return
       setPage(result)
       onLoaded?.()
-      if (result.total != null) onCount?.(result.total)
+      onCount?.(result.total ?? result.items.length)
     }).catch(() => {
       if (!active) return
       setFailed(true)
+      setPage(undefined)
       onCount?.('error')
     })
     return () => { active = false }
   }, [revision, retry])
   const items = page?.items.slice(0, 5)
+  if (items?.length === 0 && !page?.total) return null
   const remaining = (page?.total ?? 0) - (items?.length ?? 0)
   return <section className="card today-queue">
     <h3><button onClick={more}><Icon size={17} />{title}<ArrowUpRight size={15} /></button>
       {page?.total != null && <span className="today-count">{page.total}</span>}</h3>
     {failed ? <button className="btn btn-sm" onClick={() => refresh(n => n+1)}>{t('加载失败，重试')}</button>
       : !items ? <span role="status" className="muted">{t('加载中…')}</span>
-      : !items.length ? <span className="muted">{t('暂无事项')}</span>
       : items.map(row).map(item => <button key={item.id} className="today-entry" onClick={item.open}>
         <span className="today-entry-title" title={item.label}>{item.label}</span><small>
           {item.priority && <span className="today-priority" data-priority={item.priority}>{taskPriorities()[item.priority]}</span>}
@@ -132,8 +133,6 @@ function RecoveryAlert({ revision, openTask, onCount, onLoaded }: {
   useEffect(() => {
     let active = true
     setFailed(false)
-    setPage(undefined)
-    onCount('loading')
     list<Task>('/tasks?execution=recovery').then(result => {
       if (!active) return
       setPage(result)
@@ -142,6 +141,7 @@ function RecoveryAlert({ revision, openTask, onCount, onLoaded }: {
     }).catch(() => {
       if (!active) return
       setFailed(true)
+      setPage(undefined)
       onCount('error')
     })
     return () => { active = false }
@@ -182,11 +182,14 @@ function RecoveryAlert({ revision, openTask, onCount, onLoaded }: {
   </section>
 }
 
+const renewalCount = (s: RenewalSummary) => s.total + s.counts.overdue + s.counts.invalid
+
 // 续费栏：未来 30 天（week + month）独立统计与预览，逾期资产单独提示并直达对应筛选，不混入未来 30 天总数。
-function RenewalsQueue({ revision, openAsset, openRenewals, onOverdueCount, onLoaded }: {
+function RenewalsQueue({ revision, openAsset, openRenewals, onOverdueCount, onCount, onLoaded }: {
   revision: number
   openAsset: (id: number) => void
   openRenewals: (bucket?: RenewalFilter) => void
+  onCount: (state: CountState) => void
   onOverdueCount?: (state: CountState) => void
   onLoaded?: () => void
 }) {
@@ -198,6 +201,7 @@ function RenewalsQueue({ revision, openAsset, openRenewals, onOverdueCount, onLo
     setFailed(false)
     setSummary(undefined)
     onOverdueCount?.('loading')
+    onCount('loading')
     Promise.all([
       request<RenewalPage>('/renewals?bucket=week&limit=5'),
       request<RenewalPage>('/renewals?bucket=month&limit=5'),
@@ -207,14 +211,17 @@ function RenewalsQueue({ revision, openAsset, openRenewals, onOverdueCount, onLo
       setSummary(next)
       onLoaded?.()
       onOverdueCount?.(next.counts.overdue)
+      onCount(renewalCount(next))
     }).catch(() => {
       if (!active) return
       setFailed(true)
       onOverdueCount?.('error')
+      onCount('error')
     })
     return () => { active = false }
   }, [revision, retry])
 
+  if (summary && renewalCount(summary) === 0) return null
   return <section className="card today-queue today-renewals">
     <h3>
       <button type="button" onClick={() => openRenewals('next30')}>
@@ -272,6 +279,7 @@ const emptyCounts = (rev: number): StatusCounts => ({
   overdueTasks: 'loading',
   incidents: 'loading',
   overdueAssets: 'loading',
+  renewals: 'loading',
   todo: 'loading',
   queued: 'loading',
   running: 'loading',
@@ -286,7 +294,16 @@ const countText = (v: CountState) => v === 'loading' ? '…' : v === 'error' ? '
 export default function TodayPage(props: Props) {
   const { openTask, openEvent, openAsset, openRenewals } = props
   const [revision, refresh] = useState(0)
+  // 只在前台同步任务，保留上次结果直到新请求返回，避免轮询时空卡反复挤动列表。
+  const [tick, syncTasks] = useState(0)
+  useVisibilityPoll(() => syncTasks(n => n + 1), 30_000)
+  const taskRevision = revision + tick
   const [guide, showGuide] = useState(guideVisible)
+  function toggleGuide(visible: boolean) {
+    if (visible) requestAnimationFrame(() => document.querySelector<HTMLElement>('.today-guide')?.focus())
+    showGuide(visible)
+    try { localStorage.setItem(guideKey, visible ? 'show' : 'skip') } catch { /* 隐私模式 */ }
+  }
   const [home, setHome] = useState(readHome)
   const [syncedAt, setSyncedAt] = useState<string>()
   const [counts, setCounts] = useState<StatusCounts>(() => emptyCounts(0))
@@ -300,7 +317,6 @@ export default function TodayPage(props: Props) {
   }, [])
   useEffect(() => {
     let active = true
-    reportCount('queued', revision, 'loading')
     request<Preview<Task>>('/tasks?execution=queued&limit=1').then(result => {
       if (!active) return
       reportCount('queued', revision, result.total ?? result.items.length)
@@ -309,7 +325,7 @@ export default function TodayPage(props: Props) {
       reportCount('queued', revision, 'error')
     })
     return () => { active = false }
-  }, [revision, reportCount])
+  }, [revision, tick, reportCount])
   const current = counts.rev === revision ? counts : emptyCounts(revision)
   const hasUrgent = countNum(current.today) > 0 || countNum(current.overdueTasks) > 0 ||
     countNum(current.incidents) > 0 || countNum(current.overdueAssets) > 0
@@ -332,14 +348,14 @@ export default function TodayPage(props: Props) {
     }
   }
   const queue = (view: 'today' | 'overdue' | 'todo') => ({
-    load: () => list<Task>('/tasks?' + taskQuery(view)), more: () => openTask(undefined, view), row: taskRow, revision,
+    load: () => list<Task>('/tasks?' + taskQuery(view)), more: () => openTask(undefined, view), row: taskRow, revision: taskRevision,
     onLoaded: markLoaded,
   })
   const execQueue = (execution: 'running' | 'manual') => ({
     load: () => list<Task>('/tasks?execution=' + execution),
     more: () => openTask(undefined, undefined, execution),
     row: taskRow,
-    revision,
+    revision: taskRevision,
     onLoaded: markLoaded,
   })
   return <div className="page page-wide ib-page today-page">
@@ -352,11 +368,13 @@ export default function TodayPage(props: Props) {
       }}>
         <option value="today">{t('今天')}</option><option value="notes">{t('便签')}</option>
       </select></label>
+      <button className="btn btn-sm" onClick={() => document.querySelector<HTMLTextAreaElement>('.today-page .ib-capture textarea')?.focus()}>
+        {t('快速收录')}
+      </button>
       <button className="btn btn-sm" onClick={() => refresh(n => n+1)}><RefreshCw size={14} />{t('刷新')}</button>
-      <button className="btn btn-ghost btn-sm" aria-expanded={guide} onClick={() => {
-        showGuide(!guide)
-        try { localStorage.setItem(guideKey, guide ? 'skip' : 'show') } catch { /* 隐私模式 */ }
-      }}>{guide ? t('跳过示例') : t('查看示例')}</button>
+      <button className="btn btn-ghost btn-sm" aria-expanded={guide} onClick={() => toggleGuide(!guide)}>
+        {guide ? t('跳过示例') : t('查看示例')}
+      </button>
     </div>
     {hasUrgent && <nav className="today-urgent" aria-label={t('紧急概览')}>
       {countNum(current.today) > 0 && <button type="button" className="today-urgent-pill" onClick={() => openTask(undefined, 'today')}>
@@ -417,22 +435,11 @@ export default function TodayPage(props: Props) {
         {t('部分状态加载失败，重试')}
       </button>}
     </nav>
-    <RecoveryAlert revision={revision} openTask={openTask}
+    <RecoveryAlert revision={taskRevision} openTask={openTask}
       onLoaded={markLoaded} onCount={s => reportCount('recovery', revision, s)} />
-    {guide && <section className="card today-guide">
-      <div className="today-guide-head">
-        <strong>{t('试一试：收录 → 任务 → 交付 → 验收')}</strong>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => {
-          showGuide(false)
-          try { localStorage.setItem(guideKey, 'skip') } catch { /* 隐私模式 */ }
-        }}>{t('收起')}</button>
-      </div>
-      <p>{t('在下方收录“整理本周周报”，查看记录并转为待办。打开任务，自己完成或指派给 Agent。填好交付说明并提交验收，再到协作面板通过或退回。')}</p>
-    </section>}
-    <QuickCapture {...props} refreshMeta={() => { props.refreshMeta(); refresh(n => n+1) }} />
     <div className="today-grid">
       <Queue title={t('逾期')} icon={Clock} {...queue('overdue')} onCount={s => reportCount('overdueTasks', revision, s)} />
-      <Queue title={t('待我验收')} icon={CircleCheck} revision={revision} row={taskRow}
+      <Queue title={t('待我验收')} icon={CircleCheck} revision={taskRevision} row={taskRow}
         load={() => list<Task>('/tasks?view=in_review')} more={() => openTask(undefined, 'in_review')}
         onLoaded={markLoaded} onCount={s => reportCount('inReview', revision, s)} />
       <Queue title={t('未处理的严重事件')} icon={BellRing} revision={revision}
@@ -444,8 +451,26 @@ export default function TodayPage(props: Props) {
       <Queue title={t('今日截止')} icon={CalendarDays} {...queue('today')} onCount={s => reportCount('today', revision, s)} />
       <Queue title={t('待办')} icon={ListChecks} {...queue('todo')} onCount={s => reportCount('todo', revision, s)} />
       <RenewalsQueue revision={revision} openAsset={openAsset} openRenewals={openRenewals}
+        onCount={s => reportCount('renewals', revision, s)}
         onLoaded={markLoaded} onOverdueCount={s => reportCount('overdueAssets', revision, s)} />
     </div>
+    {/* 执行与验收始终可从顶部进入，其余空栏保留紧凑的筛选入口。 */}
+    {[current.overdueTasks, current.incidents, current.today, current.renewals].includes(0) &&
+      <nav className="today-empty" aria-label={t('暂无事项')}>
+        <span>{t('暂无事项')}</span>
+        {current.overdueTasks === 0 && <button onClick={() => openTask(undefined, 'overdue')}>{t('逾期')}</button>}
+        {current.incidents === 0 && <button onClick={() => openEvent()}>{t('未处理的严重事件')}</button>}
+        {current.today === 0 && <button onClick={() => openTask(undefined, 'today')}>{t('今日截止')}</button>}
+        {current.renewals === 0 && <button onClick={() => openRenewals('next30')}>{t('近期续费（30 天内）')}</button>}
+      </nav>}
+    {guide && <section className="card today-guide" tabIndex={-1}>
+      <div className="today-guide-head">
+        <strong>{t('试一试：收录 → 任务 → 交付 → 验收')}</strong>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => toggleGuide(false)}>{t('收起')}</button>
+      </div>
+      <p>{t('在下方收录“整理本周周报”，查看记录并转为待办。打开任务，自己完成或指派给 Agent。填好交付说明并提交验收，再到协作面板通过或退回。')}</p>
+    </section>}
+    <QuickCapture {...props} onCaptured={() => toggleGuide(false)} refreshMeta={() => { props.refreshMeta(); refresh(n => n+1) }} />
     <MyViewsSection revision={revision} onOpenView={props.openView} onOpenItem={props.openViewItem} />
   </div>
 }

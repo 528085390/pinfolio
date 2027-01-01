@@ -55,6 +55,15 @@
 .today-guide { border-left: 3px solid var(--accent); padding: 12px 14px; font-size: 13px; }
 .today-guide-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .today-guide p { line-height: 1.6; margin: 4px 0 0; color: var(--ink-2); }
+.today-page { gap: 12px; }
+.today-page .ib-capture .ib-feedback:not(.is-uploading, .is-neutral) {
+  background: none; padding: 0; margin-top: 6px; font-size: 13px;
+}
+.today-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 13px; color: var(--ink-2); }
+.today-empty button { background: none; border: 0; padding: 6px 0; color: inherit; cursor: pointer; font: inherit; }
+.today-empty button:is(:hover, :focus-visible) { color: var(--accent-strong); text-decoration: underline; }
+.today-grid:empty { display: none; }
+.today-grid > :only-child { grid-column: 1 / -1; }
 .today-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
 .today-queue { padding: 14px 16px; font-size: 13.5px; min-width: 0; overflow: hidden; }
 .today-queue h3 { display: flex; align-items: center; gap: 8px; font-size: 14.5px; margin: 0 0 8px; min-width: 0; }
@@ -121,5 +130,6 @@
   .today-urgent-pill { min-height: 40px; width: 100%; }
   .today-status-strip { gap: 6px; }
   .today-status-pill { min-height: 36px; padding: 5px 10px; font-size: 12.5px; }
-  .today-synced { width: 100%; margin-right: 0; }
+  .today-page .today-topbar { gap: 6px; }
+  .today-synced { margin-right: auto; }
 }

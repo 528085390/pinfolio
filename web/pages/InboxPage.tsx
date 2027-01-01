@@ -241,7 +241,7 @@ function UploadQueueTray({
   )
 }
 
-function Capture({ select, refresh }: { select: (id: number) => void; refresh: (createdId?: number) => void }) {
+function Capture({ select, refresh, onCaptured }: { onCaptured?: () => void; select: (id: number) => void; refresh: (createdId?: number) => void }) {
   const uploads = useContext(Uploads)!
   const snap = useInboxUploadSnapshot(uploads)
   const draft = summarizeItemQueue(snap.items, null)
@@ -266,6 +266,7 @@ function Capture({ select, refresh }: { select: (id: number) => void; refresh: (
   }, [activeCapture?.itemId, activeCapture?.deduplicated])
 
   const write = useWrite('capture', (receipt, a) => {
+    if (!receipt.deduplicated) onCaptured?.()
     setLastBody(a.body)
     const keys = pendingDraftKeysRef.current
     pendingDraftKeysRef.current = []
@@ -1261,10 +1262,10 @@ function Detail({ id, close, refresh, openTask, openNote }: { id: number; close:
   </dialog>
 }
 
-export function QuickCapture({ attempts, uploads, openTask, openNote, refreshMeta }: Props & { attempts: Map<string, Attempt>; uploads: InboxUploadStore }) {
+export function QuickCapture({ attempts, uploads, openTask, openNote, refreshMeta, onCaptured }: Props & { onCaptured?: () => void; attempts: Map<string, Attempt>; uploads: InboxUploadStore }) {
   const [selected, select] = useState<number>()
   return <Attempts.Provider value={attempts}><Uploads.Provider value={uploads}>
-    <Capture select={select} refresh={refreshMeta} />
+    <Capture select={select} refresh={refreshMeta} onCaptured={onCaptured} />
     {selected && <Detail id={selected} close={() => select(undefined)} openTask={openTask} openNote={openNote} refresh={refreshMeta} />}
   </Uploads.Provider></Attempts.Provider>
 }

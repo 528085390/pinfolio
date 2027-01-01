@@ -48,6 +48,7 @@ const CORE = [
   ['e2e-tagpop-outside', 'e2e-tagpop-outside.mjs'],
   ['e2e-renewals', 'e2e-renewals.mjs'],
   ['e2e-notifications', 'e2e-notifications.mjs'],
+  ['e2e-today-layout', 'e2e-today-layout.mjs'],
   ['e2e-tasks', 'e2e-tasks.mjs'],
   ['e2e-inbox', 'e2e-inbox.mjs'],
   ['e2e-inbox-smart', 'e2e-inbox-smart.mjs'],
