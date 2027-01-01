@@ -240,8 +240,6 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
 
   if (!active) return null
 
-  const usedTags = tags.filter((tg) => (tg.notes || 0) > 0)
-
   // 双击卡片切换完成状态（避开按钮、链接、标签、编辑框这些自带交互的元素）
   function onCardDoubleClick(e: MouseEvent<HTMLElement>, n: Note) {
     if (N.edit.base?.id === n.id) return
@@ -366,7 +364,7 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
         pinnedOnly={N.pinnedOnly}
         tag={N.tag}
         doneFilter={N.doneFilter}
-        usedTags={usedTags}
+        tags={tags}
         searchInput={N.searchInput}
         batchMode={batchMode}
         onShowAll={() => { N.setScopeFilter('normal'); N.setPinnedOnly(false); N.setTag(null); N.setDoneFilter('') }}

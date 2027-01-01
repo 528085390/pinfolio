@@ -1,7 +1,9 @@
+import { useMemo, useState } from 'react'
 import { Pin, Plus, Search, Archive, CheckCircle2, X, FolderKanban, ListChecks } from 'lucide-react'
 import { cx, type NoteScopeFilter, type Tag } from '../../lib/api'
 import type { DoneFilter } from './useNotes'
-import { t } from '../../lib/i18n'
+import { localeTag, t } from '../../lib/i18n'
+import { searchNoteTags, usedNoteTags } from './tag-filter'
 
 export type FilterBarProps = {
   archivedMode: boolean
@@ -12,7 +14,7 @@ export type FilterBarProps = {
   pinnedOnly: boolean
   tag: string | null
   doneFilter: DoneFilter
-  usedTags: Tag[]
+  tags: Tag[]
   searchInput: string
   batchMode: boolean
   onShowAll: () => void
@@ -28,6 +30,10 @@ export type FilterBarProps = {
 
 /** 筛选行：作用域 + 主视图筛选 + 搜索框置顶一行，标签栏静默归位第二行（仍保持在 .filters 内兼容既有选择器）。 */
 export function FilterBar(p: FilterBarProps) {
+  const [tagQuery, setTagQuery] = useState('')
+  const locale = localeTag()
+  const usedTags = useMemo(() => usedNoteTags(p.tags, locale), [p.tags, locale])
+  const matches = searchNoteTags(usedTags, tagQuery)
   return (
     <div className="filters notes-filters">
       <div className="notes-filters-main">
@@ -129,18 +135,36 @@ export function FilterBar(p: FilterBarProps) {
 
       {p.archivedMode ? null : (
         <div className="notes-tag-rail">
-          <span className="filter-label">{t('标签')}</span>
-          {p.usedTags.map((tg) => (
-            <button
-              key={tg.id}
-              type="button"
-              className={cx('chip chip-tag', p.tag === tg.name && 'active')}
-              aria-pressed={p.tag === tg.name}
-              onClick={() => p.onToggleTag(tg.name)}
-            >
-              #{tg.name} <span className="chip-count">{tg.notes}</span>
-            </button>
-          ))}
+          <input
+            className="input input-sm"
+            type="search"
+            placeholder={t('搜索标签')}
+            aria-label={t('搜索标签')}
+            value={tagQuery}
+            onChange={e => setTagQuery(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Escape' && tagQuery) {
+                e.stopPropagation()
+                setTagQuery('')
+              }
+            }}
+          />
+          <div className="notes-tag-list">
+            {matches.map(tg => (
+              <button
+                key={tg.id}
+                type="button"
+                className={cx('chip chip-tag', p.tag === tg.name && 'active')}
+                aria-pressed={p.tag === tg.name}
+                onClick={() => p.onToggleTag(tg.name)}
+                title={'#' + tg.name}
+              >
+                <span className="notes-tag-name">#{tg.name}</span>
+                <span className="chip-count">{tg.notes}</span>
+              </button>
+            ))}
+            {!matches.length && tagQuery.trim() && <span role="status" className="muted">{t('没有匹配的标签')}</span>}
+          </div>
           <button type="button" className="chip chip-tag chip-add" onClick={p.onNewTag} title={t('新建一个标签')}>
             <Plus size={12} /> {t('新标签')}
           </button>

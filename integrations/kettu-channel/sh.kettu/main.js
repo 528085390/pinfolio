@@ -548,7 +548,7 @@ function buildInboundText(api, job, task) {
     : rawDesc
 
   const text = [
-    '[Pinfolio Task #' + job.taskId + ' · Attempt #' + job.attemptId + ' · ' + job.operationId + ']',
+    '[Pinfolio Task: ' + job.taskId + ' · Attempt: ' + job.attemptId + ' · ' + job.operationId + ']',
     'Title: ' + job.taskTitle,
     '',
     '约束与边界：',
@@ -576,9 +576,9 @@ function buildNoteAndSummary(api, job, body) {
     ? (job.botName ? job.botName + ' (@' + job.botHandle + ')' : '@' + job.botHandle)
     : (job.botName || job.botId || 'unknown')
   const header = [
-    'Task #' + job.taskId + ' · Attempt #' + job.attemptId + ' · ' + job.operationId,
+    'Task: ' + job.taskId + ' · Attempt: ' + job.attemptId + ' · ' + job.operationId,
     'Channel: ' + CHANNEL + ' · Connection: ' + job.connectionId + ' · Bot: ' + botDisplay,
-    'Chat: ' + CHAT_ID + ' · Conversation: ' + (job.keyTitle || job.key),
+    'Chat: ' + CHAT_ID + ' · Conversation: ' + (job.keyTitle || job.key).replace(/^Pinfolio #(?=\d+ · )/, 'Pinfolio: '),
     'Session/Request ID: unavailable (Kettu Bot Channel does not expose sessionId/requestId)',
   ]
   const content = ['# ' + (job.taskTitle || '[redacted]'), ...header, '## Report', trimmed].join('\n\n')

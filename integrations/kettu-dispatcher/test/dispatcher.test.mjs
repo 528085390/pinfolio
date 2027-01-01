@@ -377,6 +377,7 @@ test('null sessionId shows unavailable notice and omits kettu://session link in 
   }
   await h.enable()
   await h.wake()
+  const ref = 'Task: 1 · Attempt: 3 · ' + h.state.active.operationId
   const activePage = JSON.stringify(await h.view())
   assert.ok(activePage.includes('kettu://request/request-1'))
   assert.ok(!activePage.includes('kettu://session/'))
@@ -385,6 +386,8 @@ test('null sessionId shows unavailable notice and omits kettu://session link in 
   h.status = 'delivered'
   await h.wake()
   assert.equal(h.state.status, 'in_review')
+  assert.ok(noteContent.includes(ref))
+  assert.ok(submitSummary.includes(ref))
   assert.ok(noteContent.includes('kettu://request/request-1'))
   assert.ok(!noteContent.includes('kettu://session/'))
   assert.ok(noteContent.includes('Session unavailable'))

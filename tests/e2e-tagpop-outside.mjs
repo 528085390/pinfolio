@@ -126,7 +126,10 @@ ok('滚页面 .content → 弹层收起', opened && moved && !(await isOpen()), 
 
 // 11. 收起后没有残留：再打开仍然正常
 await page.setViewportSize({ width: 1280, height: 720 })
-await page.waitForTimeout(220)
+// 共享库有 500 张卡片时，先把屏外按钮滚回可见区，等滚动事件派发后再点。
+// 否则 Playwright 点击时的自动滚动可能在弹层打开后才触发外部滚动关闭。
+await page.locator(TAG_BTN).scrollIntoViewIfNeeded()
+await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
 ok('收起后再打开仍然正常', await openPop())
 
 ok('无 console / pageerror', errors.length === 0, errors.join(' | '))
