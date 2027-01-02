@@ -1,4 +1,5 @@
 import { navigateProject } from '../lib/router'
+import type { TaskExecutionCounts } from '../../shared/kettu'
 import { ProjectCreate, type ProjectAttempt } from './ProjectCreate'
 import { Panel } from './TasksPage'
 import { ProjectPriority, ProjectProgress, ProjectTasks, type Progress } from './ProjectTasks'
@@ -37,6 +38,7 @@ type ProjectLink = {
 type ProjectDetail = ProjectSummary & {
   phase: string
   taskProgress: Progress
+  taskExecution: TaskExecutionCounts
   nextCursor: string | null
   links: ProjectLink[]
   grouped: Record<LinkKind, ProjectLink[]>
@@ -340,7 +342,7 @@ export default function ProjectsPage({ onJump, tags, refreshMeta, applyScopeBatc
                 <button className="btn btn-primary btn-sm" disabled={busy}>{t('保存项目')}</button>
               </form>}
 
-              <ProjectProgress counts={detail.taskProgress} />
+              <ProjectProgress counts={detail.taskProgress} execution={detail.taskExecution} />
               {!detail.archived && <ProjectCreate key={detail.id} project={detail} tags={tags} attempts={attempts}
                 busy={busy} setBusy={setBusy} refresh={refresh} open={onJump} />}
               <ProjectPriority projectId={detail.id} revision={revision} open={openTask} />

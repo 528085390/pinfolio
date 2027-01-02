@@ -25,6 +25,7 @@ export const executionStateLabel = (key: string) => (({
   recovery: t('待恢复 / 需确认'),
   queued: t('待领取'),
   manual: t('人工处理中'),
+  awaiting_review: t('待我验收'),
 } as Record<string, string>)[key] ?? key)
 
 export type TaskExecutionBadge = {

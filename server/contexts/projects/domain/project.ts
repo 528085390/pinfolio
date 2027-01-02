@@ -1,4 +1,5 @@
 import { ConflictError, ValidationError } from '../../../shared/domain/errors.js'
+import type { TaskExecutionCounts } from '../../../../shared/kettu.js'
 
 export type Row = Record<string, unknown>
 export type LinkKind = 'note' | 'task' | 'asset' | 'service' | 'host' | 'monitor'
@@ -28,6 +29,7 @@ export type ProjectLinkItem = {
 }
 
 export type ProjectDetail = ProjectSummary & {
+  taskExecution?: TaskExecutionCounts
   phase?: string
   nextCursor?: string | null
   links: ProjectLinkItem[]

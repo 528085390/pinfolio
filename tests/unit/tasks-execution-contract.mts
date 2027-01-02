@@ -196,6 +196,61 @@ export async function executionContract(
   assert.equal(checkExpired.executionStage, 'unknown')
   assert.equal(checkExpired.executionHint.failureCode, 'lease_expired')
 
+  // 项目工作台只读聚合，外部取消不能等同于业务取消。保留项目外的已重入队任务。
+  const project = await req('projects', { name: 'Execution board' })
+  const done = await req('tasks', { title: 'Approved' })
+  await req(`tasks/${done.id}/approve`, { version: done.version })
+  const external = await req('tasks', {
+    title: 'External cancellation', priority: 'high', assigneeKind: 'agent', assigneeId: agent.id, queueEnabled: true,
+  })
+  const claim = await req('agent/queue/claim', { taskId: external.id, workerId: 'external' }, 'POST', agentHeaders('external'))
+  const work = { sessionId: 'stop', botId: 'bot-1', botName: 'Bot', handle: '@bot', host: 'local' as const, hostLabel: '', project: 'P' }
+  const accepted = nextProgress({ progress_summary: '', external_run_id: null }, undefined, 'req-stop', { ...work, status: 'accepted' }, t1)
+  const trace = nextProgress({ progress_summary: accepted, external_run_id: 'req-stop' }, undefined, 'req-stop',
+    { ...work, status: 'cancelled' }, nowIso)
+  await sql(`UPDATE queue_attempts SET progress_summary='${trace.replace(/'/g, "''")}' WHERE id=${claim.attemptId}`)
+  const members = [expiredSwept, staleUnswept, deliveryBlocked, active, queued, manual, review, cancelled, done, external]
+  for (const { id } of members) await req(`projects/${project.id}/links`, { kind: 'task', id })
+  const snapshot = async () => ({
+    tasks: await sql('SELECT id,version,status,queue_state,queue_fencing_epoch FROM tasks ORDER BY id'),
+    attempts: await sql('SELECT id,task_id,version,state,attempt_no FROM queue_attempts ORDER BY id'),
+  })
+  const before = await snapshot()
+  const board = await req(`projects/${project.id}?materials=1`)
+  assert.deepEqual(board.taskProgress, { todo: 1, doing: 6, in_review: 1, done: 1, cancelled: 1, blocked: 0 })
+  assert.deepEqual(board.taskExecution, { running: 1, recovery: 4, queued: 1, manual: 1, awaiting_review: 1 })
+  const path = 'tasks?projectId=' + project.id
+  const all = (await req('tasks')).items
+  const rows = (await req(path)).items
+  assert.equal(rows.length, members.length)
+  const collab = await req('collab/overview')
+  const worker = collab.agents.find((a: any) => a.id === agent.id)
+  const working = [...worker.activeTasks, ...collab.ownerActiveTasks]
+  for (const lease of worker.activeLeases) {
+    const task = working.find(x => x.id === lease.taskId)
+    assert.equal(lease.executionState, task.executionState)
+    assert.equal(lease.executionStage, task.executionStage)
+  }
+  for (const item of rows) {
+    assert.deepEqual(item, all.find((x: any) => x.id === item.id))
+    if (['todo','doing'].includes(item.status)) {
+      const other = working.find(x => x.id === item.id)
+      assert.equal(other.executionState, item.executionState)
+      assert.equal(other.executionStage, item.executionStage)
+      assert.deepEqual(other.executionHint, item.executionHint)
+    }
+  }
+  const top = (await req(path + '&view=next&limit=1')).items[0]
+  assert.deepEqual(top, rows.find((x: any) => x.id === external.id))
+  assert.equal(top.executionStage, 'cancelled')
+  assert.equal(top.executionHint.lastWorkStatus, 'cancelled')
+  for (const execution of ['running','recovery','queued','manual']) {
+    const page = await req(path + '&execution=' + execution)
+    assert.equal(page.total, board.taskExecution[execution])
+    assert.deepEqual(page.items, rows.filter((item: any) => item.executionState === execution))
+  }
+  assert.deepEqual(await snapshot(), before)
+
   // Unsafe / invalid failure_code must be dropped from executionHint (whitelist via workErrorCode)
   const badFailure = await req('tasks', {
     title: 'BadFailureCode',

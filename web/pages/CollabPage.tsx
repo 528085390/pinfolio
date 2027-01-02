@@ -3,11 +3,14 @@ import { Check, RefreshCw, ShieldAlert, X } from 'lucide-react'
 import { request } from '../lib/api'
 import { Spinner } from '../components/ui'
 import { localeTag, t } from '../lib/i18n'
-import { actionLabel, attemptState, confirmTaskApproval, deliveryStageLabel, queueState, taskState } from '../lib/workflow'
+import { actionLabel, attemptState, confirmTaskApproval, deliveryStageLabel, executionStateLabel, taskState } from '../lib/workflow'
+import { TaskExecutionBadges } from '../components/TaskExecutionBadges'
+import type { TaskExecutionHint, TaskExecutionInfo } from '../../shared/kettu'
 import '../styles/inbox.css'
 import '../styles/projects.css'
 
-type OverviewTask = {
+type OverviewTask = TaskExecutionInfo & {
+  executionHint?: TaskExecutionHint
   id: number
   title: string
   status: string
@@ -15,7 +18,7 @@ type OverviewTask = {
   queueState?: string
 }
 
-type OverviewLease = {
+type OverviewLease = TaskExecutionInfo & {
   id: number
   taskId: number
   taskTitle: string
@@ -327,8 +330,9 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
                         <button type="button" className="btn btn-ghost btn-sm" onClick={() => openTask(lease.taskId)}>
                           #{lease.taskId} · {lease.taskTitle}
                         </button>
-                        <span className={'proj-badge ' + (lease.state === 'expired' ? 'proj-badge-high' : 'proj-badge-ok')}>
-                          {t('租约 #{attempt}', { attempt: lease.attemptNo })} · {attemptState(lease.state)}
+                        <span className={'proj-badge ' + (lease.executionState === 'recovery' ? 'proj-badge-high' : 'proj-badge-ok')}>
+                          {t('租约 #{attempt}', { attempt: lease.attemptNo })} · {lease.state !== 'expired' && lease.executionState === 'recovery'
+                            ? executionStateLabel('recovery') : attemptState(lease.state)}
                         </span>
                       </div>
                       <div className="collab-meta">
@@ -340,7 +344,7 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
                   {a.activeTasks.map(tk => <div className="collab-task-row" key={tk.id}>
                     <button type="button" className="btn btn-ghost btn-sm" style={{ justifyContent: 'flex-start' }}
                       onClick={() => openTask(tk.id)}>#{tk.id} · {tk.title} ({taskState(tk.status)})</button>
-                    {tk.queueState && tk.queueState !== 'idle' && <span className="proj-badge">{queueState(tk.queueState)}</span>}
+                    <TaskExecutionBadges task={tk} />
                   </div>)}
                   <div className="collab-meta">
                     {a.lastActivityAt && <span>{t('最近活动：{time}', { time: new Date(a.lastActivityAt).toLocaleString(loc) })}</span>}
@@ -353,8 +357,11 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
               })}
             {!!overview.ownerActiveTasks.length && <div className="collab-item">
               <strong>{t('所有者当前任务')} ({overview.ownerActiveTasks.length})</strong>
-              {overview.ownerActiveTasks.slice(0, 5).map(tk => <button type="button" key={tk.id} className="btn btn-ghost btn-sm" style={{ justifyContent: 'flex-start' }}
-                onClick={() => openTask(tk.id)}>#{tk.id} · {tk.title}</button>)}
+              {overview.ownerActiveTasks.slice(0, 5).map(tk => <div className="collab-task-row" key={tk.id}>
+                <button type="button" className="btn btn-ghost btn-sm" style={{ justifyContent: 'flex-start' }}
+                  onClick={() => openTask(tk.id)}>#{tk.id} · {tk.title} ({taskState(tk.status)})</button>
+                <TaskExecutionBadges task={tk} />
+              </div>)}
             </div>}
           </div>
         </section>

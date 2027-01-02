@@ -2,18 +2,29 @@ import { useLayoutEffect, useState } from 'react'
 import { Unlink } from 'lucide-react'
 import { request } from '../lib/api'
 import { t } from '../lib/i18n'
-import { taskPriorities, taskState } from '../lib/workflow'
+import { executionStateLabel, taskPriorities, taskState } from '../lib/workflow'
+import { taskExecutionStates, type TaskExecutionCounts } from '../../shared/kettu'
+import { TaskExecutionBadges } from '../components/TaskExecutionBadges'
 import { assignee, deadline, taskStatuses, useAssignees, type Task } from './TasksPage'
 
 export type Progress = Record<'todo' | 'doing' | 'in_review' | 'done' | 'cancelled' | 'blocked', number>
 type Page = { items: Task[]; total: number; nextCursor: string | null }
 
-export function ProjectProgress({ counts }: { counts: Progress }) {
+export function ProjectProgress({ counts, execution }: { counts: Progress; execution: TaskExecutionCounts }) {
   const total = counts.todo + counts.doing + counts.in_review + counts.done
   return <div className="proj-progress">
+    <div className="proj-form-inline">
+      <strong>{t('执行阶段')}</strong>
+      {(['recovery', 'running', 'queued', 'manual', 'awaiting_review'] as const).map(key =>
+        <span key={key} data-execution={key}
+          className={'proj-badge' + (key === 'recovery' && execution[key] ? ' proj-badge-high' : '')}>
+          {executionStateLabel(key)} {execution[key]}
+        </span>)}
+    </div>
     <strong>{t('已完成 / 非取消任务')} · {counts.done} / {total}</strong>
     <progress aria-label={t('已完成 / 非取消任务')} max={total || 1} value={counts.done} />
     <div className="proj-form-inline">
+      <strong>{t('业务状态')}</strong>
       {Object.entries(counts).map(([key, n]) => <span key={key} className="proj-badge" data-status={key}>
         {key === 'blocked' ? t('其中受阻') : taskState(key)} {n}</span>)}
     </div>
@@ -24,6 +35,7 @@ function TaskRow({ task, open }: { task: Task; open: (id: number) => void }) {
   return <button className="proj-task-row" onClick={() => open(task.id)}>
     <strong>#{task.id} · {task.title}</strong>
     <span className="ib-meta">
+      <TaskExecutionBadges task={task} />
       <span className="ib-source">{taskState(task.status)}</span>
       <span className={task.priority === 'high' ? 'ib-high' : ''}>{taskPriorities()[task.priority]}</span>
       <span className={task.overdue ? 'ib-high' : ''}>{task.overdue && t('逾期')} {deadline(task) || t('无截止时间')}</span>
@@ -33,7 +45,7 @@ function TaskRow({ task, open }: { task: Task; open: (id: number) => void }) {
   </button>
 }
 
-const defaults = { status: '', priority: '', view: '', assignee: '', q: '' }
+const defaults = { status: '', execution: '', priority: '', view: '', assignee: '', q: '' }
 type QueueProps = { projectId: number; revision: number; open: (id: number) => void }
 
 export function ProjectPriority({ projectId, revision, open }: QueueProps) {
@@ -92,6 +104,7 @@ export function ProjectTasks({ projectId, revision, busy, unlink, open }: QueueP
   }, [query, revision, cursor, epoch])
   const choices = [
     ['status', t('全部状态'), { ...taskStatuses(), blocked: t('受阻') }],
+    ['execution', t('全部执行阶段'), Object.fromEntries(taskExecutionStates.map(key => [key, executionStateLabel(key)]))],
     ['priority', t('全部优先级'), taskPriorities()],
     ['view', t('全部截止时间'), { today: t('今天'), overdue: t('逾期'), undated: t('无截止时间') }],
     ['assignee', t('全部负责人'), { owner: t('自己'), ...Object.fromEntries(agents.map(a => [a.id, a.name + ' #' + a.id])) }],
@@ -102,7 +115,7 @@ export function ProjectTasks({ projectId, revision, busy, unlink, open }: QueueP
     <div className="proj-form-inline">
       <input className="input" type="search" aria-label={t('搜索标题或说明')} placeholder={t('搜索标题或说明')}
         maxLength={200} value={filters.q} onChange={e => set({ ...filters, q: e.target.value })} />
-      {choices.map(([key, label, options]) => <select key={key} className="input" aria-label={label} value={filters[key]}
+      {choices.map(([key, label, options]) => <select key={key} name={key} className="input" aria-label={label} value={filters[key]}
         onChange={e => set({ ...filters, [key]: e.target.value })}>
         <option value="">{label}</option>
         {Object.entries(options).map(([k, v]) => <option key={k} value={k}>{v}</option>)}

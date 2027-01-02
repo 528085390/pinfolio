@@ -5,6 +5,7 @@ import { notePreviewLabels, t } from '../../../i18n.js'
 import { noteHeading } from '../../../../shared/note-preview.js'
 import { authorize, type Agent } from '../../identity/domain/agent.js'
 import { identity, taskRange, visible } from '../../identity/infrastructure/agent-store.js'
+import { activeAttemptColumns, activeAttemptJoin, presentExecution } from '../../tasks/infrastructure/task-execution.js'
 import {
   conflict,
   emptyCounts,
@@ -358,13 +359,20 @@ function* materials(row: Row, cursor: number | undefined, catalog: ProjectCatalo
   const id = positiveId(row.id)
   const counts = yield* ownerCounts(id)
   const taskProgress = { todo: 0, doing: 0, in_review: 0, done: 0, cancelled: 0, blocked: 0 }
-  const totals = yield query(`SELECT status, COUNT(*) AS n, MAX(updated_at) AS latest,
+  const taskExecution = { recovery: 0, running: 0, queued: 0, manual: 0, awaiting_review: 0 }
+  const now = Date.now()
+  // 无活跃尝试的任务按业务和队列状态聚合，有尝试的逐条核对租约与回执。
+  const totals = yield query(`SELECT tasks.status, tasks.queue_state, ${activeAttemptColumns},
+    COUNT(*) AS n, MAX(tasks.updated_at) AS latest,
     SUM(CASE WHEN EXISTS(SELECT 1 FROM task_dependencies d JOIN tasks parent ON parent.id=d.depends_on_task_id
       WHERE d.task_id=tasks.id AND parent.status<>'done') THEN 1 ELSE 0 END) AS blocked
-    FROM tasks WHERE project_id=? GROUP BY status`, id)
+    FROM tasks ${activeAttemptJoin} WHERE tasks.project_id=?
+    GROUP BY tasks.status, tasks.queue_state, active_qa.id`, id)
   let updatedAt = iso(row.updated_at)
   for (const item of totals) {
-    taskProgress[item.status as keyof typeof taskProgress] = Number(item.n)
+    taskProgress[item.status as keyof typeof taskProgress] += Number(item.n)
+    const { executionState } = presentExecution(item, now)
+    if (executionState !== 'todo' && executionState !== 'closed') taskExecution[executionState] += Number(item.n)
     taskProgress.blocked += Number(item.blocked)
     if (iso(item.latest) > updatedAt) updatedAt = iso(item.latest)
   }
@@ -377,7 +385,7 @@ function* materials(row: Row, cursor: number | undefined, catalog: ProjectCatalo
     if (resolved) { links.push(resolved); grouped[resolved.kind].push(resolved) }
   }
   const [phase] = yield query('SELECT value FROM settings WHERE key=?', phaseKey(id))
-  return { ...formatSummary(row, counts), updatedAt, phase: String(phase?.value ?? ''), taskProgress,
+  return { ...formatSummary(row, counts), updatedAt, phase: String(phase?.value ?? ''), taskProgress, taskExecution,
     links, grouped, nextCursor: rows.length > 20 ? String(rows[19].id) : null }
 }
 

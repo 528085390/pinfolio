@@ -14,6 +14,8 @@ export const projects: Dict = {
   '新建待办': 'New to-do',
   '关联已有资料': 'Link existing resources',
   '已完成 / 非取消任务': 'Done / non-cancelled tasks',
+  '业务状态': 'Workflow status',
+  '最后外部状态 · {status}': 'Last external status · {status}',
   '其中受阻': 'Blocked (included above)',
   '前置任务未完成': 'Waiting for prerequisite',
   '原记录已创建，关联已失效。请核对原记录后手动关联。': 'The original was created but its link is unavailable. Check it before linking manually.',

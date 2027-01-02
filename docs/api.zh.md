@@ -319,11 +319,11 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 
 ### 项目工作台（#40）
 
-所有者请求 `GET /api/projects/:id?materials=1`。非任务关联按 ID 倒序，每页 20 项，`links` 和 `grouped` 仅含当前页。续页将 `nextCursor` 原样传给 `cursor`，末页为 null。`counts` 是全部六类关联计数，含失效关联。`taskProgress` 按 `tasks.project_id` 汇总全部任务，`blocked` 表示有未完成前置的任务，与五个状态重叠。最近更新取项目与所属任务的最新更新时间。PATCH 带项目 `version` 可设置 `phase`（最多 80 字符，默认空串）。原详情及 Agent 授权投影不变。
+所有者请求 `GET /api/projects/:id?materials=1`。非任务关联按 ID 倒序，每页 20 项，`links` 和 `grouped` 仅含当前页。续页将 `nextCursor` 原样传给 `cursor`，末页为 null。`counts` 是全部六类关联计数，含失效关联。`taskProgress` 按 `tasks.project_id` 汇总全部任务，`blocked` 表示有未完成前置的任务，与五个状态重叠。独立的 `taskExecution` 汇总全项目的 `recovery`、`running`、`queued`、`manual` 和 `awaiting_review`，排除普通待办和已关闭任务。最近更新取项目与所属任务的最新更新时间。PATCH 带项目 `version` 可设置 `phase`（最多 80 字符，默认空串）。原详情及 Agent 授权投影不变。
 
 项目内创建必传 `Idempotency-Key`。便签传 `{content,pinned?,version}`，沿用正文附件引用，默认 normal。任务走 `POST /api/tasks`，创建字段增加 `projectId`、`projectVersion`，返回原任务回执。项目不存在或已归档返回 404，版本不符或同键异参返回 409。资源、成员关系与回执同事务提交。响应丢失时用同一身份、原键和原请求重试。关联已解除时重放返回 409 和原 `resourceId`，不会自动重新关联。已有资源逐个调用 links，重复关联返回 `created:false`。
 
-所有者 `GET /api/tasks` 新增正整数 `projectId` 和 `blocked=true`。与状态、优先级、负责人、关键词和截止队列取交集，同一集合计数和分页。指定项目还支持 `view=undated`（无截止）及 `view=next`（排除完成和取消，按既有优先级、截止、ID 排序）。受阻任务带首个未完成前置标题 `blocker`。任务保存视图复用版本 1 的 `projectId`，增加可选布尔值 `blocked`（true 时仅受阻）。旧筛选不补默认字段，`sv1` 仍绑定完整筛选、排序和命中集合。Agent 任务接口不接收新字段。
+所有者 `GET /api/tasks` 新增正整数 `projectId` 和 `blocked=true`。与状态、执行阶段（`execution=running|recovery|queued|manual`）、优先级、负责人、关键词和截止队列取交集，同一集合计数和分页。指定项目还支持 `view=undated`（无截止）及 `view=next`（排除完成和取消，按既有优先级、截止、ID 排序）。受阻任务带首个未完成前置标题 `blocker`。任务保存视图复用版本 1 的 `projectId`，增加可选布尔值 `blocked`（true 时仅受阻）。旧筛选不补默认字段，`sv1` 仍绑定完整筛选、排序和命中集合。Agent 任务接口不接收新字段。
 
 所有者 `GET /api/tasks` 新增只读参数 `execution`（`running` / `recovery` / `queued` / `manual`），用于在不改变业务状态机与租约的前提下将真实执行阶段与业务状态（`todo`/`doing`）分开呈现（#54）：
 - `running`：开放任务且存在有效活跃租约（`queue_attempts.state IN ('leased','running')`、`lease_until > now`、派生阶段为 `claimed`/`running`/`waiting_user`/`delivering`）。

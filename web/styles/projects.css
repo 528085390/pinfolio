@@ -99,6 +99,7 @@
 .proj-next h4 { margin: 0; color: var(--accent-strong); font-size: 13px; }
 .proj-next .proj-task-row { width: 100%; margin-top: 5px; }
 .proj-group { grid-template-columns: minmax(0, 1fr); }
+.proj-tasks select[name="execution"] { flex-basis: 210px; }
 .proj-head > div, .proj-head .ib-meta, .proj-task-row .ib-meta { min-width: 0; flex-wrap: wrap; }
 @media (max-width: 960px) {
   .proj-layout > .proj-card:first-child { max-height: 220px; overflow-y: auto; }

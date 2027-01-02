@@ -76,6 +76,7 @@ export function deriveAttemptStage(attempt: {
 
 export const taskExecutionStates = ['running', 'recovery', 'queued', 'manual'] as const
 export type TaskExecutionState = typeof taskExecutionStates[number]
+export type TaskExecutionCounts = Record<TaskExecutionState | 'awaiting_review', number>
 export type TaskExecutionBucket = TaskExecutionState | 'awaiting_review' | 'todo' | 'closed'
 export type TaskExecutionStage = DerivedWorkStage | 'queued' | 'manual' | 'awaiting_review' | null
 

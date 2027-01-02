@@ -48,7 +48,7 @@ Select a project or follow a search result or note link. Copy its `/projects?pro
 
 Create an attached Markdown note or a to-do under the displayed project. Open the original record from the confirmation. Notes remain in normal scope until you explicitly move them. Retry an uncertain request with its original key during this signed-in session. Refresh and review a version conflict before resubmitting. Search existing resources by type, confirm a single link or select across pages. You can cancel and restore the selection within the current project and type. Check the list before confirming. Retries skip confirmed entries. Select-all for note scope covers only loaded documents.
 
-The top task shows priority, deadline, assignee and the first unfinished prerequisite. Open the original task to review or return a delivery. Filter tasks by status, priority, due date and assignee while the summary continues to cover the full project. In Tasks, select a project and optionally restrict results to blocked tasks, then save the current view.
+The overview, top task and task list distinguish execution stage from workflow status. Expired leases and unknown outcomes require recovery. An external cancellation leaves workflow status unchanged. The top task shows priority, deadline, assignee and the first unfinished prerequisite. Open the original task to review or return a delivery. Filter tasks by status, execution stage, priority, due date and assignee while the summary continues to cover the full project. In Tasks, select a project and optionally restrict results to blocked tasks, then save the current view.
 
 ## Links and backlinks
 

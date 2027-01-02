@@ -3,8 +3,7 @@ import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError } from 
 import { authorize, type Agent } from '../../identity/domain/agent.js'
 import { identity, taskRange, visible } from '../../identity/infrastructure/agent-store.js'
 import { calendar, conflict, id, transition, type Command, type Fields, type Receipt, type Row, type TaskStore } from '../domain/task.js'
-import { decodeTrace } from '../../queue/domain/work-trace.js'
-import { classifyTaskExecution, workErrorCode, type TaskExecutionHint } from '../../../../shared/kettu.js'
+import { activeAttemptJoin, attemptColumns, attemptJoins, presentExecution } from './task-execution.js'
 import { noteHeading } from '../../../../shared/note-preview.js'
 import { notePreviewLabels, t } from '../../../i18n.js'
 
@@ -19,63 +18,12 @@ const blocked = `EXISTS(SELECT 1 FROM task_dependencies d JOIN tasks p ON p.id=d
   WHERE d.task_id=tasks.id AND p.status<>'done')`
 const columns = `tasks.*, ${blocked} AS blocked`
 const select = 'SELECT ' + columns + ' FROM tasks'
-const attemptJoins = `LEFT JOIN queue_attempts active_qa
-    ON active_qa.task_id = tasks.id AND active_qa.state IN ('leased','running')
-  LEFT JOIN queue_attempts latest_qa
-    ON latest_qa.id = (
-      SELECT qa2.id FROM queue_attempts qa2
-      WHERE qa2.task_id = tasks.id
-      ORDER BY qa2.attempt_no DESC, qa2.id DESC
-      LIMIT 1
-    )`
-const attemptColumns = `active_qa.id AS active_attempt_id,
-  active_qa.state AS active_attempt_state,
-  active_qa.lease_until AS active_lease_until,
-  active_qa.last_heartbeat AS active_last_heartbeat,
-  active_qa.progress_summary AS active_progress_summary,
-  active_qa.failure_code AS active_failure_code,
-  latest_qa.state AS latest_attempt_state,
-  latest_qa.lease_until AS latest_lease_until,
-  latest_qa.last_heartbeat AS latest_last_heartbeat,
-  latest_qa.progress_summary AS latest_progress_summary,
-  latest_qa.failure_code AS latest_failure_code`
 const selectWithAttempt = `SELECT ${columns}, ${attemptColumns} FROM tasks ${attemptJoins}`
 
 function present(row: Row, now: ReturnType<typeof calendar>, detail = false, includeHint = false) {
   const nowMs = Date.parse(now.now)
   const dueAt = row.due_at ? iso(row.due_at) : null
   const active = row.status !== 'done' && row.status !== 'cancelled'
-  const queueState = String(row.queue_state ?? 'idle')
-  const hasActiveAttempt = row.active_attempt_id != null
-  const activeTrace = hasActiveAttempt ? decodeTrace(String(row.active_progress_summary ?? '')) : null
-  const activeAttempt = hasActiveAttempt ? {
-    state: String(row.active_attempt_state),
-    leaseUntil: row.active_lease_until ? iso(row.active_lease_until) : null,
-    lastHeartbeat: row.active_last_heartbeat ? iso(row.active_last_heartbeat) : null,
-    kettu: activeTrace,
-  } : null
-  const execution = classifyTaskExecution({ status: String(row.status), queueState }, activeAttempt, nowMs)
-  let executionHint: TaskExecutionHint | undefined
-  if (includeHint && (hasActiveAttempt || execution.executionState === 'recovery')) {
-    const useLatest = !hasActiveAttempt && row.latest_attempt_state != null
-    const trace = hasActiveAttempt
-      ? activeTrace
-      : (useLatest ? decodeTrace(String(row.latest_progress_summary ?? '')) : null)
-    const leaseUntilRaw = hasActiveAttempt ? row.active_lease_until : (useLatest ? row.latest_lease_until : null)
-    const failureRaw = hasActiveAttempt ? row.active_failure_code : (useLatest ? row.latest_failure_code : null)
-    const failureCode = workErrorCode(failureRaw) ? failureRaw : null
-    const attemptStateRaw = hasActiveAttempt ? row.active_attempt_state : (useLatest ? row.latest_attempt_state : null)
-    if (leaseUntilRaw != null || attemptStateRaw != null || failureCode != null || trace) {
-      executionHint = {
-        leaseUntil: leaseUntilRaw ? iso(leaseUntilRaw) : null,
-        attemptState: attemptStateRaw == null ? null : String(attemptStateRaw),
-        failureCode,
-        deliveryStage: trace?.deliveryStage ?? null,
-        deliveryError: trace?.deliveryError ?? null,
-        lastWorkStatus: trace?.status ?? null,
-      }
-    }
-  }
   return { id: id(row.id), title: row.title, priority: row.priority, status: row.status, version: row.version,
     dueDate: row.due_date, dueAt, blocked: !!row.blocked,
     overdue: active && (dueAt ? dueAt < now.now : !!row.due_date && String(row.due_date) < now.today),
@@ -85,11 +33,9 @@ function present(row: Row, now: ReturnType<typeof calendar>, detail = false, inc
     queueMaxAttempts: Number(row.queue_max_attempts ?? 1),
     queueLeaseTtlS: Number(row.queue_lease_ttl_s ?? 300),
     queueFencingEpoch: Number(row.queue_fencing_epoch ?? 0),
-    queueState,
+    queueState: String(row.queue_state ?? 'idle'),
     queueAutoRetry: Boolean(row.queue_auto_retry),
-    executionState: execution.executionState,
-    executionStage: execution.executionStage,
-    ...(executionHint ? { executionHint } : {}),
+    ...presentExecution(row, nowMs, includeHint),
     createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
     ...(detail ? { description: row.description, createdByKind: row.created_by_kind, createdById: row.created_by_id,
       createdByName: row.created_by_name, deliverySummary: row.delivery_summary, reviewNote: row.review_note,
@@ -231,9 +177,7 @@ function* list(filter: Parameters<TaskStore['list']>[0], pg: boolean): Steps<Awa
   const after = typeof cursor === 'object' ? 'WHERE (urgency, deadline, -id) > (?, ?, ?)' : cursor ? 'WHERE id<?' : ''
   if (typeof cursor === 'object') args.push(cursor.rank, cursor.deadline, -cursor.id)
   else if (cursor) args.push(cursor)
-  const eligibleJoin = needsAttemptJoinInWhere
-    ? `LEFT JOIN queue_attempts active_qa ON active_qa.task_id = tasks.id AND active_qa.state IN ('leased','running')`
-    : ''
+  const eligibleJoin = needsAttemptJoinInWhere ? activeAttemptJoin : ''
   // 先限定可见集合，再计数和按完整排序键翻页。项目名只在所有者列表读取。
   const rows = yield query(`WITH eligible AS (
     SELECT tasks.id${sortColumns} FROM tasks ${eligibleJoin} WHERE ${where.join(' AND ')}

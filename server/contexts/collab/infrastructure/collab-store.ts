@@ -5,6 +5,7 @@ import { authorize, type Agent } from '../../identity/domain/agent.js'
 import { identity, taskRange } from '../../identity/infrastructure/agent-store.js'
 import { decodeTrace, workPrefix } from '../../queue/domain/work-trace.js'
 import { deriveAttemptStage } from '../../../../shared/kettu.js'
+import { activeAttemptColumns, attemptColumns, attemptJoins, presentExecution } from '../../tasks/infrastructure/task-execution.js'
 import {
   conflict,
   positiveId,
@@ -65,16 +66,19 @@ function* overview(): Steps<Row> {
     'SELECT id,name,description,scopes,created_at,expires_at,revoked_at,last_used_at FROM agent_tokens ORDER BY id DESC LIMIT 50',
   )
   const activeTaskRows = yield query(
-    `SELECT id,title,status,priority,assignee_kind,assignee_id,assignee_name,due_date,due_at,updated_at,version,queue_state
-     FROM tasks WHERE status IN ('todo','doing') ORDER BY updated_at DESC, id DESC LIMIT 100`,
+    `SELECT tasks.*, ${attemptColumns} FROM (
+       SELECT id,title,status,priority,assignee_kind,assignee_id,updated_at,version,queue_state
+       FROM tasks WHERE status IN ('todo','doing') ORDER BY updated_at DESC, id DESC LIMIT 100
+     ) tasks ${attemptJoins} ORDER BY tasks.updated_at DESC, tasks.id DESC`,
   )
   // 活跃租约上限 100，与令牌（LIMIT 50）及活跃任务（LIMIT 100）保持同口径的汇总容量边界。
   const activeAttemptRows = yield query(
-    `SELECT q.id, q.task_id, t.title AS task_title, q.agent_id, q.attempt_no, q.state, q.lease_until, q.last_heartbeat
-     FROM queue_attempts q
-     JOIN tasks t ON t.id = q.task_id
-     WHERE q.state IN ('leased','running')
-     ORDER BY q.last_heartbeat DESC, q.id DESC LIMIT 100`,
+    `SELECT active_qa.task_id, t.title AS task_title, t.status, t.queue_state,
+       active_qa.agent_id, active_qa.attempt_no, ${activeAttemptColumns}
+     FROM queue_attempts active_qa
+     JOIN tasks t ON t.id = active_qa.task_id
+     WHERE active_qa.state IN ('leased','running')
+     ORDER BY active_qa.last_heartbeat DESC, active_qa.id DESC LIMIT 100`,
   )
   const lastActRows = yield query(
     `SELECT actor_kind, actor_id, MAX(created_at) AS last_at
@@ -87,21 +91,32 @@ function* overview(): Steps<Row> {
   const activeLeasesByAgent = new Map<number, Row[]>()
   for (const r of activeAttemptRows) {
     const agentId = positiveId(r.agent_id)
-    const leaseUntil = iso(r.lease_until)
-    const leaseState = Date.parse(leaseUntil) <= now ? 'expired' : String(r.state)
+    const leaseUntil = iso(r.active_lease_until)
+    const leaseState = Date.parse(leaseUntil) <= now ? 'expired' : String(r.active_attempt_state)
     const list = activeLeasesByAgent.get(agentId) ?? []
     list.push({
-      id: positiveId(r.id),
+      id: positiveId(r.active_attempt_id),
       taskId: positiveId(r.task_id),
       taskTitle: String(r.task_title ?? ''),
       attemptNo: Number(r.attempt_no),
       state: leaseState,
+      ...presentExecution(r, now),
       leaseUntil,
-      lastHeartbeat: iso(r.last_heartbeat),
+      lastHeartbeat: iso(r.active_last_heartbeat),
     })
     activeLeasesByAgent.set(agentId, list)
   }
 
+  const activeTask = (t: Row) => ({
+    id: positiveId(t.id),
+    title: String(t.title),
+    status: String(t.status),
+    priority: String(t.priority),
+    version: Number(t.version),
+    queueState: String(t.queue_state ?? 'idle'),
+    ...presentExecution(t, now, true),
+    updatedAt: iso(t.updated_at),
+  })
   const agents = tokenRows.map(r => {
     const id = positiveId(r.id)
     const parsed = identity(r)
@@ -110,15 +125,7 @@ function* overview(): Steps<Row> {
     const state = revoked ? 'revoked' : expired ? 'expired' : 'active'
     const tasks = activeTaskRows
       .filter(t => String(t.assignee_kind) === 'agent' && String(t.assignee_id) === String(id))
-      .map(t => ({
-        id: positiveId(t.id),
-        title: String(t.title),
-        status: String(t.status),
-        priority: String(t.priority),
-        version: Number(t.version),
-        queueState: String(t.queue_state ?? 'idle'),
-        updatedAt: iso(t.updated_at),
-      }))
+      .map(activeTask)
     return {
       id,
       name: String(r.name),
@@ -133,15 +140,7 @@ function* overview(): Steps<Row> {
 
   const unassignedTasks = activeTaskRows
     .filter(t => String(t.assignee_kind) === 'owner')
-    .map(t => ({
-      id: positiveId(t.id),
-      title: String(t.title),
-      status: String(t.status),
-      priority: String(t.priority),
-      version: Number(t.version),
-      queueState: String(t.queue_state ?? 'idle'),
-      updatedAt: iso(t.updated_at),
-    }))
+    .map(activeTask)
 
   // 2. 待我验收队列 (in_review)
   const reviewRows = yield query(
