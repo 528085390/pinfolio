@@ -1,4 +1,5 @@
 import { Database, Download, Sparkles } from 'lucide-react'
+import { resolveReportedStorage } from '../../../shared/system'
 import { Button, Spinner } from '../../components/ui'
 import { t } from '../../lib/i18n'
 import type { SystemStatus } from '../../lib/api'
@@ -17,9 +18,7 @@ export function DataCard({
   systemLoading: boolean
 }) {
   const pending = systemLoading && !systemStatus
-  const copy = getDataExportCopy(
-    systemStatus?.storage ?? (systemStatus ? { engine: systemStatus.database } : null),
-  )
+  const copy = getDataExportCopy(resolveReportedStorage(systemStatus))
   const engineLabel = pending
     ? '…'
     : copy.engine === 'unknown'

@@ -49,3 +49,28 @@ export function describeStorageCapabilities(engine: unknown): StorageCapabilitie
     backupMethods: ['json-export'],
   }
 }
+
+/**
+ * 统一解析系统状态上报的引擎与存储能力（DataCard 与 SystemStatusCard 共用）。
+ * 若 database 与 storage.engine 同时存在且归一化后不一致，一律降级为 unknown，
+ * 避免两张卡片各读一个字段而自相矛盾。
+ */
+export function resolveReportedStorage(
+  status?: { database?: unknown; storage?: Partial<StorageCapabilities> | null } | null,
+): StorageCapabilities {
+  if (!status) return describeStorageCapabilities('unknown')
+  const dbEngine = normalizeDatabaseEngine(status.database)
+  const hasStorageEngine =
+    status.storage != null &&
+    typeof status.storage === 'object' &&
+    status.storage.engine !== undefined &&
+    status.storage.engine !== null
+  if (hasStorageEngine) {
+    const storageEngine = normalizeDatabaseEngine(status.storage!.engine)
+    if (dbEngine === 'unknown' || storageEngine === 'unknown' || dbEngine !== storageEngine) {
+      return describeStorageCapabilities('unknown')
+    }
+    return describeStorageCapabilities(dbEngine)
+  }
+  return describeStorageCapabilities(dbEngine)
+}

@@ -78,7 +78,17 @@ async function main() {
     })
     assert.equal(created.status(), 201)
 
-    // 1. 真实 SQLite 后端：中文桌面
+    // 1. 真实 SQLite 后端：中文桌面 + 校验 /api/system/status 无敏感连接信息
+    const liveStatusRes = await page.request.get(BASE + '/api/system/status')
+    assert.equal(liveStatusRes.status(), 200)
+    const liveStatus = await liveStatusRes.json()
+    assert.equal(liveStatus.database, 'sqlite')
+    assert.equal(liveStatus.storage?.engine, 'sqlite')
+    assert.equal(liveStatus.storage?.localFile, 'data/pinboard.db')
+    const liveStatusRaw = JSON.stringify(liveStatus)
+    assert.doesNotMatch(liveStatusRaw, /postgres(?:ql)?:\/\//i)
+    assert.doesNotMatch(liveStatusRaw, /(?:^|["\s])(?:[A-Za-z]:\\|\/(?:home|Users|srv|var|tmp)\/)/)
+
     await page.goto(BASE + '/settings', { waitUntil: 'networkidle' })
     await page.locator('[data-testid="settings-data-card"]').waitFor()
     await page.locator('[data-testid="system-status-database"]').waitFor()
@@ -113,6 +123,9 @@ async function main() {
     assert.ok(Array.isArray(exported.tags))
     assert.ok(Array.isArray(exported.fields))
     assert.ok(exported.notes.some((n) => String(n.content).includes(marker)))
+    const exportedRaw = JSON.stringify(exported)
+    assert.doesNotMatch(exportedRaw, /postgres(?:ql)?:\/\//i)
+    assert.doesNotMatch(exportedRaw, /"password"\s*:|"connectionString"\s*:|"dsn"\s*:/i)
 
     // 3. 真实 SQLite 后端：英文桌面
     await setUiLocale(page, 'en')
@@ -192,6 +205,38 @@ async function main() {
     await shot(page, 'issue60-pg-ui-en-desktop.png')
     await shotSystem(page, 'issue60-pg-ui-en-system-desktop.png')
 
+    // 5b. 模拟 PostgreSQL 窄屏 390x844（中英文）
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.waitForTimeout(150)
+    await assertNoOverflow(page, 'pg-mock en 390x844')
+    await setUiLocale(page, 'zh')
+    await page.waitForTimeout(150)
+    await assertNoOverflow(page, 'pg-mock zh 390x844')
+
+    // 5c. 模拟 database 与 storage.engine 冲突：两张卡片统一降级为未知，避免自相矛盾
+    await page.setViewportSize({ width: 1280, height: 860 })
+    await page.unroute('**/api/system/status')
+    const conflictMock = {
+      ...pgStatusMock,
+      database: 'postgresql',
+      storage: {
+        engine: 'sqlite',
+        localFile: 'data/pinboard.db',
+        jsonExportScope: 'logical-subset',
+        backupMethods: ['json-export', 'sqlite-backup'],
+      },
+    }
+    await page.route('**/api/system/status', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(conflictMock) }),
+    )
+    await setUiLocale(page, 'zh')
+    assert.equal((await page.locator('[data-testid="data-card-engine"]').textContent())?.trim(), '未知')
+    assert.equal((await page.locator('[data-testid="system-status-database"]').textContent())?.trim(), '未知')
+    const conflictZh = (await page.locator('[data-testid="settings-data-card"]').textContent()) || ''
+    assert.doesNotMatch(conflictZh, /SQLite/i)
+    assert.doesNotMatch(conflictZh, /PostgreSQL/i)
+    assert.doesNotMatch(conflictZh, /pinboard\.db/i)
+
     // 6. 模拟 unknown / 异常引擎响应：中性说明，不编造引擎，不回显原始敏感值
     await page.unroute('**/api/system/status')
     const unknownMock = {
@@ -224,8 +269,12 @@ async function main() {
     assert.equal(unkEn.includes('leaked_pass'), false)
     assert.equal(CJK.test(unkEn), false)
 
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.waitForTimeout(150)
+    await assertNoOverflow(page, 'unknown en 390x844')
+
     assert.deepEqual(errors, [], 'browser errors: ' + errors.join('; '))
-    console.log('[e2e-issue60] ALL CHECKS PASSED (sqlite real + export + zh/en + desktop/mobile + pg/unknown UI states)')
+    console.log('[e2e-issue60] ALL CHECKS PASSED (sqlite real + export + zh/en + desktop/mobile + pg/conflict/unknown UI states)')
   } finally {
     await browser.close()
   }

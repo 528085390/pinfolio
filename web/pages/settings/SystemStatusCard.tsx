@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, AlertTriangle, RefreshCw } from 'lucide-react'
-import { normalizeDatabaseEngine } from '../../../shared/system'
+import { resolveReportedStorage } from '../../../shared/system'
 import { api, type SystemJob, type SystemStatus } from '../../lib/api'
 import { Button, Spinner } from '../../components/ui'
 import { t } from '../../lib/i18n'
@@ -76,7 +76,7 @@ export type SystemStatusState = ReturnType<typeof useSystemStatus>
 
 export function SystemStatusCard({ state }: { state: SystemStatusState }) {
   const { status, jobs, loading, error, refresh } = state
-  const dbEngine = status ? normalizeDatabaseEngine(status.database) : null
+  const dbEngine = status ? resolveReportedStorage(status).engine : null
 
   const hasAlert = (status?.alerts.length ?? 0) > 0
   const hasFailed = (status?.jobSummary.failed ?? 0) > 0

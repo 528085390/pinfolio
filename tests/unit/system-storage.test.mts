@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import {
   describeStorageCapabilities,
   normalizeDatabaseEngine,
+  resolveReportedStorage,
 } from '../../shared/system.js'
 import { createSystemRoute } from '../../server/shared/interfaces/system-route.js'
 import { getDataExportCopy } from '../../web/pages/settings/data-export.js'
@@ -120,6 +121,47 @@ test('describeStorageCapabilities: returns minimal non-sensitive capabilities pe
     jsonExportScope: 'logical-subset',
     backupMethods: ['json-export'],
   })
+})
+
+test('resolveReportedStorage: degrades to unknown when database and storage.engine disagree', () => {
+  assert.deepEqual(resolveReportedStorage(null), describeStorageCapabilities('unknown'))
+  assert.deepEqual(resolveReportedStorage({ database: 'postgresql' }), describeStorageCapabilities('postgresql'))
+  assert.deepEqual(
+    resolveReportedStorage({
+      database: 'sqlite',
+      storage: { engine: 'sqlite', localFile: 'data/pinboard.db' },
+    }),
+    describeStorageCapabilities('sqlite'),
+  )
+  // Conflict between database and storage.engine must degrade to unknown
+  assert.deepEqual(
+    resolveReportedStorage({
+      database: 'postgresql',
+      storage: { engine: 'sqlite', localFile: 'data/pinboard.db' },
+    }),
+    describeStorageCapabilities('unknown'),
+  )
+  assert.deepEqual(
+    resolveReportedStorage({
+      database: 'sqlite',
+      storage: { engine: 'postgresql', localFile: null },
+    }),
+    describeStorageCapabilities('unknown'),
+  )
+  assert.deepEqual(
+    resolveReportedStorage({
+      database: 'postgresql',
+      storage: { engine: 'unknown', localFile: null },
+    }),
+    describeStorageCapabilities('unknown'),
+  )
+  assert.deepEqual(
+    resolveReportedStorage({
+      database: 'postgres://secret_user:s3cr3t_p4ss@internal-db.example.local:5433/prod_pinfolio',
+      storage: { engine: 'postgresql', localFile: null },
+    }),
+    describeStorageCapabilities('unknown'),
+  )
 })
 
 test('/api/system/status: reports storage capabilities for sqlite, postgresql, and unknown without env leaks', async () => {
