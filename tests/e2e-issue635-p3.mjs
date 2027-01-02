@@ -163,11 +163,14 @@ try {
   await freshPage.reload()
   await freshPage.locator('.today-guide').waitFor()
   await freshPage.getByRole('button', { name: '跳过示例' }).waitFor()
-  // 手动收起后刷新保持收起，可再次打开
+  // 手动收起后刷新保持收起，可再次打开；且 workflow-complete 已完成后不再重复轮询该接口
   await freshPage.locator('.today-guide').getByRole('button', { name: '收起' }).click()
   await freshPage.locator('.today-guide').waitFor({ state: 'detached' })
+  let workflowCalls = 0
+  await freshPage.route('**/api/tasks/workflow-complete', (route) => { workflowCalls += 1; return route.continue() })
   await freshPage.reload()
   await freshPage.getByRole('button', { name: '查看示例' }).waitFor()
+  assert.equal(workflowCalls, 0, 'completed workflow must not keep polling /api/tasks/workflow-complete')
   await freshPage.getByRole('button', { name: '查看示例' }).click()
   await freshPage.locator('.today-guide').waitFor()
   await shot(freshPage, 'p3-today-guide-reopened.png')

@@ -307,6 +307,7 @@ export default function TodayPage(props: Props) {
   const taskRevision = revision + tick
   const [guide, showGuide] = useState(guideVisible)
   const guideTouchedRef = useRef(false)
+  const workflowDoneRef = useRef(false)
   function toggleGuide(visible: boolean) {
     guideTouchedRef.current = true
     if (visible) requestAnimationFrame(() => document.querySelector<HTMLElement>('.today-guide')?.focus())
@@ -315,17 +316,24 @@ export default function TodayPage(props: Props) {
   }
   // 捕获→任务→交付完成后自动收起教程（服务端只读判定是否存在收录来源的已交付任务）。
   useEffect(() => {
+    if (guideTouchedRef.current || workflowDoneRef.current) return
+    try {
+      if (localStorage.getItem(workflowDoneKey) === '1') {
+        workflowDoneRef.current = true
+        return
+      }
+    } catch { /* 隐私模式 */ }
     let alive = true
     request<{ completed: boolean }>('/tasks/workflow-complete').then((res) => {
-      if (!alive || !res.completed || guideTouchedRef.current) return
-      let already = false
+      if (!alive || !res.completed) return
+      workflowDoneRef.current = true
+      if (guideTouchedRef.current) return
       let userShow = false
       try {
-        already = localStorage.getItem(workflowDoneKey) === '1'
         userShow = localStorage.getItem(guideKey) === 'show'
         localStorage.setItem(workflowDoneKey, '1')
       } catch { /* 隐私模式 */ }
-      if (!already && !userShow) {
+      if (!userShow) {
         showGuide(false)
         try { localStorage.setItem(guideKey, 'skip') } catch { /* 隐私模式 */ }
       }
