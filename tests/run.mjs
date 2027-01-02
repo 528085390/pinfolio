@@ -80,7 +80,7 @@ const SUITES = {
     ['e2e-today-recovery', 'e2e-today-recovery.mjs'],
     ['e2e-events', 'e2e-events.mjs'],
     ['e2e-issue635-p1', 'e2e-issue635-p1.mjs'], ['e2e-issue635-p2', 'e2e-issue635-p2.mjs'],
-    ['e2e-issue635-p3', 'e2e-issue635-p3.mjs'], ...AGENT_TAGS],
+    ['e2e-issue635-p3', 'e2e-issue635-p3.mjs'], ['e2e-issue60', 'e2e-issue60.mjs'], ...AGENT_TAGS],
   monitor: [
     ['e2e-monitor-note', 'e2e-monitor-note.mjs'],
     ['e2e-monitor-beat-tip', 'e2e-monitor-beat-tip.mjs'],
