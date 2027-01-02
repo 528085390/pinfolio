@@ -6,8 +6,26 @@ export type Position =
   | { kind: 'service'; id: string }
   | { kind: 'mail'; accountId: number; folder: string; uid: number }
 
+const idScopes = {
+  note: 'notes', asset: 'assets', service: 'services', monitor: 'monitoring', incident: 'monitoring',
+  task: 'tasks', inbox: 'inbox', project: 'projects',
+} as const satisfies Record<Exclude<Position['kind'], 'mail'>, SearchScope>
+
+type IdMatch = { id: number; kind?: keyof typeof idScopes }
+export type SearchFilter = IdMatch | { term: string; excludeId?: number }
 export interface SearchIndex {
-  find(scope: SearchScope, q: string, take: number, after?: Position): Promise<SearchItem[]>
+  find(scope: SearchScope, filter: SearchFilter, take: number, after?: Position): Promise<SearchItem[]>
+}
+
+function isIdKind(kind: unknown): kind is keyof typeof idScopes {
+  return typeof kind === 'string' && Object.hasOwn(idScopes, kind)
+}
+
+function resourceId(term: string): IdMatch | undefined {
+  const match = /^(?:#|([a-z]+):)?([1-9]\d*)$/i.exec(term)
+  if (!match || !positive(Number(match[2]))) return
+  const kind = match[1]?.toLowerCase()
+  if (kind === undefined || isIdKind(kind)) return { id: Number(match[2]), kind }
 }
 
 function positive(n: unknown): n is number {
@@ -38,9 +56,7 @@ function decode(cursor: unknown, scope: SearchScope, q: string): Position | unde
   if (scope === 'mail' && kind === 'mail' && positive(id) && validText(folder) && folder && positive(uid))
     key = { kind, accountId: id, folder, uid }
   if (scope === 'services' && kind === 'service' && validText(id) && id) key = { kind, id }
-  if (positive(id) && ((scope === 'notes' && kind === 'note') || (scope === 'assets' && kind === 'asset') ||
-    (scope === 'tasks' && kind === 'task') || (scope === 'inbox' && kind === 'inbox') ||
-    (scope === 'projects' && kind === 'project') || (scope === 'monitoring' && (kind === 'monitor' || kind === 'incident')))) key = { kind, id }
+  if (positive(id) && isIdKind(kind) && kind !== 'service' && idScopes[kind] === scope) key = { kind, id }
   if (key && cursorFor(q, key) === cursor) return key
 }
 
@@ -54,5 +70,7 @@ export function parseSearch(input: unknown) {
   const term = q.trim()
   const after = cursor === undefined ? undefined : decode(cursor, scopes[0], term)
   if (cursor !== undefined && (!term || !after || scopes.length !== 1)) return
-  return { term, scopes: scopes as SearchScope[], limit, after }
+  const exact = resourceId(term)
+  const exactScope = exact?.kind && idScopes[exact.kind]
+  return { term, scopes: scopes as SearchScope[], limit, after, exact, exactScope }
 }

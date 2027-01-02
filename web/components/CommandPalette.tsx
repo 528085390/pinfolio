@@ -10,8 +10,14 @@ import { t } from '../lib/i18n'
 type Item = { key: string; label: string; sub?: string; group?: string; more?: boolean; busy?: boolean; icon: React.ReactNode; run: () => void }
 
 function detail(hit: SearchItem) {
+  if (hit.kind === 'mail') return t('账号 #{account} · {folder} · UID {uid}', { account: hit.accountId, folder: hit.folder, uid: hit.uid })
+  if (hit.kind === 'incident') return hit.label || t('观测项 {id}', { id: hit.monitorId })
+  const id = hit.exactId ? t({
+    note: '便签 #{id}', asset: '资产 #{id}', service: '服务 #{id}', monitor: '观测项 #{id}',
+    task: '任务 #{id}', inbox: '收件项 #{id}', project: '项目 #{id}',
+  }[hit.kind], { id: hit.id }) : '#' + hit.id
   if (hit.kind === 'note') {
-    const parts: string[] = ['#' + hit.id]
+    const parts: string[] = [id]
     if (hit.noteScope === 'project_only') parts.push(t('项目资料'))
     if (hit.projects?.length) {
       parts.push(
@@ -22,13 +28,14 @@ function detail(hit: SearchItem) {
     }
     return parts.join(' · ')
   }
-  if (hit.kind === 'task') return '#' + hit.id + ' · ' + taskState(hit.status) +
+  if (hit.kind === 'task') return id + ' · ' + taskState(hit.status) +
     (hit.project ? ' · #' + hit.project.id + ' ' + hit.project.name : '')
-  if (hit.kind === 'project') return '#' + hit.id + ' · ' + (hit.archived ? t('已归档') : t('活跃'))
+  if (hit.kind === 'project') return id + ' · ' + (hit.archived ? t('已归档') : t('活跃'))
   if (hit.kind === 'inbox') {
     const states: Record<string,string> = { pending: t('待整理'), converted: t('已转换'), dismissed: t('已忽略') }
-    return '#' + hit.id + ' · ' + states[hit.status]
+    return id + ' · ' + states[hit.status]
   }
+  if (hit.exactId) return id
 }
 
 export function CommandPalette({ onClose, onNavigate, onOpenAsset, onResult }: {
@@ -83,29 +90,34 @@ export function CommandPalette({ onClose, onNavigate, onOpenAsset, onResult }: {
       tasks: t('任务'), inbox: t('收件箱'), projects: t('项目空间'), mail: t('本地邮件') }
     const icons = { note: StickyNote, asset: Package, service: Boxes, monitor: Activity, incident: Activity,
       task: ListChecks, inbox: Inbox, project: FolderKanban, mail: Mail }
+    const exact: Item[] = []
     for (const group of groups) {
       const title = titles[group.scope]
-      group.items.forEach((hit, index) => {
+      let heading: string | undefined = title
+      for (const hit of group.items) {
         const Icon = icons[hit.kind]
         const isMail = hit.kind === 'mail'
-        out.push({
+        const target = hit.exactId ? exact : out
+        target.push({
           key: isMail ? JSON.stringify([hit.accountId, hit.folder, hit.uid]) : hit.kind + ':' + hit.id,
-          group: index === 0 ? title : undefined,
+          group: hit.exactId ? undefined : heading,
           label: hit.kind === 'incident' ? t('故障记录 #{id}', { id: hit.id }) : hit.label || (isMail ? t('（无主题）') : title),
-          sub: isMail ? t('账号 #{account} · {folder} · UID {uid}', { account: hit.accountId, folder: hit.folder, uid: hit.uid })
-            : hit.kind === 'incident' ? hit.label || t('观测项 {id}', { id: hit.monitorId }) : detail(hit),
+          sub: detail(hit),
           icon: <Icon size={15} />,
           run: () => onResult(hit),
         })
-      })
+        if (!hit.exactId) heading = undefined
+      }
       if (group.nextCursor) out.push({
+        group: heading,
         key: 'more:' + group.scope, more: true, busy: group.more === 'loading',
         label: group.more === 'loading' ? t('搜索中…') : group.more === 'error'
           ? t('加载失败，重试加载{group}', { group: title }) : t('加载更多{group}', { group: title }),
         icon: <ChevronDown size={15} />, run: () => loadMore(group),
       })
     }
-    return out
+    if (exact.length) exact[0].group = t('精确匹配 ID')
+    return [...exact, ...out]
   }, [q, groups, loadMore, onNavigate, onOpenAsset, onResult])
 
   useEffect(() => { setSel(0) }, [q, mail])

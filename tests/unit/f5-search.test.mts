@@ -52,6 +52,14 @@ const fixture = `
     (2,'INBOX',1,'跨组 forbidden','','','','[]',CURRENT_TIMESTAMP);
   INSERT INTO mail_bodies (account_id,uid,text,html,fetched_at) VALUES (1,1,'forbidden','forbidden',CURRENT_TIMESTAMP);
   INSERT INTO mail_local_read (account_id,uid,read_at) VALUES (1,2,CURRENT_TIMESTAMP);
+  UPDATE notes SET scope='project_only' WHERE id=1;
+  INSERT INTO project_links (project_id,kind,resource_id,created_at) VALUES (1,'note','1',CURRENT_TIMESTAMP);
+  UPDATE projects SET archived=TRUE WHERE id=2;
+  INSERT INTO tasks (title,description,created_by_kind,created_by_id,created_at,updated_at) VALUES
+    ('Reference #1','','owner','owner',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
+    ('Reference','abc1 and #1 and note:1','owner','owner',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+  INSERT INTO monitors (id,name,type,created_at,updated_at)
+    VALUES (2,'Reference #1','http',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
 `
 
 function isolated(t: TestContext) {
@@ -77,11 +85,14 @@ async function contract(t: TestContext, app: Hono, read: (sql: string) => Promis
     assert.equal(res.headers.get('cache-control'), 'no-store', String(status))
   }
   expectError(await post({ q: '跨组' }), 401)
+  expectError(await post({ q: 'note:1' }), 401)
   cookie = setup.headers.get('set-cookie')!.split(';')[0]
   const { token } = await (await post({ name: 'legacy' }, '/api/auth/tokens')).json() as { token: string }
   assert.ok(token)
   expectError(await app.request(path, { method: 'POST', body: JSON.stringify({ q: '跨组' }),
     headers: { Cookie: cookie, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' } }), 403)
+  expectError(await app.request(path, { method: 'POST', body: JSON.stringify({ q: '#1' }),
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' } }), 403)
   expectError(await post({}, path, 'text/plain'), 415)
   expectError(await post({ q: 'x'.repeat(32 * 1024) }), 413)
   const search = async (body: unknown) => {
@@ -106,6 +117,44 @@ async function contract(t: TestContext, app: Hono, read: (sql: string) => Promis
   assert.deepEqual(all[4].items[1], { kind: 'task', id: 1, label: '跨组 Alpha %_!\\', status: 'todo',
     project: { id: 1, name: '跨组 Alpha %_!\\' } })
   assert.deepEqual(all[3].items.map(i => i.kind), ['monitor', 'incident', 'incident'])
+  for (const term of ['1', '#1']) {
+    const groups = await search({ q: term })
+    assert.deepEqual(groups.map(g => g.scope), [...defaultScopes])
+    const exact = groups.flatMap(g => g.items.filter(i => i.exactId))
+    assert.deepEqual(exact.map(i => i.kind), ['note', 'asset', 'service', 'monitor', 'incident', 'task', 'inbox', 'project'])
+    assert.deepEqual(exact[0], { ...all[0].items[1], exactId: true })
+    assert.ok(exact[0].kind === 'note' && exact[0].noteScope === 'project_only' && exact[0].projects?.[0].id === 1)
+    assert.deepEqual(groups.flatMap(g => g.items.filter(i => !i.exactId)).map(i => i.label),
+      ['Reference #1', 'Reference', 'Reference #1'])
+    for (const [scope, expected] of [
+      ['tasks', ['task:1', 'task:4', 'task:3']],
+      ['monitoring', ['monitor:1', 'incident:1', 'monitor:2']],
+    ] as const) {
+      let cursor
+      for (const key of expected) {
+        const [page] = await search({ q: term, scopes: [scope], limit: 1, cursor })
+        assert.equal(page.items.length, 1)
+        const [hit] = page.items
+        assert.ok(hit.kind !== 'mail')
+        assert.equal(hit.kind + ':' + hit.id, key)
+        assert.equal(!!hit.exactId, hit.id === 1)
+        cursor = page.nextCursor
+      }
+      assert.equal(cursor, null)
+    }
+  }
+  for (const item of (await search({ q: '#1' })).flatMap(g => g.items.filter(i => i.exactId))) {
+    const typed = await search({ q: item.kind + ':1', scopes: searchScopes })
+    assert.deepEqual(typed.flatMap(g => g.items), [item])
+  }
+  assert.deepEqual((await search({ q: '1', scopes: ['mail'] }))[0].items, [])
+  assert.deepEqual((await search({ q: 'note:1', scopes: ['tasks'] }))[0].items, [])
+  assert.deepEqual((await search({ q: 'note:3' })).flatMap(g => g.items), [])
+  assert.deepEqual((await search({ q: '#3', scopes: ['notes'] }))[0].items, [])
+  assert.deepEqual((await search({ q: 'project:2' })).flatMap(g => g.items),
+    [{ kind: 'project', id: 2, label: 'Beta', archived: true, exactId: true }])
+  assert.deepEqual((await search({ q: 'abc1' })).flatMap(g => g.items),
+    [{ kind: 'task', id: 4, label: 'Reference', status: 'todo' }])
   for (const group of all) {
     const scopes = [group.scope]
     const items = []
@@ -149,6 +198,7 @@ test('F5 SQLite HTTP contract with isolated ledger', async t => {
   process.env.PINBOARD_TEST_MODE = '1'
   process.env.SERVICES_FILE = join(dir, 'services.json')
   writeFileSync(process.env.SERVICES_FILE, JSON.stringify({ services: [
+    { id: '1', name: 'Numeric' },
     { id: 'svc-a', name: '跨组 Alpha %_!\\' }, { id: 'svc-b', name: 'Beta', summary: '跨组' },
   ] }))
   const { DATA_DIR } = await import('../../server/shared/infrastructure/paths.js')
@@ -175,7 +225,7 @@ test('F5 PostgreSQL 17 HTTP contract', localPgOnly, async t => {
     const container = await createPgAppContainer({ pool, dataDir, testMode: true, ownsPool: false })
     try {
       await pool.query(fixture + `INSERT INTO services(id,name,summary) VALUES
-        ('svc-a','跨组 Alpha %_!\\',''),('svc-b','Beta','跨组');`)
+        ('1','Numeric',''),('svc-a','跨组 Alpha %_!\\',''),('svc-b','Beta','跨组');`)
       await contract(t, createPgHonoApp(container), async sql => (await pool.query(sql)).rows)
     } finally { await container.close() }
   }))

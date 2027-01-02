@@ -4,7 +4,7 @@ export type SearchScope = typeof searchScopes[number]
 export type SearchRequest = { q: string; scopes?: readonly SearchScope[]; cursor?: string; limit?: number }
 
 export type MailTarget = { accountId: number; folder: string; uid: number }
-export type SearchItem = { label: string } & (
+export type SearchItem = { label: string; exactId?: true } & (
   | { kind: 'note'; id: number; noteScope?: 'normal' | 'project_only'; projects?: Array<{ id: number; name: string; archived: boolean }> }
   | { kind: 'asset' | 'monitor'; id: number }
   | { kind: 'task'; id: number; status: string; project?: { id: number; name: string } }

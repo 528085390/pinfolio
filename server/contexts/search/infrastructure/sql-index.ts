@@ -2,7 +2,7 @@ import type { SearchItem, SearchScope } from '../../../../shared/search.js'
 import { redactSecrets } from '../../../secrets/crypto.js'
 import { notePreviewLabels, t } from '../../../i18n.js'
 import { noteHeading, noteSummary } from '../../../../shared/note-preview.js'
-import type { Position, SearchIndex } from '../domain/query.js'
+import type { Position, SearchFilter, SearchIndex } from '../domain/query.js'
 
 type Row = Record<string, unknown>
 type Execute = (sql: string, args: (string | number)[]) => Promise<readonly Row[]>
@@ -19,11 +19,12 @@ function number(value: unknown) {
 }
 
 // SQLite 服务沿用 JSON 台账。按 UTF-8 字节比较，与 PG 的 C 排序相同。
-function ledgerPage(services: Service[], q: string, take: number, after?: Position): SearchItem[] {
+function ledgerPage(services: Service[], filter: SearchFilter, take: number, after?: Position): SearchItem[] {
   const fold = (s: string) => s.replace(/[A-Z]/g, c => c.toLowerCase())
-  const term = fold(q)
+  const term = 'term' in filter ? fold(filter.term) : ''
   const before = after?.kind === 'service' ? Buffer.from(after.id) : null
-  return services.filter(s => (!before || Buffer.compare(Buffer.from(s.id), before) < 0) &&
+  return services.filter(s => 'id' in filter ? s.id === String(filter.id) :
+    s.id !== filter.excludeId?.toString() && (!before || Buffer.compare(Buffer.from(s.id), before) < 0) &&
     [s.id, s.name, s.summary].some(field => fold(field).includes(term)))
     .sort((a, b) => Buffer.compare(Buffer.from(b.id), Buffer.from(a.id)))
     .slice(0, take).map(s => ({ kind: 'service', id: s.id, label: label(s.name) }))
@@ -33,10 +34,10 @@ function ledgerPage(services: Service[], q: string, take: number, after?: Positi
 export class SqlSearchIndex implements SearchIndex {
   constructor(private dialect: 'pg' | 'sqlite', private execute: Execute, private ledger?: () => Service[]) {}
 
-  async find(scope: SearchScope, q: string, take: number, after?: Position): Promise<SearchItem[]> {
+  async find(scope: SearchScope, filter: SearchFilter, take: number, after?: Position): Promise<SearchItem[]> {
     const pg = this.dialect === 'pg'
     const binary = pg ? ' COLLATE "C"' : ''
-    const pattern = '%' + q.replace(/[!%_]/g, '!$&') + '%'
+    const pattern = 'term' in filter ? '%' + filter.term.replace(/[!%_]/g, '!$&') + '%' : ''
     const page = (columns: string, source: string, fields: string[], keys: string[],
       values: (number | string)[], where = 'TRUE', count = take) => {
       const args: (number | string)[] = []
@@ -44,10 +45,11 @@ export class SqlSearchIndex implements SearchIndex {
         args.push(value)
         return pg ? '$' + args.length : '?'
       }
-      const match = fields.map(field =>
+      const match = 'id' in filter ? `${keys[0]} = ${bind(filter.id)}` : fields.map(field =>
         `${field}${binary} ${pg ? 'ILIKE' : 'LIKE'} ${bind(pattern)} ESCAPE '!'`).join(' OR ')
+      const exclude = 'term' in filter && filter.excludeId ? ` AND ${keys[0]} <> ${bind(filter.excludeId)}` : ''
       const seek = values.length ? ` AND (${keys.join(',')}) < (${values.map(bind).join(',')})` : ''
-      return this.execute(`SELECT ${columns} FROM ${source} WHERE ${where} AND (${match})${seek}
+      return this.execute(`SELECT ${columns} FROM ${source} WHERE ${where} AND (${match})${exclude}${seek}
         ORDER BY ${keys.map(k => k + ' DESC').join(',')} LIMIT ${bind(count)}`, args)
     }
 
@@ -99,18 +101,19 @@ export class SqlSearchIndex implements SearchIndex {
         return rows.map(r => ({ kind: 'asset', id: number(r.id), label: label(r.name) }))
       }
       case 'services': {
-        if (this.ledger) return ledgerPage(this.ledger(), q, take, after)
+        if (this.ledger) return ledgerPage(this.ledger(), filter, take, after)
         const rows = await page('id, name', 'services', ['id', 'name', 'summary'], ['id' + binary], ids)
         return rows.map(r => ({ kind: 'service', id: String(r.id), label: label(r.name) }))
       }
       case 'monitoring': {
         // 两段键集，观测项耗尽后再查故障，不做跨表全量合并排序。
         const results: SearchItem[] = []
-        if (after?.kind !== 'incident') {
+        const kind = 'id' in filter ? filter.kind : undefined
+        if (after?.kind !== 'incident' && kind !== 'incident') {
           const rows = await page('id, name', 'monitors', ['name', 'group_name'], ['id'], ids)
           for (const r of rows) results.push({ kind: 'monitor', id: number(r.id), label: label(r.name) })
         }
-        if (results.length < take) {
+        if (results.length < take && kind !== 'monitor') {
           const rows = await page('i.id, i.monitor_id, m.name', 'incidents i LEFT JOIN monitors m ON m.id=i.monitor_id',
             ['m.name', 'i.kind', 'CAST(i.id AS TEXT)'], ['i.id'], after?.kind === 'incident' ? ids : [],
             'TRUE', take - results.length)

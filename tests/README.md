@@ -87,6 +87,7 @@ For the [restore drill tests](unit/pg-restore-drill.test.mts), set `PG_BIN_DIR` 
 - 首页[队列布局回归](e2e-today-layout.mjs)（#55）随默认 `core` 和 `ci` 运行。构建后可设置 `E2E_ONLY=e2e-today-layout` 再执行 `node tests/run.mjs --only=ci`。与 #54 共用[独立空库夹具](today-fixture.mjs)，分别在 1280×800 和 390×844 检查八条待办的首屏可见条数、空状态跳转、刷新后各队列优先级和横向溢出，并验证示例收起与收录回执。
 - 首页执行状态与待恢复警示的 [浏览器测试](e2e-today-recovery.mjs)（Issue #54）已纳入 `ci` 分组，也可用 `--only=recovery` 或 `E2E_ONLY=e2e-today-recovery node tests/run.mjs --only=ci` 单独执行；脚本自带独立空库与回环端口，不依赖共享 CI 库夹具。
 - F5 用 [双库契约测试](unit/f5-search.test.mts) 验证 SQLite 和 PG17，显式用 `PG_BIN_DIR` 指向 17.x 二进制目录。CI 组覆盖面板、便签、资产、观测、故障、邮件定位和语言切换，服务跳转用 `--only=services`。
+- 构建后设置 `E2E_ONLY=e2e-search-id` 并运行 `node tests/run.mjs --only=ci`。[编号搜索](e2e-search-id.mjs)使用独立空库，验证同号项目资料、任务和项目的选择、文字引用续页和键盘返回。可将 `E2E_SEARCH_SCREENSHOTS` 指向截图目录，保存中英文桌面与窄屏结果。
 - `pnpm test:mail` 选择 mail 组，先在 [fakeimap](fakeimap/package.json) 目录运行 `npm ci`。默认由 runner 自建隔离实例。若自备已设测试密码的隔离实例，须将 `MAIL_E2E_BASE` 和 `E2E_BASE` 设为该实例同一地址，`PINBOARD_TOKEN` 设为该隔离实例签发的令牌，`PINBOARD_PASSWORD` 仅用测试值。两个地址不一致时 runner 拒绝运行。IMAP 替身只监听回环地址。
 
 ## 探针安全专项
