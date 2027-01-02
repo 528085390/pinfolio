@@ -71,7 +71,7 @@ export class TagsUseCases {
     if (scopeRaw !== 'normal' && scopeRaw !== 'project_only' && scopeRaw !== 'all') {
       throw new ValidationError('Invalid note scope filter', { code: 'invalid_scope', includeCode: true })
     }
-    const archived = raw.archived === '1' || raw.archived === 'true' || raw.archived === 'true'
+    const archived = raw.archived === '1' || raw.archived === 'true'
     return { scope: scopeRaw, archived, counts: await this.repo.noteCounts({ archived, scope: scopeRaw }) }
   }
 

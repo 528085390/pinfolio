@@ -37,6 +37,7 @@ test('isSensitiveNoteContent / shouldMaskNotePreview: untitled or sensitive coll
   assert.equal(isSensitiveNoteContent(plainUntitled), false)
   assert.equal(isSensitiveNoteContent(secretUrl), true)
   assert.equal(isSensitiveNoteContent('password: abc123'), true)
+  assert.equal(isSensitiveNoteContent('Authorization: Bearer abc.def.ghi'), true)
   assert.equal(isSensitiveNoteContent('![img](/api/attachments/12)'), false)
   assert.equal(isSensitiveNoteContent('NS45_ALPHA_HEADING_' + 'A'.repeat(90)), false)
   assert.equal(shouldMaskNotePreview(plainUntitled, 0), true, 'untitled notes collapse by default')

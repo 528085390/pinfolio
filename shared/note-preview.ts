@@ -51,7 +51,7 @@ export function redactPreviewSecrets(input: unknown): string {
 export function isSensitiveNoteContent(content: string): boolean {
   const s = String(content ?? '').slice(0, MAX_SCAN)
   if (!s) return false
-  const patterns = [URL_RE, PRIVATE_KEY_RE, TOKEN_RE, SK_RE, GH_RE, JWT_RE, KEY_VALUE_RE, ENC_RE, HEX_TOKEN_RE, MIXED_TOKEN_RE]
+  const patterns = [URL_RE, PRIVATE_KEY_RE, TOKEN_RE, SK_RE, GH_RE, JWT_RE, AUTH_HEADER_RE, BEARER_RE, KEY_VALUE_RE, ENC_RE, HEX_TOKEN_RE, MIXED_TOKEN_RE]
   for (const re of patterns) {
     re.lastIndex = 0
     if (re.test(s)) return true
