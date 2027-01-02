@@ -76,7 +76,7 @@ try {
     const tasks = [], notes = []
     for (let i = 1; i <= 25; i++) {
       tasks.push(await task(i))
-      notes.push(await api('notes', { content: q + i }))
+      notes.push(await api('notes', { content: `# ${q + i}\n正文` }))
     }
     const view = (resourceKind, sort, filter = { q }) =>
       api('views', { name: q + resourceKind + sort, resourceKind, filter, sort })
@@ -143,12 +143,41 @@ try {
       await page.reload()
       await select(note)
       await more.waitFor()
-      await api('notes', { content: q + 26 })
+      await api('notes', { content: `# ${q + 26}\nbody` })
       await conflict(true)
       await titles.first().waitFor()
       assert.equal(await titles.first().textContent(), q + 26)
     }
   }
+
+  // #635 P2-3 回归：未命名便签在保存视图结果中只显示安全标题（中文「无标题」/ 英文「Untitled」），
+  // 不拿正文首行充当标题，且含秘密链接/口令时不泄露原文。
+  const sq = 'SV635-'
+  const secret = 'SYNTHETICVIEWSECRET' + Date.now()
+  await api('notes', { content: `${sq}plain-first-line\nsecond-line` })
+  await api('notes', { content: `${sq} https://example.invalid/reset?token=${secret}\npassword: ${secret}` })
+  const safeView = await api('views', {
+    name: sq + 'safe', resourceKind: 'note', filter: { q: sq }, sort: 'newest',
+  })
+  await page.evaluate(() => localStorage.setItem('pinboard-locale', 'zh'))
+  await page.reload()
+  await select(safeView)
+  await titles.nth(1).waitFor()
+  assert.deepEqual(await titles.allTextContents(), ['无标题', '无标题'])
+  const zhText = await panel.innerText()
+  assert.doesNotMatch(zhText, new RegExp(secret))
+  assert.doesNotMatch(zhText, /example\.invalid/)
+  assert.match(zhText, /\[链接已脱敏\]/)
+  await page.evaluate(() => localStorage.setItem('pinboard-locale', 'en'))
+  await page.reload()
+  await select(safeView)
+  await titles.nth(1).waitFor()
+  assert.deepEqual(await titles.allTextContents(), ['Untitled', 'Untitled'])
+  const enText = await panel.innerText()
+  assert.doesNotMatch(enText, new RegExp(secret))
+  assert.doesNotMatch(enText, /example\.invalid/)
+  assert.match(enText, /\[redacted link\]/)
+  console.log('[e2e-view-paging] #635 P2-3 safe note title & redaction regression OK (zh/en)')
   assert.deepEqual(errors, [])
   console.log('[e2e-view-paging] ALL PASSED')
 } finally {
