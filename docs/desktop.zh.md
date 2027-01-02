@@ -45,7 +45,7 @@
 
 `--drafts-only` 会复制预加载脚本并在同一进程重开队列，追加 `--exe` 也不会改用安装包。打包验收分两轮，第一轮全新安装当前版，第二轮先安装支持草稿的旧版，再带着待发草稿升级。
 
-在 Windows x64 按[测试手册](../tests/README.md)安装依赖，运行 `pnpm build:desktop`。按[打包配置](../electron-builder.yml)核对 `release/pinfolio-Setup-0.16.2.exe` 和 `release/win-unpacked/resources/app.asar`。包内入口 `dist-desktop/main.js` 应能解析到 `desktop/drafts-preload.cjs`。
+在 Windows x64 按[测试手册](../tests/README.md)安装依赖，运行 `pnpm build:desktop`。按[打包配置](../electron-builder.yml)核对 `release/pinfolio-Setup-0.16.3.exe` 和 `release/win-unpacked/resources/app.asar`。包内入口 `dist-desktop/main.js` 应能解析到 `desktop/drafts-preload.cjs`。
 
 编译完成后可用 `pnpm exec electron-builder --win nsis --x64 --publish never` 单独复验打包。配置已统一跳过原生依赖重建，原因和适用范围见[桌面发布验收](release.md#桌面发布验收)。核对 `release/win-unpacked/resources/app-update.yml` 的 GitHub 更新源为 `528085390/pinfolio`。使用独立的 `--user-data-dir` 和回环测试服务启动 `release/win-unpacked/pinfolio.exe`，确认主窗口加载目标站点，断网重开时显示离线页。
 
@@ -116,7 +116,7 @@ node run.mjs bundle
 | `Pinfolio Rust_0.6.5_x64-setup.exe`（NSIS） | 1,765,718 | 1.68 | `DFC90D67895F5C4E495D0781268876C44F1D395B2181FB0CFDEC1E80E86867F1` |
 | `pinfolio-rs.exe` | 5,731,840 | 5.47 | `819D224458A8D79BB21B20701E881CFFA459F98C235742CEB41C736E4C9CD621` |
 
-本次升版至 0.16.2 未重新打包 Rust 预览版。上表数据仅适用于 0.6.5。核对其他提交时，按[发布手册](release.md#rust-预览版复核)取得对应的 Windows 原生工作流产物，以提交和版本均匹配的 `sizes.txt` 为准。
+本次升版至 0.16.3 未重新打包 Rust 预览版。上表数据仅适用于 0.6.5。核对其他提交时，按[发布手册](release.md#rust-预览版复核)取得对应的 Windows 原生工作流产物，以提交和版本均匹配的 `sizes.txt` 为准。
 
 **phx-arm 历史记录（0.6.5）**。下表对应更早的提交 `3343d472df49a9172b26ba10db2e64d0ced79666`，环境为 Linux ARM64、Rust 1.101.0、cargo-xwin 0.25.0、Tauri CLI 2.13.1。两项 Windows 产物均在 Linux 上交叉构建。
 

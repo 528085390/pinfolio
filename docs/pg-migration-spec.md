@@ -361,7 +361,7 @@
 
 ## 序列校准 SQL（迁库后核对）
 
-迁库工具已按 `current_schema()` 自动校准。0.10.0 历史基线应用至 `0015_queue_attempts` 为 63 表 / 39 序列 / 27 高水位（0.9.0 基线 52/31/17，0011 为 54/32/20，0012 为 56/34/22，0013–0014 为 61/38/26）；**0.10.1–0.10.3** 基线（0.10.2 / 0.10.3 无新增迁移）应用至 `0016_inbox_upload_intents`（#32），**0.11.0–0.12.0** 发布基线（0.11.1 与 0.12.0 均无新增迁移）继续应用 `0017_note_scope`（#39，仅向 `notes` 追加 `scope` 列与索引），**0.12.1–0.16.2** 发布基线（0.13.0、0.13.1、0.14.0、0.15.0、0.15.1、0.16.0、0.16.1 与 0.16.2 均无新增迁移）继续应用 `0018_db_perf_indexes`（18 项迁移，仅调整索引与表级 `autovacuum` 参数）后，PG 逻辑恢复仍需核对 **64 张业务表和 40 条 `IDENTITY` 序列**，以 [`PG_IDENTITY_TABLES` 与 `PG_HIGH_WATER_IDENTITY_TABLES`](../server/db/pg/verify-migration.ts) 为准，其中 **28 张表**必须保留源库历史已用 ID 上界。
+迁库工具已按 `current_schema()` 自动校准。0.10.0 历史基线应用至 `0015_queue_attempts` 为 63 表 / 39 序列 / 27 高水位（0.9.0 基线 52/31/17，0011 为 54/32/20，0012 为 56/34/22，0013–0014 为 61/38/26）；**0.10.1–0.10.3** 基线（0.10.2 / 0.10.3 无新增迁移）应用至 `0016_inbox_upload_intents`（#32），**0.11.0–0.12.0** 发布基线（0.11.1 与 0.12.0 均无新增迁移）继续应用 `0017_note_scope`（#39，仅向 `notes` 追加 `scope` 列与索引），**0.12.1–0.16.3** 发布基线（0.13.0、0.13.1、0.14.0、0.15.0、0.15.1、0.16.0、0.16.1、0.16.2 与 0.16.3 均无新增迁移）继续应用 `0018_db_perf_indexes`（18 项迁移，仅调整索引与表级 `autovacuum` 参数）后，PG 逻辑恢复仍需核对 **64 张业务表和 40 条 `IDENTITY` 序列**，以 [`PG_IDENTITY_TABLES` 与 `PG_HIGH_WATER_IDENTITY_TABLES`](../server/db/pg/verify-migration.ts) 为准，其中 **28 张表**必须保留源库历史已用 ID 上界。
 
 下方模板仅适用于 `public`，在停写且已将源库高水位带入目标序列后才可用于手工校准。它只读取目标表和目标序列，无法从剩余行推断源库已删除的 ID。
 
@@ -529,7 +529,7 @@ agent_audit 的空 agent_id 专指所有者，部分唯一索引保证所有者�
 
 ## 0018 数据库性能索引与表级 autovacuum 参数
 
-**0.12.1–0.16.2** 发布基线（0.13.0、0.13.1、0.14.0、0.15.0、0.15.1、0.16.0、0.16.1 与 0.16.2 均无新增迁移）追加 [`0018_db_perf_indexes.sql`](../server/db/pg/migrations/0018_db_perf_indexes.sql) 与 SQLite v28（[`db-perf-indexes.ts`](../server/schema/db-perf-indexes.ts)），不修改 0001–0017 与 v1–v27 既有迁移段，业务表/序列/高水位数量保持 **64 / 40 / 28**。
+**0.12.1–0.16.3** 发布基线（0.13.0、0.13.1、0.14.0、0.15.0、0.15.1、0.16.0、0.16.1、0.16.2 与 0.16.3 均无新增迁移）追加 [`0018_db_perf_indexes.sql`](../server/db/pg/migrations/0018_db_perf_indexes.sql) 与 SQLite v28（[`db-perf-indexes.ts`](../server/schema/db-perf-indexes.ts)），不修改 0001–0017 与 v1–v27 既有迁移段，业务表/序列/高水位数量保持 **64 / 40 / 28**。
 
 - **删除冗余索引**（双库）：`DROP INDEX IF EXISTS idx_host_metrics_host_ts;`（主键 `(host, ts)` 已支持按主机时间序列双向扫描）。
 - **新增查询/部分索引**（双库等价）：
@@ -539,4 +539,4 @@ agent_audit 的空 agent_id 专指所有者，部分唯一索引保证所有者�
   - `idx_automation_runs_rate ON automation_runs(rule_id, started_at) WHERE matched = 1`
   - `idx_inbox_target ON inbox_items(target_kind, target_id) WHERE target_id IS NOT NULL`
 - **PG17 表级 autovacuum 参数**（SQLite 无对应项）：`host_metrics` 设为 `autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02`；`background_jobs` 与 `incident_cursor` 设为 `autovacuum_vacuum_threshold = 500, autovacuum_analyze_threshold = 1000`。
-- **兼容与恢复演练**：`0017` 与 `0018` 表结构与数据布局相同，`restorePgBackup` 仍可将 `0017` 逻辑包恢复到已迁移至 `0018` 的新库并保留新索引与表级参数；`tools/restore-drill.ts` 严格校验完整迁移清单与摘要，用 `0.12.1–0.16.2`（`0018`）代码演练 `0017` 旧包会返回 `migration-mismatch`（`0017` 旧包请用 `0.12.0` 源码演练）。
+- **兼容与恢复演练**：`0017` 与 `0018` 表结构与数据布局相同，`restorePgBackup` 仍可将 `0017` 逻辑包恢复到已迁移至 `0018` 的新库并保留新索引与表级参数；`tools/restore-drill.ts` 严格校验完整迁移清单与摘要，用 `0.12.1–0.16.3`（`0018`）代码演练 `0017` 旧包会返回 `migration-mismatch`（`0017` 旧包请用 `0.12.0` 源码演练）。

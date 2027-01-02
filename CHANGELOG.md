@@ -84,6 +84,29 @@
 
 - 在线演示站换到 `https://pinfolio.raylx.xyz`（原 `https://raylxpj.us.ci` 随 az 退役失效）：README 两版、`docs/release.md`、CI 的 `edge` job 注释同步。
 
+## [0.16.3] - 待发布 / Pending（准备日期 / Prepared 2027-01-02）
+
+- **归档后仍可查阅任务成果（#635，`6d25daa`）**。所有者可从任务历史和协作面板只读打开已归档的成果便签。归档待验收成果前需确认影响，归档保留任务关联。受限 Agent 仍无法读取已归档成果。
+- **Archived results stay in task history (#635, `6d25daa`)**. Owners can open archived result notes read-only from task history and the collaboration panel. Archiving a result under review requires explicit confirmation and keeps the task link. Restricted agents still cannot read archived results.
+
+- **防止切换列表时误操作（#635，`6d25daa`、`897f9ae`、`9380ede`）**。普通与归档列表切换时先显示加载骨架，操作随便签实际状态变化。详情弹窗在请求完成前阻止重复提交。永久删除时，`DELETE /notes/:id` 只要带有 `version` 或 `confirm`，服务端就要求有效且匹配的版本、`confirm=permanent` 和已归档状态。只传确认或传空版本都会被拒绝。两项都省略的既有所有者调用保持原行为。
+- **Prevent accidental actions when switching lists (#635, `6d25daa`, `897f9ae`, `9380ede`)**. A loading skeleton replaces stale cards while switching between active and archived notes. Actions reflect each note’s actual state, and the detail dialog blocks repeat submissions while a request is pending. If either `version` or `confirm` is present, `DELETE /notes/:id` requires a valid matching version, `confirm=permanent` and an archived note. Confirmation alone or an empty version fails. Existing owner calls that omit both parameters keep their previous behavior.
+
+- **同步便签统计（#635，`e226e63`、`9380ede`）**。单条或批量调整范围时只计入成功项。项目归档、解除关联或接受关联推荐后，`refreshMeta` 重新获取统计，丢弃过期响应，保持项目、便签和今天页的计数一致。
+- **Keep note counts in sync (#635, `e226e63`, `9380ede`)**. Counts reflect only successful scope changes, including partial batches. After project archival, unlinking or accepting a suggested link, `refreshMeta` refreshes counts across Projects, Notes and Today. Late responses cannot overwrite newer totals.
+
+- **按范围查看标签计数（#635，`e226e63`、`9380ede`）**。标签栏通过只读接口 `GET /tags/note-counts` 显示当前范围和全局数量。当前范围没有匹配时可切到「全部范围」。若匹配便签均已归档，可直接选择「查看已归档」。
+- **Show tag counts by scope (#635, `e226e63`, `9380ede`)**. The tag bar uses the read-only `GET /tags/note-counts` endpoint to show scoped and global totals. If the current scope has no matches, switch to all scopes. If every match is archived, open the archive directly.
+
+- **减少预览中的敏感信息（#635，`e226e63`、`10a8604`、`d8f5e6f`、`9380ede`）**。未命名或检测到敏感内容的便签在列表、详情和资产抽屉中默认折叠，点「查看原文」才展开。选择器、搜索、保存视图和孤立项目资料恢复弹窗使用安全标题或脱敏摘要，不再把正文首行当标题。脱敏覆盖更多协议链接、鉴权头和中文密码、令牌等键值，提示随界面语言切换。
+- **Limit sensitive content in previews (#635, `e226e63`, `10a8604`, `d8f5e6f`, `9380ede`)**. Untitled notes and notes flagged as sensitive stay collapsed in lists, details and the asset drawer until you choose “View original”. Pickers, search, saved views and the orphaned project notes recovery dialog use safe titles or redacted summaries and no longer use the first body line as a title. Redaction now covers more URL schemes, authorization headers and Chinese key-value pairs for passwords and tokens. Mask labels follow the interface language.
+
+- **今天页的空队列与教程（#635，`a05e791`、`1fb59d4`）**。「暂无事项」入口改用高对比度实底。收件箱转入的任务进入待验收或已完成状态后，教程默认收起，可点「查看示例」重开。只读接口 `GET /tasks/workflow-complete` 仅返回完成标记。检测到完成或用户手动切换教程后，页面停止轮询该接口。
+- **Today’s empty queues and guide (#635, `a05e791`, `1fb59d4`)**. Empty queue links now have a solid, high-contrast background. The guide collapses by default once a task created from the inbox reaches review or completion. You can reopen the examples at any time. The read-only `GET /tasks/workflow-complete` endpoint returns only a completion flag. Today stops polling it once it detects completion or you toggle the guide.
+
+- **升级与回滚**。从 `0.16.2` 升级到 `0.16.3` **无新增迁移**。PG17 仍为 `0018_db_perf_indexes`（0001–0018 共 18 项），SQLite 仍为 `v28`。恢复时核对 **64 张业务表、40 条 `IDENTITY` 序列、28 张高水位表**。升级前先备份并验证恢复。回滚时暂停写入和投递，将 `pinfolio:0.16.2-ssh` 与对应的升级前备份一并恢复。更早版本见 `docs/upgrade.zh.md`。
+- **Upgrade and rollback**. Upgrading from `0.16.2` to `0.16.3` requires **no new migrations**. PG17 remains at `0018_db_perf_indexes` (0001–0018, 18 migrations) and SQLite at `v28`. Verify **64 application tables, 40 `IDENTITY` sequences and 28 high-water tables** on restore. Back up and verify recovery before upgrading. To roll back, pause writes and deliveries and restore `pinfolio:0.16.2-ssh` with its matching pre-upgrade backup. For earlier versions, see `docs/upgrade.md`.
+
 ## [0.16.2] - 待发布 / Pending
 
 - **Today 优先展示有内容的队列（#55，`a09fca4`）**。有待恢复任务时，首屏的 `RecoveryAlert` 警示卡位于队列之前，点击即可查看待恢复任务。队列为空或没有近期续费时，Today 隐藏对应卡片。逾期、未处理的严重事件、今日截止和近期续费仍可从下方的紧凑入口打开。

@@ -4,7 +4,7 @@ English overview · [Canonical guide in Chinese](deploy.zh.md) · [Documentation
 
 Choose [Compose](../docker-compose.yml) or a bare-metal build. Use a dedicated data directory, finish setup privately and put remote access behind a trusted TLS proxy. Check the [runtime settings](deploy.zh.md#运行参数) before starting.
 
-The templates in `deploy/pg17/` track the current release. The [PG17 example](../deploy/pg17/compose.pg17.example.yml) uses the root package version for the custom image `pinfolio:0.16.2-ssh`. Build it locally or load it on the host first. See the [release checklist](release.md#版本与镜像).
+The templates in `deploy/pg17/` track the current release. The [PG17 example](../deploy/pg17/compose.pg17.example.yml) uses the root package version for the custom image `pinfolio:0.16.3-ssh`. Build it locally or load it on the host first. See the [release checklist](release.md#版本与镜像).
 
 The root Compose file uses the public GHCR image (`PINBOARD_TAG`, default `latest`). Verify the deployed version and commit in **Settings → System status**.
 
