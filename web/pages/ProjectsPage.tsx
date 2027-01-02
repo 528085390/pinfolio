@@ -7,8 +7,9 @@ import { Relations } from '../components/Relations'
 import { useEffect, useRef, useState } from 'react'
 import { Archive, FolderInput, FolderKanban, Globe, Plus, Sparkles, Unlink } from 'lucide-react'
 import { api, request, type BatchScopeResult, type NoteScope } from '../lib/api'
+import { noteHeading } from '../../shared/note-preview'
 import { Spinner } from '../components/ui'
-import { t } from '../lib/i18n'
+import { notePreviewLabels, t } from '../lib/i18n'
 import { KINDS, kindLabel, ResourcePicker, type LinkKind } from './ProjectPicker'
 import { NoteScopeModal, type ScopeCandidate } from './notes/NoteScopeModal'
 import '../styles/inbox.css'
@@ -259,7 +260,7 @@ export default function ProjectsPage({ onJump, tags, refreshMeta, applyScopeBatc
                       targetScope: 'normal',
                       items: fresh.map(n => ({
                         id: n.id,
-                        title: n.content,
+                        title: noteHeading(n.content, undefined, notePreviewLabels()) || t('无标题'),
                         version: n.version,
                         scope: n.scope,
                         archived: n.archived,
@@ -314,6 +315,7 @@ export default function ProjectsPage({ onJump, tags, refreshMeta, applyScopeBatc
                       }
                       if (readProject() === detail.id) navigateProject()
                       await loadList()
+                      refreshMeta()
                     })
                   }}>{detail.archived ? t('恢复项目') : t('归档项目')}</button>
                 </div>
@@ -473,6 +475,7 @@ export default function ProjectsPage({ onJump, tags, refreshMeta, applyScopeBatc
                             setSelectedNoteIds(prev => prev.filter(x => x !== noteId))
                             await loadDetail(detail.id)
                             await loadList()
+                            refreshMeta()
                           })
                         }}><Unlink size={13} />{t('解除关联')}</button>
                       </div>
@@ -515,6 +518,7 @@ export default function ProjectsPage({ onJump, tags, refreshMeta, applyScopeBatc
                       setSuggestions(old => old ? old.filter(x => !(x.kind === s.kind && x.resourceId === s.resourceId)) : old)
                       await loadDetail(detail.id)
                       await loadList()
+                      refreshMeta()
                     })}>{t('关联')}</button>
                   </div>))}
               </div>}

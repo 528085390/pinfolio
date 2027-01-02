@@ -176,11 +176,11 @@ export function NoteDetailModal(p: NoteDetailModalProps) {
               edit={edit}
               activeTag={p.activeTag}
               onChangeScope={p.onChangeScope}
-              onToggleDone={() => { void runFlag(p.onToggleDone) }}
-              onTogglePin={() => { void runFlag(p.onTogglePin) }}
-              onArchive={() => { void runFlag(p.onArchive) }}
-              onRestore={() => { void runFlag(p.onRestore) }}
-              onRemove={() => { void handleRemove() }}
+              onToggleDone={() => runFlag(p.onToggleDone)}
+              onTogglePin={() => runFlag(p.onTogglePin)}
+              onArchive={() => runFlag(p.onArchive)}
+              onRestore={() => runFlag(p.onRestore)}
+              onRemove={() => handleRemove()}
               onCardDoubleClick={handleCardDoubleClick}
               onOpenAsset={(assetId) => {
                 p.onOpenAsset(assetId)

@@ -14,7 +14,7 @@ import { NoteScopeModal, type ScopeCandidate } from './notes/NoteScopeModal'
 import { Composer } from './notes/Composer'
 import { FilterBar } from './notes/FilterBar'
 import { useMasonry } from './notes/useMasonry'
-import { t } from '../lib/i18n'
+import { notePreviewLabels, t } from '../lib/i18n'
 
 export function NotesPage({ active, tags, refreshMeta, applyScopeBatch, onOpenAsset, archivedCount, projectOnlyCount = 0, projectOnlyOrphanCount = 0, focusId, onFocusDone, initialView, onClearInitialView }: {
   active: boolean
@@ -196,7 +196,7 @@ export function NotesPage({ active, tags, refreshMeta, applyScopeBatch, onOpenAs
       targetScope,
       items: [{
         id: note.id,
-        title: noteHeading(note.content) || t('无标题'),
+        title: noteHeading(note.content, undefined, notePreviewLabels()) || t('无标题'),
         version: note.version,
         scope: note.scope,
         archived: note.archived,
@@ -228,7 +228,7 @@ export function NotesPage({ active, tags, refreshMeta, applyScopeBatch, onOpenAs
       targetScope,
       items: selectedNotes.map((note) => ({
         id: note.id,
-        title: noteHeading(note.content) || t('无标题'),
+        title: noteHeading(note.content, undefined, notePreviewLabels()) || t('无标题'),
         version: note.version,
         scope: note.scope,
         archived: note.archived,
@@ -300,6 +300,7 @@ export function NotesPage({ active, tags, refreshMeta, applyScopeBatch, onOpenAs
   const scopedActiveTagCount = activeTagInfo && tagScopeCounts ? (tagScopeCounts[String(activeTagInfo.id)] ?? 0) : undefined
   const activeTagName = N.tag ?? ''
   const tagZeroInScope = !N.archivedMode && !N.q && !!N.tag && scopedActiveTagCount === 0 && (activeTagInfo?.notes ?? 0) > 0
+  const tagOnlyArchived = tagZeroInScope && N.scopeFilter === 'all'
   const scopeLabel = N.scopeFilter === 'project_only' ? t('项目资料') : N.scopeFilter === 'all' ? t('全部范围') : t('普通')
 
   const editOutsideList = !!N.edit.base && (
@@ -522,14 +523,18 @@ export function NotesPage({ active, tags, refreshMeta, applyScopeBatch, onOpenAs
           icon={N.archivedMode ? <Archive size={22} /> : <Inbox size={22} />}
           title={N.archivedMode
             ? (N.q ? t('没有匹配的归档便签') : t('还没有归档的便签'))
-            : tagZeroInScope
-              ? t('当前范围「{scope}」没有 #{tag} 的便签', { scope: scopeLabel, tag: activeTagName })
-              : N.q || N.tag || N.doneFilter || N.pinnedOnly ? t('没有匹配的便签') : t('还没有便签')}
+            : tagOnlyArchived
+              ? t('#{tag} 的匹配便签均已归档', { tag: activeTagName })
+              : tagZeroInScope
+                ? t('当前范围「{scope}」没有 #{tag} 的便签', { scope: scopeLabel, tag: activeTagName })
+                : N.q || N.tag || N.doneFilter || N.pinnedOnly ? t('没有匹配的便签') : t('还没有便签')}
           text={N.archivedMode
             ? (N.q ? t('换个关键词试试。') : t('点便签右上角的「归档」把用不着的收起来；归档后默认不显示，只在这里看得到。'))
-            : tagZeroInScope
-              ? t('全局共有 {n} 条带 #{tag} 的便签；这些标签与便签都还在，只是当前范围匹配 0 条。', { n: activeTagInfo?.notes ?? 0, tag: activeTagName })
-              : N.q || N.tag || N.doneFilter || N.pinnedOnly ? t('换个关键词，或清掉筛选条件。') : t('在上面写第一条。用 #标签 归类，点 📌 置顶，点左边的圆圈标记完成。')}
+            : tagOnlyArchived
+              ? t('全局共有 {n} 条带 #{tag} 的便签，均已归档；可切换到已归档视图查看或恢复。', { n: activeTagInfo?.notes ?? 0, tag: activeTagName })
+              : tagZeroInScope
+                ? t('全局共有 {n} 条带 #{tag} 的便签；这些标签与便签都还在，只是当前范围匹配 0 条。', { n: activeTagInfo?.notes ?? 0, tag: activeTagName })
+                : N.q || N.tag || N.doneFilter || N.pinnedOnly ? t('换个关键词，或清掉筛选条件。') : t('在上面写第一条。用 #标签 归类，点 📌 置顶，点左边的圆圈标记完成。')}
           action={N.archivedMode ? (
             N.q ? (
               <Button variant="ghost" size="sm" onClick={() => N.setSearchInput('')}>{t('清空搜索')}</Button>
@@ -538,7 +543,11 @@ export function NotesPage({ active, tags, refreshMeta, applyScopeBatch, onOpenAs
             )
           ) : tagZeroInScope ? (
             <div className="row" style={{ justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <Button variant="primary" size="sm" onClick={() => N.setScopeFilter('all')}>{t('在全部范围查看')}</Button>
+              {tagOnlyArchived ? (
+                <Button variant="primary" size="sm" onClick={N.toggleArchivedMode}>{t('查看已归档')}</Button>
+              ) : (
+                <Button variant="primary" size="sm" onClick={() => N.setScopeFilter('all')}>{t('在全部范围查看')}</Button>
+              )}
               <Button
                 variant="ghost"
                 size="sm"

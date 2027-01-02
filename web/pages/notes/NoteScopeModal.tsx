@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { AlertTriangle, CheckCircle2, FolderInput, Globe, XCircle } from 'lucide-react'
 import { api, cx, type BatchScopeResult, type NoteProjectRef, type NoteScope } from '../../lib/api'
-import { noteHeading } from '../../../shared/note-preview'
+import { noteHeading, redactPreviewSecrets } from '../../../shared/note-preview'
 import { Button, Modal, Spinner } from '../../components/ui'
-import { t } from '../../lib/i18n'
+import { notePreviewLabels, t } from '../../lib/i18n'
 
 export type ScopeCandidate = {
   id: number
@@ -15,12 +15,21 @@ export type ScopeCandidate = {
   activeProjectCount?: number
 }
 
+function truncateTitle(text: string): string {
+  const chars = Array.from(text)
+  return chars.length > 72 ? chars.slice(0, 72).join('') + '…' : text
+}
+
 function safeCandidateTitle(title: string): string {
-  // 候选标题已是安全标题（标题行或「无标题」）；这里只做兜底与回执展示截断，绝不回落到正文。
-  const clean = noteHeading(title) || title.trim()
+  // 防御性加固：只接受安全单行标题；含换行或无标题原文一律不回落正文字段，敏感模式统一脱敏。
+  const raw = String(title ?? '')
+  const labels = notePreviewLabels()
+  const heading = noteHeading(raw, undefined, labels)
+  if (heading) return truncateTitle(heading)
+  if (/[\r\n]/.test(raw)) return t('无标题')
+  const clean = redactPreviewSecrets(raw, labels).replace(/\s+/g, ' ').trim()
   if (!clean) return t('无标题')
-  const chars = Array.from(clean)
-  return chars.length > 72 ? chars.slice(0, 72).join('') + '…' : clean
+  return truncateTitle(clean)
 }
 
 function summarizeTitle(text: string): string {
@@ -114,7 +123,7 @@ export function NoteScopeModal({
             const latest = await api.notes.get(it.id)
             return {
               id: latest.id,
-              title: safeCandidateTitle(noteHeading(latest.content) || t('无标题')),
+              title: safeCandidateTitle(noteHeading(latest.content, undefined, notePreviewLabels()) || t('无标题')),
               version: latest.version,
               scope: latest.scope,
               archived: latest.archived,
