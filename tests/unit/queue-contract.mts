@@ -191,6 +191,9 @@ export async function runQueueContract(opts: {
   assert.equal(attemptsAfterExp.externalExecutionStopGuaranteed, false)
   assert.equal(attemptsAfterExp.activeAttempt, null)
   assert.equal(attemptsAfterExp.attempts[0].state, 'expired')
+  const expired = (await send(200, 'events?type=task.queue.expired')).items[0]
+  assert.equal(expired.sourceTask.recovery, 'pending')
+  const eventPath = `events/${expired.id}`
 
   // Worker cannot claim unknown task until owner explicitly retries/releases
   await send(409, 'agent/queue/claim', agentA.token, { taskId: task1.id, workerId: 'a-w3' }, 'a-unknown-claim')
@@ -204,6 +207,7 @@ export async function runQueueContract(opts: {
   // New attempt gets epoch > old epoch; old attempt A write is rejected!
   const second = await send(200, 'agent/queue/claim', agentA.token, { taskId: task1.id, workerId: 'a-w4' }, 'a-claim-2')
   assert.equal(second.attemptNo, 2)
+  assert.equal((await send(200, eventPath)).sourceTask.executionStage, 'claimed')
   assert.ok(second.fencingEpoch > winner.fencingEpoch)
   assert.equal(second.operationId, 'op-task-1')
 
@@ -228,6 +232,8 @@ export async function runQueueContract(opts: {
   }, 'sub-2')
   assert.equal(submitted.status, 'in_review')
   assert.equal(submitted.state, 'submitted')
+  assert.equal((await send(200, eventPath)).sourceTask.executionState, 'awaiting_review')
+  assert.deepEqual((await send(200, 'events?recovery=recovered_unconfirmed')).items, [])
   const task1AfterSub = await send(200, `tasks/${task1.id}`)
   assert.ok(!String(task1AfterSub.deliverySummary).includes(second.leaseProof), 'deliverySummary must redact leaseProof')
   assert.ok(!String(task1AfterSub.deliverySummary).includes(agentA.token), 'deliverySummary must redact agent token')
@@ -258,6 +264,60 @@ export async function runQueueContract(opts: {
   const exp3 = await expireDue()
   assert.equal(exp3.expired, 1)
   assert.equal(exp3.unknown, 1)
+
+  // 同为过期告警，验收完成和仍待恢复必须在分页前区分。只读查询不能产生处置或审计。
+  const snapshot = async () => ({
+    tasks: await sql('SELECT id,version FROM tasks ORDER BY id'),
+    history: await sql('SELECT * FROM task_activities ORDER BY id'),
+    events: await sql('SELECT * FROM domain_events ORDER BY id'),
+    handling: await sql('SELECT * FROM event_handlings ORDER BY event_id'),
+    audit: await sql('SELECT COUNT(*) AS n FROM agent_audit'),
+  })
+  const before = await snapshot()
+  const filter = 'events?source=task&type=task.queue.expired&severity=warning&handlingStatus=new&limit=1&recovery='
+  const recovered = await send(200, filter + 'recovered_unconfirmed')
+  const detail = await send(200, eventPath)
+  assert.deepEqual(recovered.items, [{ ...expired, sourceTask: detail.sourceTask }])
+  assert.equal(recovered.nextCursor, null)
+  assert.equal(detail.sourceTask.status, 'done')
+  assert.equal(detail.sourceTask.executionState, 'closed')
+  assert.equal(detail.sourceTask.recovery, 'recovered')
+  assert.deepEqual(detail.handling, expired.handling)
+  assert.deepEqual(detail.linkedTasks, [])
+  assert.deepEqual(detail.laterEvents.map((e: any) => e.type), ['task.queue.claimed', 'task.queue.submitted'])
+  for (const event of detail.laterEvents) {
+    assert.equal(event.attemptNo, 2)
+    assert.equal(event.attemptId, second.attemptId)
+    assert.equal((await send(200, 'events/' + event.id)).type, event.type)
+    assert.ok(!('resultNoteId' in event))
+  }
+  const pending = await send(200, filter + 'pending')
+  assert.equal(pending.items[0].payload.attemptId, t2c2.attemptId)
+  assert.equal(pending.items[0].sourceTask.recovery, 'pending')
+  assert.ok(pending.nextCursor)
+  const older = await send(200, filter + 'pending&cursor=' + pending.nextCursor)
+  assert.equal(older.items[0].payload.attemptId, t2c1.attemptId)
+  assert.equal(older.nextCursor, null)
+  const active = await send(200, 'events/' + older.items[0].id)
+  assert.equal(active.sourceTask.executionState, 'recovery')
+  assert.deepEqual(active.laterEvents.map((e: any) => e.type), ['task.queue.claimed', 'task.queue.expired'])
+  await send(400, 'events?recovery=typo')
+  assert.deepEqual(await snapshot(), before)
+
+  assert.deepEqual((await send(200, 'agent/' + eventPath, agentA.token)).laterEvents, detail.laterEvents)
+  await send(404, 'agent/' + eventPath, agentB.token)
+  assert.deepEqual((await send(200, 'agent/' + filter + 'recovered_unconfirmed', agentB.token)).items, [])
+  const convert = eventPath + '/convert-to-task'
+  const created = await send(201, convert, '', {}, 'recover-once')
+  assert.equal(created.deduplicated, false)
+  assert.equal((await send(201, convert, '', {}, 'recover-once')).replayed, true)
+  assert.equal((await send(201, convert, '', {}, 'recover-twice')).task.id, created.task.id)
+  const linked = await send(200, eventPath)
+  assert.deepEqual(linked.linkedTasks.map((x: any) => x.taskId), [created.task.id])
+  assert.deepEqual(linked.handling, expired.handling)
+  await send(200, eventPath + '/handling', '', { version: expired.handling.version, status: 'acknowledged' })
+  assert.deepEqual((await send(200, 'events?recovery=recovered_unconfirmed')).items, [])
+  assert.equal((await send(200, eventPath)).sourceTask.recovery, 'recovered')
 
   // Verify owner reassign immediately cancels active lease & fences old worker
   const task3 = await send(201, 'tasks', '', {

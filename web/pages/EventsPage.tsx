@@ -4,13 +4,21 @@ import { AlertTriangle, BellRing, CheckCircle2, ChevronRight, KeyRound, ListPlus
 import { request } from '../lib/api'
 import { t } from '../lib/i18n'
 import { Spinner } from '../components/ui'
-import { eventSourceLabel, eventSummary, eventTypes, taskState } from '../lib/workflow'
+import { eventSourceLabel, eventSummary, eventTypes, taskExecutionBadge, taskState } from '../lib/workflow'
 import '../styles/inbox.css'
 import '../styles/events.css'
 
 type SourceInfo = { source: string; label: string; supported: boolean }
 type EventHandling = { status: 'new' | 'acknowledged' | 'resolved'; version: number; updatedByActor: string; reason: string; updatedAt: string }
 type LinkedTask = { linkId: number; taskId: number; title: string; status: string; priority: string; version: number; createdByActor: string; createdAt: string }
+type SourceTask = { available: false } | {
+  available: true
+  status: string
+  queueState: string
+  executionState: string
+  executionStage: string | null
+  recovery: 'pending' | 'recovered' | null
+}
 type EventItem = {
   id: number
   publishSeq: number
@@ -26,6 +34,8 @@ type EventItem = {
   payload: Record<string, unknown>
   handling: EventHandling
   linkedTasks?: LinkedTask[]
+  sourceTask?: SourceTask
+  laterEvents?: { id: number; type: string; attemptId: number; attemptNo: number }[]
 }
 type Page<T> = { items: T[]; nextCursor: string | null }
 type WebhookSub = {
@@ -83,6 +93,19 @@ const severityLabel = (s: string) => ({
 
 const EVENT_SOURCE_ORDER = ['monitor', 'task', 'backup', 'asset', 'host'] as const
 
+function CurrentTask({ task }: { task: SourceTask }) {
+  if (!task.available) return <span className="ev-current">{t('来源不可访问')}</span>
+  const badge = taskExecutionBadge(task)
+  return (
+    <span className="ev-current">
+      {task.recovery && <b className={`ev-${task.recovery}`}>
+        {task.recovery === 'recovered' ? t('历史已恢复') : t('仍待恢复')}
+      </b>}
+      <span>{t('原任务现状')} · {taskState(task.status)}{badge && ' · ' + badge.label}</span>
+    </span>
+  )
+}
+
 export default function EventsPage({
   focusId,
   urgent,
@@ -102,12 +125,19 @@ export default function EventsPage({
   const [cursor, setCursor] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [source, setSource] = useState('')
-  const [type, setType] = useState('')
-  const [severity, setSeverity] = useState(urgent ? 'critical' : '')
-  const [handlingStatus, setHandlingStatus] = useState(urgent ? 'new' : '')
+  // 仅在本条历史记录中保存定位信息。浏览器返回时重新读取事实和当前任务状态。
+  const saved = window.history.state?.eventView
+  const [source, setSource] = useState<string>(saved?.source ?? '')
+  const [type, setType] = useState<string>(saved?.type ?? '')
+  const [severity, setSeverity] = useState<string>(saved?.severity ?? (urgent ? 'critical' : ''))
+  const [handlingStatus, setHandlingStatus] = useState<string>(saved?.handlingStatus ?? (urgent ? 'new' : ''))
+  const [recovery, setRecovery] = useState<string>(saved?.recovery ?? '')
 
-  const [selectedId, setSelectedId] = useState<number | null>(focusId ?? null)
+  const [selectedId, setSelectedId] = useState<number | null>(focusId ?? saved?.selectedId ?? null)
+  useEffect(() => {
+    const eventView = { selectedId, source, type, severity, handlingStatus, recovery }
+    window.history.replaceState({ ...window.history.state, eventView }, '')
+  }, [selectedId, source, type, severity, handlingStatus, recovery])
   const [detail, setDetail] = useState<EventItem | null>(null)
   const [detailError, setDetailError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -167,12 +197,13 @@ export default function EventsPage({
 
   const loadList = useCallback(async (next?: string) => {
     const seq = ++listSerialRef.current
-    if (!next) { setLoading(true); setError('') }
+    if (!next) { setLoading(true); setCursor(null); setError('') }
     const params = new URLSearchParams()
     if (source) params.set('source', source)
     if (type) params.set('type', type)
     if (severity) params.set('severity', severity)
     if (handlingStatus) params.set('handlingStatus', handlingStatus)
+    if (recovery) params.set('recovery', recovery)
     if (next) params.set('cursor', next)
     try {
       const res = await request<Page<EventItem>>('/events' + (params.toString() ? '?' + params.toString() : ''))
@@ -188,15 +219,16 @@ export default function EventsPage({
     } finally {
       if (aliveRef.current && seq === listSerialRef.current) setLoading(false)
     }
-  }, [source, type, severity, handlingStatus])
+  }, [source, type, severity, handlingStatus, recovery])
 
-  const loadDetail = useCallback(async (id: number) => {
+  const loadDetail = useCallback(async (id: number, keepDraft = false) => {
     const n = ++detailSerial.current
     setDetailError('')
     try {
       const res = await request<EventItem>('/events/' + id)
       if (!aliveRef.current || n !== detailSerial.current) return
       setDetail(res)
+      if (keepDraft) return
       setTaskTitle(eventSummary(res).slice(0, 200))
       setTaskDesc(`${t('来源事件')} #${res.id} (${res.type}): ${res.summary}`)
     } catch {
@@ -236,6 +268,7 @@ export default function EventsPage({
     else if (tab === 'host-rules') void loadRules()
   }, [tab, loadWebhooks, loadRules])
   useEffect(() => {
+    ++detailSerial.current
     if (selectedId) {
       setDetail(null)
       setShowConvert(false)
@@ -254,8 +287,9 @@ export default function EventsPage({
         body: JSON.stringify({ version: detail.handling.version, status, reason }),
       })
       if (!aliveRef.current) return
-      setDetail(old => old ? { ...old, handling: updated } : old)
-      setItems(old => old.map(it => it.id === detail.id ? { ...it, handling: updated } : it))
+      setDetail(old => old?.id === detail.id ? { ...old, handling: updated } : old)
+      if (handlingStatus || recovery) void loadList()
+      else setItems(old => old.map(it => it.id === detail.id ? { ...it, handling: updated } : it))
       setReason('')
     } catch (e) {
       if (!aliveRef.current) return
@@ -272,7 +306,8 @@ export default function EventsPage({
 
   async function convertToTask(e: React.FormEvent) {
     e.preventDefault()
-    if (!detail) return
+    if (!detail || busy) return
+    const serial = detailSerial.current
     setBusy(true)
     setDetailError('')
     try {
@@ -281,11 +316,11 @@ export default function EventsPage({
         headers: { 'Idempotency-Key': crypto.randomUUID() },
         body: JSON.stringify({ title: taskTitle, description: taskDesc, priority: taskPriority }),
       })
-      if (!aliveRef.current) return
+      if (!aliveRef.current || serial !== detailSerial.current) return
       setShowConvert(false)
       await loadDetail(detail.id)
     } catch {
-      if (aliveRef.current) setDetailError(t('转为待办失败，请重试'))
+      if (aliveRef.current && serial === detailSerial.current) setDetailError(t('转为待办失败，请重试'))
     } finally {
       if (aliveRef.current) setBusy(false)
     }
@@ -613,7 +648,7 @@ export default function EventsPage({
         })).filter(group => group.entries.length > 0)
         return (
         <>
-      <div className="ev-filters">
+      <div className="ev-filters" onChange={() => setSelectedId(null)}>
         <select className="input" aria-label={t('来源')} value={source} onChange={e => setSource(e.target.value)}>
           <option value="">{t('全部来源')}</option>
           {EVENT_SOURCE_ORDER.map(src => (
@@ -640,7 +675,15 @@ export default function EventsPage({
           <option value="acknowledged">{t('已确认')}</option>
           <option value="resolved">{t('已解决')}</option>
         </select>
-        <button className="btn btn-sm" onClick={() => void loadList()}>
+        <select className="input" aria-label={t('任务恢复状态')} value={recovery} onChange={e => setRecovery(e.target.value)}>
+          <option value="">{t('全部恢复状态')}</option>
+          <option value="pending">{t('仍需处理')}</option>
+          <option value="recovered_unconfirmed">{t('历史已恢复但人工未确认')}</option>
+        </select>
+        <button className="btn btn-sm" disabled={busy} onClick={() => {
+          void loadList()
+          if (selectedId) void loadDetail(selectedId, showConvert)
+        }}>
           <RefreshCw size={14} /> {t('刷新')}
         </button>
       </div>
@@ -670,9 +713,10 @@ export default function EventsPage({
                       <span className={`ev-badge ev-sev-${ev.severity}`}>{severityLabel(ev.severity)}</span>
                       <span className="ib-source">{eventSourceLabel(ev.source)}</span>
                       <span className="ev-badge ev-type">{types[ev.type] ?? ev.type}</span>
-                      <span>{handlingLabel(ev.handling.status)}</span>
+                      <span>{ev.sourceTask && t('人工处置') + ' · '}{handlingLabel(ev.handling.status)}</span>
                       <time>{new Date(ev.recordedAt).toLocaleString()}</time>
                     </span>
+                    {ev.sourceTask && <CurrentTask task={ev.sourceTask} />}
                   </span>
                   <ChevronRight size={16} />
                 </button>
@@ -708,6 +752,7 @@ export default function EventsPage({
               {detail && (
                 <>
                   <h3>{eventSummary(detail)}</h3>
+                  {detail.sourceTask && <CurrentTask task={detail.sourceTask} />}
                   <Relations kind="event" id={detail.id} />
                   <details><summary>{t('审计字段')}</summary><code>{detail.type} · {detail.summary}</code></details>
                   <div className="ev-kv">
@@ -726,10 +771,20 @@ export default function EventsPage({
                         {t('查看监控项')} #{detail.resourceId}
                       </button>
                     )}
-                    {detail.source === 'task' && (
+                    {detail.sourceTask?.available && (
                       <button className="btn btn-sm" onClick={() => openTask(Number(detail.resourceId))}>
                         {t('查看原任务')} #{detail.resourceId}
                       </button>
+                    )}
+                    {!!detail.laterEvents?.length && (
+                      <div className="ev-later">
+                        <h4>{t('后续队列事件')}</h4>
+                        {detail.laterEvents.map(event => (
+                          <button key={event.id} className="ib-result" disabled={busy} onClick={() => setSelectedId(event.id)}>
+                            #{event.id} · {t('尝试')} #{event.attemptNo} · {types[event.type]}
+                          </button>
+                        ))}
+                      </div>
                     )}
                   </div>
 
@@ -767,12 +822,18 @@ export default function EventsPage({
                   <div className="ev-section">
                     <div className="ev-card-head">
                       <h4>{t('关联任务')}</h4>
-                      <button className="btn btn-sm" onClick={() => setShowConvert(v => !v)}>
+                      <button className="btn btn-sm" disabled={busy} onClick={() => setShowConvert(v => !v)}>
                         <ListPlus size={14} /> {t('转为待办')}
                       </button>
                     </div>
                     {showConvert && (
                       <form className="ev-convert-form" onSubmit={e => void convertToTask(e)}>
+                        {detail.sourceTask?.available && detail.sourceTask.status === 'done' && (
+                          <p className="ev-notice">{t('原任务已完成，请确认是否仍需跟进。')}</p>
+                        )}
+                        {!!detail.linkedTasks?.length && (
+                          <p className="ev-notice">{t('已有关联任务。重复转换会复用已有的人工待办。')}</p>
+                        )}
                         <label>{t('任务标题')}
                           <input className="input" required maxLength={200} value={taskTitle} onChange={e => setTaskTitle(e.target.value)} />
                         </label>
@@ -786,7 +847,9 @@ export default function EventsPage({
                             <option value="high">{t('高优先级')}</option>
                           </select>
                         </label>
-                        <button className="btn btn-primary btn-sm" disabled={busy}>{t('确认创建待办')}</button>
+                        <button className="btn btn-primary btn-sm" disabled={busy}>
+                          {detail.linkedTasks?.some(task => task.createdByActor === 'owner') ? t('确认复用待办') : t('确认创建待办')}
+                        </button>
                       </form>
                     )}
                     {detail.linkedTasks?.length ? (

@@ -119,8 +119,8 @@ Paths are relative to `/api`. Owners require a same-origin session cookie. Agent
 | Method | Path | Behavior |
 |---|---|---|
 | GET | `/events/sources` | List all 5 event sources (`monitor`, `task`, `backup`, `asset`, `host` all supported; `host` triggers only from explicit enabled rules) |
-| GET | `/events` | Owner browse ordered by `publish_seq DESC` (`source`, `type`, `severity`, `handlingStatus`, `from`, `to`, `cursor`, `limit`) |
-| GET | `/events/:id` | Immutable event fact, owner handling state/version, source ref, and `linkedTasks` |
+| GET | `/events` | Owner browse ordered by `publish_seq DESC` (`source`, `type`, `severity`, `handlingStatus`, `recovery`, `from`, `to`, `cursor`, `limit`). Queue failures and expirations support `recovery=pending` or `recovery=recovered_unconfirmed` before pagination. |
+| GET | `/events/:id` | Immutable event fact, owner handling state/version, source ref, and `linkedTasks`. Task events include the same read-only `sourceTask` as the list and up to 20 `laterEvents` for a visible task. |
 | POST | `/events/:id/handling` | Optimistic-locked handling transition (`version`, `status`: `new`/`acknowledged`/`resolved`, `reason` required when reverting) |
 | POST | `/events/:id/convert-to-task` | Idempotently create a linked task (`dedup_key = event:{id}:create_task:owner`) |
 | GET/POST | `/agent/events`, `/agent/events/:id`, `/agent/events/:id/tasks` | Filtered Agent views and idempotent event-to-task conversion (`events:read` + `tasks:write`) |

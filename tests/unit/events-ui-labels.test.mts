@@ -92,7 +92,7 @@ test('eventSummary: localizes task.queue.* and task.overdue summaries and preser
     )
     assert.equal(
       eventSummary({ type: 'task.queue.expired', summary: 'Task #5 lease expired on attempt #2 (unknown outcome)' }),
-      '任务 #5 租约过期（第 2 次尝试，结果未知待恢复）',
+      '任务 #5 租约过期（第 2 次尝试，当时结果未知）',
     )
     assert.equal(
       eventSummary({ type: 'task.queue.expired', summary: 'Task #5 lease expired on attempt #2' }),
@@ -126,7 +126,7 @@ test('eventSummary: localizes task.queue.* and task.overdue summaries and preser
     )
     assert.equal(
       eventSummary({ type: 'task.queue.expired', summary: 'Task #5 lease expired on attempt #2 (unknown outcome)' }),
-      'Task #5 lease expired (attempt #2, unknown outcome)',
+      'Task #5 lease expired (attempt #2, outcome unknown at the time)',
     )
     assert.equal(
       eventSummary({ type: 'task.queue.failed', summary: 'Task #7 queue attempt #2 failed (worker_timeout)' }),

@@ -30,7 +30,24 @@
 .ev-filters .input {
   width: auto;
   min-width: 130px;
+  max-width: 100%;
 }
+.ev-current {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.ev-row .ev-current { margin-top: 8px; }
+.ev-current b { padding: 3px 8px; border-radius: 6px; }
+.ev-recovered { color: var(--ok); background: var(--ok-soft); }
+.ev-pending { color: var(--danger); background: var(--danger-soft); }
+.ev-kv .ev-badge { justify-self: start; }
+.ev-card h3 { margin: 0; }
+.ev-later { display: grid; gap: 6px; }
+.ev-notice { margin: 0; color: var(--ink); font-size: 13px; font-weight: 600; }
 .ev-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(300px, 420px);

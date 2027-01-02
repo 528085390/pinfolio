@@ -1,7 +1,7 @@
-// Isolated browser E2E for Issue #44 (Events Center task source & queue lifecycle presentation).
-// Run after `pnpm build`: node --import tsx tests/e2e-events.mjs
+// 独立空库浏览器回归 #44、#59。构建后 E2E_ONLY=e2e-events node tests/run.mjs --only=ci
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import 'tsx/esm'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
@@ -11,6 +11,7 @@ import { isolatedEnv } from './isolation.mjs'
 const TEST_PASSWORD = 'e2e-events-password'
 const dataDir = mkdtempSync(join(tmpdir(), 'pinfolio-e2e-events-'))
 Object.assign(process.env, isolatedEnv({ dataDir, port: 0, password: TEST_PASSWORD }))
+process.env.MONITOR_SNAPSHOT = join(dataDir, 'monitor-snapshot.md')
 
 const { db } = await import('../server/db.js')
 const { container, startServer } = await import('../server/app.js')
@@ -44,7 +45,7 @@ try {
   // Create restricted Agent with queue + event read/ack + monitor read scopes
   const agent = await ownerApi('auth/agents', {
     name: 'e2e-events-agent',
-    scopes: ['tasks:read', 'tasks:write', 'queue:claim', 'queue:report', 'events:read', 'events:ack', 'monitors:read'],
+    scopes: ['tasks:read', 'tasks:write', 'queue:claim', 'queue:report', 'events:read', 'events:ack', 'monitors:read', 'notes:read', 'notes:write'],
     taskIds: '*',
     expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
   })
@@ -259,9 +260,128 @@ try {
   assert.ok(!enInfoText.includes('Task overdue') && !enInfoText.includes(overdueTitle))
   await fits('.events-page')
 
+  // #59 两个真实租约过期，只让其中一个任务重试、提交成果并通过验收。
+  const expire = async title => {
+    const task = await ownerApi('tasks', {
+      title, assigneeKind: 'agent', assigneeId: agent.id, queueEnabled: true, queueMaxAttempts: 2,
+    })
+    const claim = await agentApi('queue/claim', { taskId: task.id, workerId: 'sample-worker' })
+    db.prepare('UPDATE queue_attempts SET lease_until=? WHERE id=?').run(new Date(Date.now() - 60000).toISOString(), claim.attemptId)
+    assert.equal((await container.identity.queue.expireDue()).expired, 1)
+    return task
+  }
+  const open = await expire('Sample B · Pending retry')
+  const done = await expire('Sample A · Delivery verified')
+  const { taskVersion } = await ownerApi(`tasks/${done.id}/attempts`)
+  await ownerApi(`tasks/${done.id}/attempts/retry`, { version: taskVersion, reason: 'Verified safe to retry' })
+  const retry = await agentApi('queue/claim', { taskId: done.id, workerId: 'sample-worker' })
+  const note = await agentApi('notes', { content: 'Sample A · Verification complete' })
+  const submitted = await agentApi(`queue/attempts/${retry.attemptId}/submit`, {
+    version: retry.version, leaseProof: retry.leaseProof, fencingEpoch: retry.fencingEpoch,
+    taskVersion: retry.taskVersion, summary: 'Sample checks passed', resultNoteId: note.id,
+  })
+  const [recovered, pending] = (await ownerApi('events?type=task.queue.expired')).items
+  assert.equal(pending.payload.taskId, open.id)
+  assert.equal(recovered.payload.taskId, done.id)
+  // 在另一端验收，验证刷新同步更新选中详情和列表。
+  await page.goto(BASE + '/events?case=review')
+  const selected = page.locator('.ev-row', { hasText: '#' + recovered.id + ' ·' })
+  await selected.click()
+  await detailCol.locator('.ev-later button').last().waitFor()
+  assert.equal(await detailCol.locator('.ev-recovered').count(), 0)
+  await ownerApi(`tasks/${done.id}/approve`, { version: submitted.taskVersion })
+  await page.locator('.ev-filters').getByRole('button', { name: 'Refresh', exact: true }).click()
+  await selected.locator('.ev-recovered').waitFor()
+  await detailCol.locator('.ev-recovered').waitFor()
+  const snapshot = () => [
+    'SELECT * FROM event_handlings ORDER BY event_id',
+    'SELECT * FROM domain_events ORDER BY id',
+    'SELECT id,version,status FROM tasks ORDER BY id',
+    'SELECT * FROM task_activities ORDER BY id',
+    'SELECT * FROM event_task_links ORDER BY id',
+  ].map(query => db.prepare(query).all())
+  const before = snapshot()
+  const shots = process.env.ISSUE59_SCREENSHOTS
+  if (shots) mkdirSync(shots, { recursive: true })
+  for (const lang of ['zh', 'en']) {
+    const en = lang === 'en'
+    const label = en ? 'Recovered' : '历史已恢复'
+    const waiting = en ? 'Recovery pending' : '仍待恢复'
+    const recovery = page.getByLabel(en ? 'Task recovery' : '任务恢复状态', { exact: true })
+    const rows = page.locator('.ev-row')
+    const heading = id => detailCol.getByText((en ? 'Event detail #' : '事件详情 #') + id, { exact: true })
+    const button = name => detailCol.getByRole('button', { name, exact: true })
+    await page.evaluate(lang => localStorage.setItem('pinboard-locale', lang), lang)
+    for (const [size, width, height] of [['desktop', 1280, 860], ['mobile', 390, 844]]) {
+      const shot = async (state, locator) => {
+        if (!shots) return
+        if (locator) await locator.evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
+        await page.screenshot({ path: join(shots, `issue59-${lang}-${size}-${state}.png`), animations: 'disabled' })
+      }
+      await page.setViewportSize({ width, height })
+      await page.goto(BASE + '/events?case=' + lang + '-' + size)
+      await page.getByLabel(en ? 'Type' : '类型', { exact: true }).selectOption('task.queue.expired')
+      await page.waitForFunction(() => document.querySelectorAll('.ev-row').length === 2)
+      for (const [i, status] of [label, waiting].entries()) {
+        assert.equal(await rows.nth(i).locator('.ev-current b').innerText(), status)
+        assert.equal(await rows.nth(i).locator('.ev-sev-warning').innerText(), en ? 'Warning' : '警告')
+        assert.ok((await rows.nth(i).innerText()).includes(en ? 'Handling · New' : '人工处置 · 未处理'))
+      }
+      await fits('.events-page')
+      await shot('list', recovery)
+      await recovery.selectOption('pending')
+      await page.waitForFunction(() => document.querySelectorAll('.ev-row').length === 1)
+      await rows.click()
+      await heading(pending.id).waitFor()
+      await detailCol.getByText(waiting, { exact: true }).waitFor()
+      await fits('.ev-card')
+      await recovery.selectOption('recovered_unconfirmed')
+      await rows.filter({ hasText: label }).click()
+      await heading(recovered.id).waitFor()
+      await detailCol.getByText(label, { exact: true }).waitFor()
+      assert.equal(await rows.count(), 1)
+      assert.equal(await detailCol.locator('.ev-later button').count(), 2)
+      await shot('filter', recovery)
+      await shot('detail', detailCol)
+      await fits('.ev-card')
+      await button((en ? 'View source task #' : '查看原任务 #') + done.id).click()
+      const dialog = page.getByRole('dialog')
+      await dialog.locator('h3', { hasText: done.title }).waitFor()
+      await dialog.locator('.ib-meta .ib-source', { hasText: en ? 'Done' : '已完成' }).waitFor()
+      await shot('source')
+      await page.goBack()
+      await heading(recovered.id).waitFor()
+      await detailCol.getByText(label, { exact: true }).waitFor()
+      assert.equal(await recovery.inputValue(), 'recovered_unconfirmed')
+      await page.reload()
+      await heading(recovered.id).waitFor()
+      await detailCol.getByText(label, { exact: true }).waitFor()
+      const convert = button(en ? 'Convert to task' : '转为待办')
+      await convert.click()
+      await detailCol.locator('.ev-notice', { hasText: en ? 'source task is done' : '原任务已完成' }).waitFor()
+      await button(en ? 'Create task' : '确认创建待办').waitFor()
+      await fits('.ev-card')
+      await convert.click()
+      await detailCol.locator('.ev-later button').last().click()
+      await detailCol.locator('h3', { hasText: en ? 'submitted via queue' : '已通过队列交付' }).waitFor()
+      assert.deepEqual(snapshot(), before)
+    }
+  }
+  // 只有显式提交才发生转换；再次提交复用同一个待办。
+  await page.locator('.ev-row').click()
+  const convert = detailCol.getByRole('button', { name: 'Convert to task' })
+  await convert.click()
+  await detailCol.getByRole('button', { name: 'Create task' }).click()
+  await detailCol.locator('.ev-linked-list button').waitFor()
+  await convert.click()
+  await detailCol.getByText(/Task already linked/).waitFor()
+  await detailCol.getByRole('button', { name: 'Reuse task' }).click()
+  await detailCol.locator('.ev-convert-form').waitFor({ state: 'hidden' })
+  assert.equal((await ownerApi('events/' + recovered.id)).linkedTasks.length, 1)
+  assert.deepEqual((await ownerApi('events/' + recovered.id)).handling, recovered.handling)
   assert.deepEqual(errors, [], 'pageerrors: ' + errors.join('; '))
   assert.deepEqual(consoleErrors, [], 'console errors: ' + consoleErrors.join('; '))
-  console.log('PASS e2e-events zh/en, desktop 1280px & mobile 390px, task source/type/severity filters & audit preservation')
+  console.log('PASS e2e-events zh/en, 1280×860 & 390×844, recovery filters, navigation, audit and conversion')
 } finally {
   await browser.close()
   await handle.close()

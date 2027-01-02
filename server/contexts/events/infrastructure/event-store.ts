@@ -3,6 +3,8 @@ import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError, Valida
 import { daysFrom, shanghaiDay } from '../../../../shared/expiry.js'
 import { authorize, type Agent } from '../../identity/domain/agent.js'
 import { identity, taskRange } from '../../identity/infrastructure/agent-store.js'
+import { classifyTaskExecution } from '../../../../shared/kettu.js'
+import { decodeTrace } from '../../queue/domain/work-trace.js'
 import {
   assertHandlingTransition,
   cursorRebuildError,
@@ -147,11 +149,47 @@ function* readState(): Steps<{ lastSeq: number; retentionFloorSeq: number }> {
   return { lastSeq: num(row?.last_seq ?? 0), retentionFloorSeq: num(row?.retention_floor_seq ?? 0) }
 }
 
-const EVENT_SELECT = `SELECT e.*,
+const EVENT_COLUMNS = `e.*,
   h.status AS handling_status, h.version AS handling_version,
-  h.updated_by_actor AS handling_actor, h.reason AS handling_reason, h.updated_at AS handling_updated_at
-  FROM domain_events e
+  h.updated_by_actor AS handling_actor, h.reason AS handling_reason, h.updated_at AS handling_updated_at`
+const EVENT_FROM = `FROM domain_events e
   LEFT JOIN event_handlings h ON h.event_id = e.id`
+const EVENT_SELECT = `SELECT ${EVENT_COLUMNS} ${EVENT_FROM}`
+
+// 只在事件中心读取实时状态，不改变发布、订阅和处置语义。筛选和返回值共用同一判定。
+const RECOVERY = `CASE WHEN e.type IN ('task.queue.expired','task.queue.failed') THEN
+  CASE WHEN t.status='done' THEN 'recovered'
+       WHEN t.status IN ('todo','doing') THEN 'pending' END END`
+function readSelect(pg: boolean) {
+  // resource_id 也可能是主机名等非数字值。仅转换规范任务 ID，保留主键查找。
+  const taskId = pg
+    ? "CASE WHEN e.resource_id ~ '^[1-9][0-9]{0,15}$' THEN CAST(e.resource_id AS BIGINT) END"
+    : 'CAST(e.resource_id AS INTEGER)'
+  return `SELECT ${EVENT_COLUMNS}, t.status AS task_status, t.queue_state, ${RECOVERY} AS recovery,
+    a.state AS attempt_state, a.lease_until, a.last_heartbeat, a.progress_summary
+    ${EVENT_FROM}
+    LEFT JOIN tasks t ON e.source='task' AND e.resource_kind='task' AND t.id=${taskId}
+      AND CAST(t.id AS TEXT)=e.resource_id
+    LEFT JOIN queue_attempts a ON a.task_id=t.id AND a.state IN ('leased','running')`
+}
+
+function presentRead(row: Row, detail = false): Row {
+  if (row.source !== 'task') return presentEvent(row, detail)
+  if (row.task_status == null) {
+    // 逾期摘要、载荷和 sourceRef 可能含原任务标题或成果引用。
+    const { attemptId, attemptNo } = jsonObj(row.payload_json)
+    const safe = { ...row, summary: String(row.type), payload_json: { attemptId, attemptNo } }
+    return { ...presentEvent(safe, detail), sourceTask: { available: false } }
+  }
+  const task = { status: String(row.task_status), queueState: String(row.queue_state) }
+  const execution = classifyTaskExecution(task, row.attempt_state ? {
+    state: String(row.attempt_state),
+    leaseUntil: row.lease_until ? iso(row.lease_until) : null,
+    lastHeartbeat: row.last_heartbeat ? iso(row.last_heartbeat) : null,
+    kettu: decodeTrace(String(row.progress_summary ?? '')),
+  } : null)
+  return { ...presentEvent(row, detail), sourceTask: { available: true, ...task, ...execution, recovery: row.recovery } }
+}
 
 function* publishGen(input: PublishEventInput, pg: boolean): Steps<{ id: number; publishSeq: number; created: boolean }> {
   const existing = yield q('SELECT id, publish_seq FROM domain_events WHERE source_key=?', input.sourceKey)
@@ -183,7 +221,7 @@ function* publishGen(input: PublishEventInput, pg: boolean): Steps<{ id: number;
   return { id: eventId, publishSeq: num(inserted.publish_seq), created: true }
 }
 
-function* listGen(filter: EventListFilter): Steps<Row[]> {
+function* listGen(filter: EventListFilter, pg: boolean): Steps<Row[]> {
   const agent = filter.agentId ? yield* loadAgent(filter.agentId, 'events:read') : undefined
   const where: string[] = ['1=1']
   const args: Value[] = []
@@ -191,13 +229,15 @@ function* listGen(filter: EventListFilter): Steps<Row[]> {
   if (filter.type) { where.push('e.type=?'); args.push(filter.type) }
   if (filter.severity) { where.push('e.severity=?'); args.push(filter.severity) }
   if (filter.handlingStatus) { where.push("COALESCE(h.status,'new')=?"); args.push(filter.handlingStatus) }
+  if (filter.recovery === 'pending') where.push(`${RECOVERY}='pending'`)
+  if (filter.recovery === 'recovered_unconfirmed') where.push(`${RECOVERY}='recovered' AND COALESCE(h.status,'new')='new'`)
   if (filter.from) { where.push('e.recorded_at>=?'); args.push(filter.from) }
   if (filter.to) { where.push('e.recorded_at<=?'); args.push(filter.to) }
   const take = filter.limit + 1
   if (!agent) {
     if (filter.cursor) { where.push('e.publish_seq<?'); args.push(filter.cursor) }
-    const rows = yield q(EVENT_SELECT + ' WHERE ' + where.join(' AND ') + ' ORDER BY e.publish_seq DESC LIMIT ?', ...args, take)
-    return rows.map(r => presentEvent(r))
+    const rows = yield q(readSelect(pg) + ' WHERE ' + where.join(' AND ') + ' ORDER BY e.publish_seq DESC LIMIT ?', ...args, take)
+    return rows.map(r => presentRead(r))
   }
   // Agent 实时权限过滤：按 publish_seq 倒序分块扫描，绝不泄露不可见事件存在性
   const results: Row[] = []
@@ -206,11 +246,11 @@ function* listGen(filter: EventListFilter): Steps<Row[]> {
     const chunkWhere = [...where]
     const chunkArgs = [...args]
     if (before) { chunkWhere.push('e.publish_seq<?'); chunkArgs.push(before) }
-    const chunk = yield q(EVENT_SELECT + ' WHERE ' + chunkWhere.join(' AND ') + ' ORDER BY e.publish_seq DESC LIMIT 50', ...chunkArgs)
+    const chunk = yield q(readSelect(pg) + ' WHERE ' + chunkWhere.join(' AND ') + ' ORDER BY e.publish_seq DESC LIMIT 50', ...chunkArgs)
     if (!chunk.length) break
     for (const r of chunk) {
       if (yield* isEventVisible(r, agent)) {
-        results.push(presentEvent(r))
+        results.push(presentRead(r))
         if (results.length >= take) return results
       }
     }
@@ -220,11 +260,24 @@ function* listGen(filter: EventListFilter): Steps<Row[]> {
   return results
 }
 
-function* getGen(id: number, agentId?: number): Steps<Row> {
+function* getGen(id: number, pg: boolean, agentId?: number): Steps<Row> {
   const agent = agentId ? yield* loadAgent(agentId, 'events:read') : undefined
-  const [row] = yield q(EVENT_SELECT + ' WHERE e.id=?', id)
+  const [row] = yield q(readSelect(pg) + ' WHERE e.id=?', id)
   if (!row || !(yield* isEventVisible(row, agent))) throw new NotFoundError('Event unavailable')
-  const item = presentEvent(row, true)
+  const item = presentRead(row, true)
+  if (row.task_status != null) {
+    // 只关联同一可见任务，绝不转发后续事件的摘要、成果或执行上下文。
+    const later = yield q(
+      `SELECT id,type,payload_json FROM domain_events
+       WHERE source='task' AND resource_kind='task' AND resource_id=? AND publish_seq>?
+         AND type IN ('task.queue.claimed','task.queue.expired','task.queue.failed','task.queue.submitted')
+       ORDER BY publish_seq DESC LIMIT 20`, String(row.resource_id), num(row.publish_seq),
+    )
+    item.laterEvents = later.map(r => {
+      const { attemptId, attemptNo } = jsonObj(r.payload_json)
+      return { id: num(r.id), type: r.type, attemptId, attemptNo }
+    }).reverse()
+  }
   const linkRows = yield q(
     `SELECT l.id AS link_id, l.task_id, l.dedup_key, l.created_by_actor, l.created_at,
        t.title, t.status, t.priority, t.version
@@ -303,7 +356,7 @@ export function* convertToTaskGen(
   const agent = actor.agentId ? yield* loadAgent(actor.agentId, 'events:read', lock) : undefined
   if (agent) authorize(agent, 'tasks:write')
 
-  const [ev] = yield q(EVENT_SELECT + ' WHERE e.id=?', eventId)
+  const [ev] = yield q(readSelect(pg) + ' WHERE e.id=?', eventId)
   if (!ev || !(yield* isEventVisible(ev, agent))) throw new NotFoundError('Event unavailable')
 
   if (input.projectId) {
@@ -366,8 +419,9 @@ export function* convertToTaskGen(
   }
 
   const now = new Date().toISOString()
-  const title = input.title ?? sanitizeSummary(ev.summary, 200)
-  const description = input.description ?? `Source event #${eventId} (${ev.type}): ${ev.summary}`
+  const summary = presentRead(ev).summary
+  const title = input.title ?? sanitizeSummary(summary, 200)
+  const description = input.description ?? `Source event #${eventId} (${ev.type}): ${summary}`
   const actorKind = agent ? 'agent' : 'owner'
   const actorId = agent ? String(agent.id) : 'owner'
   const actorName = agent ? agent.name : 'owner'
@@ -1036,8 +1090,8 @@ function* evaluateHostSampleGen(
 
 function makeStore(run: <T>(steps: Steps<T>, write: boolean) => Promise<T>, pg: boolean): EventStore {
   return {
-    list: f => run(listGen(f), false),
-    get: (id, agentId) => run(getGen(id, agentId), false),
+    list: f => run(listGen(f, pg), false),
+    get: (id, agentId) => run(getGen(id, pg, agentId), false),
     handle: (id, input, actor) => run(handleGen(id, input, actor, pg), true),
     convertToTask: (eventId, input, actor) => run(convertToTaskGen(eventId, input, actor, pg), true),
     createSubscription: (agentId, input) => run(createSubGen(agentId, input, pg), true),

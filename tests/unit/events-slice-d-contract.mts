@@ -479,6 +479,24 @@ export async function sliceDContract(
     await call('relation_list', { kind: 'project', id: 1 }, 'http_401')
     await call('task_list', { q: 'test' }, 'http_401')
   })
+  // 已删除来源：只保留事件定位与处置，历史标题和成果引用不得随摘要、载荷或 sourceRef 返回。
+  const removed = await hooks.publishRaw({
+    type: 'task.overdue', source: 'task', resourceKind: 'task', resourceId: String(tToday.id),
+    sourceKey: `task:overdue:${tToday.id}:r2:overdue`, occurredAt: new Date().toISOString(),
+    severity: 'warning', summary: 'Task overdue: private-title',
+    payload: { title: 'private-title', resultNoteId: 654321, description: 'private-body' },
+  })
+  assert.equal((await agentReq(aFull.token, '/events/' + removed.id)).status, 200)
+  await query(`DELETE FROM tasks WHERE id=${tToday.id}`)
+  const hidden = await json(await ownerReq('/events/' + removed.id))
+  assert.deepEqual(hidden.sourceTask, { available: false })
+  assert.equal(hidden.laterEvents, undefined)
+  assert.doesNotMatch(JSON.stringify(hidden), /private-|654321/)
+  assert.deepEqual((await json(await ownerReq('/events?type=task.overdue&limit=1'))).items[0].sourceTask, hidden.sourceTask)
+  assert.equal((await agentReq(aFull.token, '/events/' + removed.id)).status, 404)
+  const followUp = await ownerReq(`/events/${removed.id}/convert-to-task`, { method: 'POST', body: '{}' })
+  assert.equal(followUp.status, 201)
+  assert.doesNotMatch(await followUp.text(), /private-|654321/)
   return { legacy, aFull, openedEv, lateEv, convertedTaskId: cr1.task.id }
 }
 

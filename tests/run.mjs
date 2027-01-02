@@ -78,6 +78,7 @@ const SUITES = {
     ['e2e-inbox-projects', 'e2e-inbox-projects.mjs'],
     ['e2e-today-dispatch', 'e2e-today-dispatch.mjs'],
     ['e2e-today-recovery', 'e2e-today-recovery.mjs'],
+    ['e2e-events', 'e2e-events.mjs'],
     ['e2e-issue635-p1', 'e2e-issue635-p1.mjs'], ['e2e-issue635-p2', 'e2e-issue635-p2.mjs'],
     ['e2e-issue635-p3', 'e2e-issue635-p3.mjs'], ...AGENT_TAGS],
   monitor: [

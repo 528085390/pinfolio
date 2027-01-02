@@ -370,7 +370,7 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | 方法 | 路径 | 行为 |
 |---|---|---|
 | GET | `/events/sources` | 返回 5 类来源（`monitor`、`task`、`backup`、`asset`、`host` 全部支持；`host` 仅由显式启用规则触发） |
-| GET | `/events` | 所有者按 `publish_seq DESC` 倒序分页（支持 `source`/`type`/`severity`/`handlingStatus`/`from`/`to`） |
+| GET | `/events` | 所有者按 `publish_seq DESC` 倒序分页（支持 `source`/`type`/`severity`/`handlingStatus`/`recovery`/`from`/`to`） |
 | GET | `/events/:id` | 不可变事实、处置状态/版本/操作人/理由、原对象引用及 `linkedTasks` |
 | POST | `/events/:id/handling` | 带 `version` 乐观锁更新 `new`/`acknowledged`/`resolved`（退回必填 `reason`，冲突 409，绝不改事实或回写监控故障） |
 | POST | `/events/:id/convert-to-task` | 幂等转为待办（派生 `dedup_key`，原子建单 + 写 `event_task_links`） |
@@ -391,6 +391,10 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | POST | `/events/webhooks/:id/test` | 发送合成测试，不写入 `domain_events` |
 | GET | `/events/webhook-deliveries` | 分页查看投递日志（支持 `subscriptionId`/`eventId`/`status` 过滤） |
 | POST | `/events/webhook-deliveries/:id/replay` | 仅所有者可手动重投（沿用原 `eventId` 不新建业务事件，订阅禁用返回 `409`） |
+
+任务事件列表和详情的 `sourceTask` 是只读快照，包含 `available`、当前 `status`、`queueState`、`executionState` 和 `executionStage`。仅队列过期或失败事件区分 `recovery`。原任务已完成为 `recovered`，待办或进行中为 `pending`，待验收、已取消及其他事件为 `null`。筛选 `recovery=pending` 与人工处置独立，`recovery=recovered_unconfirmed` 只选已恢复且处置仍为 `new` 的记录。筛选在游标分页前生效。
+
+详情的 `laterEvents` 按发布顺序列出同任务最近 20 条后续领取、过期、提交或失败事件，含事件 ID、类型、尝试 ID 和序号。来源已删除时所有者只看到 `available=false` 和脱敏事件，无后续链接。无权访问原任务的 Agent 仍不可见该事件。读取不会确认事件或更新任务。
 
 ## 轻量事件规则引擎（Issue #29，SQLite v23 / PG 0013）
 

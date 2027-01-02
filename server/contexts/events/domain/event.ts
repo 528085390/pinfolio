@@ -98,6 +98,7 @@ export interface EventListFilter {
   type?: string
   severity?: EventSeverity
   handlingStatus?: HandlingStatus
+  recovery?: 'pending' | 'recovered_unconfirmed'
   from?: string
   to?: string
   limit: number
@@ -112,7 +113,7 @@ function parseIsoFilter(value: unknown): string {
 }
 
 export function parseEventFilter(input: Row, agentId?: number): EventListFilter {
-  const allowed = ['source', 'type', 'severity', 'handlingStatus', 'from', 'to', 'limit', 'cursor']
+  const allowed = ['source', 'type', 'severity', 'handlingStatus', 'recovery', 'from', 'to', 'limit', 'cursor']
   if (Object.keys(input).some(k => !allowed.includes(k))) throw new ValidationError('Invalid filter')
   const limit = positive(input.limit ?? 20)
   if (limit > 50) throw new ValidationError('Limit exceeds 50')
@@ -135,6 +136,10 @@ export function parseEventFilter(input: Row, agentId?: number): EventListFilter 
     const st = String(input.handlingStatus)
     if (!(HANDLING_STATUSES as readonly string[]).includes(st)) throw new ValidationError('Invalid handlingStatus')
     out.handlingStatus = st as HandlingStatus
+  }
+  if (input.recovery !== undefined && input.recovery !== '') {
+    if (input.recovery !== 'pending' && input.recovery !== 'recovered_unconfirmed') throw new ValidationError('Invalid recovery')
+    out.recovery = input.recovery
   }
   if (input.from !== undefined && input.from !== '') out.from = parseIsoFilter(input.from)
   if (input.to !== undefined && input.to !== '') out.to = parseIsoFilter(input.to)

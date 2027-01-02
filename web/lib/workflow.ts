@@ -242,7 +242,7 @@ export function eventSummary({ type, summary }: { type: string; summary: string 
       return t('任务 #{taskId} 租约过期（第 {attempt} 次尝试，已重入队）', { taskId: m[1], attempt: m[2] })
     }
     if (m[3] === 'unknown outcome') {
-      return t('任务 #{taskId} 租约过期（第 {attempt} 次尝试，结果未知待恢复）', { taskId: m[1], attempt: m[2] })
+      return t('任务 #{taskId} 租约过期（第 {attempt} 次尝试，当时结果未知）', { taskId: m[1], attempt: m[2] })
     }
     return t('任务 #{taskId} 租约过期（第 {attempt} 次尝试）', { taskId: m[1], attempt: m[2] })
   }
