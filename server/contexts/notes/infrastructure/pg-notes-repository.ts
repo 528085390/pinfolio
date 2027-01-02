@@ -1,4 +1,4 @@
-import { ConflictError, ValidationError } from '../../../shared/domain/errors.js'
+import { ConflictError, NotFoundError, ValidationError } from '../../../shared/domain/errors.js'
 import type { PageParams } from '../../../shared/domain/pagination.js'
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
 import { t } from '../../../i18n.js'
@@ -302,6 +302,21 @@ export class PgNotesRepository implements NotesRepository {
 
   async update(id: number, patch: UpdateNoteCommand): Promise<NoteView> {
     return this.uow.withTransaction(async () => {
+      if (patch.archived === 1 && !patch.archiveConfirmed) {
+        // 待验收成果便签归档前必须显式确认影响：归档不会删除便签，也不会解除任务关联。
+        const blocking = await this.db.query<{ id: string | number }>(
+          "SELECT id FROM tasks WHERE result_note_id = $1 AND status = 'in_review' ORDER BY id",
+          [id],
+        )
+        if (blocking.rows.length > 0) {
+          throw new ConflictError(
+            t('该便签是待验收任务 {ids} 的成果便签，归档前请先验收或退回；如仍要归档，请明确确认（归档不会删除便签，也不会解除任务关联）。', {
+              ids: blocking.rows.map((r) => '#' + r.id).join(', '),
+            }),
+            { code: 'result_note_in_review', includeCode: true, details: { tasks: blocking.rows.map((r) => ({ id: Number(r.id) })) } },
+          )
+        }
+      }
       if (patch.scope === 'project_only') {
         const curRes = await this.db.query<{ archived: boolean; version: number }>(
           'SELECT archived, version FROM notes WHERE id = $1 FOR UPDATE',
@@ -360,7 +375,7 @@ export class PgNotesRepository implements NotesRepository {
         params,
       )
       const row = res.rows[0]
-      if (!row) throw new ConflictError('Note changed. Reload before saving.')
+      if (!row) throw new ConflictError('Note changed. Reload before saving.', { code: 'conflict', includeCode: true })
       if (patch.content !== undefined) {
         await this.syncTagsInTx(id, String(row.content))
         await syncNoteAttachmentsPgInTx(this.db, id, String(row.content), now)
@@ -393,8 +408,22 @@ export class PgNotesRepository implements NotesRepository {
     })
   }
 
-  async deleteWithAttachments(id: number): Promise<void> {
+  async deleteWithAttachments(id: number, guard?: { version: number; requireArchived: boolean }): Promise<void> {
     await this.uow.withTransaction(async () => {
+      if (guard) {
+        const curRes = await this.db.query<{ version: number; archived: boolean }>(
+          'SELECT version, archived FROM notes WHERE id = $1 FOR UPDATE',
+          [id],
+        )
+        const cur = curRes.rows[0]
+        if (!cur) throw new NotFoundError('便签不存在', { code: 'not_found', includeCode: true })
+        if (guard.requireArchived && !cur.archived) {
+          throw new ConflictError(t('只能永久删除已归档便签，请刷新后核对当前状态。'), { code: 'note_not_archived', includeCode: true })
+        }
+        if (Number(cur.version) !== guard.version) {
+          throw new ConflictError('Note changed. Reload before saving.', { code: 'conflict', includeCode: true, details: { currentVersion: Number(cur.version) } })
+        }
+      }
       const now = new Date().toISOString()
       await unbindNoteAttachmentsPgInTx(this.db, id, now)
       await this.db.query('DELETE FROM notes WHERE id = $1', [id])

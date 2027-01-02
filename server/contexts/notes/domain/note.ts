@@ -55,6 +55,8 @@ export type UpdateNoteCommand = {
   done?: number
   scope?: NoteScope
   assetId?: number | null
+  /** 仅当用户/调用方在得知「待验收成果便签归档影响」后显式确认才可置为 true。 */
+  archiveConfirmed?: boolean
 }
 
 export type BatchScopeItemInput = {
@@ -139,6 +141,7 @@ export function normalizeUpdateNoteInput(input: Record<string, unknown>): Update
   if (input.done !== undefined) patch.done = toBoolInt(input.done)
   if (input.scope !== undefined) patch.scope = normalizeNoteScope(input.scope)
   if (input.assetId !== undefined) patch.assetId = input.assetId ? Number(input.assetId) : null
+  if (input.archiveConfirmed === true) patch.archiveConfirmed = true
   if (patch.scope === 'project_only' && patch.archived === 1) {
     throw new ValidationError(t('已归档便签不能设为项目资料'), {
       code: 'note_archived',

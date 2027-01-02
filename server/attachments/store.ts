@@ -529,8 +529,9 @@ function reconcileAttachment(attachmentId: number, now: string, exceptNoteId: nu
  * 再在事务外删真身。彻底消除「删真身期间原便签仍可被并发读取/复制」的竞态窗口。
  * 对象删除失败时保留行（带 orphaned_at），下次清扫会重试。
  */
-export async function deleteNoteAndAttachments(noteId: number): Promise<number> {
+export async function deleteNoteAndAttachments(noteId: number, verify?: () => void): Promise<number> {
   const candidates = withTransaction(() => {
+    verify?.()
     const ids = new Set<number>([
       ...all<{ attachment_id: number }>('SELECT attachment_id FROM note_attachments WHERE note_id = ?', noteId).map((r) => Number(r.attachment_id)),
       ...all<{ id: number }>('SELECT id FROM attachments WHERE note_id = ?', noteId).map((r) => Number(r.id)),

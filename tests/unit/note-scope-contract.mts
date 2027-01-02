@@ -184,8 +184,18 @@ export async function runNoteScopeContract(
     summary: 'Delivered via note',
     resultNoteId: archivedDoc.id,
   })
+  // 待验收成果便签归档必须先说明影响并显式确认，未确认时服务端拒绝且不改变状态
+  const archBlocked = await json(await req('PATCH', `/notes/${archivedDoc.id}`, {
+    archived: true,
+    version: archivedDoc.version,
+  }))
+  assert.equal(archBlocked.status, 409)
+  assert.equal(archBlocked.body.code, 'result_note_in_review')
+  assert.equal(archBlocked.body.error, '该便签是待验收任务 #' + taskDeliv.id + ' 的成果便签，归档前请先验收或退回；如仍要归档，请明确确认（归档不会删除便签，也不会解除任务关联）。')
+  assert.equal((await json(await req('GET', `/notes/${archivedDoc.id}`))).body.archived, false)
   const archRes = await json(await req('PATCH', `/notes/${archivedDoc.id}`, {
     archived: true,
+    archiveConfirmed: true,
     version: archivedDoc.version,
   }))
   assert.equal(archRes.status, 200)
@@ -211,9 +221,26 @@ export async function runNoteScopeContract(
   assert.equal(delLink.meta.reason, 'deleted')
   assert.equal(delLink.title, null)
 
-  // Delivery evidence protection remains intact
+  // 已归档成果便签仍保留原任务关联：所有者可直接只读查看并看到归档状态，不能以归档冒充删除
   const taskCheck = (await json(await req('GET', `/tasks/${taskDeliv.id}`))).body
-  assert.deepEqual(taskCheck.resultNote, { status: 'unavailable' })
+  assert.equal(taskCheck.resultNoteId, archivedDoc.id)
+  assert.deepEqual(taskCheck.resultNote, { status: 'archived', id: archivedDoc.id, archived: true })
+  // 归档可恢复；恢复后任务历史回到可用状态，原关联保持不变
+  const restoredTaskNote = await json(await req('PATCH', `/notes/${archivedDoc.id}`, {
+    archived: false,
+    archiveConfirmed: true,
+    version: archRes.body.version,
+  }))
+  assert.equal(restoredTaskNote.status, 200)
+  assert.equal(restoredTaskNote.body.archived, false)
+  assert.deepEqual((await json(await req('GET', `/tasks/${taskDeliv.id}`))).body.resultNote, { status: 'available', id: archivedDoc.id })
+  // 再次归档回来以保持后续用例仍验证归档态
+  const reArch = await json(await req('PATCH', `/notes/${archivedDoc.id}`, {
+    archived: true,
+    archiveConfirmed: true,
+    version: restoredTaskNote.body.version,
+  }))
+  assert.equal(reArch.status, 200)
 
   // Batch scope endpoint: mixed success / no_active_project / conflict / note_archived / not_found
   const docC1 = docNotes[4]!
@@ -225,7 +252,7 @@ export async function runNoteScopeContract(
       { id: docNotes[3]!.id, version: docNotes[3]!.version },
       { id: docC1.id, version: docC1.version + 10 }, // stale conflict
       { id: unlinkedNote.id, version: unlinkedNote.version }, // no active project
-      { id: archivedDoc.id, version: archRes.body.version }, // archived
+      { id: archivedDoc.id, version: reArch.body.version }, // archived
       { id: 999999, version: 1 }, // not found
     ],
   }))

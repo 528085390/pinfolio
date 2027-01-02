@@ -64,6 +64,8 @@ export const tasks: Dict = {
   '成果便签': 'Result note',
   '成果便签不可用，仍然验收？': 'The result note is unavailable. Approve anyway?',
   '成果便签不可用，请在验收前核实交付内容。': 'The result note is unavailable. Verify the delivery before approving.',
+  '该成果便签已归档，仍保留原任务关联，可点击只读查看；归档不等同于删除。': 'This result note is archived but still linked. Open it read-only; archiving is not deletion.',
+  '成果便签已归档，仍可只读查看并保留原关联': 'The result note is archived. It stays linked and opens read-only.',
   '截止方式': 'Deadline type',
   '截止时间': 'Due',
   '打开任务': 'Open task',

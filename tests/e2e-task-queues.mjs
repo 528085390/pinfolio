@@ -23,7 +23,14 @@ try {
   }
   const note = await api('notes', { content: prefix })
   const archived = await submit('-archived', { resultNoteId: note.id })
-  await api('notes/' + note.id, { archived: true }, 'PATCH')
+  // 待验收成果便签归档必须显式确认影响；确认后仍保持任务关联并标记归档。
+  const blocked = await page.request.fetch(BASE + '/api/notes/' + note.id, { method: 'PATCH', data: { archived: true, version: note.version } })
+  assert.equal(blocked.status(), 409)
+  assert.equal((await blocked.json()).code, 'result_note_in_review')
+  await api('notes/' + note.id, { archived: true, archiveConfirmed: true, version: note.version }, 'PATCH')
+  const deletedNote = await api('notes', { content: prefix + '-deleted' })
+  const deleted = await submit('-deleted', { resultNoteId: deletedNote.id })
+  await api('notes/' + deletedNote.id, undefined, 'DELETE')
   const available = await submit('-available', { resultNoteId: (await api('notes', { content: prefix + '-live' })).id })
   const summary = await submit('-summary', { summary: 'Delivered' })
   const conflict = await submit('-conflict', { summary: 'Stale' })
@@ -39,19 +46,32 @@ try {
     if (req.method() === 'POST' && req.url().endsWith('/approve')) posts.push(new URL(req.url()).pathname)
   })
   await page.goto(BASE + '/collab')
-  await card(archived).getByText(/成果便签不可用/).waitFor()
-  await approve(archived).click()
+  // 归档成果：显示归档状态并可只读打开，不再误报不可用
+  await card(archived).getByRole('button', { name: new RegExp('#' + note.id + ' · 已归档 · 只读') }).click()
+  await page.locator('.modal-card').getByText('已归档 · 只读').first().waitFor()
+  assert.equal(await page.locator('.modal-card textarea').count(), 0)
+  await page.getByRole('button', { name: '关闭', exact: true }).first().click()
+  await page.goto(BASE + '/collab')
+  await card(archived).getByRole('button', { name: new RegExp('#' + note.id + ' · 已归档 · 只读') }).waitFor()
+  // 真删除的成果：不可用且验收前需确认
+  await card(deleted).getByText(/成果便签不可用/).waitFor()
+  await approve(deleted).click()
   assert.deepEqual(dialogs, ['成果便签不可用，仍然验收？'])
-  assert.equal((await api('tasks/' + archived.id)).status, 'in_review')
+  assert.equal((await api('tasks/' + deleted.id)).status, 'in_review')
   assert.deepEqual(posts, [])
+  // 归档成果验收无需不可用确认，直接进入验收
+  await approve(archived).click()
+  await card(archived).waitFor({ state: 'detached' })
+  assert.equal((await api('tasks/' + archived.id)).status, 'done')
+  assert.deepEqual(dialogs, ['成果便签不可用，仍然验收？'])
   confirm = true
-  for (const task of [archived, available, summary]) {
+  for (const task of [deleted, available, summary]) {
     await approve(task).click()
     await card(task).waitFor({ state: 'detached' })
     assert.equal((await api('tasks/' + task.id)).status, 'done')
   }
   assert.deepEqual(dialogs, Array(2).fill('成果便签不可用，仍然验收？'))
-  assert.deepEqual(posts, [archived, available, summary].map(task => '/api/tasks/' + task.id + '/approve'))
+  assert.deepEqual(posts, [archived, deleted, available, summary].map(task => '/api/tasks/' + task.id + '/approve'))
   await api('tasks/' + conflict.id + '/reject', { version: conflict.version, reason: 'Revise' })
   const response = page.waitForResponse(r => r.url().endsWith('/tasks/' + conflict.id + '/approve'))
   await approve(conflict).click()
@@ -59,7 +79,7 @@ try {
   await page.getByText('操作冲突，请刷新后重试。').waitFor()
   assert.equal((await api('tasks/' + conflict.id)).status, 'doing')
   assert.deepEqual(errors, [])
-  console.log('PASS collab approval cancellation, override, live note, summary and stale version')
+  console.log('PASS collab archived result read-only link, deleted override, live note, summary and stale version')
 
   // 同一 runner 中工作流回归可能已留下逾期项，补齐到七条，最先创建高优先级。
   const previous = await api('tasks?view=overdue')

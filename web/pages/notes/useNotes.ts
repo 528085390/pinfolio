@@ -38,6 +38,8 @@ export function useNotes(
   const [scopeFilter, setScopeFilter] = useState<NoteScopeFilter>('normal')
   const [archivedMode, setArchivedMode] = useState(false)
   const [loadedKey, setLoadedKey] = useState('')
+  // 已加载列表对应的归档视图状态：切换普通/归档时三者未对齐前不渲染旧数据，避免用新视图动作渲染旧记录。
+  const [loadedArchivedMode, setLoadedArchivedMode] = useState<boolean | null>(null)
   const reqSeqRef = useRef(0)
   const mountedRef = useRef(true)
   const loadedCountRef = useRef(0)
@@ -77,6 +79,7 @@ export function useNotes(
       setTotal(page.total)
       setHasMore(page.hasMore)
       setLoadedKey(reqKey)
+      setLoadedArchivedMode(archivedMode)
       setError('')
     } catch (e: any) {
       if (seq !== reqSeqRef.current || !mountedRef.current) return
@@ -110,6 +113,7 @@ export function useNotes(
       setTotal(page.total)
       setHasMore(page.hasMore)
       setLoadedKey(reqKey)
+      setLoadedArchivedMode(archivedMode)
       setError('')
     } catch (e: any) {
       if (seq !== reqSeqRef.current || !mountedRef.current) return
@@ -140,6 +144,7 @@ export function useNotes(
       setTotal(page.total)
       setHasMore(page.hasMore)
       setLoadedKey(reqKey)
+      setLoadedArchivedMode(archivedMode)
       setError('')
     } catch (e: any) {
       if (seq !== reqSeqRef.current || !mountedRef.current) return
@@ -152,11 +157,13 @@ export function useNotes(
   useEffect(() => { if (active) void load() }, [load, active])
 
   // 快捷操作只重试原来选定的单个布尔值，不把旧正文写回。
-  async function setFlag(n: Note, patch: Partial<Pick<Note, 'done' | 'pinned' | 'archived'>>) {
+  async function setFlag(n: Note, patch: Partial<Pick<Note, 'done' | 'pinned' | 'archived'>> & { archiveConfirmed?: boolean }) {
     try {
       return await api.notes.update(n.id, { ...patch, version: n.version })
     } catch (error) {
       if ((error as { status?: number }).status !== 409) throw error
+      // 待验收成果归档需要显式确认，不能当作版本冲突自动重试绕过。
+      if ((error as { code?: string }).code === 'result_note_in_review') throw error
       const fresh = await api.notes.get(n.id)
       return api.notes.update(n.id, { ...patch, version: fresh.version })
     }
@@ -170,7 +177,16 @@ export function useNotes(
   }
 
   async function archive(n: Note) {
-    const saved = await setFlag(n, { archived: true })
+    let saved: Note
+    try {
+      saved = await setFlag(n, { archived: true })
+    } catch (error) {
+      if ((error as { status?: number; code?: string }).code !== 'result_note_in_review') throw error
+      // 待验收成果归档：先说明影响并请求明确确认；归档不删除便签、不解除任务关联。
+      const msg = (error as Error).message + '\n\n' + t('是否仍要归档？归档不会删除该便签，也不会解除任务关联；之后仍可在任务历史中只读查看。')
+      if (!confirm(msg)) return undefined
+      saved = await setFlag(n, { archived: true, archiveConfirmed: true })
+    }
     await reload()
     refreshMeta()
     onNoteMutated?.(saved)
@@ -212,8 +228,18 @@ export function useNotes(
   }
 
   async function remove(n: Note) {
-    if (!confirm(t('永久删除这条便签？不可恢复。'))) return false
-    await api.notes.remove(n.id)
+    if (!confirm(t('永久删除便签 #{id}？不可恢复，将同时解除附件与任务引用。', { id: n.id }))) return false
+    try {
+      // 携带当前版本与显式确认标记，服务端会再次核对「已归档 + 版本一致」，陈旧卡片无法误删。
+      await api.notes.remove(n.id, n.version)
+    } catch (e) {
+      const status = (e as { status?: number }).status
+      if (status === 409 || status === 404) {
+        await reload()
+        refreshMeta()
+      }
+      throw e
+    }
     await reload()
     refreshMeta()
     return true
@@ -227,7 +253,7 @@ export function useNotes(
   const rest = notes.filter((n) => !n.pinned)
 
   return {
-    notes, total, hasMore, loading, loadingMore, loadedKey, error, setError,
+    notes, total, hasMore, loading, loadingMore, loadedKey, loadedArchivedMode, error, setError,
     searchInput, setSearchInput, q,
     tag, setTag, pinnedOnly, setPinnedOnly, doneFilter, setDoneFilter,
     scopeFilter, setScopeFilter,

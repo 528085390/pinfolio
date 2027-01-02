@@ -1,4 +1,4 @@
-import { ConflictError, ValidationError } from '../../../shared/domain/errors.js'
+import { ConflictError, NotFoundError, ValidationError } from '../../../shared/domain/errors.js'
 import { db, all, get, nowIso, run, syncNoteTags, withTransaction } from '../../../db.js'
 import { hydrateNotes, type NoteRow } from '../../../hydrate.js'
 import type { PageParams } from '../../../shared/domain/pagination.js'
@@ -93,6 +93,21 @@ export class SqliteNotesRepository implements NotesRepository {
     sets.push('updated_at = ?')
     params.push(nowIso(), id)
     const update = () => {
+      if (patch.archived === 1 && !patch.archiveConfirmed) {
+        // 待验收成果便签归档前必须显式确认影响：归档不会删除便签，也不会解除任务关联。
+        const blocking = all<{ id: number }>(
+          "SELECT id FROM tasks WHERE result_note_id = ? AND status = 'in_review' ORDER BY id",
+          id,
+        )
+        if (blocking.length > 0) {
+          throw new ConflictError(
+            t('该便签是待验收任务 {ids} 的成果便签，归档前请先验收或退回；如仍要归档，请明确确认（归档不会删除便签，也不会解除任务关联）。', {
+              ids: blocking.map((r) => '#' + r.id).join(', '),
+            }),
+            { code: 'result_note_in_review', includeCode: true, details: { tasks: blocking.map((r) => ({ id: r.id })) } },
+          )
+        }
+      }
       if (patch.scope === 'project_only') {
         const cur = get<{ archived: number; version: number }>('SELECT archived, version FROM notes WHERE id = ?', id)
         if (!cur) throw new ConflictError('Note changed. Reload before saving.')
@@ -128,7 +143,7 @@ export class SqliteNotesRepository implements NotesRepository {
       if (patch.version !== undefined) params.push(patch.version)
       const condition = patch.version === undefined ? '' : ' AND version = ?'
       const result = run('UPDATE notes SET ' + sets.join(', ') + ' WHERE id = ?' + condition, ...params)
-      if (!result.changes) throw new ConflictError('Note changed. Reload before saving.')
+      if (!result.changes) throw new ConflictError('Note changed. Reload before saving.', { code: 'conflict', includeCode: true })
       const row = get<NoteRow>('SELECT * FROM notes WHERE id = ?', id)!
       if (patch.content !== undefined) {
         syncNoteTags(id, row.content)
@@ -142,8 +157,17 @@ export class SqliteNotesRepository implements NotesRepository {
     return hydrateNotes([row])[0] as NoteView
   }
 
-  async deleteWithAttachments(id: number): Promise<void> {
-    // A1：先事务删便签行 + 解绑标 orphaned_at = now，再异步删真身
-    await deleteNoteAndAttachments(id)
+  async deleteWithAttachments(id: number, guard?: { version: number; requireArchived: boolean }): Promise<void> {
+    // A1：先事务删便签行 + 解绑标 orphaned_at = now，再异步删真身；guard 在删除事务内复核状态与版本。
+    await deleteNoteAndAttachments(id, guard ? () => {
+      const cur = get<{ version: number; archived: number }>('SELECT version, archived FROM notes WHERE id = ?', id)
+      if (!cur) throw new NotFoundError(t('便签不存在'), { code: 'not_found', includeCode: true })
+      if (guard.requireArchived && !cur.archived) {
+        throw new ConflictError(t('只能永久删除已归档便签，请刷新后核对当前状态。'), { code: 'note_not_archived', includeCode: true })
+      }
+      if (cur.version !== guard.version) {
+        throw new ConflictError('Note changed. Reload before saving.', { code: 'conflict', includeCode: true, details: { currentVersion: cur.version } })
+      }
+    } : undefined)
   }
 }

@@ -24,11 +24,11 @@ export type NoteCardProps = {
   selected?: boolean
   onToggleSelect?: () => void
   onChangeScope?: (note: Note, nextScope: 'normal' | 'project_only') => void
-  onToggleDone: () => void
-  onTogglePin: () => void
-  onArchive: () => void
-  onRestore: () => void
-  onRemove: () => void
+  onToggleDone: () => void | Promise<unknown>
+  onTogglePin: () => void | Promise<unknown>
+  onArchive: () => void | Promise<unknown>
+  onRestore: () => void | Promise<unknown>
+  onRemove: () => void | Promise<unknown>
   onCardDoubleClick: (e: MouseEvent<HTMLElement>) => void
   onOpenAsset: (id: number) => void
   onTagClick: (name: string) => void
@@ -41,10 +41,19 @@ export function NoteCard(p: NoteCardProps) {
   const n = p.note
   const { edit } = p
   const { att, locked, conflict } = edit
-  const editing = !p.hideEditor && edit.base?.id === n.id && !p.archivedMode
+  // 动作一律按记录真实状态渲染（n.archived），视图模式只决定只读展示；避免切换归档/普通请求返回前把活跃便签画成可永久删除。
+  const archived = n.archived
+  const readOnly = archived || p.archivedMode
+  const editing = !p.hideEditor && edit.base?.id === n.id && !readOnly
+  const [busy, setBusy] = useState(false)
+  const runAction = async (fn: () => void | Promise<unknown>) => {
+    if (busy) return
+    setBusy(true)
+    try { await fn() } catch (e) { p.onError((e as Error)?.message || String(e)) } finally { setBusy(false) }
+  }
   const isProjectOnly = n.scope === 'project_only'
   const activeProjectCount = (n.projects ?? []).filter((pr) => !pr.archived).length
-  const isOrphanProjectOnly = !n.archived && isProjectOnly && activeProjectCount === 0
+  const isOrphanProjectOnly = !archived && isProjectOnly && activeProjectCount === 0
   const [copied, setCopied] = useState(false)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const copySeq = useRef(0)
@@ -77,12 +86,13 @@ export function NoteCard(p: NoteCardProps) {
   return (
     <article
       id={p.id}
-      className={cx('note', n.pinned && 'pinned', n.done && 'done', isProjectOnly && !n.archived && 'is-project-only', p.selected && 'is-selected', p.focused && 'is-focused')}
-      onDoubleClick={p.archivedMode ? undefined : p.onCardDoubleClick}
-      title={p.archivedMode ? t('已归档（只读）') : n.done ? t('双击取消完成') : t('双击标记完成')}
+      className={cx('note', n.pinned && 'pinned', n.done && 'done', isProjectOnly && !archived && 'is-project-only', archived && 'is-archived-note', p.selected && 'is-selected', p.focused && 'is-focused')}
+      aria-busy={busy || undefined}
+      onDoubleClick={readOnly ? undefined : p.onCardDoubleClick}
+      title={archived ? t('已归档（只读）') : p.archivedMode ? t('当前视图只读') : n.done ? t('双击取消完成') : t('双击标记完成')}
     >
       <div className="note-head">
-        {p.selectable && !p.archivedMode ? (
+        {p.selectable && !readOnly ? (
           <input
             type="checkbox"
             className="note-select-box"
@@ -91,7 +101,7 @@ export function NoteCard(p: NoteCardProps) {
             onChange={() => p.onToggleSelect?.()}
           />
         ) : null}
-        {p.archivedMode ? null : (
+        {readOnly ? null : (
           <button
             className={cx('note-check', n.done && 'on')}
             title={n.done ? t('标记为未完成') : t('标记为已完成')}
@@ -107,7 +117,7 @@ export function NoteCard(p: NoteCardProps) {
         <span title={fullTime(n.createdAt)}>{relativeTime(n.createdAt)}</span>
         {n.updatedAt !== n.createdAt ? <span className="muted">{t('· 已编辑')}</span> : null}
         {n.done ? <span className="done-pill">{t('已完成')}</span> : null}
-        {!n.archived && isProjectOnly ? (
+        {!archived && isProjectOnly ? (
           <span className={cx('scope-pill', isOrphanProjectOnly && 'is-warn')} title={isOrphanProjectOnly ? t('未关联任何活跃项目，建议恢复全局显示或关联项目') : t('已从默认便签首页收起，仍在项目中活跃')}>
             {isOrphanProjectOnly ? <AlertTriangle size={10} /> : <FolderKanban size={10} />}
             {isOrphanProjectOnly ? t('项目资料 · 无活跃项目') : t('项目资料')}
@@ -124,12 +134,14 @@ export function NoteCard(p: NoteCardProps) {
           >
             {copied ? <Check size={14} style={{ color: 'var(--accent)' }} /> : <Copy size={14} />}
           </Button>
-          {p.archivedMode ? (
+          {archived ? (
             <>
-              <Button variant="ghost" size="sm" icon title={t('恢复')} aria-label={t('恢复')} onClick={p.onRestore}>
+              <Button variant="ghost" size="sm" icon title={t('恢复')} aria-label={t('恢复')} disabled={busy}
+                onClick={() => void runAction(p.onRestore)}>
                 <RotateCcw size={14} />
               </Button>
-              <Button variant="danger" size="sm" icon title={t('永久删除')} aria-label={t('永久删除')} onClick={p.onRemove}>
+              <Button variant="danger" size="sm" icon title={t('永久删除')} aria-label={t('永久删除')} disabled={busy}
+                onClick={() => void runAction(p.onRemove)}>
                 <Trash2 size={14} />
               </Button>
             </>
@@ -142,19 +154,19 @@ export function NoteCard(p: NoteCardProps) {
                   icon
                   title={isProjectOnly ? t('恢复全局显示') : t('收纳到项目（从默认便签隐藏）')}
                   aria-label={isProjectOnly ? t('恢复全局显示') : t('收纳到项目（从默认便签隐藏）')}
-                  disabled={editing || locked}
+                  disabled={busy || editing || locked}
                   onClick={() => p.onChangeScope?.(n, isProjectOnly ? 'normal' : 'project_only')}
                 >
                   {isProjectOnly ? <Globe size={14} /> : <FolderInput size={14} />}
                 </Button>
               ) : null}
-              <Button variant="ghost" size="sm" icon title={n.pinned ? t('取消置顶') : t('置顶')} aria-label={n.pinned ? t('取消置顶') : t('置顶')} onClick={p.onTogglePin}>
+              <Button variant="ghost" size="sm" icon title={n.pinned ? t('取消置顶') : t('置顶')} aria-label={n.pinned ? t('取消置顶') : t('置顶')} disabled={busy} onClick={() => void runAction(p.onTogglePin)}>
                 {n.pinned ? <PinOff size={14} /> : <Pin size={14} />}
               </Button>
-              <Button variant="ghost" size="sm" icon title={t('编辑')} aria-label={t('编辑')} disabled={editing || locked} onClick={() => edit.start(n)}>
+              <Button variant="ghost" size="sm" icon title={t('编辑')} aria-label={t('编辑')} disabled={busy || editing || locked} onClick={() => edit.start(n)}>
                 <Pencil size={14} />
               </Button>
-              <Button variant="ghost" size="sm" icon title={t('归档')} aria-label={t('归档')} disabled={editing} onClick={p.onArchive}>
+              <Button variant="ghost" size="sm" icon title={t('归档')} aria-label={t('归档')} disabled={busy || editing} onClick={() => void runAction(p.onArchive)}>
                 <Archive size={14} />
               </Button>
             </>

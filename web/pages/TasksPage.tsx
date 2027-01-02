@@ -58,7 +58,7 @@ export type Task = Link & {
   queueEnabled?: boolean; queuePolicy?: string; queueMaxAttempts?: number; queueLeaseTtlS?: number
   queueFencingEpoch?: number; queueState?: string; queueAutoRetry?: boolean
   executionState?: string; executionStage?: string | null; executionHint?: TaskExecutionHint
-  createdByName: string; sourceKind: string; sourceId?: number; resultNote?: { status: string; id?: number }
+  createdByName: string; sourceKind: string; sourceId?: number; resultNote?: { status: 'none' | 'available' | 'archived' | 'unavailable'; id?: number; archived?: boolean }
   dependencies: Link[]; dependents: Link[]; deliverySummary?: string; reviewNote?: string
   activities: { id: number; action: string; actorKind: string; actorName: string; createdAt: string; taskVersion: number }[]
   progressNotes?: { id: number; actorKind: string; actorName: string; body: string; revertedById: number | null; revertsNoteId: number | null; taskVersion: number; createdAt: string }[]
@@ -443,6 +443,12 @@ function Details({ row, queue, queueError, editorResetSeq, onDraftChange, save, 
     <section><h4>{t('交付')}</h4>
       {row.deliverySummary && <pre>{row.deliverySummary}</pre>}
       {unavailable ? <div role="alert" className="task-warning">{t('成果便签不可用，请在验收前核实交付内容。')}</div> :
+        row.resultNote?.status === 'archived' && row.resultNote.id ? <>
+          <button className="btn" onClick={() => openNote(row.resultNote!.id!)}>
+            {t('成果便签')} #{row.resultNote.id} · {t('已归档 · 只读')}
+          </button>
+          <div className="task-queue-notice" role="status">{t('该成果便签已归档，仍保留原任务关联，可点击只读查看；归档不等同于删除。')}</div>
+        </> :
         row.resultNote?.id && <button className="btn" onClick={() => openNote(row.resultNote!.id!)}>{t('成果便签')} #{row.resultNote.id}</button>}
       {active && <>
         <label>{t('交付说明')}<textarea className="input" rows={2} maxLength={4000} value={summary} onChange={e => setSummary(e.target.value)} /></label>

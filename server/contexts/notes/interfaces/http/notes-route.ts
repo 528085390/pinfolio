@@ -81,10 +81,13 @@ export function createNotesRoute(useCases: NotesUseCases): Hono {
     return handle(c, async () => c.json(await useCases.updateNote(Number(c.req.param('id')), b)))
   })
 
-  notesRoute.delete('/:id', async (c) => {
-    await useCases.deleteNote(Number(c.req.param('id')))
+  notesRoute.delete('/:id', (c) => handle(c, async () => {
+    await useCases.deleteNote(Number(c.req.param('id')), {
+      versionRaw: c.req.query('version'),
+      confirm: c.req.query('confirm'),
+    })
     return c.json({ ok: true })
-  })
+  }))
 
   return notesRoute
 }

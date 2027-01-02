@@ -260,7 +260,21 @@ function* get(target: number, agentId?: number): Steps<Row> {
   }
   if (row.result_note_id) {
     const noteId = id(row.result_note_id)
-    if (yield* noteAvailable(noteId, agent)) {
+    if (!agent) {
+      // 所有者读取任务历史：成果便签归档后仍保留原关联，可只读查看并明确标注归档状态；
+      // 只有便签真的不存在时才视为不可用，不能用归档冒充删除。
+      const [note] = yield query('SELECT archived FROM notes WHERE id=?', noteId)
+      if (!note) {
+        result.resultNote = { status: 'unavailable' }
+      } else if (note.archived) {
+        result.resultNoteId = noteId
+        result.resultNote = { status: 'archived', id: noteId, archived: true }
+      } else {
+        result.resultNoteId = noteId
+        result.resultNote = { status: 'available', id: noteId }
+      }
+    } else if (yield* noteAvailable(noteId, agent)) {
+      // 受限 Agent 维持原边界：只暴露已授权且未归档的成果便签，归档/越权都按不可用处理。
       result.resultNoteId = noteId
       result.resultNote = { status: 'available', id: noteId }
     } else result.resultNote = { status: 'unavailable' }

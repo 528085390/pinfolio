@@ -398,3 +398,34 @@
   .scope-entry-bar .btn, .scope-batch-bar .btn { min-height: 36px; }
 }
 
+
+/* 视图切换（普通 ↔ 归档）请求未完成时的加载骨架：不渲染旧记录的归档/普通动作。 */
+.note.note-skeleton {
+  pointer-events: none;
+  min-height: 118px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  position: relative;
+}
+.note-skeleton-line {
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--surface-2) 0%, var(--line) 50%, var(--surface-2) 100%);
+  background-size: 200% 100%;
+  animation: note-skeleton-shimmer 1.2s ease-in-out infinite;
+}
+.note-skeleton-text {
+  position: absolute;
+  width: 1px; height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+@keyframes note-skeleton-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .note-skeleton-line { animation: none; }
+}

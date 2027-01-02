@@ -74,6 +74,8 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
   })
   const searchPending = searchTrimmed !== N.q
   const listSynced = !N.loading && !searchPending && N.loadedKey === loadedFilterKey
+  // 普通 ↔ 归档切换：列表数据尚未对应当前视图时只渲染加载骨架，绝不用归档/普通动作渲染另一视图的旧记录。
+  const modePending = N.loadedArchivedMode !== N.archivedMode
   const prevFilterTupleRef = useRef(filterTupleKey)
   const prevSavedViewActiveRef = useRef(!!savedView)
   const activeModalId = (focusId && onFocusDone) ? focusId : previewNoteId
@@ -251,7 +253,8 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
   }
 
   function renderNote(n: Note, opts?: { archivedOverride?: boolean; focused?: boolean; allowId?: boolean }) {
-    const isArchived = opts?.archivedOverride ?? N.archivedMode
+    // 视图只读状态优先取记录真实归档状态；聚焦定位的归档便签按记录自身状态只读。
+    const isArchived = opts?.archivedOverride ?? n.archived
     return (
       <NoteCard
         key={n.id}
@@ -262,15 +265,15 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
         archivedMode={isArchived}
         edit={N.edit}
         activeTag={N.tag}
-        selectable={batchMode && !isArchived}
+        selectable={batchMode && !isArchived && !modePending}
         selected={selectedIds.includes(n.id)}
         onToggleSelect={() => toggleSelect(n.id)}
         onChangeScope={openSingleScope}
-        onToggleDone={() => { void N.toggleDone(n) }}
-        onTogglePin={() => { void N.togglePin(n) }}
-        onArchive={() => { void N.archive(n) }}
-        onRestore={() => { void N.restore(n) }}
-        onRemove={() => { void handleRemove(n) }}
+        onToggleDone={() => N.toggleDone(n)}
+        onTogglePin={() => N.togglePin(n)}
+        onArchive={() => N.archive(n)}
+        onRestore={() => N.restore(n)}
+        onRemove={() => handleRemove(n)}
         onCardDoubleClick={(e) => onCardDoubleClick(e, n)}
         onOpenAsset={onOpenAsset}
         onTagClick={handleTagClick}
@@ -407,7 +410,7 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
         </div>
       )}
 
-      {!N.archivedMode && batchMode && (
+      {!N.archivedMode && !modePending && batchMode && (
         <>
           <div className="scope-batch-bar" role="region" aria-label={t('批量整理')}>
             <span>{t('已选择 {n} 条', { n: selectedIds.length })}</span>
@@ -480,7 +483,18 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
         </div>
       )}
 
-      {N.loading && N.notes.length === 0 ? (
+      {modePending ? (
+        <div className="note-list note-grid" role="status" aria-live="polite" aria-busy="true" aria-label={t('正在加载列表…')}>
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="note note-skeleton" aria-hidden="true">
+              <div className="note-skeleton-line" style={{ width: '42%' }} />
+              <div className="note-skeleton-line" />
+              <div className="note-skeleton-line" style={{ width: '78%' }} />
+              <span className="note-skeleton-text">{t('正在加载列表…')}</span>
+            </div>
+          ))}
+        </div>
+      ) : N.loading && N.notes.length === 0 ? (
         <div className="empty"><Spinner /></div>
       ) : N.notes.length === 0 ? (
         <Empty

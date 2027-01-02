@@ -154,12 +154,15 @@ function* overview(): Steps<Row> {
      ORDER BY t.submitted_at DESC, t.id DESC LIMIT 50`,
   )
   const reviewQueue = reviewRows.map(r => {
-    let resultNote: { status: 'none' | 'available' | 'unavailable'; id?: number } = { status: 'none' }
+    let resultNote: { status: 'none' | 'available' | 'archived' | 'unavailable'; id?: number; archived?: boolean } = { status: 'none' }
     if (r.result_note_id != null) {
-      if (r.note_exists != null && !r.note_archived) {
-        resultNote = { status: 'available', id: positiveId(r.result_note_id) }
-      } else {
+      if (r.note_exists == null) {
         resultNote = { status: 'unavailable' }
+      } else if (r.note_archived) {
+        // 已归档成果仍保持原关联，可只读查看并显示归档状态，不等同于不可用/已删除。
+        resultNote = { status: 'archived', id: positiveId(r.result_note_id), archived: true }
+      } else {
+        resultNote = { status: 'available', id: positiveId(r.result_note_id) }
       }
     }
     return {

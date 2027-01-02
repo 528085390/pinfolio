@@ -1,4 +1,4 @@
-import { isDomainError, NotFoundError } from '../../../shared/domain/errors.js'
+import { ConflictError, isDomainError, NotFoundError, ValidationError } from '../../../shared/domain/errors.js'
 import { parsePageParams, toPageResult, type PageResult } from '../../../shared/domain/pagination.js'
 import { t } from '../../../i18n.js'
 import {
@@ -114,7 +114,39 @@ export class NotesUseCases {
     }
   }
 
-  async deleteNote(id: number): Promise<void> {
-    await this.repo.deleteWithAttachments(id)
+  async deleteNote(
+    id: number,
+    opts?: { versionRaw?: string | null; confirm?: string | null },
+  ): Promise<void> {
+    const hasVersion = opts?.versionRaw !== undefined && opts?.versionRaw !== null && opts?.versionRaw !== ''
+    if (!hasVersion) {
+      // 兼容既有所有者 API（清理/测试/脚本）：未携带 version 时保持原删除语义。
+      await this.repo.deleteWithAttachments(id)
+      return
+    }
+    const versionRaw = String(opts?.versionRaw)
+    const version = Number(versionRaw)
+    if (!Number.isSafeInteger(version) || version < 1 || String(version) !== versionRaw) {
+      throw new ValidationError('Invalid note version', { code: 'invalid_version', includeCode: true })
+    }
+    if (opts?.confirm !== 'permanent') {
+      throw new ValidationError(t('永久删除需要显式确认'), { code: 'confirm_required', includeCode: true })
+    }
+    const existing = await this.repo.findById(id)
+    if (!existing) throw new NotFoundError(t('便签不存在'), { code: 'not_found', includeCode: true })
+    if (!existing.archived) {
+      throw new ConflictError(t('只能永久删除已归档便签，请刷新后核对当前状态。'), {
+        code: 'note_not_archived',
+        includeCode: true,
+      })
+    }
+    if (existing.version !== version) {
+      throw new ConflictError('Note changed. Reload before saving.', {
+        code: 'conflict',
+        includeCode: true,
+        details: { currentVersion: existing.version },
+      })
+    }
+    await this.repo.deleteWithAttachments(id, { version, requireArchived: true })
   }
 }

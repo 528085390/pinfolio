@@ -55,5 +55,6 @@ export const notesApi = {
   update: (id: number, b: any) => request<Note>('/notes/' + id, { method: 'PATCH', body: JSON.stringify(b) }),
   batchScope: (scope: NoteScope, items: Array<{ id: number; version?: number }>) =>
     request<BatchScopeResult>('/notes/scope-batch', { method: 'POST', body: JSON.stringify({ scope, items }) }),
-  remove: (id: number) => request<{ ok: boolean }>('/notes/' + id, { method: 'DELETE' }),
+  remove: (id: number, version?: number) =>
+    request<{ ok: boolean }>('/notes/' + id + (version !== undefined ? '?version=' + version + '&confirm=permanent' : ''), { method: 'DELETE' }),
 }

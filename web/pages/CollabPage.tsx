@@ -43,7 +43,7 @@ type Overview = {
     version: number
     assigneeName: string
     deliverySummary: string | null
-    resultNote: { status: 'none' | 'available' | 'unavailable'; id?: number }
+    resultNote: { status: 'none' | 'available' | 'archived' | 'unavailable'; id?: number; archived?: boolean }
     submittedAt: string | null
   }>
   receipts: Array<{
@@ -267,6 +267,9 @@ export default function CollabPage({ openTask, openNote }: CollabPageProps) {
                   <span>{item.assigneeName}</span>
                   {item.resultNote.status === 'available' && item.resultNote.id ? (
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => openNote(item.resultNote.id!)}>#{item.resultNote.id}</button>
+                  ) : item.resultNote.status === 'archived' && item.resultNote.id ? (
+                    <button type="button" className="btn btn-ghost btn-sm" title={t('成果便签已归档，仍可只读查看并保留原关联')}
+                      onClick={() => openNote(item.resultNote.id!)}>#{item.resultNote.id} · {t('已归档 · 只读')}</button>
                   ) : item.resultNote.status === 'unavailable'
                     ? <span className="proj-warn" role="alert">{t('成果便签不可用，请在验收前核实交付内容。')}</span>
                     : <span>{t('无成果便签')}</span>}

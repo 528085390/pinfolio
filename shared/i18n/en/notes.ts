@@ -175,4 +175,9 @@ export const notes: Dict = {
   '失败项已置顶': 'Failures shown first',
   '目标：{scope}': 'Target: {scope}',
   '（空便签）': '(Empty note)',
+  '永久删除便签 #{id}？不可恢复，将同时解除附件与任务引用。': 'Delete note #{id} permanently? This cannot be undone and will detach attachments and task references.',
+  '正在加载列表…': 'Loading list…',
+  '当前视图只读': 'Read-only in this view',
+  '永久删除需要显式确认': 'Permanent deletion needs explicit confirmation',
+  '只能永久删除已归档便签，请刷新后核对当前状态。': 'Only archived notes can be permanently deleted. Refresh and verify the current state.',
 }
