@@ -153,7 +153,7 @@ try {
   await notePicker.getByTestId(`candidate-note-${noteX.id}`).locator('input[type="checkbox"]').check()
   await notePicker.getByText('已选 1 / 200').waitFor()
   const selectedX = notePicker.getByTestId(`selected-note-${noteX.id}`)
-  await selectedX.getByText('AG_DOC_X').waitFor()
+  await selectedX.getByText('无标题').waitFor()
   await selectedX.getByText('项目资料').waitFor()
   await selectedX.getByText('AG-Alpha').waitFor()
 
@@ -168,7 +168,7 @@ try {
   // Check least-privilege preview before issuing
   const preview = card.getByTestId('grant-preview')
   await preview.getByText('最小权限预览').waitFor()
-  await preview.getByText(/AG_DOC_X/).waitFor()
+  await preview.getByText(/无标题/).waitFor()
   await preview.getByText(/只读/).waitFor()
   await preview.getByText(/AG-Alpha/).waitFor()
   await assertNoOverflow('desktop grant form filled')
@@ -189,7 +189,7 @@ try {
   assert.deepEqual(roEntry.projectIds, [projA.id])
   const roCard = card.getByTestId(`agent-token-${roEntry.id}`)
   await roCard.getByText(`#${noteX.id}`).first().waitFor()
-  await roCard.getByText(/AG_DOC_X/).first().waitFor()
+  await roCard.getByText(/无标题/).first().waitFor()
   await roCard.getByText('项目资料').first().waitFor()
   assert.equal(await roCard.getByText(/AG-Alpha/).count(), 2)
   assert.doesNotMatch((await card.textContent()) ?? '', /pfa_[\w-]{43}/)

@@ -1,6 +1,8 @@
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
 import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from '../../../shared/domain/errors.js'
 import { redactSecrets } from '../../../secrets/crypto.js'
+import { t } from '../../../i18n.js'
+import { noteHeading } from '../../../../shared/note-preview.js'
 import { shanghaiDay } from '../../../../shared/expiry.js'
 import { monitorBucket } from '../../../../shared/monitor-status.js'
 import { summarizeWatch } from '../../monitoring/domain/push-watch.js'
@@ -14,7 +16,7 @@ type Service = { id: string; name: string }
 const iso = (v: unknown) => new Date(v as string | number).toISOString()
 const millis = (v: unknown) => v === null ? null : Number(v)
 const label = (v: unknown) => redactSecrets(v).slice(0, 160)
-const noteFirstLine = (v: unknown) => (redactSecrets(v).split(/\r?\n/).find(l => l.trim())?.trim() ?? '').slice(0, 120)
+const noteTitle = (v: unknown) => noteHeading(String(v ?? '')) || t('无标题')
 const chunk = <T>(list: T[], size = 200): T[][] => {
   const out: T[][] = []
   for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size))
@@ -149,7 +151,7 @@ export class SqlAgentStore implements AgentStore {
         const id = positive(r.id)
         notes[String(id)] = {
           id,
-          title: noteFirstLine(r.content),
+          title: noteTitle(r.content),
           archived: Boolean(r.archived),
           scope: String(r.scope) === 'project_only' ? 'project_only' : 'normal',
           projects: projByNote.get(String(id)) ?? [],

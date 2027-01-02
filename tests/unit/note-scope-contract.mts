@@ -216,7 +216,9 @@ export async function runNoteScopeContract(
   const delLink = detailAAfter.grouped.note.find((l: any) => Number(l.resourceId) === deletedDoc.id)
   assert.equal(archLink.status, 'unavailable')
   assert.equal(archLink.meta.reason, 'archived')
-  assert.ok(archLink.title?.includes('ARCHIVED_DOC_TITLE'))
+  // 未命名便签在项目链接里显示安全标题「无标题」，不再暴露正文首行
+  assert.equal(archLink.title, '无标题')
+  assert.ok(!String(archLink.title).includes('ARCHIVED_DOC_TITLE'))
   assert.equal(delLink.status, 'unavailable')
   assert.equal(delLink.meta.reason, 'deleted')
   assert.equal(delLink.title, null)

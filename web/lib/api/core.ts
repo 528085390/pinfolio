@@ -18,6 +18,9 @@ export const coreApi = {
 
 export const tagsApi = {
   list: () => request<Tag[]>('/tags'),
+  noteCounts: (p: { scope: 'normal' | 'project_only' | 'all'; archived?: boolean }, init?: RequestInit) =>
+    request<{ scope: string; archived: boolean; counts: Record<string, number> }>(
+      '/tags/note-counts?scope=' + p.scope + (p.archived ? '&archived=1' : ''), init),
   create: (b: { name: string; color?: string }) => request<Tag>('/tags', { method: 'POST', body: JSON.stringify(b) }),
   update: (id: number, b: any) => request<Tag>('/tags/' + id, { method: 'PATCH', body: JSON.stringify(b) }),
   remove: (id: number) => request<{ ok: boolean }>('/tags/' + id, { method: 'DELETE' }),

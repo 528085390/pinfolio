@@ -191,7 +191,8 @@ try {
   await input.press('ArrowDown')
   await input.press('Enter')
   await checkTask(old.id)
-  await choose('选择成果便签',name + '-note','active','#' + note.id + ' · 未完成 · ' + name + '-note')
+  // 未命名便签在成果选择器中显示安全标题「无标题」，不再把正文首行当标题
+  await choose('选择成果便签',name + '-note','active','#' + note.id + ' · 未完成 · 无标题')
   assert.ok(await button('提交验收').isDisabled())
   await button('确认成果便签').click()
   await button('提交验收').click()

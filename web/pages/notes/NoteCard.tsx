@@ -1,7 +1,7 @@
 import { Relations } from '../../components/Relations'
 import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
-import { Pin, PinOff, Pencil, Trash2, Check, X, Link2, Circle, CheckCircle2, Archive, RotateCcw, Paperclip, Copy, FolderInput, Globe, FolderKanban, AlertTriangle } from 'lucide-react'
+import { Pin, PinOff, Pencil, Trash2, Check, X, Link2, Circle, CheckCircle2, Archive, RotateCcw, Paperclip, Copy, FolderInput, Globe, FolderKanban, AlertTriangle, Eye, EyeOff } from 'lucide-react'
 import { cx, type Note } from '../../lib/api'
 import { copyText } from '../../lib/clipboard'
 import { relativeTime, fullTime } from '../../lib/format'
@@ -11,6 +11,7 @@ import { KindIcon } from '../../components/KindIcon'
 import type { useNoteEdit } from './useNoteEdit'
 import { UploadTray } from './UploadTray'
 import { t } from '../../lib/i18n'
+import { noteHeading, noteSummary, shouldMaskNotePreview } from '../../../shared/note-preview'
 
 export type NoteCardProps = {
   id?: string
@@ -46,6 +47,10 @@ export function NoteCard(p: NoteCardProps) {
   const readOnly = archived || p.archivedMode
   const editing = !p.hideEditor && edit.base?.id === n.id && !readOnly
   const [busy, setBusy] = useState(false)
+  const [revealed, setRevealed] = useState(false)
+  const heading = noteHeading(n.content)
+  const maskByDefault = shouldMaskNotePreview(n.content, n.attachments?.length ?? 0)
+  const masked = maskByDefault && !revealed && !editing
   const runAction = async (fn: () => void | Promise<unknown>) => {
     if (busy) return
     setBusy(true)
@@ -114,6 +119,11 @@ export function NoteCard(p: NoteCardProps) {
           </button>
         )}
         {n.pinned ? <Pin size={12} style={{ color: 'var(--accent)' }} /> : null}
+        {(masked || !heading) ? (
+          <span className="note-safe-title" title={t('安全标题：{title}', { title: heading || t('无标题') })}>
+            #{n.id} · {heading || t('无标题')}
+          </span>
+        ) : null}
         <span title={fullTime(n.createdAt)}>{relativeTime(n.createdAt)}</span>
         {n.updatedAt !== n.createdAt ? <span className="muted">{t('· 已编辑')}</span> : null}
         {n.done ? <span className="done-pill">{t('已完成')}</span> : null}
@@ -239,10 +249,31 @@ export function NoteCard(p: NoteCardProps) {
             <span className="muted" style={{ fontSize: 11 }}>{t('Ctrl/⌘ + Enter 保存')}</span>
           </div>
         </div>
+      ) : masked ? (
+        <>
+          <div className="note-body note-body-masked" data-masked="true">
+            <div className="note-masked-summary">{noteSummary(n.content) || t('（无正文摘要）')}</div>
+          </div>
+          <div className="note-masked-actions">
+            <span className="note-mask-badge">{t('已脱敏预览')}</span>
+            <Button size="sm" variant="ghost" onClick={() => setRevealed(true)} aria-label={t('查看原文')}>
+              <Eye size={13} /> {t('查看原文')}
+            </Button>
+          </div>
+        </>
       ) : (
-        <div className="note-body">
-          <Markdown text={n.content} attachments={n.attachments} />
-        </div>
+        <>
+          <div className="note-body">
+            <Markdown text={n.content} attachments={n.attachments} />
+          </div>
+          {maskByDefault ? (
+            <div className="note-masked-actions">
+              <Button size="sm" variant="ghost" onClick={() => setRevealed(false)} aria-label={t('收起原文')}>
+                <EyeOff size={13} /> {t('收起原文')}
+              </Button>
+            </div>
+          ) : null}
+        </>
       )}
 
       {!editing && <Relations kind="note" id={n.id} />}

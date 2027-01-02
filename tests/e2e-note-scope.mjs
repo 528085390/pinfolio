@@ -165,7 +165,9 @@ try {
   await page.goto(BASE + '/projects')
   await page.locator('.proj-list-item', { hasText: 'NS-Alpha' }).click()
   await page.getByText('已归档 · 只读').waitFor()
-  await page.getByText('NS_ARCHIVED_DOC').waitFor()
+  // 未命名便签在项目详情/选择器一律显示安全标题「无标题」，不再把正文首行当标题
+  await page.locator('.proj-link-row', { hasText: '已归档 · 只读' }).getByText('无标题').waitFor()
+  assert.equal(await page.getByText('NS_ARCHIVED_DOC').count(), 0)
   await page.getByText('源记录已删除').waitFor()
   await assertNoOverflow('desktop projects detail')
 

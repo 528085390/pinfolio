@@ -178,7 +178,8 @@ try {
   await page.locator('.projects-page').waitFor()
   await page.locator('.proj-list-item', { hasText: 'QA-note-open-proj' }).first().click()
   await page.locator('.proj-head', { hasText: 'QA-note-open-proj' }).waitFor()
-  await page.locator('button.proj-link-title', { hasText: uniqueKey }).first().click()
+  // 未命名便签在项目详情使用安全标题「无标题」，正文摘要不再作为标题
+  await page.locator('button.proj-link-title', { hasText: '无标题' }).first().click()
   await modal.getByText('便签 #' + oldest.id, { exact: true }).waitFor()
   await modal.getByRole('button', { name: '置顶', exact: true }).click()
   await modal.getByRole('button', { name: '取消置顶', exact: true }).waitFor()

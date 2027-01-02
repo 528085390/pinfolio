@@ -1,5 +1,7 @@
 import type { SearchItem, SearchScope } from '../../../../shared/search.js'
 import { redactSecrets } from '../../../secrets/crypto.js'
+import { t } from '../../../i18n.js'
+import { noteHeading, noteSummary } from '../../../../shared/note-preview.js'
 import type { Position, SearchIndex } from '../domain/query.js'
 
 type Row = Record<string, unknown>
@@ -53,7 +55,7 @@ export class SqlSearchIndex implements SearchIndex {
     switch (scope) {
       case 'notes': {
         // 全局统一搜索必须检索全部未归档便签（含 project_only），并附带所属项目信息。
-        const rows = await page('id, substr(content,1,256) AS title, scope', 'notes', ['content'], ['id'], ids, 'NOT archived')
+        const rows = await page('id, content AS title, scope', 'notes', ['content'], ['id'], ids, 'NOT archived')
         const noteIds = rows.map(r => number(r.id))
         const projMap = new Map<number, Array<{ id: number; name: string; archived: boolean }>>()
         if (noteIds.length) {
@@ -77,10 +79,15 @@ export class SqlSearchIndex implements SearchIndex {
           const id = number(r.id)
           const projects = projMap.get(id)
           const noteScope = r.scope === 'project_only' ? 'project_only' as const : 'normal' as const
+          // 搜索命中仍按正文检索，但展示标签只给安全标题 + 脱敏摘要，未命名显示「无标题」。
+          const raw = String(r.title ?? '')
+          const heading = noteHeading(raw)
+          const summary = noteSummary(raw, 60)
+          const safe = [heading || t('无标题'), summary && summary !== heading ? summary : ''].filter(Boolean).join(' · ')
           return {
             kind: 'note' as const,
             id,
-            label: label(r.title),
+            label: safe.slice(0, 96),
             noteScope,
             ...(projects?.length ? { projects } : {}),
           }

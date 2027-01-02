@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
-import { api, type FieldDef, type HostSummary, type MonitorSummary, type Stats, type Tag } from '../lib/api'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { api, type BatchScopeResult, type FieldDef, type HostSummary, type MonitorSummary, type Stats, type Tag } from '../lib/api'
+import { applyNoteScopeBatch } from '../lib/note-stats'
 import { usePage } from '../lib/router'
 import { useMonitorAlerts } from '../lib/monitors'
 import {
@@ -57,16 +58,24 @@ export function useShell() {
   // 壁纸地址（空串 = 关）：只有玻璃风格下 CSS 才命中，暖纸下留着值也不影响视觉
   const [wallpaper, setWallpaper] = useState<string>(() => readStoredWallpaper())
 
+  // 所有元数据/统计刷新共用序号：只接受最新一次请求的响应，避免慢请求迟到覆盖刚更新的统计。
+  const metaSeqRef = useRef(0)
   const refreshMeta = useCallback(async () => {
+    const seq = ++metaSeqRef.current
     try {
       const [b, s] = await Promise.all([api.bootstrap(), api.stats()])
+      if (seq !== metaSeqRef.current) return
       setTags(b.tags)
       setFields(b.fields)
       setStats(s)
       setError('')
     } catch (e: any) {
-      setError(e.message)
+      if (seq === metaSeqRef.current) setError(e.message)
     }
+  }, [])
+  // 便签范围变化成功后先即时修正可见计数，再由调用方 refreshMeta 以服务端结果校准。
+  const applyScopeBatch = useCallback((result: BatchScopeResult) => {
+    setStats(prev => (prev ? applyNoteScopeBatch(prev, result) : prev))
   }, [])
 
   useEffect(() => {
@@ -126,7 +135,7 @@ export function useShell() {
   return {
     page, setPage,
     tags, fields, stats, mon, setMon, host, setHost, mailSum, setMailSum,
-    ready, error, refreshMeta,
+    ready, error, refreshMeta, applyScopeBatch,
     openAssetId, setOpenAssetId,
     paletteOpen, setPaletteOpen,
     focusMonitorId, setFocusMonitorId,

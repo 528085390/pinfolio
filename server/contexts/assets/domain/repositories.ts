@@ -26,6 +26,8 @@ export interface AssetsRepository {
 /** 标签仓储端口 */
 export interface TagsRepository {
   listSummaries(): Promise<TagSummary[]>
+  /** 按范围统计各标签命中的便签数（key 为 tag id 字符串，缺失视为 0）。 */
+  noteCounts(filter: { archived: boolean; scope: 'normal' | 'project_only' | 'all' }): Promise<Record<string, number>>
   existsByName(name: string): Promise<boolean>
   create(name: string, color: string): Promise<TagRecord>
   update(id: number, patch: UpdateTagCommand): Promise<TagRecord | undefined>

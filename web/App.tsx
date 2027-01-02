@@ -188,7 +188,7 @@ export function App() {
             <NotesPage active={s.page === 'notes'} focusId={noteTarget} onFocusDone={() => setNoteTarget(undefined)}
               initialView={savedViewTarget?.resourceKind === 'note' ? savedViewTarget : null}
               onClearInitialView={() => setSavedViewTarget(null)}
-              tags={s.tags} refreshMeta={s.refreshMeta} onOpenAsset={s.openAsset}
+              tags={s.tags} refreshMeta={s.refreshMeta} applyScopeBatch={s.applyScopeBatch} onOpenAsset={s.openAsset}
               archivedCount={s.stats?.archived ?? 0}
               projectOnlyCount={s.stats?.notesProjectOnly ?? 0}
               projectOnlyOrphanCount={s.stats?.notesProjectOnlyOrphan ?? 0} />
@@ -234,7 +234,7 @@ export function App() {
               onClearInitialSavedView={() => setSavedViewTarget(null)}
               target={taskTarget} openNote={id => { setNoteTarget(id); s.setPage('notes') }} />
           ) : s.page === 'projects' ? (
-            <ProjectsPage attempts={projectAttempts} tags={s.tags} refreshMeta={s.refreshMeta} onJump={(kind, resourceId) => {
+            <ProjectsPage attempts={projectAttempts} tags={s.tags} refreshMeta={s.refreshMeta} applyScopeBatch={s.applyScopeBatch} onJump={(kind, resourceId) => {
               if (kind === 'note') { setNoteTarget(Number(resourceId)); s.setPage('notes') }
               else if (kind === 'task') { setTaskTarget(Number(resourceId)); s.setPage('tasks') }
               else if (kind === 'asset') s.openAsset(Number(resourceId))

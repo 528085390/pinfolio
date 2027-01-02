@@ -1,4 +1,4 @@
-import { ConflictError, NotFoundError } from '../../../shared/domain/errors.js'
+import { ConflictError, NotFoundError, ValidationError } from '../../../shared/domain/errors.js'
 import { parsePageParams, toPageResult, type PageResult } from '../../../shared/domain/pagination.js'
 import { t } from '../../../i18n.js'
 import {
@@ -63,6 +63,16 @@ export class TagsUseCases {
 
   async listTags(): Promise<TagSummary[]> {
     return this.repo.listSummaries()
+  }
+
+  /** 当前列表范围（普通 / 项目资料 / 全部范围，未归档）内各标签的匹配条数；全局计数仍由 bootstrap 提供。 */
+  async noteCounts(raw: Record<string, unknown>): Promise<{ scope: 'normal' | 'project_only' | 'all'; archived: boolean; counts: Record<string, number> }> {
+    const scopeRaw = raw.scope === undefined || raw.scope === null || raw.scope === '' ? 'all' : String(raw.scope)
+    if (scopeRaw !== 'normal' && scopeRaw !== 'project_only' && scopeRaw !== 'all') {
+      throw new ValidationError('Invalid note scope filter', { code: 'invalid_scope', includeCode: true })
+    }
+    const archived = raw.archived === '1' || raw.archived === 'true' || raw.archived === 'true'
+    return { scope: scopeRaw, archived, counts: await this.repo.noteCounts({ archived, scope: scopeRaw }) }
   }
 
   async createTag(input: Record<string, unknown>): Promise<TagRecord> {

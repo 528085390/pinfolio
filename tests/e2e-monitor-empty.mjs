@@ -184,6 +184,8 @@ try {
   await search('检查定时任务')
   await page.locator('.palette-item').first().waitFor()
   await page.locator('.palette-input').press('Enter')
+  // 未命名便签默认显示脱敏摘要，点击「查看原文」后才渲染完整正文（#635 P2-3）
+  await page.locator('.modal').getByRole('button', { name: '查看原文' }).click()
   await page.locator('.modal .note-body', { hasText: '检查定时任务' }).waitFor()
   ok('搜索复盘便签打开原文', new URL(page.url()).pathname === '/notes')
   await page.keyboard.press('Escape')

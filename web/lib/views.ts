@@ -26,6 +26,7 @@ import type {
 } from '../../shared/views'
 import { request } from './api'
 import { t } from './i18n'
+import { noteSummary } from '../../shared/note-preview'
 
 export const VIEW_ICON_COMPONENTS: Record<ViewIconKey, typeof List> = {
   list: List,
@@ -245,9 +246,11 @@ export function viewItemLabel(kind: ViewResourceKind, item: Record<string, unkno
       const tags = Array.isArray(item.tags)
         ? (item.tags as Array<{ name: string }>).map((tg) => '#' + tg.name).join(' ')
         : ''
+      const title = String(item.title || '') || t('无标题')
+      const summary = typeof item.summary === 'string' ? item.summary : noteSummary(String(item.content ?? ''))
       return {
-        title: String(item.title || item.content || '').slice(0, 100),
-        meta: `#${item.id}${tags ? ' · ' + tags : ''}`,
+        title: title.slice(0, 100),
+        meta: `#${item.id}${tags ? ' · ' + tags : ''}${summary && summary !== title ? ' · ' + summary : ''}`,
         badge: item.archived ? t('已归档') : item.done ? t('已完成') : item.pinned ? t('置顶') : undefined,
         badgeTone: item.archived ? 'muted' : item.done ? 'ok' : 'accent',
       }

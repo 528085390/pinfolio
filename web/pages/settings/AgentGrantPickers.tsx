@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { noteHeading } from '../../../shared/note-preview'
 import { AlertTriangle, Search, X } from 'lucide-react'
 import { request, requestPage } from '../../lib/api'
 import type { Note, NoteProjectRef, NoteScope } from '../../lib/api/notes'
@@ -32,9 +33,9 @@ export type TaskGrantItem = {
 
 export type GrantRange<T> = { wildcard: true } | { wildcard: false; items: T[] }
 
-export function noteTitleFromContent(content: string, id: number): string {
-  const first = content.split(/\r?\n/).find((l) => l.trim())?.trim() ?? ''
-  return first ? first.slice(0, 120) : `#${id}`
+export function noteTitleFromContent(content: string, _id: number): string {
+  // 安全标题：只取 Markdown 标题（先脱敏），未命名便签固定显示「无标题」，不再拿正文当标题。
+  return noteHeading(content) || t('无标题')
 }
 
 export function noteToGrantItem(n: Note): NoteGrantItem {

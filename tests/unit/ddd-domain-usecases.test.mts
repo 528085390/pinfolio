@@ -266,6 +266,7 @@ test('assets: 纯内存仓储覆盖字段/标签校验与全量到期分类', as
   const tagNames = new Set(['运维'])
   const tagsUc = new TagsUseCases({
     listSummaries: async () => [],
+    noteCounts: async () => ({}),
     existsByName: async (n) => tagNames.has(n),
     create: async (name, color) => { tagNames.add(name); return { id: 1, name, color } },
     update: async () => undefined,

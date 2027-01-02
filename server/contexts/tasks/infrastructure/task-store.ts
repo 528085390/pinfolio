@@ -5,6 +5,8 @@ import { identity, taskRange, visible } from '../../identity/infrastructure/agen
 import { calendar, conflict, id, transition, type Command, type Fields, type Receipt, type Row, type TaskStore } from '../domain/task.js'
 import { decodeTrace } from '../../queue/domain/work-trace.js'
 import { classifyTaskExecution, workErrorCode, type TaskExecutionHint } from '../../../../shared/kettu.js'
+import { noteHeading } from '../../../../shared/note-preview.js'
+import { t } from '../../../i18n.js'
 
 type Value = string | number | null
 type Statement = { sql: string; args: Value[] }
@@ -133,9 +135,17 @@ function* candidates(f: Parameters<TaskStore['candidates']>[0], pg: boolean): St
   } else where.push('project_id IS NULL')
   if (f.status) { where.push(status + '=?'); args.push(f.status) }
   if (f.cursor) { where.push('id<?'); args.push(f.cursor) }
-  const rows = yield query('SELECT id,substr(' + title + ',1,200) AS title,' + status + ' AS status FROM ' +
+  const rows = yield query('SELECT id,' + (task ? 'substr(title,1,200)' : 'content') + ' AS label,' + status + ' AS status FROM ' +
     (task ? 'tasks' : 'notes') + ' WHERE ' + where.join(' AND ') + ' ORDER BY id DESC LIMIT 21', ...args)
-  return { items: rows.slice(0,20).map(r => ({ ...r, id: id(r.id) })), nextCursor: rows.length > 20 ? String(rows[19].id) : null }
+  // 便签候选只返回安全标题（Markdown 标题或「无标题」），绝不把原文首行当标题回传。
+  return {
+    items: rows.slice(0,20).map(r => ({
+      id: id(r.id),
+      status: r.status,
+      title: task ? String(r.label ?? '') : (noteHeading(String(r.label ?? '')) || t('无标题')),
+    })),
+    nextCursor: rows.length > 20 ? String(rows[19].id) : null,
+  }
 }
 
 function* list(filter: Parameters<TaskStore['list']>[0], pg: boolean): Steps<Awaited<ReturnType<TaskStore['list']>>> {

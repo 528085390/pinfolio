@@ -3,6 +3,8 @@ import { authorize, type Agent, type Scope } from '../../identity/domain/agent.j
 import { identity, visible, taskRange } from '../../identity/infrastructure/agent-store.js'
 import { ConflictError, UnauthorizedError, NotFoundError } from '../../../shared/domain/errors.js'
 import { redactSecrets } from '../../../secrets/crypto.js'
+import { t } from '../../../i18n.js'
+import { noteHeading } from '../../../../shared/note-preview.js'
 import { key, resource, type Command, type Receipt, type Result, type CandidateFilter, type Filter, type RelationStore } from '../domain/relation.js'
 import type { Resource, ResourceRef, Relation, RelationPage, ManualEdge, ManualType } from '../../../../shared/relations.js'
 import { load, q, type Catalog, type Reader, type Snapshot, type Steps, type Statement } from './sources.js'
@@ -10,7 +12,7 @@ import { load, q, type Catalog, type Reader, type Snapshot, type Steps, type Sta
 const unavailable = () => new NotFoundError('Resource unavailable')
 const label = (text: unknown) => redactSecrets(String(text ?? '').slice(0, 400)).split(/\r?\n/)[0].slice(0,160)
 const fields = {
-  note: ['notes','substr(content,1,400)',"CASE WHEN done THEN 'done' ELSE 'active' END",'archived'],
+  note: ['notes','content',"CASE WHEN done THEN 'done' ELSE 'active' END",'archived'],
   task: ['tasks','title','status'],
   project: ['projects','name',"'available'",'archived'],
   asset: ['assets','name','status'],
@@ -70,7 +72,8 @@ function* resolve(refs: ResourceRef[], snapshot: Snapshot, agent?: Agent): Steps
       FROM ${table} WHERE id IN (${[...ids].map(() => '?').join(',')}) AND (${auth.sql})`, ...ids, ...auth.args)
     for (const row of rows) {
       const stableRef = { kind, id: Number(row.id) }
-      out.set(key(stableRef), { stableRef, title: label(row.label), status: String(row.state), archived: Boolean(row.archived) })
+      const title = kind === 'note' ? (noteHeading(String(row.label ?? '')) || t('无标题')) : label(row.label)
+      out.set(key(stableRef), { stableRef, title, status: String(row.state), archived: Boolean(row.archived) })
     }
   }
   return out

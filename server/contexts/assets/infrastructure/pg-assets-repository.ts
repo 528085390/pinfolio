@@ -424,6 +424,22 @@ export class PgTagsRepository implements TagsRepository {
     }))
   }
 
+  async noteCounts(filter: { archived: boolean; scope: 'normal' | 'project_only' | 'all' }): Promise<Record<string, number>> {
+    const params: unknown[] = [filter.archived]
+    let where = 'n.archived = $1'
+    if (filter.scope !== 'all') { params.push(filter.scope); where += ` AND n.scope = $${params.length}` }
+    const res = await this.db.query<{ tag_id: string | number; n: string | number }>(
+      `SELECT nt.tag_id AS tag_id, COUNT(*)::bigint AS n
+       FROM note_tags nt JOIN notes n ON n.id = nt.note_id
+       WHERE ${where}
+       GROUP BY nt.tag_id`,
+      params,
+    )
+    const out: Record<string, number> = {}
+    for (const r of res.rows) out[String(r.tag_id)] = Number(r.n)
+    return out
+  }
+
   async existsByName(name: string): Promise<boolean> {
     const res = await this.db.query('SELECT id FROM tags WHERE name = $1', [name])
     return res.rows.length > 0

@@ -3,8 +3,8 @@ import { useSavedView, ViewResultsPanel } from '../components/ViewResultsPanel'
 import type { NoteViewFilter, SavedViewDto } from '../../shared/views'
 import { useCallback, useEffect, useState, useRef, type MouseEvent } from 'react'
 import { Archive, FolderInput, FolderKanban, Globe, Inbox, LocateFixed, Pin, X } from 'lucide-react'
-import { cx, type Note, type NoteScope, type Tag } from '../lib/api'
-import { extractNoteTitle } from '../lib/note-summary'
+import { api, cx, type BatchScopeResult, type Note, type NoteScope, type Tag } from '../lib/api'
+import { noteHeading } from '../../shared/note-preview'
 import { Button, Empty, Spinner, Modal } from '../components/ui'
 import { notesFilterKey, useNotes } from './notes/useNotes'
 import { useComposer } from './notes/useComposer'
@@ -16,7 +16,7 @@ import { FilterBar } from './notes/FilterBar'
 import { useMasonry } from './notes/useMasonry'
 import { t } from '../lib/i18n'
 
-export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCount, projectOnlyCount = 0, projectOnlyOrphanCount = 0, focusId, onFocusDone, initialView, onClearInitialView }: {
+export function NotesPage({ active, tags, refreshMeta, applyScopeBatch, onOpenAsset, archivedCount, projectOnlyCount = 0, projectOnlyOrphanCount = 0, focusId, onFocusDone, initialView, onClearInitialView }: {
   active: boolean
   focusId?: number
   onFocusDone?: () => void
@@ -24,6 +24,7 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
   onClearInitialView?: () => void
   tags: Tag[]
   refreshMeta: () => void
+  applyScopeBatch?: (result: BatchScopeResult) => void
   onOpenAsset: (id: number) => void
   archivedCount: number
   projectOnlyCount?: number
@@ -37,6 +38,8 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
   const [scrollToId, setScrollToId] = useState<number | null>(null)
   const [highlightedId, setHighlightedId] = useState<number | null>(null)
   const [viewNotice, setViewNotice] = useState<{ id: number; matches: boolean } | null>(null)
+  // 当前范围（普通/项目资料/全部范围）内每个标签的匹配条数；与全局计数并列展示，不修改标签本身。
+  const [tagScopeCounts, setTagScopeCounts] = useState<Record<string, number> | null>(null)
   const refreshAll = useCallback((id?: number, reason?: 'created' | 'saved') => {
     refreshMeta()
     refreshView(id, reason)
@@ -47,6 +50,17 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
     if (savedViewRef.current) refreshView(saved.id, 'saved')
   }, [refreshView])
   const N = useNotes(refreshAll, active, onNoteMutated)
+  const tagCountsKey = `${N.loadedKey}|${N.total}|${dataEpoch}|${N.notes.map((n) => n.id + ':' + n.version + ':' + n.content.length).join(',')}|${tags.map((tg) => tg.id + ':' + tg.name).join(',')}`
+  useEffect(() => {
+    if (!active || N.archivedMode) { setTagScopeCounts(null); return }
+    const ctrl = new AbortController()
+    api.tags.noteCounts({ scope: N.scopeFilter, archived: false }, { signal: ctrl.signal }).then((res) => {
+      if (!ctrl.signal.aborted) setTagScopeCounts(res.counts)
+    }).catch(() => {
+      if (!ctrl.signal.aborted) setTagScopeCounts(null)
+    })
+    return () => ctrl.abort()
+  }, [active, N.archivedMode, N.scopeFilter, tagCountsKey])
   const showComposer = !!savedView || !N.archivedMode
   const C = useComposer({ visible: active && showComposer, reload: N.reload, refreshMeta: refreshAll, onError: N.setError })
   const [editView, setEditView] = useState<SavedViewDto | null>(null)
@@ -182,7 +196,7 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
       targetScope,
       items: [{
         id: note.id,
-        title: extractNoteTitle(note.content),
+        title: noteHeading(note.content) || t('无标题'),
         version: note.version,
         scope: note.scope,
         archived: note.archived,
@@ -214,7 +228,7 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
       targetScope,
       items: selectedNotes.map((note) => ({
         id: note.id,
-        title: extractNoteTitle(note.content),
+        title: noteHeading(note.content) || t('无标题'),
         version: note.version,
         scope: note.scope,
         archived: note.archived,
@@ -281,6 +295,12 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
       />
     )
   }
+
+  const activeTagInfo = N.tag ? tags.find((tg) => tg.name === N.tag) : undefined
+  const scopedActiveTagCount = activeTagInfo && tagScopeCounts ? (tagScopeCounts[String(activeTagInfo.id)] ?? 0) : undefined
+  const activeTagName = N.tag ?? ''
+  const tagZeroInScope = !N.archivedMode && !N.q && !!N.tag && scopedActiveTagCount === 0 && (activeTagInfo?.notes ?? 0) > 0
+  const scopeLabel = N.scopeFilter === 'project_only' ? t('项目资料') : N.scopeFilter === 'all' ? t('全部范围') : t('普通')
 
   const editOutsideList = !!N.edit.base && (
     savedView
@@ -368,6 +388,7 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
         tag={N.tag}
         doneFilter={N.doneFilter}
         tags={tags}
+        scopedTagCounts={N.archivedMode ? null : tagScopeCounts}
         searchInput={N.searchInput}
         batchMode={batchMode}
         onShowAll={() => { N.setScopeFilter('normal'); N.setPinnedOnly(false); N.setTag(null); N.setDoneFilter('') }}
@@ -501,16 +522,31 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
           icon={N.archivedMode ? <Archive size={22} /> : <Inbox size={22} />}
           title={N.archivedMode
             ? (N.q ? t('没有匹配的归档便签') : t('还没有归档的便签'))
-            : N.q || N.tag || N.doneFilter || N.pinnedOnly ? t('没有匹配的便签') : t('还没有便签')}
+            : tagZeroInScope
+              ? t('当前范围「{scope}」没有 #{tag} 的便签', { scope: scopeLabel, tag: activeTagName })
+              : N.q || N.tag || N.doneFilter || N.pinnedOnly ? t('没有匹配的便签') : t('还没有便签')}
           text={N.archivedMode
             ? (N.q ? t('换个关键词试试。') : t('点便签右上角的「归档」把用不着的收起来；归档后默认不显示，只在这里看得到。'))
-            : N.q || N.tag || N.doneFilter || N.pinnedOnly ? t('换个关键词，或清掉筛选条件。') : t('在上面写第一条。用 #标签 归类，点 📌 置顶，点左边的圆圈标记完成。')}
+            : tagZeroInScope
+              ? t('全局共有 {n} 条带 #{tag} 的便签；这些标签与便签都还在，只是当前范围匹配 0 条。', { n: activeTagInfo?.notes ?? 0, tag: activeTagName })
+              : N.q || N.tag || N.doneFilter || N.pinnedOnly ? t('换个关键词，或清掉筛选条件。') : t('在上面写第一条。用 #标签 归类，点 📌 置顶，点左边的圆圈标记完成。')}
           action={N.archivedMode ? (
             N.q ? (
               <Button variant="ghost" size="sm" onClick={() => N.setSearchInput('')}>{t('清空搜索')}</Button>
             ) : (
               <Button variant="ghost" size="sm" onClick={N.toggleArchivedMode}>{t('返回便签')}</Button>
             )
+          ) : tagZeroInScope ? (
+            <div className="row" style={{ justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <Button variant="primary" size="sm" onClick={() => N.setScopeFilter('all')}>{t('在全部范围查看')}</Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => { N.setPinnedOnly(false); N.setTag(null); N.setDoneFilter(''); N.setSearchInput('') }}
+              >
+                {t('清空筛选')}
+              </Button>
+            </div>
           ) : N.q || N.tag || N.doneFilter || N.pinnedOnly ? (
             <Button
               variant="ghost"
@@ -561,6 +597,7 @@ export function NotesPage({ active, tags, refreshMeta, onOpenAsset, archivedCoun
           items={scopeDialog.items}
           onClose={() => setScopeDialog(null)}
           onDone={(res) => {
+            applyScopeBatch?.(res)
             setDataEpoch((v) => v + 1)
             const doneIds = new Set(res.results.filter((r) => r.ok).map((r) => r.id))
             const goneIds = res.results

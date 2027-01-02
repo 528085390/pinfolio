@@ -15,6 +15,8 @@ export type FilterBarProps = {
   tag: string | null
   doneFilter: DoneFilter
   tags: Tag[]
+  /** 当前范围（普通/项目资料/全部范围）内每个标签的匹配数；null 表示尚未加载。 */
+  scopedTagCounts?: Record<string, number> | null
   searchInput: string
   batchMode: boolean
   onShowAll: () => void
@@ -150,19 +152,29 @@ export function FilterBar(p: FilterBarProps) {
             }}
           />
           <div className="notes-tag-list">
-            {matches.map(tg => (
-              <button
-                key={tg.id}
-                type="button"
-                className={cx('chip chip-tag', p.tag === tg.name && 'active')}
-                aria-pressed={p.tag === tg.name}
-                onClick={() => p.onToggleTag(tg.name)}
-                title={'#' + tg.name}
-              >
-                <span className="notes-tag-name">#{tg.name}</span>
-                <span className="chip-count">{tg.notes}</span>
-              </button>
-            ))}
+            {matches.map(tg => {
+              const globalCount = tg.notes ?? 0
+              const scoped = p.scopedTagCounts ? (p.scopedTagCounts[String(tg.id)] ?? 0) : undefined
+              const showScoped = scoped !== undefined && scoped !== globalCount
+              const scopedCount = scoped ?? 0
+              const countText = scoped === undefined ? String(globalCount) : showScoped ? t('{scoped} / {global} 全局', { scoped: scopedCount, global: globalCount }) : String(scopedCount)
+              const countTitle = scoped === undefined
+                ? t('全局共 {n} 条带 #{tag} 的便签', { n: globalCount, tag: tg.name })
+                : t('当前范围 {scoped} 条 / 全局 {global} 条（#{tag}）', { scoped: scopedCount, global: globalCount, tag: tg.name })
+              return (
+                <button
+                  key={tg.id}
+                  type="button"
+                  className={cx('chip chip-tag', p.tag === tg.name && 'active', scoped === 0 && 'is-scope-empty')}
+                  aria-pressed={p.tag === tg.name}
+                  onClick={() => p.onToggleTag(tg.name)}
+                  title={'#' + tg.name}
+                >
+                  <span className="notes-tag-name">#{tg.name}</span>
+                  <span className="chip-count" data-scoped={showScoped ? '1' : '0'} title={countTitle}>{countText}</span>
+                </button>
+              )
+            })}
             {!matches.length && tagQuery.trim() && <span role="status" className="muted">{t('没有匹配的标签')}</span>}
           </div>
           <button type="button" className="chip chip-tag chip-add" onClick={p.onNewTag} title={t('新建一个标签')}>

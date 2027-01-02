@@ -133,7 +133,8 @@ try {
   // 点击「打开项目」直达项目空间并看到该资料
   await dialog.locator('.ib-open-proj-btn', { hasText: `#${pGw1.id}` }).click()
   await page.waitForURL(new RegExp(`/projects\\?project=${pGw1.id}`))
-  await page.locator('.proj-link-row', { hasText: 'Gateway研究资料' }).waitFor()
+  // 未命名资料在项目详情只显示安全标题「无标题」+ ID，正文/原文名称不再当标题
+  await page.locator('.proj-link-row', { hasText: '#' + noteId }).filter({ hasText: '无标题' }).first().waitFor()
 
   // 4. 转待办轻量确认 + 409 版本冲突保留草稿 + 刷新后重试归入 QA Shop Lab
   const capTaskRes = await page.request.post(API + '/agent/inbox', {

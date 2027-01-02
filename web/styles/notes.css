@@ -162,7 +162,7 @@
   content: ''; position: absolute; left: -1px; top: 14px; bottom: 14px; width: 3px;
   border-radius: 0 3px 3px 0; background: var(--accent);
 }
-.note-head { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--muted); margin-bottom: 8px; min-height: 24px; font-variant-numeric: tabular-nums; }
+.note-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; font-size: 11.5px; color: var(--muted); margin-bottom: 8px; min-height: 24px; font-variant-numeric: tabular-nums; }
 .note-actions {
   margin-left: auto; display: inline-flex; align-items: center; gap: 1px;
   padding: 2px; border-radius: 8px;
@@ -429,3 +429,39 @@
 @media (prefers-reduced-motion: reduce) {
   .note-skeleton-line { animation: none; }
 }
+
+/* P2-3 安全标题与默认脱敏折叠预览（点击「查看原文」才渲染完整正文）。 */
+.note-safe-title {
+  max-width: 100%;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.note-body-masked { min-height: 0; }
+.note-masked-summary {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.note-masked-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.note-mask-badge {
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-2);
+}
+.chip-tag.is-scope-empty { opacity: 0.8; }
+.chip-tag.is-scope-empty .chip-count { color: var(--ink-2); }

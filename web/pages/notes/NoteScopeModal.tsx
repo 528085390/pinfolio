@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { AlertTriangle, CheckCircle2, FolderInput, Globe, XCircle } from 'lucide-react'
 import { api, cx, type BatchScopeResult, type NoteProjectRef, type NoteScope } from '../../lib/api'
-import { extractNoteTitle } from '../../lib/note-summary'
+import { noteHeading } from '../../../shared/note-preview'
 import { Button, Modal, Spinner } from '../../components/ui'
 import { t } from '../../lib/i18n'
 
@@ -15,12 +15,20 @@ export type ScopeCandidate = {
   activeProjectCount?: number
 }
 
+function safeCandidateTitle(title: string): string {
+  // 候选标题已是安全标题（标题行或「无标题」）；这里只做兜底与回执展示截断，绝不回落到正文。
+  const clean = noteHeading(title) || title.trim()
+  if (!clean) return t('无标题')
+  const chars = Array.from(clean)
+  return chars.length > 72 ? chars.slice(0, 72).join('') + '…' : clean
+}
+
 function summarizeTitle(text: string): string {
-  return extractNoteTitle(text) || t('（空便签）')
+  return safeCandidateTitle(text)
 }
 
 function normalizeCandidate(it: ScopeCandidate): ScopeCandidate {
-  return { ...it, title: extractNoteTitle(it.title) }
+  return { ...it, title: safeCandidateTitle(it.title) }
 }
 
 function scopeLabel(scope: NoteScope): string {
@@ -106,7 +114,7 @@ export function NoteScopeModal({
             const latest = await api.notes.get(it.id)
             return {
               id: latest.id,
-              title: extractNoteTitle(latest.content),
+              title: safeCandidateTitle(noteHeading(latest.content) || t('无标题')),
               version: latest.version,
               scope: latest.scope,
               archived: latest.archived,

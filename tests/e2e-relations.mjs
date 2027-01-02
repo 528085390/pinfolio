@@ -126,7 +126,8 @@ try {
   await reverse.locator('.rel-toggle').click()
   await reverse.getByText('部署关系').waitFor()
   await reverse.getByText('观测配置').waitFor()
-  await reverse.locator('.rel-row button',{ hasText: tag + ' manual' }).click()
+  // 未命名便签在关系列表使用安全标题「无标题」，不再显示正文首行
+  await reverse.locator('.rel-row button',{ hasText: '无标题' }).click()
   const preview = page.locator('.modal .rel-panel')
   await preview.locator('.rel-toggle').click()
   await preview.locator('.rel-row button',{ hasText: '项目 #' }).click()

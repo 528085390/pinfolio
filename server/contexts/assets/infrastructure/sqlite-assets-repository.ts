@@ -120,6 +120,19 @@ export class SqliteTagsRepository implements TagsRepository {
     ].join('\n'))
   }
 
+  async noteCounts(filter: { archived: boolean; scope: 'normal' | 'project_only' | 'all' }): Promise<Record<string, number>> {
+    const where = ['n.archived = ?']
+    const params: any[] = [filter.archived ? 1 : 0]
+    if (filter.scope !== 'all') { where.push('n.scope = ?'); params.push(filter.scope) }
+    const rows = all<{ tag_id: number; n: number }>(
+      'SELECT nt.tag_id AS tag_id, COUNT(*) AS n FROM note_tags nt JOIN notes n ON n.id = nt.note_id ' +
+      'WHERE ' + where.join(' AND ') + ' GROUP BY nt.tag_id', ...params,
+    )
+    const out: Record<string, number> = {}
+    for (const r of rows) out[String(r.tag_id)] = Number(r.n)
+    return out
+  }
+
   async existsByName(name: string): Promise<boolean> {
     return Boolean(get('SELECT id FROM tags WHERE name = ?', name))
   }

@@ -6,7 +6,7 @@ import type { Tag } from '../lib/api'
 import { Relations } from '../components/Relations'
 import { useEffect, useRef, useState } from 'react'
 import { Archive, FolderInput, FolderKanban, Globe, Plus, Sparkles, Unlink } from 'lucide-react'
-import { api, request, type NoteScope } from '../lib/api'
+import { api, request, type BatchScopeResult, type NoteScope } from '../lib/api'
 import { Spinner } from '../components/ui'
 import { t } from '../lib/i18n'
 import { KINDS, kindLabel, ResourcePicker, type LinkKind } from './ProjectPicker'
@@ -48,6 +48,7 @@ export type ProjectsPageProps = {
   attempts: Map<number, ProjectAttempt>
   tags: Tag[]
   refreshMeta: () => void
+  applyScopeBatch?: (result: BatchScopeResult) => void
   onJump: (kind: LinkKind, resourceId: string) => void
 }
 
@@ -58,7 +59,7 @@ function readProject() {
   return Number.isSafeInteger(id) && id > 0 && String(id) === raw ? id : -1
 }
 
-export default function ProjectsPage({ onJump, tags, refreshMeta, attempts }: ProjectsPageProps) {
+export default function ProjectsPage({ onJump, tags, refreshMeta, applyScopeBatch, attempts }: ProjectsPageProps) {
   const [archived, setArchived] = useState(false)
   const [taskId, openTask] = useState<number>()
   const [revision, revise] = useState(0)
@@ -525,11 +526,13 @@ export default function ProjectsPage({ onJump, tags, refreshMeta, attempts }: Pr
         targetScope={scopeDialog.targetScope}
         items={scopeDialog.items}
         onClose={() => setScopeDialog(null)}
-        onDone={() => {
+        onDone={(res) => {
+          applyScopeBatch?.(res)
           setSelectedNoteIds([])
           setScopeNotice(null)
           if (selectedId) void loadDetail(selectedId)
           void loadList()
+          refreshMeta()
         }}
       />
     )}

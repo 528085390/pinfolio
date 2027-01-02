@@ -1,6 +1,8 @@
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
 import { ConflictError, NotFoundError, UnauthorizedError } from '../../../shared/domain/errors.js'
 import { redactSecrets } from '../../../secrets/crypto.js'
+import { t } from '../../../i18n.js'
+import { noteHeading } from '../../../../shared/note-preview.js'
 import { authorize, type Agent } from '../../identity/domain/agent.js'
 import { identity, taskRange, visible } from '../../identity/infrastructure/agent-store.js'
 import {
@@ -55,9 +57,10 @@ function* loadAgent(agentId?: number): Steps<Agent | undefined> {
   return agent
 }
 
+// 便签在项目/候选列表里的安全标题：只取 Markdown 标题（先脱敏），未命名便签绝不拿正文首行充当标题。
 function noteTitle(content: unknown): string {
-  const first = safeLabel(content).split(/\r?\n/)[0]?.trim() ?? ''
-  return first.slice(0, 120) || 'Note'
+  const heading = noteHeading(String(content ?? ''))
+  return heading || t('无标题')
 }
 
 function* resolveLink(
