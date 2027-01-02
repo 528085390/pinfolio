@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, AlertTriangle, RefreshCw } from 'lucide-react'
+import { normalizeDatabaseEngine } from '../../../shared/system'
 import { api, type SystemJob, type SystemStatus } from '../../lib/api'
 import { Button, Spinner } from '../../components/ui'
 import { t } from '../../lib/i18n'
@@ -29,7 +30,7 @@ function jobStatusLabel(status: SystemJob['status']): string {
   return t('空闲')
 }
 
-export function SystemStatusCard() {
+export function useSystemStatus() {
   const [status, setStatus] = useState<SystemStatus | null>(null)
   const [jobs, setJobs] = useState<SystemJob[]>([])
   const [loading, setLoading] = useState(true)
@@ -67,6 +68,15 @@ export function SystemStatusCard() {
       abortRef.current?.abort()
     }
   }, [refresh])
+
+  return { status, jobs, loading, error, refresh }
+}
+
+export type SystemStatusState = ReturnType<typeof useSystemStatus>
+
+export function SystemStatusCard({ state }: { state: SystemStatusState }) {
+  const { status, jobs, loading, error, refresh } = state
+  const dbEngine = status ? normalizeDatabaseEngine(status.database) : null
 
   const hasAlert = (status?.alerts.length ?? 0) > 0
   const hasFailed = (status?.jobSummary.failed ?? 0) > 0
@@ -115,7 +125,9 @@ export function SystemStatusCard() {
             </div>
             <div className="set-sys-kv">
               <span className="set-sys-k">{t('数据库引擎')}</span>
-              <span className="set-sys-v mono">{status.database}</span>
+              <span className="set-sys-v mono" data-testid="system-status-database">
+                {dbEngine === 'unknown' ? t('未知') : dbEngine}
+              </span>
             </div>
             <div className="set-sys-kv">
               <span className="set-sys-k">{t('Schema 版本')}</span>

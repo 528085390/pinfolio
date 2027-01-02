@@ -32,10 +32,21 @@ export const settings: Dict = {
   '删除标签「#{name}」？便签和资产本身不会被删除。':
     'Delete tag "#{name}"? The notes and assets themselves are not deleted.',
 
-  // 数据（DataCard）
+  // 数据（DataCard / data-export.ts）
   '数据': 'Data',
-  '数据保存在本机 data/pinboard.db（SQLite），不联网、无第三方账号。建议定期导出 JSON 备份。':
-    'Data lives on this machine in data/pinboard.db (SQLite): no network, no third-party account. Exporting a JSON backup regularly is recommended.',
+  '正在确认当前数据库存储方式…': 'Checking the current database storage…',
+  '数据保存在本机 {file}（SQLite），不联网、无第三方账号。':
+    'Data lives on this machine in {file} (SQLite): no network, no third-party account.',
+  'JSON 导出仅包含便签、资产、标签与自定义字段等逻辑数据子集，便于迁移或留档；完整备份与恢复请前往「备份」页创建 SQLite 快照归档。':
+    'JSON export covers only a logical subset (notes, assets, tags, and custom fields) for portable export. For a full backup and restore path, use the Backups page to create a SQLite snapshot archive.',
+  '数据由当前部署的 PostgreSQL 数据库服务存储，不展示主机、端口、库名、账号或连接串等内部信息。':
+    'Data is stored by the deployed PostgreSQL database service. Internal connection details such as host, port, database name, credentials, or DSN are not shown here.',
+  'JSON 导出仅包含便签、资产、标签与自定义字段等逻辑数据子集，与数据库级完整备份的范围、用途和恢复路径不同；完整备份与恢复请以「备份」页（PostgreSQL 逻辑快照）或数据库服务自身备份为准。':
+    'JSON export covers only a logical subset (notes, assets, tags, and custom fields), which differs in scope, purpose, and restore path from a full database backup. Use the Backups page (PostgreSQL logical snapshot) or your database service\'s own backup for full recovery.',
+  '当前无法确认后端数据库类型，暂不假定存储引擎或文件路径（可在「系统运行状态」中查看）。':
+    'The backend database type could not be confirmed, so no storage engine or file path is assumed (check System status below).',
+  'JSON 导出仅包含便签、资产、标签与自定义字段等逻辑数据子集；完整备份与恢复方式请以「备份」页及实际部署环境为准。':
+    'JSON export covers only a logical subset (notes, assets, tags, and custom fields). Refer to the Backups page and your actual deployment for full backup and restore.',
   '导出 JSON': 'Export JSON',
   '写入示例数据': 'Write sample data',
   '已导出 JSON 备份': 'JSON backup exported',

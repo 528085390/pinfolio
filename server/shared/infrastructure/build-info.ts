@@ -1,22 +1,27 @@
 import pkg from '../../../package.json' with { type: 'json' }
+import {
+  normalizeDatabaseEngine,
+  type DatabaseEngine,
+  type ReportedDatabaseEngine,
+} from '../../../shared/system.js'
 import { hasPgConnectionTarget, resolvePgConfig } from '../../db/pg/config.js'
 
 export const APP_VERSION = pkg.version
 
-export type DatabaseEngine = 'postgresql' | 'sqlite'
+export type { DatabaseEngine, ReportedDatabaseEngine }
 
 export interface BuildInfo {
   readonly version: string
   readonly commit: string
   readonly schemaVersion: string | number | null
-  readonly database: DatabaseEngine
+  readonly database: ReportedDatabaseEngine
   readonly buildTime: string | null
   readonly nodeVersion: string
   readonly uptimeSec: number
 }
 
 export interface GetBuildInfoOptions {
-  readonly database: DatabaseEngine
+  readonly database: ReportedDatabaseEngine
   readonly schemaVersion: string | number | null
   readonly env?: NodeJS.ProcessEnv
   readonly uptimeSec?: number
@@ -40,7 +45,7 @@ export function getBuildInfo(opts: GetBuildInfoOptions): BuildInfo {
     version: APP_VERSION,
     commit: normalizeCommit(env.PINFOLIO_COMMIT),
     schemaVersion: opts.schemaVersion,
-    database: opts.database,
+    database: normalizeDatabaseEngine(opts.database),
     buildTime: normalizeBuildTime(env.PINFOLIO_BUILD_TIME),
     nodeVersion: process.version,
     uptimeSec: Math.max(0, Math.floor(opts.uptimeSec ?? process.uptime())),

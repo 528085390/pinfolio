@@ -1,6 +1,11 @@
 import { Hono } from 'hono'
 import type { BackgroundJobRecord, BackgroundJobSnapshot, BackgroundJobStatus } from '../domain/scheduler.js'
-import { getBuildInfo, type DatabaseEngine } from '../infrastructure/build-info.js'
+import {
+  describeStorageCapabilities,
+  normalizeDatabaseEngine,
+  type ReportedDatabaseEngine,
+} from '../../../shared/system.js'
+import { getBuildInfo } from '../infrastructure/build-info.js'
 import { sanitizeString } from '../infrastructure/logger.js'
 import { CONSECUTIVE_FAILURE_ALERT_THRESHOLD } from '../infrastructure/scheduler.js'
 
@@ -40,7 +45,7 @@ export interface MergedJobView {
 }
 
 export interface SystemRouteDeps {
-  readonly database: DatabaseEngine
+  readonly database: ReportedDatabaseEngine
   readonly getInstanceId: () => Promise<string> | string
   readonly getSchemaVersion: () => Promise<string | number | null> | string | number | null
   readonly getPoolStats?: () => SystemPoolStats | null
@@ -172,16 +177,19 @@ export function createSystemRoute(deps: SystemRouteDeps): Hono {
       deps.getLastBackup ? Promise.resolve(deps.getLastBackup()).catch(() => null) : Promise.resolve(null),
       loadMergedJobs(),
     ])
+    const engine = normalizeDatabaseEngine(deps.database)
     const build = getBuildInfo({
-      database: deps.database,
+      database: engine,
       schemaVersion,
     })
+    const storage = describeStorageCapabilities(engine)
     const pool = deps.getPoolStats ? deps.getPoolStats() : null
     const backupEnabled = deps.backupEnabled ? deps.backupEnabled() : process.env.BACKUP !== '0'
     const alerts = buildAlerts(jobs, lastBackup, backupEnabled, maxAgeHours)
 
     return c.json({
       ...build,
+      storage,
       instanceId,
       pool,
       lastBackup,

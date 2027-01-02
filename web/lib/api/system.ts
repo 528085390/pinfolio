@@ -1,4 +1,7 @@
+import type { ReportedDatabaseEngine, StorageCapabilities } from '../../../shared/system'
 import { request } from './http'
+
+export type { BackupMethod, DatabaseEngine, ReportedDatabaseEngine, StorageCapabilities } from '../../../shared/system'
 
 export type SystemPoolStats = {
   totalCount: number
@@ -24,7 +27,8 @@ export type SystemStatus = {
   version: string
   commit: string
   schemaVersion: string | number | null
-  database: 'postgresql' | 'sqlite'
+  database: ReportedDatabaseEngine
+  storage?: StorageCapabilities
   buildTime: string | null
   nodeVersion: string
   uptimeSec: number

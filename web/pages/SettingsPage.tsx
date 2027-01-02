@@ -9,7 +9,7 @@ import { NotificationsCard } from './settings/NotificationsCard'
 import { OutboundCard } from './settings/OutboundCard'
 import { AgentCard } from './settings/AgentCard'
 import { SecurityCard } from './settings/SecurityCard'
-import { SystemStatusCard } from './settings/SystemStatusCard'
+import { SystemStatusCard, useSystemStatus } from './settings/SystemStatusCard'
 import { TunnelCard } from './settings/TunnelCard'
 import { FieldsCard } from './settings/FieldsCard'
 import { TagsCard } from './settings/TagsCard'
@@ -32,6 +32,7 @@ export function SettingsPage({ tags, fields, stats, refreshMeta, theme, setTheme
   setWallpaper: (v: string) => void
 }) {
   const s = useSettings({ refreshMeta })
+  const systemState = useSystemStatus()
   const empty = !stats || (stats.notes === 0 && stats.assets === 0)
 
   return (
@@ -69,7 +70,12 @@ export function SettingsPage({ tags, fields, stats, refreshMeta, theme, setTheme
       </section>
 
       <section id="sec-data" className="set-anchor">
-        <DataCard s={s} empty={empty} />
+        <DataCard
+          s={s}
+          empty={empty}
+          systemStatus={systemState.status}
+          systemLoading={systemState.loading}
+        />
       </section>
 
       <section id="sec-security" className="set-anchor set-stack">
@@ -94,7 +100,7 @@ export function SettingsPage({ tags, fields, stats, refreshMeta, theme, setTheme
       </section>
 
       <section id="sec-system" className="set-anchor">
-        <SystemStatusCard />
+        <SystemStatusCard state={systemState} />
       </section>
     </div>
   )
