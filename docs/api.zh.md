@@ -43,7 +43,7 @@ console.log(await response.json())
 | --- | --- | --- |
 | GET/POST | `/notes` | 按 q、tag、pinned、archived、done、scope（`normal` / `project_only` / `all`）、assetId、projectId（正整数项目 ID，非法值返回空页）筛选；未归档默认 `scope=normal`，归档与 `archived=all` 默认 `scope=all`。支持 limit（1–500，默认 500）/ offset（默认 0）分页并稳定按 `id DESC` 兜底排序；响应保持数组结构并附带 `scope` 与只读 `projects` 列表，附带 `X-Total-Count` 与 `X-Has-More` 响应头。新建便签不能直接设为 `project_only`（需先关联活跃项目） |
 | POST | `/notes/scope-batch` | 仅所有者可用。批量切换 `scope`（`normal` / `project_only`），请求体 `{scope, items: [{id, version?}]}`（1–100 项，禁止重复 ID）；逐项校验版本（409 含 `currentVersion`）、归档状态（已归档禁设为 `project_only`）与活跃项目关联（至少 1 个未归档项目才可隐藏），返回逐项 `{id, ok, ...}` 与汇总 |
-| GET/PATCH/DELETE | `/notes/:id` | 详情、部分更新（含可选 `scope` 切换与 `version` 乐观锁保护）、删除 |
+| GET/PATCH/DELETE | `/notes/:id` | 详情、部分更新（含可选 `scope` 切换与 `version` 乐观锁保护）。把待验收任务的成果便签归档（`archived: true`）需同时传 `archiveConfirmed: true`，否则 409 `result_note_in_review` 且不改状态；归档保留原任务关联。携带 `?version=N&confirm=permanent` 的删除会服务端复核「已归档 + 版本一致 + 显式确认」（缺失确认 400 `confirm_required`、未归档 409 `note_not_archived`、版本不符 409 `conflict`）；未携带 `version` 的既有所有者调用保持原删除语义 |
 | GET/POST | `/assets` | 按 q、kind、status、tag 筛选，支持 limit（1–500，默认 500）/ offset（默认 0）分页并稳定按 `id DESC` 兜底排序；响应保持数组结构，附带 `X-Total-Count` 与 `X-Has-More` 响应头 |
 | GET | `/renewals` | bucket 可为 all（默认，含待修）、next30（未来 0–30 天，不含逾期与待修）、overdue、week、month、invalid。limit 默认 50，offset 默认 0。返回 today、全局 counts 与 next30、当前筛选跨页 subtotals / missingPrice / pending / total、按到期日和 id 排序的 items（含 remind、shownAt、snoozeUntil）。读取不标记 |
 | GET | `/assets/:id/renewals` | 流水数组，按 paidAt、id 降序 |
@@ -51,6 +51,7 @@ console.log(await response.json())
 | POST | `/assets/:id/renewals` | expectedDue、晚于原日期的 newDue、唯一 requestId。可带非负整数 amountMinor（需三位大写 currency）、paidAt（默认上海今天）、noteContent。日期 YYYY-MM-DD。成功 200 返回流水含 noteId，同键同参重试复用，异参或旧日期失配 409，校验错误 400，关联写入失败全部回滚 |
 | GET/PATCH/DELETE | `/assets/:id` | 详情含 linkedNotes（按 `created_at DESC, id DESC` 排序，最多 100 条），部分更新或删除 |
 | GET/POST | `/tags` | 列表或按 name 和可选 color 新建 |
+| GET | `/tags/note-counts` | 仅所有者只读统计。`scope=normal\|project_only\|all`、可选 `archived=1`，返回 `{scope, archived, counts}`（key 为标签 ID 字符串，缺失视为 0）。用于便签页在当前范围显示「本范围 / 全局」匹配数，不修改标签 |
 | PATCH/DELETE | `/tags/:id` | 更新名称或颜色、删除 |
 | GET/POST | `/fields` | 列表或新建字段定义 |
 | PATCH/DELETE | `/fields/:id` | 修改或删除定义 |
@@ -294,7 +295,8 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | 方法 | 路径 | 行为 |
 |---|---|---|
 | GET/POST | `/tasks` | 列表或创建。标题 title 必填，description 可选，priority 为 low、normal 或 high。assigneeKind 默认 owner，指派 agent 时传 assigneeId |
-| GET | `/tasks/candidates` | 仅所有者。kind=task 搜标题，kind=note 搜未归档便签正文。可传 q、status、cursor，每页 20 条，返回 items（id、title、status）与 nextCursor |
+| GET | `/tasks/candidates` | 仅所有者。kind=task 搜标题，kind=note 搜未归档便签正文。可传 q、status、cursor，每页 20 条，返回 items（id、title、status）与 nextCursor。便签条目的 title 只给安全标题（Markdown 标题或「无标题」），不回传正文首行 |
+| GET | `/tasks/workflow-complete` | 仅所有者只读判定是否存在由收件箱收录转入且已交付（`in_review`/`done`）的任务，返回 `{completed}`。供今日页在捕获→交付流程完成后自动收起教程，不返回任务内容 |
 | GET/PATCH | `/tasks/:id` | 详情含 dependencies、dependents、activities 和成果状态。未提交时可带 version 修改要求、期限、负责人或开始 doing，所有者自办可直接 done |
 | POST | `/tasks/:id/submit` | 从 todo 或 doing 提交，需 summary 或可读、已保存、未归档的 resultNoteId |
 | POST | `/tasks/:id/approve` | 验收 in_review 或直接完成所有者自办任务 |
@@ -307,9 +309,9 @@ Push 默认 `watchEnabled: true`，`graceS` 为 0–86400 秒整数，默认 60�
 | GET/PATCH | `/agent/tasks/:id` | 读取获准任务，写仅可带 version 开始 doing |
 | POST | `/agent/tasks/:id/submit` | 按同一交付规则进入 in_review，不能验收 |
 
-列表支持 view（all、today、overdue、in_review、done）、status、assignee（owner 或 Agent ID）、priority（high、normal、low）、q、cursor 和 limit，默认 20、最大 50。q 最多 200 个 UTF-16 代码单元，去首尾空白，在标题或说明中按字面子串匹配，ASCII 忽略大小写，% _ ! 不作通配符。所有条件取交集，先按授权与条件过滤，再计数、分页。返回 `{items,nextCursor,total}`，total 不随翻页递减。仅所有者列表附所属项目 projectId、projectName。今日和逾期视图以及 `view=all`（可省略）下的 `status=todo` 先按高、普通、低优先级，再按截止时间升序（仅日期按上海当天最后一毫秒，无截止在同级最后），最后按 ID 倒序。其他列表仍按 ID 倒序。翻页时保持筛选条件不变并原样传回 nextCursor，旧的纯 ID 队列游标需从首页重新获取。dueDate 是上海自然日，dueAt 须带 Z 或偏移，存 UTC，二者互斥。任一前置未完成都派生 blocked，包括已取消。sourceKind 可用 note 并传已授权 sourceId。成果不可读时仅返回 `resultNote: {status:"unavailable"}`。
+列表支持 view（all、today、overdue、in_review、done）、status、assignee（owner 或 Agent ID）、priority（high、normal、low）、q、cursor 和 limit，默认 20、最大 50。q 最多 200 个 UTF-16 代码单元，去首尾空白，在标题或说明中按字面子串匹配，ASCII 忽略大小写，% _ ! 不作通配符。所有条件取交集，先按授权与条件过滤，再计数、分页。返回 `{items,nextCursor,total}`，total 不随翻页递减。仅所有者列表附所属项目 projectId、projectName。今日和逾期视图以及 `view=all`（可省略）下的 `status=todo` 先按高、普通、低优先级，再按截止时间升序（仅日期按上海当天最后一毫秒，无截止在同级最后），最后按 ID 倒序。其他列表仍按 ID 倒序。翻页时保持筛选条件不变并原样传回 nextCursor，旧的纯 ID 队列游标需从首页重新获取。dueDate 是上海自然日，dueAt 须带 Z 或偏移，存 UTC，二者互斥。任一前置未完成都派生 blocked，包括已取消。sourceKind 可用 note 并传已授权 sourceId。成果便签对所有者区分：可用 `{status:"available",id}`、已归档 `{status:"archived",id,archived:true}`（保留 `resultNoteId` 原关联，可只读打开）、真的不存在/已删除 `{status:"unavailable"}`；受限 Agent 维持原边界，未授权或已归档都按 `unavailable` 且不返回 resultNoteId。
 
-候选接口沿用 q 的字面匹配规则。前置候选可按任务状态筛选，传 taskId 时仅列同项目任务，排除自身与已有前置。省略时只列未分组任务。便签状态为 active 或 done，title 展示正文前 200 个字符。所有者创建任务可传 dependsOnTaskId，依赖与任务在同一事务写入，失败一并回滚。提交时重新检查成果便签可见性。
+候选接口沿用 q 的字面匹配规则。前置候选可按任务状态筛选，传 taskId 时仅列同项目任务，排除自身与已有前置。省略时只列未分组任务。便签状态为 active 或 done，title 只展示安全标题（首个 Markdown 标题，未命名显示「无标题」）。所有者创建任务可传 dependsOnTaskId，依赖与任务在同一事务写入，失败一并回滚。提交时重新检查成果便签可见性。
 
 变更传 version，依赖编辑可选版本。Agent 写必带 Idempotency-Key，所有者普通操作可选，项目内创建必填。返回 id、version、status、updatedAt，交付引用可用时另有 resultNoteId。重放使用相同身份、原键、原请求。详见[受限令牌](agent.zh.md#任务权限与交付)。
 

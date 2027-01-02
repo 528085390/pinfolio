@@ -205,6 +205,8 @@ export interface TaskStore {
   list(filter: ReturnType<typeof filters>): Promise<{ items: Row[]; nextCursor: string | null; total: number }>
   candidates(filter: ReturnType<typeof candidateFilters>): Promise<{ items: Row[]; nextCursor: string | null }>
   get(id: number, agentId?: number): Promise<Row>
+  /** 是否已有「收录 → 任务 → 交付」链路（源于收件箱且已提交/完成）；供 Today 教程自动收起。 */
+  workflowComplete?(): Promise<{ completed: boolean }>
   write(cmd: Command): Promise<{ result: Receipt; replayed: boolean }>
   addNote?(cmd: Command): Promise<{ result: Receipt; replayed: boolean }>
   undoNote?(cmd: Command): Promise<{ result: Receipt; replayed: boolean }>

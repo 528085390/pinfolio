@@ -59,9 +59,20 @@
 .today-page .ib-capture .ib-feedback:not(.is-uploading, .is-neutral) {
   background: none; padding: 0; margin-top: 6px; font-size: 13px;
 }
-.today-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 13px; color: var(--ink-2); }
-.today-empty button { background: none; border: 0; padding: 6px 0; color: inherit; cursor: pointer; font: inherit; }
-.today-empty button:is(:hover, :focus-visible) { color: var(--accent-strong); text-decoration: underline; }
+/* 空队列提示直接放在内容区：壁纸背景下必须有不透明卡片底与高对比文字，浅/深色与移动端一致可读。 */
+.today-empty,
+.page.today-page > .today-empty.card {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+  margin-top: 0; padding: 9px 12px; font-size: 13px; line-height: 1.5;
+  color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 12px;
+  box-shadow: var(--inner-highlight), var(--shadow-sm);
+}
+.today-empty > span { font-weight: 700; color: var(--ink); }
+.today-empty button {
+  background: var(--surface-elevated); border: 1px solid var(--line-strong); border-radius: 8px;
+  padding: 4px 9px; min-height: 30px; color: var(--ink); cursor: pointer; font: inherit; font-weight: 600;
+}
+.today-empty button:is(:hover, :focus-visible) { border-color: var(--accent); color: var(--accent-strong); background: var(--surface-elevated); text-decoration: underline; }
 .today-grid:empty { display: none; }
 .today-grid > :only-child { grid-column: 1 / -1; }
 .today-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
@@ -132,4 +143,6 @@
   .today-status-pill { min-height: 36px; padding: 5px 10px; font-size: 12.5px; }
   .today-page .today-topbar { gap: 6px; }
   .today-synced { margin-right: auto; }
+  .today-empty { padding: 10px 12px; }
+  .today-empty button { min-height: 36px; padding: 6px 10px; }
 }

@@ -1,5 +1,5 @@
 import { taskState, taskQuery, taskPriorities, taskExecutionBadge, eventSummary } from '../lib/workflow'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, AlertTriangle, ArrowUpRight, BellRing, CalendarClock, CalendarDays, CircleCheck, Clock, ListChecks, RefreshCw, User } from 'lucide-react'
 import { request } from '../lib/api'
 import { t } from '../lib/i18n'
@@ -269,8 +269,15 @@ function RenewalsQueue({ revision, openAsset, openRenewals, onOverdueCount, onCo
 
 const list = <T,>(path: string) => request<Preview<T>>(path + '&limit=5')
 const guideKey = 'pinboard-workflow-guide'
+const workflowDoneKey = 'pinboard-workflow-done'
 function guideVisible() {
-  try { return localStorage.getItem(guideKey) !== 'skip' } catch { return true }
+  try {
+    const pref = localStorage.getItem(guideKey)
+    if (pref === 'show') return true
+    if (pref === 'skip') return false
+    // 已完成「捕获 → 任务 → 交付」流程后默认收起，仍可通过「查看示例」手动展开。
+    return localStorage.getItem(workflowDoneKey) !== '1'
+  } catch { return true }
 }
 
 const emptyCounts = (rev: number): StatusCounts => ({
@@ -299,11 +306,32 @@ export default function TodayPage(props: Props) {
   useVisibilityPoll(() => syncTasks(n => n + 1), 30_000)
   const taskRevision = revision + tick
   const [guide, showGuide] = useState(guideVisible)
+  const guideTouchedRef = useRef(false)
   function toggleGuide(visible: boolean) {
+    guideTouchedRef.current = true
     if (visible) requestAnimationFrame(() => document.querySelector<HTMLElement>('.today-guide')?.focus())
     showGuide(visible)
     try { localStorage.setItem(guideKey, visible ? 'show' : 'skip') } catch { /* 隐私模式 */ }
   }
+  // 捕获→任务→交付完成后自动收起教程（服务端只读判定是否存在收录来源的已交付任务）。
+  useEffect(() => {
+    let alive = true
+    request<{ completed: boolean }>('/tasks/workflow-complete').then((res) => {
+      if (!alive || !res.completed || guideTouchedRef.current) return
+      let already = false
+      let userShow = false
+      try {
+        already = localStorage.getItem(workflowDoneKey) === '1'
+        userShow = localStorage.getItem(guideKey) === 'show'
+        localStorage.setItem(workflowDoneKey, '1')
+      } catch { /* 隐私模式 */ }
+      if (!already && !userShow) {
+        showGuide(false)
+        try { localStorage.setItem(guideKey, 'skip') } catch { /* 隐私模式 */ }
+      }
+    }).catch(() => { /* 离线时保持现状 */ })
+    return () => { alive = false }
+  }, [revision, tick])
   const [home, setHome] = useState(readHome)
   const [syncedAt, setSyncedAt] = useState<string>()
   const [counts, setCounts] = useState<StatusCounts>(() => emptyCounts(0))
@@ -456,7 +484,7 @@ export default function TodayPage(props: Props) {
     </div>
     {/* 执行与验收始终可从顶部进入，其余空栏保留紧凑的筛选入口。 */}
     {[current.overdueTasks, current.incidents, current.today, current.renewals].includes(0) &&
-      <nav className="today-empty" aria-label={t('暂无事项')}>
+      <nav className="card today-empty" aria-label={t('暂无事项')}>
         <span>{t('暂无事项')}</span>
         {current.overdueTasks === 0 && <button onClick={() => openTask(undefined, 'overdue')}>{t('逾期')}</button>}
         {current.incidents === 0 && <button onClick={() => openEvent()}>{t('未处理的严重事件')}</button>}

@@ -709,9 +709,16 @@ function* mutateNote(cmd: Command, pg: boolean): Steps<{ result: Receipt; replay
   return { result, replayed: false }
 }
 
+// 只读判定：是否存在由收件箱收录转入且已交付（待验收/已完成）的任务。不返回标题或正文。
+function* workflowComplete(): Steps<{ completed: boolean }> {
+  const rows = yield query("SELECT id FROM tasks WHERE source_kind='inbox' AND status IN ('in_review','done') LIMIT 1")
+  return { completed: rows.length > 0 }
+}
+
 // 同步驱动不可跨 await 持有事务。两个组合根执行相同的参数化语句序列。
 function store(run: <T>(steps: Steps<T>, write: boolean) => Promise<T>, pg: boolean): TaskStore {
   return {
+    workflowComplete: () => run(workflowComplete(), false),
     get: (target, agent) => run(get(target, agent), false),
     candidates: f => run(candidates(f, pg), false),
     list: f => run(list(f, pg), false),

@@ -18,6 +18,10 @@ export class Tasks {
     return this.store.get(id(target), agentId)
   }
 
+  async workflowComplete(): Promise<{ completed: boolean }> {
+    return this.store.workflowComplete ? this.store.workflowComplete() : { completed: false }
+  }
+
   write(action: Action, input: Row, actor: Actor, target?: string, key?: string, token?: string) {
     const cmd = command(action, input, actor, target)
     if (cmd.projectVersion && !key) throw new ValidationError('Idempotency-Key required')

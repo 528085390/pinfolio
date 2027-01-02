@@ -8,6 +8,7 @@ export function createTaskRoute(tasks: Tasks, owner: ReturnType<typeof ownerHand
   app.use('*', sameOrigin)
   app.get('/', owner(c => tasks.list(c.req.query())))
   app.get('/candidates', owner(c => tasks.candidates(c.req.query())))
+  app.get('/workflow-complete', owner(() => tasks.workflowComplete()))
   app.get('/:id', owner(c => tasks.get(c.req.param('id')!)))
   const write = (action: Action) => owner(async (c: Context, requestId) => {
     const input = action === 'remove_dependency'
