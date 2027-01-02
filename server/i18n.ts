@@ -20,3 +20,7 @@ export function currentLocale(): Locale {
 export function t(text: string, vars?: Vars): string {
   return translate(en, currentLocale(), text, vars)
 }
+
+export function notePreviewLabels() {
+  return { privateKey: t('[已脱敏私钥]'), link: t('[链接已脱敏]') }
+}

@@ -6,7 +6,7 @@ import { calendar, conflict, id, transition, type Command, type Fields, type Rec
 import { decodeTrace } from '../../queue/domain/work-trace.js'
 import { classifyTaskExecution, workErrorCode, type TaskExecutionHint } from '../../../../shared/kettu.js'
 import { noteHeading } from '../../../../shared/note-preview.js'
-import { t } from '../../../i18n.js'
+import { notePreviewLabels, t } from '../../../i18n.js'
 
 type Value = string | number | null
 type Statement = { sql: string; args: Value[] }
@@ -142,7 +142,7 @@ function* candidates(f: Parameters<TaskStore['candidates']>[0], pg: boolean): St
     items: rows.slice(0,20).map(r => ({
       id: id(r.id),
       status: r.status,
-      title: task ? String(r.label ?? '') : (noteHeading(String(r.label ?? '')) || t('无标题')),
+      title: task ? String(r.label ?? '') : (noteHeading(String(r.label ?? ''), undefined, notePreviewLabels()) || t('无标题')),
     })),
     nextCursor: rows.length > 20 ? String(rows[19].id) : null,
   }

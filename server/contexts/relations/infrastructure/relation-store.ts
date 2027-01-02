@@ -3,7 +3,7 @@ import { authorize, type Agent, type Scope } from '../../identity/domain/agent.j
 import { identity, visible, taskRange } from '../../identity/infrastructure/agent-store.js'
 import { ConflictError, UnauthorizedError, NotFoundError } from '../../../shared/domain/errors.js'
 import { redactSecrets } from '../../../secrets/crypto.js'
-import { t } from '../../../i18n.js'
+import { notePreviewLabels, t } from '../../../i18n.js'
 import { noteHeading } from '../../../../shared/note-preview.js'
 import { key, resource, type Command, type Receipt, type Result, type CandidateFilter, type Filter, type RelationStore } from '../domain/relation.js'
 import type { Resource, ResourceRef, Relation, RelationPage, ManualEdge, ManualType } from '../../../../shared/relations.js'
@@ -72,7 +72,7 @@ function* resolve(refs: ResourceRef[], snapshot: Snapshot, agent?: Agent): Steps
       FROM ${table} WHERE id IN (${[...ids].map(() => '?').join(',')}) AND (${auth.sql})`, ...ids, ...auth.args)
     for (const row of rows) {
       const stableRef = { kind, id: Number(row.id) }
-      const title = kind === 'note' ? (noteHeading(String(row.label ?? '')) || t('无标题')) : label(row.label)
+      const title = kind === 'note' ? (noteHeading(String(row.label ?? ''), undefined, notePreviewLabels()) || t('无标题')) : label(row.label)
       out.set(key(stableRef), { stableRef, title, status: String(row.state), archived: Boolean(row.archived) })
     }
   }

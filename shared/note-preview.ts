@@ -13,7 +13,7 @@ const MAX_SCAN = 16000
 const HEADING_RE = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/
 const FENCE_RE = /^\s{0,3}(`{3,}|~{3,})/
 
-const URL_RE = /\b(?:https?|socks5h?|ssh|sftp):\/\/[^\s<>"'`）)]+/gi
+const URL_RE = /\b(?:https?|socks5h?|ssh|sftp|ftp|ftps|wss?|postgres(?:ql)?|mysql|redis(?:s)?|mongodb(?:\+srv)?|vless|vmess|trojan|ssr?|hysteria2?|hy2|tuic|amqps?):\/\/[^\s<>"'`）)]+/gi
 const PRIVATE_KEY_RE = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|$)/g
 const TOKEN_RE = /\b(?:pb_|pfa_|pfl_)[A-Za-z0-9_-]{12,}\b/g
 const SK_RE = /\bsk-[A-Za-z0-9_-]{16,}\b/g
@@ -21,19 +21,27 @@ const GH_RE = /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|AKIA
 const JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g
 const AUTH_HEADER_RE = /\b(authorization["']?\s*[:=]\s*["']?)(?:(?:bearer|basic)\s+)?[^\s"']+/gi
 const BEARER_RE = /\b(Bearer|Basic)\s+[a-z0-9+/_=.-]+/gi
-const KEY_VALUE_RE = /((?:password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?key|token|lease[_-]?proof|leaseProof|ssh_private_key|pb_session|signature|credential|sig|auth|cookie|key)["']?\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s"',;}&]+)/gi
+const KEY_VALUE_RE = /((?:password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?key|token|lease[_-]?proof|leaseProof|ssh_private_key|pb_session|signature|credential|sig|auth|cookie|key|密码|口令|密钥|私钥|令牌|凭证|凭据)["']?\s*[=:：]\s*)(?:"[^"]*"|'[^']*'|“[^”]*”|[^\s"',;}&]+)/gi
 const ENC_RE = /enc:v\d+:[A-Za-z0-9+/=:-]+/g
 const HEX_TOKEN_RE = /\b[0-9a-fA-F]{32,}\b/g
 // 纯 base64 风格高熵串（不含 -/_ 分隔符，避免把带连字符的普通标题/编号误判为令牌）。
 const MIXED_TOKEN_RE = /\b(?=[A-Za-z0-9+/=]{32,}\b)(?=[A-Za-z0-9+/=]*[a-z])(?=[A-Za-z0-9+/=]*[A-Z])(?=[A-Za-z0-9+/=]*\d)[A-Za-z0-9+/=]{32,}\b/g
 
+export type NotePreviewLabels = {
+  privateKey?: string
+  link?: string
+}
+
+const DEFAULT_PRIVATE_KEY_LABEL = '[已脱敏私钥]'
+const DEFAULT_LINK_LABEL = '[链接已脱敏]'
+
 /** 对任意文本做预览级脱敏：链接整体隐藏，常见凭据/长令牌替换为 ***。 */
-export function redactPreviewSecrets(input: unknown): string {
+export function redactPreviewSecrets(input: unknown, labels?: NotePreviewLabels): string {
   let s = String(input ?? '')
   if (!s) return ''
   s = s.slice(0, MAX_SCAN)
-  s = s.replace(PRIVATE_KEY_RE, '[已脱敏私钥]')
-  s = s.replace(URL_RE, '[链接已脱敏]')
+  s = s.replace(PRIVATE_KEY_RE, labels?.privateKey ?? DEFAULT_PRIVATE_KEY_LABEL)
+  s = s.replace(URL_RE, labels?.link ?? DEFAULT_LINK_LABEL)
   s = s.replace(TOKEN_RE, '***')
   s = s.replace(SK_RE, '***')
   s = s.replace(GH_RE, '***')
@@ -69,7 +77,7 @@ function truncate(text: string, maxLen: number): string {
 }
 
 /** 只提取首个 Markdown ATX 标题（跳过代码块）；没有标题返回空串，绝不回落到正文首行。 */
-export function noteHeading(content: string, maxLen: number = NOTE_HEADING_MAX): string {
+export function noteHeading(content: string, maxLen: number = NOTE_HEADING_MAX, labels?: NotePreviewLabels): string {
   if (!content) return ''
   const lines = String(content).replace(/\r\n?/g, '\n').split('\n')
   let inFence = false
@@ -94,7 +102,7 @@ export function noteHeading(content: string, maxLen: number = NOTE_HEADING_MAX):
     if (inFence) continue
     const match = HEADING_RE.exec(line)
     if (match) {
-      const heading = collapse(redactPreviewSecrets(match[1]!))
+      const heading = collapse(redactPreviewSecrets(match[1]!, labels))
       if (heading) return truncate(heading, maxLen)
     }
   }
@@ -102,7 +110,7 @@ export function noteHeading(content: string, maxLen: number = NOTE_HEADING_MAX):
 }
 
 /** 脱敏摘要：优先正文首个非标题行，正文为空时回落到标题；永远不含未脱敏链接/凭据。 */
-export function noteSummary(content: string, maxLen: number = NOTE_SUMMARY_MAX): string {
+export function noteSummary(content: string, maxLen: number = NOTE_SUMMARY_MAX, labels?: NotePreviewLabels): string {
   if (!content) return ''
   const lines = String(content).replace(/\r\n?/g, '\n').split('\n')
   const body: string[] = []
@@ -129,7 +137,7 @@ export function noteSummary(content: string, maxLen: number = NOTE_SUMMARY_MAX):
     if (trimmed) body.push(trimmed)
   }
   const source = body.length ? body.join(' ') : String(content)
-  const redacted = redactPreviewSecrets(source)
+  const redacted = redactPreviewSecrets(source, labels)
   return truncate(collapse(redacted), maxLen)
 }
 
@@ -146,6 +154,6 @@ export function shouldMaskNotePreview(content: string, attachmentCount = 0): boo
 }
 
 /** 安全标题（不含 ID）：有 Markdown 标题用标题，否则返回空串由调用方补本地化的「无标题」。 */
-export function safeNoteTitle(content: string): string {
-  return noteHeading(content)
+export function safeNoteTitle(content: string, labels?: NotePreviewLabels): string {
+  return noteHeading(content, NOTE_HEADING_MAX, labels)
 }

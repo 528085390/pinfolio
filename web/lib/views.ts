@@ -25,7 +25,7 @@ import type {
   WidgetPresentation,
 } from '../../shared/views'
 import { request } from './api'
-import { t } from './i18n'
+import { notePreviewLabels, t } from './i18n'
 import { noteSummary } from '../../shared/note-preview'
 
 export const VIEW_ICON_COMPONENTS: Record<ViewIconKey, typeof List> = {
@@ -247,7 +247,7 @@ export function viewItemLabel(kind: ViewResourceKind, item: Record<string, unkno
         ? (item.tags as Array<{ name: string }>).map((tg) => '#' + tg.name).join(' ')
         : ''
       const title = String(item.title || '') || t('无标题')
-      const summary = typeof item.summary === 'string' ? item.summary : noteSummary(String(item.content ?? ''))
+      const summary = typeof item.summary === 'string' ? item.summary : noteSummary(String(item.content ?? ''), undefined, notePreviewLabels())
       return {
         title: title.slice(0, 100),
         meta: `#${item.id}${tags ? ' · ' + tags : ''}${summary && summary !== title ? ' · ' + summary : ''}`,

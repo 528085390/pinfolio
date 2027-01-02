@@ -1,7 +1,7 @@
 import type { QueryExecutor, UnitOfWork } from '../../../shared/domain/unit-of-work.js'
 import { ConflictError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from '../../../shared/domain/errors.js'
 import { redactSecrets } from '../../../secrets/crypto.js'
-import { t } from '../../../i18n.js'
+import { notePreviewLabels, t } from '../../../i18n.js'
 import { noteHeading } from '../../../../shared/note-preview.js'
 import { shanghaiDay } from '../../../../shared/expiry.js'
 import { monitorBucket } from '../../../../shared/monitor-status.js'
@@ -16,7 +16,7 @@ type Service = { id: string; name: string }
 const iso = (v: unknown) => new Date(v as string | number).toISOString()
 const millis = (v: unknown) => v === null ? null : Number(v)
 const label = (v: unknown) => redactSecrets(v).slice(0, 160)
-const noteTitle = (v: unknown) => noteHeading(String(v ?? '')) || t('无标题')
+const noteTitle = (v: unknown) => noteHeading(String(v ?? ''), undefined, notePreviewLabels()) || t('无标题')
 const chunk = <T>(list: T[], size = 200): T[][] => {
   const out: T[][] = []
   for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size))

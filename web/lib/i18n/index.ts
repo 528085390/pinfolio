@@ -69,6 +69,11 @@ export function t(text: string, vars?: Vars): string {
   return translate(en, current, text, vars)
 }
 
+/** 预览脱敏占位词（随界面语言切换） */
+export function notePreviewLabels() {
+  return { privateKey: t('[已脱敏私钥]'), link: t('[链接已脱敏]') }
+}
+
 /** 用「 · 」把非空片段连起来：顶栏副标题、卡片副行这类地方统一走它 */
 export function dot(...parts: Array<string | null | undefined | false>): string {
   return parts.filter(Boolean).join(' · ')

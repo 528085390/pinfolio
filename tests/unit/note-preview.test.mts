@@ -45,3 +45,49 @@ test('isSensitiveNoteContent / shouldMaskNotePreview: untitled or sensitive coll
   assert.equal(shouldMaskNotePreview(titledDoc, 0), false)
   assert.equal(shouldMaskNotePreview(titledWithSecret, 0), true, 'titled note containing a secret link still collapses')
 })
+
+test('redactPreviewSecrets: extended sensitive protocols, Chinese credential labels and localized labels', () => {
+  const urls = [
+    'postgres://user:pass_pg@db.internal:5432/app',
+    'postgresql://admin:pg2_secret@db.internal/app',
+    'mysql://root:my_secret@10.0.0.2:3306/db',
+    'redis://:redis_secret@10.0.0.3:6379/0',
+    'mongodb+srv://u:mongo_secret@cluster.example.invalid/app',
+    'vless://11111111-2222-3333-4444-555555555555@node.example.invalid:443?sni=a',
+    'vmess://eyJhZGQiOiIxLjIuMy40In0=',
+    'trojan://trojan_secret@node.example.invalid:443',
+    'ss://YWVzLTI1Ni1nY206c3Nfc2VjcmV0@node.example.invalid:8388',
+    'hysteria2://hy2_secret@node.example.invalid:443',
+    'ftp://ftpuser:ftp_secret@files.example.invalid/dir',
+    'ws://token:ws_secret@stream.example.invalid/socket',
+    'wss://token:wss_secret@stream.example.invalid/socket',
+  ]
+  for (const url of urls) {
+    assert.equal(isSensitiveNoteContent(url), true, 'should detect: ' + url)
+    const masked = redactPreviewSecrets(url)
+    assert.equal(masked, '[链接已脱敏]', 'should redact: ' + url)
+  }
+
+  const zhLabels = [
+    ['密码：zh_pass_123', '密码：***'],
+    ['口令: zh_passphrase_456', '口令: ***'],
+    ['密钥=zh_key_789', '密钥=***'],
+    ['私钥：“my private val”', '私钥：***'],
+    ['令牌：tok_zh_abc', '令牌：***'],
+    ['凭证: cred_zh_xyz', '凭证: ***'],
+    ['凭据：cred_zh_full', '凭据：***'],
+  ] as const
+  for (const [input, expected] of zhLabels) {
+    assert.equal(isSensitiveNoteContent(input), true, 'should detect: ' + input)
+    assert.equal(redactPreviewSecrets(input), expected, 'should redact: ' + input)
+  }
+
+  const enLabels = { privateKey: '[redacted private key]', link: '[redacted link]' }
+  assert.equal(redactPreviewSecrets('https://example.invalid/s/abc', enLabels), '[redacted link]')
+  assert.equal(
+    redactPreviewSecrets('-----BEGIN OPENSSH PRIVATE KEY-----\nAAAAB3Nza\n-----END OPENSSH PRIVATE KEY-----', enLabels),
+    '[redacted private key]',
+  )
+  assert.equal(noteHeading('# https://example.invalid/s/abc', undefined, enLabels), '[redacted link]')
+  assert.equal(noteSummary('https://example.invalid/s/abc', undefined, enLabels), '[redacted link]')
+})

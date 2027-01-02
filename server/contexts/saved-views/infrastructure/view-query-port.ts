@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { t } from '../../../i18n.js'
+import { notePreviewLabels, t } from '../../../i18n.js'
 import { noteHeading, noteSummary } from '../../../../shared/note-preview.js'
 import { staleCursor } from '../domain/saved-view.js'
 import type { QueryExecutor } from '../../../shared/domain/unit-of-work.js'
@@ -428,12 +428,13 @@ async function queryNotes(
       tagsByNote.set(nid, arr)
     }
   }
+  const labels = notePreviewLabels()
   const items = page.map((r) => ({
     id: Number(r.id),
     content: String(r.content),
     // 列表预览只返回安全标题与脱敏摘要；未命名便签不再用正文首行充当标题。
-    title: noteHeading(String(r.content)) || t('无标题'),
-    summary: noteSummary(String(r.content), 72),
+    title: noteHeading(String(r.content), undefined, labels) || t('无标题'),
+    summary: noteSummary(String(r.content), 72, labels),
     pinned: bool(r.pinned),
     archived: bool(r.archived),
     done: bool(r.done),

@@ -10,7 +10,7 @@ import { Markdown } from '../../components/Markdown'
 import { KindIcon } from '../../components/KindIcon'
 import type { useNoteEdit } from './useNoteEdit'
 import { UploadTray } from './UploadTray'
-import { t } from '../../lib/i18n'
+import { notePreviewLabels, t } from '../../lib/i18n'
 import { noteHeading, noteSummary, shouldMaskNotePreview } from '../../../shared/note-preview'
 
 export type NoteCardProps = {
@@ -48,7 +48,8 @@ export function NoteCard(p: NoteCardProps) {
   const editing = !p.hideEditor && edit.base?.id === n.id && !readOnly
   const [busy, setBusy] = useState(false)
   const [revealed, setRevealed] = useState(false)
-  const heading = noteHeading(n.content)
+  const previewLabels = notePreviewLabels()
+  const heading = noteHeading(n.content, undefined, previewLabels)
   const maskByDefault = shouldMaskNotePreview(n.content, n.attachments?.length ?? 0)
   const masked = maskByDefault && !revealed && !editing
   const runAction = async (fn: () => void | Promise<unknown>) => {
@@ -252,7 +253,7 @@ export function NoteCard(p: NoteCardProps) {
       ) : masked ? (
         <>
           <div className="note-body note-body-masked" data-masked="true">
-            <div className="note-masked-summary">{noteSummary(n.content) || t('（无正文摘要）')}</div>
+            <div className="note-masked-summary">{noteSummary(n.content, undefined, previewLabels) || t('（无正文摘要）')}</div>
           </div>
           <div className="note-masked-actions">
             <span className="note-mask-badge">{t('已脱敏预览')}</span>

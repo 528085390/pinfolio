@@ -1,6 +1,6 @@
 import type { SearchItem, SearchScope } from '../../../../shared/search.js'
 import { redactSecrets } from '../../../secrets/crypto.js'
-import { t } from '../../../i18n.js'
+import { notePreviewLabels, t } from '../../../i18n.js'
 import { noteHeading, noteSummary } from '../../../../shared/note-preview.js'
 import type { Position, SearchIndex } from '../domain/query.js'
 
@@ -81,8 +81,9 @@ export class SqlSearchIndex implements SearchIndex {
           const noteScope = r.scope === 'project_only' ? 'project_only' as const : 'normal' as const
           // 搜索命中仍按正文检索，但展示标签只给安全标题 + 脱敏摘要，未命名显示「无标题」。
           const raw = String(r.title ?? '')
-          const heading = noteHeading(raw)
-          const summary = noteSummary(raw, 60)
+          const labels = notePreviewLabels()
+          const heading = noteHeading(raw, undefined, labels)
+          const summary = noteSummary(raw, 60, labels)
           const safe = [heading || t('无标题'), summary && summary !== heading ? summary : ''].filter(Boolean).join(' · ')
           return {
             kind: 'note' as const,

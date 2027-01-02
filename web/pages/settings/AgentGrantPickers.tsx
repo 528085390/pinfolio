@@ -3,7 +3,7 @@ import { noteHeading } from '../../../shared/note-preview'
 import { AlertTriangle, Search, X } from 'lucide-react'
 import { request, requestPage } from '../../lib/api'
 import type { Note, NoteProjectRef, NoteScope } from '../../lib/api/notes'
-import { t } from '../../lib/i18n'
+import { notePreviewLabels, t } from '../../lib/i18n'
 import { taskState } from '../../lib/workflow'
 
 export const MAX_GRANT_IDS = 200
@@ -35,7 +35,7 @@ export type GrantRange<T> = { wildcard: true } | { wildcard: false; items: T[] }
 
 export function noteTitleFromContent(content: string, _id: number): string {
   // 安全标题：只取 Markdown 标题（先脱敏），未命名便签固定显示「无标题」，不再拿正文当标题。
-  return noteHeading(content) || t('无标题')
+  return noteHeading(content, undefined, notePreviewLabels()) || t('无标题')
 }
 
 export function noteToGrantItem(n: Note): NoteGrantItem {

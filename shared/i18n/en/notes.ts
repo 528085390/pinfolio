@@ -186,6 +186,8 @@ export const notes: Dict = {
   '安全标题：{title}': 'Safe title: {title}',
   '（无正文摘要）': '(no text preview)',
   '已脱敏预览': 'Redacted preview',
+  '[已脱敏私钥]': '[redacted private key]',
+  '[链接已脱敏]': '[redacted link]',
   '查看原文': 'View original',
   '收起原文': 'Hide original',
   '{scoped} / {global} 全局': '{scoped} / {global} total',
@@ -193,5 +195,8 @@ export const notes: Dict = {
   '当前范围 {scoped} 条 / 全局 {global} 条（#{tag}）': '{scoped} in current scope / {global} overall (#{tag})',
   '当前范围「{scope}」没有 #{tag} 的便签': 'No notes tagged #{tag} in the current scope “{scope}”',
   '全局共有 {n} 条带 #{tag} 的便签；这些标签与便签都还在，只是当前范围匹配 0 条。': '{n} notes are tagged #{tag} overall; the tag and notes still exist, but 0 match the current scope.',
+  '#{tag} 的匹配便签均已归档': 'All notes tagged #{tag} are archived',
+  '全局共有 {n} 条带 #{tag} 的便签，均已归档；可切换到已归档视图查看或恢复。': 'All {n} note(s) tagged #{tag} are archived. Switch to the Archived view to inspect or restore them.',
+  '查看已归档': 'View archived',
   '在全部范围查看': 'View in all scopes',
 }

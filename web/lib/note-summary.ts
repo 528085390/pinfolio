@@ -11,6 +11,9 @@ function collapseAndTruncate(raw: string, maxLen: number): string {
 }
 
 /**
+ * @deprecated 旧版标题提取工具（无敏感信息脱敏）。新代码请改用 `shared/note-preview.ts` 中的
+ * `noteHeading` / `noteSummary` / `redactPreviewSecrets`。保留仅为兼容既有单测。
+ *
  * 提取便签的短标题/摘要，供确认弹窗与回执弹窗复用，避免渲染整篇长正文。
  * 规则：优先首个 Markdown ATX 标题（跳过代码块）；无标题时取首个非空行；最终按 Unicode 字符截断到 maxLen 左右。
  */
