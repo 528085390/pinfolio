@@ -239,6 +239,22 @@ test('notes: 纯内存仓储覆盖正文校验、空补丁跳过、A1 删除委�
   assert.equal(page.total, 1)
   assert.equal(page.hasMore, false)
 
+  await assert.rejects(
+    () => uc.deleteNote(n.id, { confirm: 'permanent' }),
+    (e: unknown) => e instanceof ValidationError && e.code === 'invalid_version',
+  )
+  await assert.rejects(
+    () => uc.deleteNote(n.id, { versionRaw: '', confirm: 'permanent' }),
+    (e: unknown) => e instanceof ValidationError && e.code === 'invalid_version',
+  )
+  await assert.rejects(
+    () => uc.deleteNote(n.id, { versionRaw: '' }),
+    (e: unknown) => e instanceof ValidationError && e.code === 'invalid_version',
+  )
+  await assert.rejects(
+    () => uc.deleteNote(n.id, { versionRaw: '1' }),
+    (e: unknown) => e instanceof ValidationError && e.code === 'confirm_required',
+  )
   await uc.deleteNote(n.id)
   assert.equal(deletedId, n.id)
   await assert.rejects(() => uc.getNote(n.id), NotFoundError)

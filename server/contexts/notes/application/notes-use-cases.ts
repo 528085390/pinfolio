@@ -118,15 +118,16 @@ export class NotesUseCases {
     id: number,
     opts?: { versionRaw?: string | null; confirm?: string | null },
   ): Promise<void> {
-    const hasVersion = opts?.versionRaw !== undefined && opts?.versionRaw !== null && opts?.versionRaw !== ''
-    if (!hasVersion) {
-      // 兼容既有所有者 API（清理/测试/脚本）：未携带 version 时保持原删除语义。
+    const hasVersionKey = opts?.versionRaw !== undefined && opts?.versionRaw !== null
+    const hasConfirmKey = opts?.confirm !== undefined && opts?.confirm !== null
+    if (!hasVersionKey && !hasConfirmKey) {
+      // 兼容既有所有者 API（清理/测试/脚本）：完全未携带 version 且未携带 confirm 时保持原删除语义。
       await this.repo.deleteWithAttachments(id)
       return
     }
-    const versionRaw = String(opts?.versionRaw)
+    const versionRaw = hasVersionKey ? String(opts?.versionRaw) : ''
     const version = Number(versionRaw)
-    if (!Number.isSafeInteger(version) || version < 1 || String(version) !== versionRaw) {
+    if (!versionRaw || !Number.isSafeInteger(version) || version < 1 || String(version) !== versionRaw) {
       throw new ValidationError('Invalid note version', { code: 'invalid_version', includeCode: true })
     }
     if (opts?.confirm !== 'permanent') {

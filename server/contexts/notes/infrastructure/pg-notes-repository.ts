@@ -416,7 +416,7 @@ export class PgNotesRepository implements NotesRepository {
           [id],
         )
         const cur = curRes.rows[0]
-        if (!cur) throw new NotFoundError('便签不存在', { code: 'not_found', includeCode: true })
+        if (!cur) throw new NotFoundError(t('便签不存在'), { code: 'not_found', includeCode: true })
         if (guard.requireArchived && !cur.archived) {
           throw new ConflictError(t('只能永久删除已归档便签，请刷新后核对当前状态。'), { code: 'note_not_archived', includeCode: true })
         }
